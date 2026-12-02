@@ -14,7 +14,7 @@ The TDM8 peer is the Kebag-Logic AVB **FPGA**; it has no control bus and owns th
         ◀─BCLK 12.288 MHz ── FSYNC 48 kHz ──  (FPGA is bit-clock and frame master)
 ```
 
-Read [myir am62x](../boards/myir-am62x.md) first for the board, and [install kernel](../build/install-kernel.md)
+Read [MYIR AM62x hardware facts](../boards/myir-am62x.md) first for the board, and [Kernel installation](../build/install-kernel.md)
 for the kernel build/deploy conventions this reuses.
 
 ---
@@ -191,7 +191,9 @@ A side-effect is that both directions must use the same rate, channel count and 
 | `br2-external/configs/myir_am62x_avb_defconfig` | Adds `alsaloop`, `amixer`, `libsamplerate`. |
 | `build-spare-sd.sh`, `build-spare-sd-ab.sh`, `build-rauc-bundle.sh` | Gained `KIMG_NAME` / `ROOTTAR` / `KIMG` / `DTB` / `DTB_NAME` overrides so the TDM8 kernel and device tree can go into an image. `build-spare-sd.sh` also takes `BOOTSRC` / `UBOUT` / `R5_NAME` so a second board can pass its own boot chain. Defaults are unchanged. |
 
-The rootfs overlay is split in two since the TI SK-AM62B-P1 was added ([tdm8 sk am62b](tdm8-sk-am62b.md)): `br2-external/board/common/rootfs-overlay` holds the board-independent gadget/bridge scripts and `br2-external/board/myir-am62x/rootfs-overlay` keeps everything MYIR-specific (AVB, RAUC, `fw_env.config`, `tdm8.env`, network).
+The rootfs overlay is split in two since the TI SK-AM62B-P1 was added; see [TI SK-AM62B TDM8 and UAC2](tdm8-sk-am62b.md).
+
+The split: `br2-external/board/common/rootfs-overlay` holds the board-independent gadget/bridge scripts and `br2-external/board/myir-am62x/rootfs-overlay` keeps everything MYIR-specific (AVB, RAUC, `fw_env.config`, `tdm8.env`, network).
 
 `BR2_ROOTFS_OVERLAY` in `myir_am62x_avb_defconfig` lists both, board-specific last — **re-run the defconfig**, a stale Buildroot `.config` still points at the old single path and silently produces a rootfs with no `tdm8-uac2.sh`.
 
@@ -233,7 +235,7 @@ ls -l /tmp/c.wav        # exit 0 and exactly 4608044 bytes
 
 A `chan<N> teardown timeout!` at stop, or an RCU stall on CPU 0 soon after the bridge starts, means the kernel still carries the build `#5` workaround: rebuild from the current `res/tdm8/patches/` and redeploy.
 
-[tdm8 pb2, section 3](tdm8-pb2.md#3-what-this-adds-to-the-bsp) has the full write-up.
+[PocketBeagle 2 TDM8 and UAC2, section 3](tdm8-pb2.md#3-what-this-adds-to-the-bsp) has the full write-up.
 
 ### Why a device-tree *injector* and not a `.dtbo` overlay
 
@@ -323,7 +325,9 @@ section produces an **image** that comes up with TDM8 working from a cold flash.
 
 From the BSP root, and the numbers are the steps below, each of which says what it needs, produces and proves.
 
-This is the MYIR sequence; [tdm8 pb2, section 5](tdm8-pb2.md#5-build-it-into-the-image) and [tdm8 sk am62b, section 5](tdm8-sk-am62b.md#5-build-it-into-the-image) carry the other two, which build script, the boot staging directory and the bootloader target.
+This is the MYIR sequence. For the other boards, see section 5 of [PocketBeagle 2 TDM8 and UAC2](tdm8-pb2.md#5-build-it-into-the-image) and [TI SK-AM62B TDM8 and UAC2](tdm8-sk-am62b.md#5-build-it-into-the-image).
+
+Each names its build script, boot staging directory, and bootloader target.
 
 ```sh
 # 0. host prerequisites - docs/build/prerequisites.md, and ./fetch.sh once for the sources
@@ -388,7 +392,7 @@ Two steps incorporate earlier outputs. Running them out of order can produce an 
 
 ### Step 0 — host prerequisites
 
-See [prerequisites](../build/prerequisites.md). For this pipeline specifically: an `aarch64-linux-gnu-`
+See [Host prerequisites and source trees](../build/prerequisites.md). For this pipeline specifically: an `aarch64-linux-gnu-`
 toolchain, `bc`, `dtc`, `python3`, and — for step 5 — `sudo`, a loadable `loop`
 module, `mtools`, `e2fsprogs` and `util-linux`.
 
@@ -417,7 +421,7 @@ and `out_myir/a53/u-boot.img`, which step 5 copies onto the boot partition.
 
 The `shim` phase is where **every** out-of-tree kernel change is staged: the codec shim into `sound/soc/codecs/`, and every `res/tdm8/patches/*.patch` into the kernel tree, the BCDMA cyclic-RX fix among them (section 3).
 
-It is a re-clone or a kernel bump costs nothing, and a patch that no longer applies stops the build by name.
+A re-clone or a kernel bump costs nothing, and a patch that no longer applies stops the build by name.
 
 `build` runs it too, so `./build-tdm8-uac2.sh build` on its own cannot produce an unpatched `Image.gz`.
 
@@ -486,7 +490,7 @@ tar tzf ../buildroot/output/images/rootfs.tar.gz |
 
 **Host note:** (a) and (b) write through a loop device, so they need `sudo`, a working `loop` module, `mtools` and `e2fsprogs`. The scripts preflight both and refuse to start otherwise.
 
-On a rolling distro a kernel upgrade without a reboot removes `/lib/modules/$(uname -r)` and `losetup` then fails with a bare `failed to set up loop device: No such file or directory` — see [prerequisites, section 5](../build/prerequisites.md#5-gotchas).
+On a rolling distro a kernel upgrade without a reboot removes `/lib/modules/$(uname -r)` and `losetup` then fails with a bare `failed to set up loop device: No such file or directory` — see [Host prerequisites and source trees, section 5](../build/prerequisites.md#5-gotchas).
 
 **(a) Single-slot spare microSD** — bootloaders + kernel + rootfs, `dd`-able:
 
@@ -529,7 +533,7 @@ ssh TARGET 'rauc install /tmp/myir-am62x-tdm8.raucb && reboot'
 
 The bundle carries a whole slot (rootfs + `/boot/Image` + DTB + modules), so the inactive slot gets the TDM8 kernel and the bootchooser rolls back on its own if it fails to boot.
 
-See [safe update](../build/safe-update.md).
+See [A/B updates and recovery design](../build/safe-update.md).
 
 (b) and (c) derive the module directory name from the Image itself (`strings … 'Linux version'`).
 
@@ -663,7 +667,7 @@ All of `/etc/tdm8/tdm8.env`:
 | `TDM8_REQ_NUMBER` | `4` | pre-allocated USB requests; 8 ch needs more than f_uac2's default 2 |
 | `TDM8_FB_MAX` | `5` | max extra bandwidth for the async feedback endpoint |
 | `TDM8_ECM` | `yes` | keep `usb0` (ssh/rauc) in the same composite gadget |
-| `TDM8_USB0_IP` | `ADDRESS/24` | unchanged from the existing setup |
+| `TDM8_USB0_IP` | board-specific `/24`; see `br2-external/board/myir-am62x/rootfs-overlay/etc/tdm8/tdm8.env` | unchanged from the existing setup |
 | `TDM8_UDC` | *(auto)* | first entry in `/sys/class/udc` |
 
 `tdm8-uac2.sh` sub-commands: `up`, `down`, `status`, `gadget-up`, `gadget-down`,
@@ -693,7 +697,7 @@ gives per-stream hw/appl pointers and XRUN counts.
 
 ## 10. Relationship to the AVB stack
 
-This is a *separate* path from [avb am62x](../network/avb-am62x.md).
+This is a *separate* path from [AM62x AVB bring-up](../network/avb-am62x.md).
 
 There, a UAC2 interface is plugged into a **Type-A host** port and driven by `snd-usb-audio`; here the board itself **is** the UAC2 device on the OTG port.
 

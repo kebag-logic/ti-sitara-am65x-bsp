@@ -6,14 +6,13 @@ Run repository commands from the repository root. Replace uppercase connection p
 
 Everything build/verify/document is done and committed. The steps below are the only ones that need you at the bench (a card reader, the board, or the boot switch).
 
-Design detail is in [safe update](../build/safe-update.md); recovery in [uboot](../build/uboot.md) + `dfu-recover.sh`.
+Design detail is in [A/B updates and recovery design](../build/safe-update.md); recovery in [U-Boot build and recovery](../build/uboot.md) + `dfu-recover.sh`.
 
 Why a reflash is needed at all: the board's **current SD bootloader predates P0** (running `u-boot 2026.04-...g186fd234`, no persistent env / no bootchooser) and its rootfs is the old clone (no rauc).
 
-The A/B image below carries the **P0 bootloader** (persistent redundant env
+The A/B image below carries the **P0 bootloader** (persistent redundant env + bootcount + `boot.scr` bootchooser) and the **rauc rootfs** in both slots.
 
-+ bootcount + `boot.scr` bootchooser) and the **rauc rootfs** in both slots, so once it is
-flashed the rest is remote and safe.
+Once it is flashed, the rest is remote and safe.
 
 ---
 
@@ -48,7 +47,7 @@ With the getty fix you also get a serial root login (ttyS2) to debug without the
 
 ## 1. Finish P2b — RAUC A↔B failover  (≈10 min, then fully validated)
 
-The rauc rootfs reproduces the board's reachability: `eth1` is static `ADDRESS` — the `ssh TARGET` path (`ssh -J JUMP_HOST root@ADDRESS`) — with your `user@host` + `user@host` keys in `/root/.ssh/authorized_keys`. It also brings up `usb0 = ADDRESS` (composite UAC2+ECM USB gadget) as a second link.
+The rauc rootfs reproduces the board's reachability: `eth1` is static `ETH1_ADDRESS` — the `ssh TARGET` path (`ssh -J JUMP_HOST root@ETH1_ADDRESS`) — with your `user@host` + `user@host` keys in `/root/.ssh/authorized_keys`. It also brings up `usb0 = USB0_ADDRESS` (composite UAC2+ECM USB gadget) as a second link.
 
 A bare Buildroot rootfs boots unreachable without these, so they were added to the overlay.
 

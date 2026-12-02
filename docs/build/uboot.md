@@ -6,7 +6,9 @@ Run repository commands from the repository root. Replace uppercase connection p
 
 The board's bootloader is **official U-Boot v2026.04** with the MYIR board ported in
 (`u-boot-official/`, branch `myir-myc-am62x-v2026.04`). This replaces the as-shipped
-MYIR U-Boot 2023.04. Read [myir am62x](../boards/myir-am62x.md) for the hardware.
+MYIR U-Boot 2023.04.
+
+Read [MYIR AM62x hardware facts](../boards/myir-am62x.md) for the hardware.
 
 ## Boot chain (TI K3)
 

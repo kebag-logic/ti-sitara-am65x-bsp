@@ -6,7 +6,9 @@ Run repository commands from the repository root. Replace uppercase connection p
 
 Bench validation of the TDM8 link between the ALINX AX7101 (FPGA, TDM master) and the MYiR AM62x McASP1.
 
-Wiring recipe: see the future-board sections of the milan-fpga issues and [tdm8 uac2](../audio/tdm8-uac2.md). This file records what was proven on 2026-09-16 and what remains, and is the reproducible procedure.
+Wiring recipe: see the future-board sections of the milan-fpga issues and [MYIR TDM8 and UAC2](../audio/tdm8-uac2.md).
+
+This file records what was proven on 2026-09-16 and what remains, and is the reproducible procedure.
 
 ## Roles and pin directions (confirmed against the device tree)
 
@@ -71,7 +73,7 @@ NOT YET VALIDATED (data path FPGA -> board):
 - DOUT remained silent despite noise on DIN: no AAF stream or fabric loopback was active, so the FPGA rendered nothing.
 
   AXR2 silence therefore could not distinguish an intact idle wire from a disconnected signal.
-- Recorded gPTP state: SYNC=0, ASCAPABLE=0. The TX-timestamp fix, milan-fpga #360, was then unmerged.
+- gPTP was not synchronized (SYNC=0, ASCAPABLE=0) because the TX-timestamp fix (milan-fpga #360) was not yet merged.
 
   Without media-clock lock, the render/loopback junction did not move PCM.
 
@@ -91,7 +93,7 @@ NOT YET VALIDATED (data path FPGA -> board):
 
 ## Notes
 
-- Key-based SSH over the ECM leg (ADDRESS) needs the overlay
+- Key-based SSH over the ECM leg (USB0_ADDRESS) needs the overlay
   `root/.ssh/authorized_keys` populated; it currently ships the REPLACE placeholder.
 - The ECM/UAC2 composite re-enumerates on the host when `tdm8-uac2.sh` rebinds the
   gadget; the host cdc_ether interface changes name and needs its address re-added.

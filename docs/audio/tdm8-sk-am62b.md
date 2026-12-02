@@ -18,7 +18,7 @@ The host sees one multichannel UAC2 interface, allowing validation of the FPGA r
 
 Everything above the device tree — the codec shim, the kernel fragment, the gadget builder, the `alsaloop` bridge, `/etc/tdm8/tdm8.env` — is shared with the MYIR board.
 
-Read [tdm8 uac2](tdm8-uac2.md) first: this file only documents what is different, and §2, §7 and §10 there apply verbatim.
+Read [MYIR TDM8 and UAC2](tdm8-uac2.md) first: this file only documents what is different, and §2, §7 and §10 there apply verbatim.
 
 ---
 
@@ -283,7 +283,7 @@ and against `doc/board/ti/am62x_sk.rst` in U-Boot.
 
 ## 2. Clock and framing contract
 
-Identical to the MYIR link — see [tdm8 uac2, section 2](tdm8-uac2.md#2-the-clock-and-framing-contract-with-the-fpga).
+Identical to the MYIR link — see [MYIR TDM8 and UAC2, section 2](tdm8-uac2.md#2-the-clock-and-framing-contract-with-the-fpga).
 
 The FPGA owns the oscillator and supplies bit clock and frame sync:
 
@@ -353,7 +353,7 @@ ls -l /tmp/c.wav        # exit 0 and exactly 4608044 bytes
 
 A `chan<N> teardown timeout!` at stop, or an RCU stall on CPU 0 soon after the bridge starts, means the kernel still carries the build `#5` workaround: rebuild from the current `res/tdm8/patches/` and redeploy.
 
-[tdm8 pb2, section 3](tdm8-pb2.md#3-what-this-adds-to-the-bsp) has the full write-up.
+[PocketBeagle 2 TDM8 and UAC2, section 3](tdm8-pb2.md#3-what-this-adds-to-the-bsp) has the full write-up.
 
 ### No device-tree injector here
 
@@ -414,7 +414,7 @@ This path leaves the rootfs alone. For `alsaloop`, `amixer`, `libsamplerate` and
 
 ## 5. Build it into the image
 
-Same ordering rules as [tdm8 uac2, section 5](tdm8-uac2.md#5-build-it-into-the-image) — the numbered steps there apply,
+Same ordering rules as [MYIR TDM8 and UAC2, section 5](tdm8-uac2.md#5-build-it-into-the-image) — the numbered steps there apply,
 with these substitutions:
 
 | MYIR | SK-AM62B-P1 |
@@ -429,8 +429,9 @@ with these substitutions:
 
 ### The commands, in order
 
-From the BSP root. The numbers are the steps below; [tdm8 uac2, section 5](tdm8-uac2.md#5-build-it-into-the-image) has the same list for the MYIR board and [tdm8 pb2](tdm8-pb2.md)
-PocketBeagle 2.
+From the BSP root. The numbers are the steps below.
+
+[MYIR TDM8 and UAC2, section 5](tdm8-uac2.md#5-build-it-into-the-image) has the same list for the MYIR board, and [PocketBeagle 2 TDM8 and UAC2](tdm8-pb2.md) for the PocketBeagle 2.
 
 ```sh
 # 0. host prerequisites - docs/build/prerequisites.md, and ./fetch.sh once for the sources
@@ -460,7 +461,7 @@ ls -l /tmp/c.wav        # exit 0 and exactly 4608044 bytes
 
 ### Step 0 — host prerequisites
 
-See [prerequisites](../build/prerequisites.md). For this pipeline: an `aarch64-linux-gnu-` toolchain for
+See [Host prerequisites and source trees](../build/prerequisites.md). For this pipeline: an `aarch64-linux-gnu-` toolchain for
 the A53 side, `arm-none-linux-gnueabihf-` for the R5 SPL and OP-TEE, `bc`, `dtc`,
 `python3`, and — for step 5 — `sudo`, a loadable `loop` module, `mtools`,
 `e2fsprogs` and `util-linux`.
@@ -498,7 +499,7 @@ Neither boots the other's image. The ROM rejects the wrong variant before UART o
 
 A symlink alone proves nothing: the MYIR board links `tiboot3.bin` to HS-FS despite being GP.
 
-See [silicon](../boards/silicon.md). For MYIR, `build-spare-sd.sh` therefore defaults to `tiboot3-am62x-gp-myc-am62x.bin`.
+See [Silicon security variants and bootloader selection](../boards/silicon.md). For MYIR, `build-spare-sd.sh` therefore defaults to `tiboot3-am62x-gp-myc-am62x.bin`.
 
 Confirm on your own board from the U-Boot banner — `print_cpuinfo()` in
 `arch/arm/mach-k3/common.c` prints the device type after the family and
@@ -646,7 +647,7 @@ On the **J3** tree the stock card is still registered, so expect `0 [AM62x-SKEVM
 
 `aplay -D hw:TDM8,0` is expected to fail there: that device tree has no TX serializer.
 
-Proving the wire, and the host side, are exactly as in [tdm8 uac2, section 6](tdm8-uac2.md#6-bring-up):
+Proving the wire, and the host side, are exactly as in [MYIR TDM8 and UAC2, section 6](tdm8-uac2.md#6-bring-up):
 
 ```sh
 arecord -D hw:TDM8,0 -c 8 -f S32_LE -r 48000 -d 2 /tmp/tdm8.wav
@@ -660,21 +661,21 @@ capture with healthy framing means FSYNC polarity (`simple-audio-card,frame-inve
 
 ## 7. Tunables
 
-`/etc/tdm8/tdm8.env` is the MYIR table ([tdm8 uac2, section 8](tdm8-uac2.md#8-tunables)) plus one entry,
+`/etc/tdm8/tdm8.env` is the MYIR table ([MYIR TDM8 and UAC2, section 8](tdm8-uac2.md#8-tunables)) plus one entry,
 and the SK ships `TDM8_ENABLE=yes`:
 
 | Variable | SK default | Notes |
 |---|---|---|
 | `TDM8_ENABLE` | `yes` | `S99usb_gadgets` builds the TDM8 gadget + bridge at boot |
 | `TDM8_DIRECTION` | `duplex` | `duplex` \| `capture` \| `playback`. `capture` = the J3 device tree: UAC2 becomes 8-in / 0-out and only the `to-host` alsaloop leg runs |
-| `TDM8_USB0_IP` | `ADDRESS/24` | choose a distinct address for each board sharing a host |
-| `TDM8_ECM_DEV_ADDR` | `MAC_ADDRESS` | ditto, distinct from the MYIR gadget |
+| `TDM8_USB0_IP` | board-specific `/24`; see `br2-external/board/ti-sk-am62b/rootfs-overlay/etc/tdm8/tdm8.env` | the SK and MYIR files ship distinct addresses, so the two boards can share a host |
+| `TDM8_ECM_DEV_ADDR` | board-specific; see the same file | ditto, distinct from the MYIR gadget |
 
 ---
 
 ## 8. Troubleshooting
 
-Everything in [tdm8 uac2, section 9](tdm8-uac2.md#9-troubleshooting) applies. Board-specific additions:
+Everything in [MYIR TDM8 and UAC2, section 9](tdm8-uac2.md#9-troubleshooting) applies. Board-specific additions:
 
 | Symptom | Cause |
 |---|---|

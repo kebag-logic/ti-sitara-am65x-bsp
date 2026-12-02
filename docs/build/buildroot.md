@@ -54,8 +54,8 @@ make
 ```
 
 Output: `output/images/rootfs.ext4` (+ `rootfs.tar.gz`). Deploy per the BSP
-[sd card](sd-card.md) / TFTP-NFS instructions, or feed `rootfs.tar.gz` to
-`build-spare-sd.sh` (see [tdm8 uac2, section 5](../audio/tdm8-uac2.md#5-build-it-into-the-image) / [tdm8 sk am62b, section 5](../audio/tdm8-sk-am62b.md#5-build-it-into-the-image)).
+[SD card layout](sd-card.md) / TFTP-NFS instructions, or feed `rootfs.tar.gz` to
+`build-spare-sd.sh` (see [MYIR TDM8 and UAC2, section 5](../audio/tdm8-uac2.md#5-build-it-into-the-image) / [TI SK-AM62B TDM8 and UAC2, section 5](../audio/tdm8-sk-am62b.md#5-build-it-into-the-image)).
 
 Build one board at a time: the two defconfigs share `output/` unless you pass
 `O=`.

@@ -79,7 +79,7 @@ net recovers) before it is trusted; nothing risky touches the golden SD first.
   Backup B7–B9 does not map directly. Use the MYIR table or read `devmem 0x43000030` while testing backup settings.
 - **P2a (OS A/B boot) — DONE 2026-06-15, validated:** MBR A/B card (`build-spare-sd-ab.sh`): 300M FAT boot + rootfs.A (`mmcblk1p2`) + rootfs.B (`p3`); RAUC-compatible U-Boot bootchooser (`res/ab/boot.cmd`→`boot.scr`, `BOOT_ORDER="A B"`/`BOOT_{A,B}_LEFT`).
 
-  ROM-boots (FAT total-sectors 614400 via `mformat -R 6`; MBR not GPT — see [sd card](sd-card.md)).
+  ROM-boots (FAT total-sectors 614400 via `mformat -R 6`; MBR not GPT — see [SD card layout](sd-card.md)).
 - **P2b (RAUC userspace) — built + verified 2026-06-15:** real Buildroot 2026.05 rootfs (pipewire master + AVB, rauc 1.15.2, `fw_setenv`/`mmc`/`mkfs.ext4`, `S99bootgood`) in both slots + 643 kernel modules.
 
   `etc/rauc/system.conf` (compatible=`myir-am62x`, bootloader=`uboot`, `slot.rootfs.{0,1}`=p2/p3 bootname A/B, `statusfile=per-slot`) + `keyring.pem`. `build-rauc-bundle.sh` makes a signed `plain` bundle carrying a complete slot as a **tar** image (RAUC formats the inactive ext4 slot + extracts → no size limit).
@@ -95,7 +95,7 @@ net recovers) before it is trusted; nothing risky touches the golden SD first.
 
   A hand-run `make` in `linux/` on a fresh clone produces an Image without those patches, and the A/B card or bundle will carry it without complaint.
 
-  See [install kernel, section 1.1](install-kernel.md#11-stage-this-bsps-kernel-patches---not-optional).
+  See [Kernel installation, section 1.1](install-kernel.md#11-stage-this-bsps-kernel-patches---not-optional).
 - **P3 (firmware A/B via FWU) — builds 2026-06-15, NOT flashed:** a **separate** `configs/myc_am62x_a53_fwu_defconfig` (`#include`s the base + `EFI_CAPSULE_ON_DISK`, `EFI_CAPSULE_FIRMWARE_RAW`, `FWU_MULTI_BANK_UPDATE`, `FWU_MDATA`+`FWU_MDATA_GPT_BLK`, `FWU_MDATA_V2`, `FWU_NUM_BANKS=2`, `FWU_NUM_IMAGES_PER_BANK=3`, `CMD_FWU_METADATA`) plus board glue in `board/myir/myc_am62x/som.c` (`efi_fw_image fw_images[]` for tiboot3/tispl/u-boot + `efi_capsule_update_info update_info` with MYIR-own GUIDs).
 
   Builds to `out_fwu/a53` (the validated `out_myir` is untouched); the binary carries the `fwu` command + metadata.
@@ -132,7 +132,9 @@ net recovers) before it is trusted; nothing risky touches the golden SD first.
 
 ## Recovery cheat-sheet (until P1 lands)
 
-No DFU yet → a bad bootloader/env recovers via the **serial console** or an SD reader. The board's U-Boot console is on **CONSOLE_HOST `/dev/ttyACM0`** (CH342 `1a86:55d2` if0, 115200 8N1; `alex` is in `dialout`).
+No DFU yet → a bad bootloader/env recovers via the **serial console** or an SD reader.
+
+The board's U-Boot console is on **CONSOLE_HOST `/dev/ttyACM0`** (CH342 `1a86:55d2` if0, 115200 8N1; the console user is in `dialout`).
 
 Drive it headless, e.g.:
 ```sh

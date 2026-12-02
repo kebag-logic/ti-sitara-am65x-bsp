@@ -4,7 +4,7 @@ Build scripts, kernel patches, device trees, and Buildroot configuration support
 
 ## Quick start
 
-1. Read the [prerequisites](docs/build/prerequisites.md) and [known documentation gaps](docs/README.md#known-gaps).
+1. Read the [Host prerequisites and source trees](docs/build/prerequisites.md) and [known documentation gaps](docs/README.md#known-gaps).
 2. Select the [PocketBeagle 2](docs/audio/tdm8-pb2.md), [MYIR](docs/audio/tdm8-uac2.md), or [TI SK](docs/audio/tdm8-sk-am62b.md) build guide.
 3. Follow its source, bootloader, kernel, root filesystem, and image steps from this repository's root.
 

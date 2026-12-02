@@ -20,7 +20,7 @@ A new `extlinux` entry holds the new kernel. The original remains a serial-selec
   modules with the *same* gcc as the kernel).
 - `bc` and `dtc` (Arch: `sudo pacman -S bc dtc`). **No pahole** — the board config
   has no `CONFIG_DEBUG_INFO_BTF`.
-- Board reachable as `ssh TARGET` (ProxyJump via JUMP_HOST) — see board-facts.
+- Board reachable as `ssh TARGET` (ProxyJump via JUMP_HOST) — see [MYIR AM62x hardware facts](../boards/myir-am62x.md).
 
 ## 1. Source — mainline, into `linux/`
 
@@ -47,7 +47,7 @@ The shim is inert here: `SND_SOC_KL_TDM8_DUMMY` is a new symbol, so `olddefconfi
 
 Today's series is one entry, `0001-dmaengine-ti-k3-udma-count-bcdma-cyclic-rx-static-tr-z-in-bursts.patch`: without it any cyclic RX transfer on the BCDMA (McASP capture in particular) stops after exactly one period with `Input/output error`.
 
-[tdm8 pb2, section 3](../audio/tdm8-pb2.md#3-what-this-adds-to-the-bsp) has the full write-up, including why the earlier EOP-off workaround was replaced.
+[PocketBeagle 2 TDM8 and UAC2, section 3](../audio/tdm8-pb2.md#3-what-this-adds-to-the-bsp) has the full write-up, including why the earlier EOP-off workaround was replaced.
 
 It is idempotent: an already-applied patch is recognised and skipped, and a patch that no longer applies stops with its name rather than half-patching the tree.
 

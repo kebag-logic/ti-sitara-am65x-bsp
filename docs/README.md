@@ -47,8 +47,12 @@ Historical guides retain prior measurements, limitations, and procedures. They d
 - The historical guides disagree about deployed kernels, console ports, and firmware-update readiness. Verify configuration and recovery paths before applying their commands.
 - The AVB guide describes unsigned GP artifacts; the silicon guide records signed artifacts in practice. Follow the artifact checks in the silicon guide.
 - The Buildroot overview describes two boards; the repository also contains PocketBeagle 2 configuration. Its board guide supplies that build sequence.
-- `fetch.sh` contains an incomplete Linux assignment and empty clone destinations. Inspect its source setup before running it; board guides also provide individual clone commands.
+- `fetch.sh` contains a malformed `LINUX_REPO` assignment (a space after `=`) and empty `K3_IMG_GEN_PATH`, `LINUX_PATH`, and `SNAGBOOT_PATH` clone destinations. Inspect its source setup before running it; board guides also provide individual clone commands.
 - Version and release claims are retained as historical records. This documentation change does not rebuild images or revalidate hardware results.
 - Connection identifiers use `TARGET`, `JUMP_HOST`, `CONSOLE_HOST`, `ADDRESS`, and similar placeholders. Configure them locally before using any example.
+- Distinct endpoints in one example get distinct labels, such as `CAP_ADDRESS`, `ETH1_ADDRESS`, and `USB0_ADDRESS`.
+- Tables of shipped defaults name the tracked file that holds each board's value instead of repeating it.
 
-The SRAM illustration describes AM64 SDK 08.00/08.00.01. It is historical reference material, not an AM62x memory-layout specification.
+The SRAM illustration shows the AM64 SDK 08.00 R5 SPL SRAM layout, with an SDK 08.01 note on the TF-A relocation.
+
+It is historical reference material, not an AM62x memory-layout specification.
