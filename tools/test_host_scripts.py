@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for check_defconfigs.sh and run_host_tests.sh, each run on a copy in a disposable repository.
 
-Run from the repository root: python3 -m unittest discover -s tools -p 'test_*.py'
-Needs git (2.28 or later, for init -b), bash, sh, make and python3. No network and no Buildroot: a stub
-Makefile stands in for Buildroot's defconfig target and writes the resolved .config each case prepares.
+Run this suite alone with the standard library only: cd tools && python3 -m unittest test_host_scripts
+(tools/run_host_tests.sh runs it with the other host suites). It exits 0 when every test passes and 1 otherwise.
+Needs git (2.28 or later, for init -b), bash, sh, file, make and python3. No network and no Buildroot: a stub
+Makefile stands in for Buildroot's Kconfig. Its defconfig target writes the resolved .config each case
+prepares; its olddefconfig target sets BR2_LEGACY when the legacy option BR2_RENAMED_OLD is set.
 
 Requirements WF-2 and WF-8 of pull request #34, the scope record of both scripts.
 """
@@ -22,35 +24,12 @@ TOOLS = Path(__file__).resolve().parent
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
 STUB_MAKEFILE = """\
-# Stands in for Buildroot's defconfig target: copies the .config the test prepared for this defconfig.
+# Stands in for Buildroot's Kconfig. A defconfig target copies the .config the test prepared for it;
+# olddefconfig selects BR2_LEGACY, as Buildroot's legacy options do, when BR2_RENAMED_OLD is set.
 %_defconfig:
 \t@mkdir -p $(O) && cp $(CURDIR)/canned/$@ $(O)/.config
-"""
-STUB_CONFIG_IN = """\
-config BR2_KNOWN_ON
-\tbool "known, enabled"
-
-config BR2_KNOWN_OFF
-\tbool "known, disabled"
-
-menuconfig BR2_HIDDEN
-\tbool "known, hidden by an unmet dependency"
-\tdepends on BR2_KNOWN_OFF
-
-config BR2_SELECTED
-\tbool "known, selected by another option"
-"""
-STUB_LEGACY = """\
-config BR2_SKIP_LEGACY
-\tbool "Disable the legacy config options"
-
-menu "Legacy config options"
-
-config BR2_RENAMED_OLD
-\tbool "an option renamed to BR2_KNOWN_ON"
-\tselect BR2_LEGACY
-
-endmenu
+olddefconfig:
+\t@if grep -qx BR2_RENAMED_OLD=y $(O)/.config; then echo BR2_LEGACY=y >>$(O)/.config; fi
 """
 
 
@@ -74,12 +53,10 @@ class Defconfigs(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = repository(self.tmp.name, "check_defconfigs.sh")
         (self.repo / "br2-external" / "configs").mkdir(parents=True)
-        (self.repo / "br2-external" / "Config.in").write_text('config BR2_EXTERNAL_OPTION\n\tbool "external"\n')
         self.buildroot = Path(self.tmp.name, "buildroot")
         (self.buildroot / "canned").mkdir(parents=True)
         (self.buildroot / "Makefile").write_text(STUB_MAKEFILE)
-        (self.buildroot / "Config.in").write_text(STUB_CONFIG_IN)
-        (self.buildroot / "Config.in.legacy").write_text(STUB_LEGACY)
+        (self.buildroot / "Config.in").write_text("# The script reads no Kconfig file; it checks this one exists.\n")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -94,16 +71,39 @@ class Defconfigs(unittest.TestCase):
                    **{"BUILDROOT": str(self.buildroot), **env})
 
     def test_every_line_resolved(self):
-        defconfig = ("BR2_KNOWN_ON=y\n# BR2_KNOWN_OFF is not set\n# BR2_HIDDEN is not set\n"
-                     "# BR2_SKIP_LEGACY is not set\n# BR2_EXTERNAL_OPTION is not set\n")
-        code, out = self.check(defconfig, "BR2_KNOWN_ON=y\n# BR2_KNOWN_OFF is not set\n")
+        defconfig = "BR2_KNOWN_ON=y\n# BR2_KNOWN_OFF is not set\n# BR2_OTHER_OFF is not set\n"
+        code, out = self.check(defconfig, defconfig + "BR2_DEFAULT_ON=y\n")
         self.assertEqual(code, 0, out)
-        self.assertIn("test_defconfig: OK (5 lines resolved)", out)
+        self.assertIn("test_defconfig: OK (3 lines resolved)", out)
+        # The probes set each unset option in turn; the resolved .config is put back afterwards.
+        resolved = Path(self.tmp.name, "work", "out", "test_defconfig")
+        self.assertEqual((resolved / ".config").read_text(), defconfig + "BR2_DEFAULT_ON=y\n")
 
     def test_dropped_value(self):
         code, out = self.check("BR2_KNOWN_ON=y\nBR2_UNKNOWN=y\n", "BR2_KNOWN_ON=y\n")
         self.assertEqual(code, 1, out)
+        self.assertIn("test_defconfig: FAIL (1 findings in 2 lines)", out)
         self.assertIn("dropped: BR2_UNKNOWN=y (not in the resolved .config)", out)
+
+    def test_last_line_without_newline(self):
+        code, out = self.check("BR2_KNOWN_ON=y\nBR2_UNKNOWN=y", "BR2_KNOWN_ON=y\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("test_defconfig: FAIL (1 findings in 2 lines)", out)
+        self.assertIn("dropped: BR2_UNKNOWN=y (not in the resolved .config)", out)
+
+    def test_comments_and_blank_lines_are_not_settings(self):
+        code, out = self.check("# Board options\n\nBR2_KNOWN_ON=y\n#\n\n", "BR2_KNOWN_ON=y\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("test_defconfig: OK (1 lines resolved)", out)
+
+    def test_unset_overridden_by_a_value(self):
+        for value in ('BR2_TEXT="x"', "BR2_NUMBER=5"):
+            symbol = value.split("=")[0]
+            with self.subTest(value=value):
+                code, out = self.check(f"# {symbol} is not set\n", value + "\n")
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"dropped: # {symbol} is not set ({symbol} is set: a select or a default overrides it)",
+                              out)
 
     def test_unset_overridden(self):
         code, out = self.check("# BR2_SELECTED is not set\n", "BR2_SELECTED=y\n")
@@ -111,16 +111,25 @@ class Defconfigs(unittest.TestCase):
         self.assertIn("dropped: # BR2_SELECTED is not set (BR2_SELECTED is set: a select or a default overrides it)",
                       out)
 
-    def test_unset_unknown(self):
-        code, out = self.check("# BR2_NO_SUCH_OPTION is not set\n", "")
-        self.assertEqual(code, 1, out)
-        self.assertIn("dropped: # BR2_NO_SUCH_OPTION is not set (BR2_NO_SUCH_OPTION is not a current Kconfig option)",
-                      out)
+    def test_unset_unknown_or_hidden(self):
+        # Kconfig writes no line for either: an unknown option, or a known one an unmet dependency hides.
+        for symbol in ("BR2_NO_SUCH_OPTION", "BR2_HIDDEN"):
+            with self.subTest(symbol=symbol):
+                code, out = self.check(f"# {symbol} is not set\n", "BR2_KNOWN_ON=y\n")
+                self.assertEqual(code, 1, out)
+                self.assertIn(f"dropped: # {symbol} is not set (no line for {symbol}: unknown, hidden by a "
+                              "dependency, or no prompt)", out)
 
     def test_unset_legacy(self):
-        code, out = self.check("# BR2_RENAMED_OLD is not set\n", "")
+        code, out = self.check("# BR2_RENAMED_OLD is not set\n", "# BR2_RENAMED_OLD is not set\n")
         self.assertEqual(code, 1, out)
-        self.assertIn("(BR2_RENAMED_OLD is not a current Kconfig option)", out)
+        self.assertIn("legacy: # BR2_RENAMED_OLD is not set (BR2_RENAMED_OLD is a removed or renamed option: it "
+                      "selects BR2_LEGACY)", out)
+
+    def test_legacy_enabled(self):
+        code, out = self.check("BR2_RENAMED_OLD=y\n", "BR2_RENAMED_OLD=y\nBR2_LEGACY=y\n")
+        self.assertEqual(code, 1, out)
+        self.assertIn("legacy: the resolved .config sets BR2_LEGACY: a line enables a removed or renamed option", out)
 
     def test_make_failure(self):
         code, out = self.check("BR2_KNOWN_ON=y\n", None)
@@ -140,9 +149,13 @@ class Defconfigs(unittest.TestCase):
 
 
 GOOD, BAD = "true\n", "if then\n"
-BASH_SHEBANGS = ("#!/bin/bash", "#!/usr/bin/bash", "#!/usr/bin/env bash", "#!/usr/bin/env -S bash -e")
+# env with options, option arguments and settings, a setting holding a path, and a CRLF line end.
+BASH_SHEBANGS = ("#!/bin/bash", "#!/usr/bin/bash", "#!/usr/bin/env bash", "#!/usr/bin/env -S bash -e",
+                 "#!/usr/bin/env -S MARK=/tmp bash", "#!/usr/bin/env -S -u MARK bash", "#!/usr/bin/env -S -C /tmp bash",
+                 "#!/usr/bin/env -S --chdir=/tmp bash", "#!/usr/bin/env -u PAGER bash", "#!/bin/bash\r")
 SH_SHEBANGS = ("#!/bin/sh", "#!/usr/bin/sh", "#!/bin/sh -e", "#! /bin/sh", "#!/bin/busybox sh", "#!/usr/bin/dash",
-               "#!/bin/ash")
+               "#!/bin/ash", "#!/usr/bin/env -C / sh", "#!/usr/bin/env -S PATH=/usr/bin:/bin sh", "#!/bin/sh\r")
+OTHER_SHELLS = ("ksh", "mksh", "zsh", "csh", "tcsh", "fish", "rbash", "posh")
 
 
 class HostTests(unittest.TestCase):
@@ -181,26 +194,85 @@ class HostTests(unittest.TestCase):
         code, out = self.host_tests()
         self.assertEqual(code, 1, out)
         for path, shebang in paths.items():
-            parser = "bash -n" if shebang in BASH_SHEBANGS else "sh -n"
-            with self.subTest(shebang=shebang):
-                self.assertIn(f"shell syntax: {path} ({parser})", out)
+            parsers = ("bash -n",) if shebang in BASH_SHEBANGS else ("sh -n", "bash --posix -n")
+            for parser in parsers:
+                with self.subTest(shebang=shebang, parser=parser):
+                    self.assertIn(f"shell syntax: {path} ({parser})", out)
 
-    def test_unparsed_shell_fails(self):
-        (self.repo / "run.zsh").write_text("#!/usr/bin/zsh\ntrue\n")
+    def test_sh_name_without_shebang(self):
+        (self.repo / "good.sh").write_text("echo > /dev/null\n")
+        (self.repo / "bad.sh").write_text(BAD)
         code, out = self.host_tests()
         self.assertEqual(code, 1, out)
-        self.assertIn("shell syntax: run.zsh (no parser here for zsh)", out)
+        self.assertIn("shell syntax: 1 bash and 2 sh scripts", out)
+        self.assertIn("shell syntax: bad.sh (sh -n)", out)
+        self.assertIn("shell syntax: bad.sh (bash --posix -n)", out)
+        self.assertNotIn("good.sh", out)
+
+    def test_sh_name_with_another_program(self):
+        (self.repo / "report.sh").write_text("#!/usr/bin/perl\nprint 1;\n")
+        code, out = self.host_tests()
+        self.assertEqual(code, 1, out)
+        self.assertIn("shell syntax: report.sh (named .sh, but its shebang names no shell parsed here)", out)
+
+    def test_unparsed_shells_fail(self):
+        for shell in OTHER_SHELLS:
+            (self.repo / f"run-{shell}").write_text(f"#!/bin/{shell}\ntrue\n")
+        (self.repo / "run-env").write_text("#!/usr/bin/env -S LANG=C zsh -f\ntrue\n")
+        code, out = self.host_tests()
+        self.assertEqual(code, 1, out)
+        for shell in OTHER_SHELLS:
+            with self.subTest(shell=shell):
+                self.assertIn(f"shell syntax: run-{shell} (no parser here for {shell})", out)
+        self.assertIn("shell syntax: run-env (no parser here for zsh)", out)
+
+    def test_file_calls_it_a_shell_script(self):
+        # libmagic lists Neil Brown's ae among shell interpreters; no word of its shebang ends in sh.
+        (self.repo / "edit").write_text("#!/usr/local/bin/ae\ntrue\n")
+        code, out = self.host_tests()
+        self.assertEqual(code, 1, out)
+        self.assertIn("shell syntax: edit (file(1) calls it a shell script, but its first line names no shell parsed "
+                      "here)", out)
 
     def test_python_syntax(self):
-        (self.repo / "tool").write_text("#!/usr/bin/env -S python3 -I\ndef broken(:\n")
+        for name, shebang in (("tool", "#!/usr/bin/env -S python3 -I"), ("tool312", "#!/usr/bin/python3.12"),
+                              ("tool-any", "#!/usr/bin/python")):
+            (self.repo / name).write_text(f"{shebang}\ndef broken(:\n")
+        (self.repo / "lib.py").write_text("def broken(:\n")
         code, out = self.host_tests()
         self.assertEqual(code, 1, out)
-        self.assertIn("python syntax: tool:2:", out)
+        for line in ("python syntax: tool:2:", "python syntax: tool312:2:", "python syntax: tool-any:2:",
+                     "python syntax: lib.py:1:"):
+            self.assertIn(line, out)
 
     def test_other_programs_are_not_shell(self):
         (self.repo / "report.pl").write_text("#!/usr/bin/perl\nif then\n")
+        (self.repo / "notes.txt").write_text("if then\n")
         code, out = self.host_tests()
         self.assertEqual(code, 0, out)
+
+    def test_no_unit_tests(self):
+        (self.repo / "tools" / "test_ok.py").unlink()
+        code, out = self.host_tests()
+        self.assertEqual(code, 0, out)
+        self.assertIn("unit tests: none (no tools/test_*.py besides the documentation checkers')", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_documentation_tests_are_left_to_docs(self):
+        (self.repo / "tools" / "test_doc_checks.py").write_text("raise SystemExit('needs markdown-it-py')\n")
+        code, out = self.host_tests()
+        self.assertEqual(code, 0, out)
+        self.assertIn("Ran 1 test", out)
+
+    def test_missing_file_tool(self):
+        # A PATH with every program the script calls but file(1).
+        bin_dir = Path(self.tmp.name, "bin")
+        bin_dir.mkdir()
+        for program in ("git", "bash", "sh", "head", "tr", "readlink", "dirname", "basename", "python3"):
+            (bin_dir / program).symlink_to(shutil.which(program))
+        run(["git", "add", "-A"], self.repo)
+        code, out = run(["bash", "tools/run_host_tests.sh"], self.repo, PATH=str(bin_dir))
+        self.assertEqual((code, out), (1, "host tests: FAIL (file(1) is missing: install the file package)\n"))
 
 
 if __name__ == "__main__":

@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests for check_public_text.py: each refused shape, each shape that passes, and the git range handling.
 
-Run from the repository root: python3 -m unittest discover -s tools -p 'test_*.py'
-Needs git 2.28 or later (for init -b) and python3.
+Run this suite alone with the standard library only: cd tools && python3 -m unittest test_public_text
+(tools/run_host_tests.sh runs it with the other host suites). It exits 0 when every test passes and 1 otherwise.
+Needs git 2.28 or later (for init -b), sh and python3.
 The private shapes below are assembled from pieces, so this file's own lines pass the check it tests.
 
 Requirements WF-9 and WF-10 of pull request #34, the scope record of the check.
@@ -87,8 +88,14 @@ class Lines(unittest.TestCase):
         self.assertEqual(self.found("fe80::" + mac(0x00, 0x1b, 0x21, 0x3a, 0x4b, 0x5c)[3:]), [])
         # Six pairs inside a longer run are an IPv6 address or a hash, not a device's MAC.
         real = mac(0x00, 0x1b, 0x21, 0x3a, 0x4b, 0x5c)
-        for text in ("fe80::" + real, "a" + real, real + ":ff", "1-" + real.replace(":", "-")):
+        for text in ("fe80::" + real, "a" + real, real + ":ff", "1-" + real.replace(":", "-"), "fe80:" + real,
+                     "2001:db8:" + real):
             self.assertEqual(self.found(f"value {text}"), [], text)
+        # After a label and a separator, or after a separator that follows no hex word, the six pairs stand alone.
+        for before in ("MAC:", "eth0-", "hwaddr=", ":", "--mac -"):
+            self.assertEqual(self.found(before + real), [f"universally administered MAC address {real}"], before)
+        hyphens = real.replace(":", "-")
+        self.assertEqual(self.found("mac-" + hyphens), [f"universally administered MAC address {hyphens}"])
 
     def test_serial_paths(self):
         self.assertTrue(self.found("/dev/serial/by-id/" + "usb-FTDI_FT232R_A1B2C3-if00-port0"))
@@ -159,9 +166,13 @@ class Range(unittest.TestCase):
     def test_commit_messages(self):
         self.commit("a", "a\n", "Subject\n\nBody paragraph")
         self.commit("b", "b\n", "Subject\n\nTrailer-Name: value")
+        self.commit("c", "c\n", "Subject\nsecond line")
+        self.git("commit", "-q", "--allow-empty", "--allow-empty-message", "-m", "")
         code, out = self.run_main(self.base)
         self.assertEqual(code, 1)
-        self.assertEqual(out.count("one line, no trailers"), 2)
+        self.assertEqual(out.count("the message has 3 lines; one line, no trailers"), 2, out)
+        self.assertEqual(out.count("the message has 2 lines; one line, no trailers"), 1, out)
+        self.assertEqual(out.count("the message is empty; one line, no trailers"), 1, out)
 
     def test_merge_commit_is_skipped(self):
         self.git("checkout", "-q", "-b", "topic")
@@ -176,9 +187,29 @@ class Range(unittest.TestCase):
             self.assertEqual(self.run_main(*argv)[0], 2, argv)
 
     def test_unknown_base(self):
+        # git explains an unknown revision over three lines; the check prints the first.
         code, out = self.run_main("f" * 40)
         self.assertEqual(code, 2)
-        self.assertIn("git failed", out)
+        self.assertTrue(out.startswith("public text: git failed: fatal: "), out)
+        self.assertEqual(out.count("\n"), 1, out)
+
+    def test_git_that_cannot_run_or_fails(self):
+        bin_dir = self.repo / "bin"
+        bin_dir.mkdir()
+        fake = bin_dir / "git"
+        cases = (  # the file named git, its mode, and the one line expected
+            ("#!/bin/sh\necho 'fatal: first' >&2\necho 'hint: second' >&2\nexit 128\n", 0o755,
+             "public text: git failed: fatal: first\n"),
+            ("#!/bin/sh\nexit 1\n", 0o755, "public text: git failed: exit status 1\n"),
+            ("#!/bin/sh\n", 0o644, "public text: git cannot run: Permission denied\n"),
+            ("\x7fELF, but no program", 0o755, "public text: git cannot run: Exec format error\n"),
+        )
+        for text, mode, expected in cases:
+            with self.subTest(expected=expected):
+                fake.write_text(text)
+                fake.chmod(mode)
+                with mock.patch.dict(os.environ, {"PATH": str(bin_dir)}):
+                    self.assertEqual(self.run_main(self.base), (2, expected))
 
     def test_tool_errors_exit_2(self):
         allow = self.repo / "allow.txt"
@@ -202,6 +233,27 @@ class Range(unittest.TestCase):
         self.assertIn(f"notes.txt: home directory path {HOME}alice", out)
         self.assertIn(f"notes.txt: private-network address {address(10, 5, 5, 5)}", out)
 
+    def test_file_git_calls_binary_is_read(self):
+        # A stray NUL byte, or a -diff attribute, makes git print "Binary files differ" without --text.
+        self.commit(".gitattributes", "*.dat -diff\n", "Mark data files")
+        base = self.git("rev-parse", "HEAD")
+        (self.repo / "console.log").write_bytes(f"boot\0\n{HOME}alice/x\nip {address(10, 8, 8, 8)}\n".encode())
+        (self.repo / "table.dat").write_text(f"gateway {address(10, 9, 9, 9)}\n")
+        self.git("add", "console.log", "table.dat")
+        self.git("commit", "-q", "-m", "Add a console log and a data table")
+        code, out = self.run_main(base)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"console.log: home directory path {HOME}alice", out)
+        self.assertIn(f"console.log: private-network address {address(10, 8, 8, 8)}", out)
+        self.assertIn(f"table.dat: private-network address {address(10, 9, 9, 9)}", out)
+
+    def test_name_with_a_space(self):
+        # In patch text git ends such a name with a tab; the name list has none.
+        self.commit("has space.txt", f"address {address(10, 2, 3, 4)}\n", "Add a spaced name")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"has space.txt: private-network address {address(10, 2, 3, 4)}", out.splitlines())
+
     def test_quoted_and_unusual_file_names(self):
         for name in ("a\tb.pyc", "c\nd.pyc", "\u00e9t\u00e9.pyc", "e.pyo", "pkg/__pycache__/f.txt"):
             self.commit(name, "x\n", "Add a generated file")
@@ -212,11 +264,62 @@ class Range(unittest.TestCase):
             self.assertIn(f"{shown}: generated bytecode", out)
         self.assertIn(f"'tab\\tname.txt': private-network address {address(10, 2, 2, 2)}", out)
 
+    def test_bytecode_by_content(self):
+        magic = (3627).to_bytes(2, "little") + b"\r\n"  # Python 3.14's magic number
+        for name, data in (("lib/cache.bin", magic + bytes(12)), ("notes.txt", b"ab\r\nthe second line\n")):
+            (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / name).write_bytes(data)
+            self.git("add", name)
+        self.git("commit", "-q", "-m", "Add bytecode under another name, and a text file")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("lib/cache.bin: generated bytecode", out)
+        self.assertNotIn("notes.txt", out)
+
+    def test_glob_characters_in_names(self):
+        # As a glob pathspec, "[a].txt" also matches "a.txt": the line a.txt adds would be reported twice, once
+        # under the wrong name.
+        self.commit("a.txt", f"address {address(10, 6, 6, 6)}\n", "Add a")
+        self.commit("[a].txt", "clean\n", "Add a bracketed name")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"a.txt: private-network address {address(10, 6, 6, 6)}", out)
+        self.assertEqual(out.count("private-network address"), 1, out)
+
+    def test_submodule_is_not_read(self):
+        # A submodule's entry is a commit of another repository: there is no content here to sniff.
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},vendor/lib")
+        self.git("commit", "-q", "-m", "Add a submodule")
+        self.assertEqual(self.run_main(self.base)[0], 0)
+
+    def test_renamed_file_counts_as_added(self):
+        self.commit("old.txt", f"address {address(10, 7, 7, 7)}\n", "Add old")
+        base = self.git("rev-parse", "HEAD")
+        self.git("mv", "old.txt", "new.txt")
+        self.git("commit", "-q", "-m", "Rename old")
+        code, out = self.run_main(base)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"new.txt: private-network address {address(10, 7, 7, 7)}", out)
+
+    def test_rename_to_a_refused_name(self):
+        self.commit("cache.txt", "x\n", "Add a cache")
+        self.commit("hosts.txt", "y\n", "Add a host list")
+        base = self.git("rev-parse", "HEAD")
+        self.git("mv", "cache.txt", "cache.pyc")
+        self.git("mv", "hosts.txt", f"{address(10, 3, 4, 5)}.txt")
+        self.git("commit", "-q", "-m", "Rename both")
+        code, out = self.run_main(base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("cache.pyc: generated bytecode", out)
+        self.assertIn(f"file name {address(10, 3, 4, 5)}.txt: private-network address", out)
+
     def test_file_names_and_commit_messages_are_scanned(self):
         self.commit(f"hosts/{address(10, 3, 3, 3)}.txt", "x\n", f"Add the notes of {HOME}alice")
         code, out = self.run_main(self.base)
         self.assertEqual(code, 1, out)
         self.assertIn(f"file name hosts/{address(10, 3, 3, 3)}.txt: private-network address", out)
+        # Once, as a name: the diff header that repeats it is not an added line.
+        self.assertEqual(out.count("private-network address"), 1, out)
         self.assertRegex(out, f"commit [0-9a-f]{{12}}: home directory path {HOME}alice")
 
     def test_merge_message_is_scanned(self):
@@ -229,13 +332,14 @@ class Range(unittest.TestCase):
         self.assertIn("home directory path", out)
 
     def test_base_that_moved_after_the_fork(self):
-        # The fork point already holds a private line, which the base then removes. Only BASE...HEAD
-        # (from the fork point) leaves it out; BASE..HEAD would show it as added by this change.
-        self.commit("old", f"address {address(10, 4, 4, 4)}\n", "Add old")
+        # The fork point already holds a private line, which the base then removes; the change edits the same
+        # file elsewhere. Only BASE...HEAD (from the fork point) leaves the line out; BASE..HEAD would show it
+        # as added by this change.
+        self.commit("old", f"address {address(10, 4, 4, 4)}\nkeep\n", "Add old")
         self.git("checkout", "-q", "-b", "topic")
-        self.commit("t", "t\n", "Topic change")
+        self.commit("old", f"address {address(10, 4, 4, 4)}\nkeep\ntopic line\n", "Topic change")
         self.git("checkout", "-q", "main")
-        self.commit("old", "", "Drop the address")
+        self.commit("old", "keep\n", "Drop the address")
         base = self.git("rev-parse", "HEAD")
         self.git("checkout", "-q", "topic")
         self.assertEqual(self.run_main(base)[0], 0)

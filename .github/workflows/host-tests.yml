@@ -3,8 +3,8 @@
 # every tracked shell and Python file, then the unit tests of tools/
 # (tools/run_host_tests.sh). No board, root or network is involved.
 #
-# Runs as it is under act: no `if:`, no cache, and only checkout as an action
-# (CONTRIBUTING.md section 2). Requirements WF-2 and WF-8 of pull request #34.
+# Runs as it is under act: no `if:`, no cache, and checkout as its only action, within the subset
+# of CONTRIBUTING.md section 2. Requirements WF-2 and WF-8 of pull request #34.
 name: host-tests
 on:
   pull_request:
@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0, pinned by commit
         with:
           persist-credentials: false
       - name: Shell and Python syntax, unit tests of tools/

@@ -2,11 +2,12 @@
 # Every br2-external defconfig resolved against the Buildroot release fetch.sh
 # pins, on every pull request and every push to main. Kconfig silently drops a
 # line whose symbol is unknown or whose dependencies are unmet; this job fails
-# instead (tools/check_defconfigs.sh). It builds Kconfig only, never an image:
-# a full image build is the Build section of docs/build/buildroot.md.
+# instead, and on a line that names a removed or renamed option
+# (tools/check_defconfigs.sh). It builds Kconfig only, never an image: a full
+# image build is the Build section of docs/build/buildroot.md.
 #
-# Runs as it is under act: no `if:`, no cache, and only checkout as an action
-# (CONTRIBUTING.md section 2). Requirement WF-2 of pull request #34.
+# Runs as it is under act: no `if:`, no cache, and checkout as its only action, within the subset
+# of CONTRIBUTING.md section 2. Requirement WF-2 of pull request #34.
 name: build
 on:
   pull_request:
@@ -19,7 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0, pinned by commit
         with:
           persist-credentials: false
       - name: Resolve each defconfig against the pinned Buildroot release

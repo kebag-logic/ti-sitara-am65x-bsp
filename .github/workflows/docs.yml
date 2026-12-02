@@ -10,8 +10,8 @@
 # environment's python. The checkers import their shared module from tools/,
 # so they run without python3 -I.
 #
-# Runs as it is under act: no `if:`, no cache, and only checkout as an action
-# (CONTRIBUTING.md section 2). Requirement WF-7 of pull request #34.
+# Runs as it is under act: no `if:`, no cache, and checkout as its only action, within the subset
+# of CONTRIBUTING.md section 2. Requirement WF-7 of pull request #34.
 name: docs
 on:
   pull_request:
@@ -26,7 +26,7 @@ jobs:
     env:
       PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0, pinned by commit
         with:
           persist-credentials: false
       - name: The checkers' parser, pinned with hashes
