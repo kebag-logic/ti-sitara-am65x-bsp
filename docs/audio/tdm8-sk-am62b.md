@@ -534,9 +534,16 @@ board. Outputs: `linux/arch/arm64/boot/Image.gz`, `res/tdm8-sk/*.dtb`,
 ### Step 3 — which variant starts at boot
 
 `br2-external/board/ti-sk-am62b/rootfs-overlay/etc/tdm8/tdm8.env` ships
-`TDM8_ENABLE=yes` and `TDM8_DIRECTION=duplex`, matching the default `tdm8`
-(McASP1) label. If you are cabling to J3 instead, set `TDM8_DIRECTION=capture`
-**before** step 4 so the gadget advertises 8-in / 0-out.
+`TDM8_ENABLE=yes` and `TDM8_DIRECTION=capture`. Set the direction to match the
+boot label **before** step 4:
+
+- the default `tdm8` (McASP1) label is duplex, so set `TDM8_DIRECTION=duplex`;
+- the `tdm8-j3` label is capture only, so keep `TDM8_DIRECTION=capture`; the gadget then advertises 8-in / 0-out.
+
+> **Stale-content flag:** earlier revisions of this guide said the file ships `duplex`. The tracked file ships `capture`,
+> while `build-tdm8-uac2-sk.sh` selects the duplex `tdm8` label by default.
+>
+> This guide does not say which of the two is intended.
 
 ### Step 4 — rootfs
 
@@ -661,15 +668,19 @@ capture with healthy framing means FSYNC polarity (`simple-audio-card,frame-inve
 
 ## 7. Tunables
 
-`/etc/tdm8/tdm8.env` is the MYIR table ([MYIR TDM8 and UAC2, section 8](tdm8-uac2.md#8-tunables)) plus one entry,
-and the SK ships `TDM8_ENABLE=yes`:
+The SK ships `br2-external/board/ti-sk-am62b/rootfs-overlay/etc/tdm8/tdm8.env` as `/etc/tdm8/tdm8.env`. It sets the variables of the
+MYIR table ([MYIR TDM8 and UAC2, section 8](tdm8-uac2.md#8-tunables)).
 
-| Variable | SK default | Notes |
+It also carries `TDM8_CARD_ID_TX` and `TDM8_CARD_ID_RX` commented out, for the split tree. Its values match the MYIR file except in these rows:
+
+| Variable | SK value | Notes |
 |---|---|---|
-| `TDM8_ENABLE` | `yes` | `S99usb_gadgets` builds the TDM8 gadget + bridge at boot |
-| `TDM8_DIRECTION` | `duplex` | `duplex` \| `capture` \| `playback`. `capture` = the J3 device tree: UAC2 becomes 8-in / 0-out and only the `to-host` alsaloop leg runs |
-| `TDM8_USB0_IP` | board-specific `/24`; see `br2-external/board/ti-sk-am62b/rootfs-overlay/etc/tdm8/tdm8.env` | the SK and MYIR files ship distinct addresses, so the two boards can share a host |
-| `TDM8_ECM_DEV_ADDR` | board-specific; see the same file | ditto, distinct from the MYIR gadget |
+| `TDM8_DIRECTION` | `capture` | `duplex` \| `capture` \| `playback`. `capture` = the J3 device tree: UAC2 becomes 8-in / 0-out and only the `to-host` alsaloop leg runs. The default `tdm8` label wants `duplex`; see step 3 |
+| `TDM8_USB0_IP` | board-specific `/24`; see the tracked file | the SK and MYIR files ship distinct addresses, so the two boards can share a host |
+| `TDM8_ECM_DEV_ADDR` | board-specific; see the tracked file | ditto, distinct from the MYIR gadget |
+| `TDM8_ECM_HOST_ADDR` | board-specific; see the tracked file | ditto, distinct from the MYIR gadget |
+
+`TDM8_ENABLE=yes` is the same as on MYIR: `S99usb_gadgets` builds the TDM8 gadget + bridge at boot.
 
 ---
 

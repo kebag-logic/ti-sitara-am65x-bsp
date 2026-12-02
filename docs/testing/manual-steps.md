@@ -47,7 +47,7 @@ With the getty fix you also get a serial root login (ttyS2) to debug without the
 
 ## 1. Finish P2b — RAUC A↔B failover  (≈10 min, then fully validated)
 
-The rauc rootfs reproduces the board's reachability: `eth1` is static `ETH1_ADDRESS` — the `ssh TARGET` path (`ssh -J JUMP_HOST root@ETH1_ADDRESS`) — with your `user@host` + `user@host` keys in `/root/.ssh/authorized_keys`. It also brings up `usb0 = USB0_ADDRESS` (composite UAC2+ECM USB gadget) as a second link.
+The rauc rootfs reproduces the board's reachability: `eth1` is static `ETH1_ADDRESS` — the `ssh TARGET` path (`ssh -J JUMP_HOST root@ETH1_ADDRESS`) — with your `USER1@HOST1` + `USER2@HOST2` keys in `/root/.ssh/authorized_keys`. It also brings up `usb0 = USB0_ADDRESS` (composite UAC2+ECM USB gadget) as a second link.
 
 A bare Buildroot rootfs boots unreachable without these, so they were added to the overlay.
 
