@@ -23,6 +23,8 @@ THIRTY = " ".join(["word"] * 30)
 
 
 class StyleChecks(unittest.TestCase):
+    """Word counts and paragraph boundaries of tools/check_doc_style.py."""
+
     def test_limit_and_wrapped_lists(self):
         self.assertEqual(analyze(THIRTY), [])
         self.assertEqual(analyze(THIRTY + " extra")[0][1], 31)
@@ -51,8 +53,32 @@ class StyleChecks(unittest.TestCase):
         self.assertEqual(analyze(image + "\n" + THIRTY + " extra")[0][1], 31)
 
     def test_definition_like_prose_counts(self):
+        # Not a definition (text follows the destination), so "a", "b" and the 31 words count: 33.
         self.assertEqual(analyze("[a]: b " + "word " * 31)[0][1], 33)
         self.assertEqual(analyze('[a]: https://example.org/x "Title"'), [])
+
+    def test_definition_line_inside_a_paragraph_is_prose(self):
+        # A definition cannot interrupt a paragraph: 20 words, "a", "b", then 9 words make one 31-word paragraph.
+        self.assertEqual(analyze("word " * 20 + "\n[a]: b\n" + "word " * 9)[0][1], 31)
+
+    def test_only_bullets_and_1_interrupt_a_paragraph(self):
+        # "2026." continues the paragraph: 20 words, "2026", then 10 words make 31.
+        self.assertEqual(analyze("word " * 20 + "\n2026. " + "word " * 10)[0][1], 31)
+        self.assertEqual(analyze("word " * 20 + "\n1. " + "word " * 11), [])
+        self.assertEqual(analyze("word " * 20 + "\n- " + "word " * 11), [])
+        # Inside a list, any ordered marker starts a sibling item.
+        self.assertEqual(analyze("1. " + "word " * 20 + "\n2. " + "word " * 11), [])
+
+    def test_structure_is_read_before_code_is_hidden(self):
+        # A line holding only code continues the paragraph, and "+" after a code span is no list marker.
+        self.assertEqual(analyze("word " * 20 + "\n`code`\n" + "word " * 11)[0][1], 31)
+        self.assertEqual(analyze("word " * 20 + "\n`a` + " + "word " * 11)[0][1], 31)
+
+    def test_html_tags_add_no_words(self):
+        for opening, closing in (("<span>", "</span>"), ("<b><i>", "</i></b>")):
+            with self.subTest(tags=opening):
+                self.assertEqual(analyze(opening + THIRTY + closing), [])
+                self.assertEqual(analyze(opening + THIRTY + " extra" + closing)[0][1], 31)
 
     def test_setext_heading_text_is_not_counted(self):
         self.assertEqual(analyze("word " * 31 + "\n=====\n"), [])
@@ -60,6 +86,8 @@ class StyleChecks(unittest.TestCase):
 
 
 class LinkChecks(unittest.TestCase):
+    """Findings of tools/check_doc_links.py for one document, docs/index.md, in a temporary repository."""
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -89,12 +117,14 @@ class LinkChecks(unittest.TestCase):
         self.assertIn("leaves repository", result[2][1])
 
     def test_every_title_form_is_checked(self):
+        # Each form yields exactly one finding: the missing target behind the title.
         for text in ('[x](absent.md "T")', "[x](absent.md 'T')", "[x](absent.md (T))", "[x](<absent file.md>)"):
             with self.subTest(text=text):
                 self.assertEqual(len(self.findings(text)), 1)
         self.assertEqual(self.findings("[x](guide.md 'T') [y](guide.md (T))"), [])
 
     def test_nested_labels_and_images(self):
+        # One finding each: the outer link's missing target; then the inner image's missing target.
         self.assertEqual(len(self.findings("[a [b] c](absent.md)")), 1)
         result = self.findings("[![b](../asset%20(copy).png)](absent.md)")
         self.assertEqual([reason for _, reason in result], ["missing target: absent.md"])
@@ -112,10 +142,12 @@ class LinkChecks(unittest.TestCase):
             '<img src="../asset%20(copy).png">\n'
         ), [])
         self.assertEqual(self.findings("[Guide][undefined]"), [(1, "undefined reference")])
+        # An unused definition is still checked: one missing-target finding.
         self.assertEqual(len(self.findings("[unused]: absent.md")), 1)
         self.assertEqual(self.findings("[Guide][two  Words]\n\n[two words]: guide.md"), [])
 
     def test_html_attribute_forms(self):
+        # Each attribute form yields one finding: a missing target, or for the last a missing heading.
         for text in ('<a href="absent.md">x</a>', "<a href='absent.md'>x</a>", "<a href=absent.md>x</a>",
                      '<a href="guide.md#nope">x</a>'):
             with self.subTest(text=text):
@@ -127,6 +159,26 @@ class LinkChecks(unittest.TestCase):
             "`[Example](absent.md)`\n<!-- [Comment](absent.md) -->\n"
             "~~~text\n[Code](absent.md)\n~~~\n"
         ), [])
+
+    def test_fence_closes_only_on_a_bare_run(self):
+        # "```sh" inside a fence is content, so the fence closes on the bare run after it.
+        self.assertEqual(self.findings("```\ncode\n```sh\n```\n\n[x](absent.md)\n"), [(6, "missing target: absent.md")])
+        # A backtick in the info string makes "```a```" inline code, not a fence opener.
+        self.assertEqual(self.findings("```a``` text\n\n[x](absent.md)\n"), [(3, "missing target: absent.md")])
+
+    def test_code_spans_and_comments_do_not_leak(self):
+        # "<!--" inside a code span is code, not the start of a comment.
+        self.assertEqual(len(self.findings("Use `<!--` here.\n\n[x](absent.md)\n\nEnd `-->` here.\n")), 1)
+        # A code span never crosses a blank line, so stray backticks in two paragraphs hide nothing.
+        self.assertEqual(len(self.findings("A lone ` here.\n\n[x](absent.md)\n\nAnother ` there.\n")), 1)
+        # An inline "<!--" without "-->" in its paragraph is literal text.
+        self.assertEqual(len(self.findings("Text <!-- here.\n\n[x](absent.md)\n")), 1)
+        # A comment block that starts a line may span blank lines.
+        self.assertEqual(self.findings("<!--\n\n[x](absent.md)\n\n-->\n"), [])
+
+    def test_unreadable_documents_are_findings(self):
+        self.source.write_bytes(b"\xff\xfe\n")
+        self.assertEqual(check(self.source, self.root), [(1, "not valid UTF-8")])
 
     def test_indented_code_is_read_as_prose(self):
         # Documented limit: indented code blocks are not recognised, so the example fails closed.
@@ -140,9 +192,19 @@ class LinkChecks(unittest.TestCase):
         self.assertEqual(anchors("Title\n=====\n\nSub title\n---\n\n## Spaced  \n"),
                          {"title", "sub-title", "spaced"})
         self.assertEqual(anchors("- item\n---\n"), set())
+        self.assertEqual(anchors("- item\ncontinued\n---\n"), set())
+
+    def test_multiline_setext_heading_is_reported(self):
+        # No anchor is guessed for a heading over several lines; the heading itself is a finding.
+        result = self.findings("[x](#heading)\n\nLong\nheading\n-------\n")
+        self.assertEqual([line for line, _ in result], [1, 5])
+        self.assertIn("missing heading", result[0][1])
+        self.assertIn("setext heading spans several lines", result[1][1])
 
 
 class CommandLine(unittest.TestCase):
+    """Document scope, printed findings and exit status of both gates' main() on a temporary repository."""
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)

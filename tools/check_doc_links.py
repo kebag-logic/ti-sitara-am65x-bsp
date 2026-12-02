@@ -14,22 +14,33 @@ Checked: inline links and images, reference links and definitions, and HTML href
 and docs/**/*.md (see doc_common for the accepted syntax). A target must exist inside the repository; a fragment
 on a Markdown target must name one of its headings or explicit id/name anchors.
 
+Also reported: a bracketed label followed by "(" that does not parse as a link ("malformed link"), a setext heading
+written over several lines (its anchor is not computed), and a document that is not valid UTF-8.
+
 Not checked: external URLs (any scheme or host), plain paths in code spans, fenced code, and HTML comments.
-A "](" that does not parse as a link is reported as "malformed link" rather than skipped.
 """
 
 import re
 import sys
 from urllib.parse import unquote, urlsplit
 
-from doc_common import DEFINITION, ROOT, documents, hide_code_spans, links, normalize_label, visible_lines
+from doc_common import (DEFINITION, ROOT, documents, links, normalize_label, read_markdown,
+                        visible_lines)
 
 # An ATX heading: up to three spaces, 1-6 "#", text, and an optional closing "#" run.
 ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
-# A setext underline; it turns the paragraph line above it into a heading.
+# A setext underline; it turns the paragraph above it into a heading.
 SETEXT_UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
-# Lines that cannot be the text of a setext heading.
-NOT_SETEXT_TEXT = re.compile(r"^\s*(?:[-+*]\s|\d+[.)]\s|#|\||>|$)")
+# A thematic break, which ends a paragraph without making it a heading.
+THEMATIC_BREAK = re.compile(r"^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$")
+# Lines that open a list item, table row or quote; the lines after them continue that block, not a paragraph.
+CONTAINER_LINE = re.compile(r"^\s*(?:[-+*]\s|\d{1,9}[.)]\s|\||>)")
+# Explicit anchors: id="..." or name="..." attributes.
+ID_ATTRIBUTE = re.compile(r"\b(?:id|name)=[\"']([^\"']+)[\"']")
+# Finding for a document that cannot be decoded.
+NOT_UTF8 = "not valid UTF-8"
+# Finding for a setext heading written over several lines; its anchor is not computed (see headings()).
+MULTILINE_SETEXT = "setext heading spans several lines; write it on one line so its anchor can be checked"
 
 
 def slug(title):
@@ -39,32 +50,57 @@ def slug(title):
     return "".join(c for c in title if c.isalnum() or c in " _-").replace(" ", "-")
 
 
+def headings(text):
+    """Yield (line, title, problem) for every ATX and setext heading in text.
+
+    A setext heading whose text spans several lines yields title None and problem MULTILINE_SETEXT: how a
+    renderer joins those lines into an anchor is not pinned down here, so the gate reports the heading instead of
+    guessing an anchor. A setext underline after a list item, table row or quote, or after their continuation
+    lines, is a thematic break, not a heading.
+    """
+    paragraph = []  # lines of the open paragraph, which a setext underline would turn into a heading
+    in_container = False  # the open block is a list item, table row or quote, so no setext heading can follow
+    for number, line in visible_lines(text, keep_code=True):
+        heading = ATX_HEADING.match(line)
+        underline = SETEXT_UNDERLINE.match(line)
+        if heading:
+            yield number, heading[1], None
+        elif underline and paragraph and not in_container:
+            if len(paragraph) == 1:
+                yield number, paragraph[0].strip(), None
+            else:
+                yield number, None, MULTILINE_SETEXT
+        elif underline or THEMATIC_BREAK.match(line) or not line.strip():
+            pass  # a break or a blank line ends the open block
+        elif CONTAINER_LINE.match(line):
+            paragraph, in_container = [], True
+            continue
+        elif not in_container:
+            paragraph.append(line)
+            continue
+        else:
+            continue  # a continuation line of the open list item, table row or quote
+        paragraph, in_container = [], False
+
+
 def anchors(text):
     """Return every fragment a link may use for this document.
 
-    That is GitHub-style slugs of ATX and setext headings (repeats get -1, -2, ...) plus explicit id= and name=
-    attributes.
+    That is GitHub-style slugs of ATX and one-line setext headings, where a repeated slug gets -1, -2, ..., plus
+    explicit id= and name= attributes.
     """
-    result = set()
-    previous = ""
-    for _, line in visible_lines(text):
-        result.update(re.findall(r"\b(?:id|name)=[\"']([^\"']+)[\"']", line))
-        heading = ATX_HEADING.match(line)
-        if heading:
-            title = heading[1]
-        elif SETEXT_UNDERLINE.match(line) and previous.strip() and not NOT_SETEXT_TEXT.match(previous):
-            title = previous.strip()
-        else:
-            previous = line
+    slugs = set()
+    for _, title, problem in headings(text):
+        if problem:
             continue
-        previous = ""
         base = slug(title)
         candidate, suffix = base, 0
-        while candidate in result:
+        while candidate in slugs:
             suffix += 1
             candidate = f"{base}-{suffix}"
-        result.add(candidate)
-    return result
+        slugs.add(candidate)
+    explicit = {anchor for _, line in visible_lines(text, keep_code=True) for anchor in ID_ATTRIBUTE.findall(line)}
+    return slugs | explicit
 
 
 def link_sites(text):
@@ -80,7 +116,9 @@ def link_sites(text):
             definitions.setdefault(normalize_label(match[1]), match[2].strip("<>"))
     # Definition lines are checked once below; blank them so the inline scan does not read them as shortcut links.
     # Newlines stay, so a wrapped link destination still parses and offsets still map to line numbers.
-    body = hide_code_spans("\n".join("" if DEFINITION.match(line) else line for _, line in lines))
+    # A definition-shaped line inside a paragraph is text to CommonMark; checking it as a definition can only add
+    # findings.
+    body = "\n".join("" if DEFINITION.match(line) else line for _, line in lines)
     for link in links(body, definitions):
         yield body.count("\n", 0, link.start) + 1, link.destination, link.problem
     for number, line in lines:
@@ -108,8 +146,11 @@ def local_target(target, source, root):
 
 def check(path, root=ROOT):
     """Return a list of (line, reason) findings for the Markdown file at path; empty means every link resolves."""
-    failures = []
-    for line, target, problem in link_sites(path.read_text(encoding="utf-8")):
+    text = read_markdown(path)
+    if text is None:
+        return [(1, NOT_UTF8)]
+    failures = [(line, problem) for line, _, problem in headings(text) if problem]
+    for line, target, problem in link_sites(text):
         if problem:
             failures.append((line, problem))
             continue
@@ -122,9 +163,12 @@ def check(path, root=ROOT):
         elif not destination.exists():
             failures.append((line, f"missing target: {target}"))
         elif fragment and destination.suffix == ".md":
-            if fragment not in anchors(destination.read_text(encoding="utf-8")):
+            target_text = read_markdown(destination)
+            if target_text is None:
+                failures.append((line, f"target is not valid UTF-8: {target}"))
+            elif fragment not in anchors(target_text):
                 failures.append((line, f"missing heading: {target}"))
-    return failures
+    return sorted(failures)
 
 
 def main(root=ROOT):
