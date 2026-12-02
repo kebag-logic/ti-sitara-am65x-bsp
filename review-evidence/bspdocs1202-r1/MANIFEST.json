@@ -1,0 +1,20 @@
+[
+  {
+    "file": "README.md",
+    "original_sha256": "16ba9f305353f143d99439ae0baf6ab3b51ab846b1c3b0b8802b5411d1f79be7",
+    "published_sha256": "16ba9f305353f143d99439ae0baf6ab3b51ab846b1c3b0b8802b5411d1f79be7",
+    "path_redacted": false
+  },
+  {
+    "file": "checks.txt",
+    "original_sha256": "eff0ea1bb95fbc9b9f56e212ebfcaa84da7cc258a08582257ec0bfdd3a736551",
+    "published_sha256": "eff0ea1bb95fbc9b9f56e212ebfcaa84da7cc258a08582257ec0bfdd3a736551",
+    "path_redacted": false
+  },
+  {
+    "file": "moved-files.json",
+    "original_sha256": "bec5b48d2728918f85a99aba3ca9c40eb222b81bb37ca5121d170713f9de6d82",
+    "published_sha256": "bec5b48d2728918f85a99aba3ca9c40eb222b81bb37ca5121d170713f9de6d82",
+    "path_redacted": false
+  }
+]

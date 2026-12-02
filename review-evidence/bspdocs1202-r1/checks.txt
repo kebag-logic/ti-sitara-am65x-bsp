@@ -1,0 +1,18 @@
+$ python3 tools/check_doc_links.py
+documentation links: OK (23 documents, 0 findings)
+exit: 0
+
+$ python3 tools/check_doc_style.py
+documentation style: OK (23 documents, 0 findings)
+exit: 0
+
+$ python3 -m unittest discover -s tools -p test_doc_checks.py
+.........
+----------------------------------------------------------------------
+Ran 9 tests in 0.005s
+
+OK
+exit: 0
+
+$ git diff --check 7791ccc923a98c70d86637df26a0a0ee7677bf16 HEAD
+exit: 0
