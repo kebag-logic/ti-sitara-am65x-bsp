@@ -73,6 +73,6 @@ It also covers each Markdown form that a review found hiding a link or words; fi
 
 ## CI
 
-CI must install `tools/requirements.txt` with `--require-hashes`, then run the three check commands above. Each check exits 1 when it prints a finding and 0 otherwise.
+The `docs` workflow installs `tools/requirements.txt` with `--require-hashes`, then runs the three check commands above. Each check exits 1 when it prints a finding and 0 otherwise.
 
 Without markdown-it-py, each check prints the install command and exits 1.

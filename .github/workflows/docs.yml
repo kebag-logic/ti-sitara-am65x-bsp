@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# The documentation checks of docs/testing/documentation.md on every pull
+# request and every push to main: local links and heading fragments, prose
+# paragraphs of at most 30 words, and the checkers' own tests. They read the
+# root Markdown files and docs/, need no network, and change nothing.
+#
+# Runs as it is under act and under the signed local runner: no `if:`, no
+# cache, and only checkout as an action. The checkers import their shared
+# module from tools/, so they run without python3 -I.
+name: docs
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  docs:  # the job id is the required check's name: keep it stable
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Links
+        run: python3 tools/check_doc_links.py
+      - name: Style
+        run: python3 tools/check_doc_style.py
+      - name: The checkers' tests
+        run: python3 -m unittest discover -s tools -p 'test_doc_checks.py'
