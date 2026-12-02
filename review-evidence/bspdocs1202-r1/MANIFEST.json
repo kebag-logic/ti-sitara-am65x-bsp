@@ -1,20 +1,20 @@
 [
   {
     "file": "README.md",
-    "original_sha256": "cb9bc52c7bc2d386a27a440c89996651bae0cccfb0d0c8b99be2984766b83b57",
-    "published_sha256": "cb9bc52c7bc2d386a27a440c89996651bae0cccfb0d0c8b99be2984766b83b57",
+    "original_sha256": "9fb6eb3ab797da53b7db248f29b784259861b56c4668d8df9e5e9d414caaf6d2",
+    "published_sha256": "9fb6eb3ab797da53b7db248f29b784259861b56c4668d8df9e5e9d414caaf6d2",
     "path_redacted": false
   },
   {
     "file": "checks.txt",
-    "original_sha256": "a0d4909d62fec17faf62ad24cc9010bef431a9fe3a38bf2000184ef0b160786d",
-    "published_sha256": "a0d4909d62fec17faf62ad24cc9010bef431a9fe3a38bf2000184ef0b160786d",
+    "original_sha256": "a05c21fafd546c94e3079812749fa956e314e3f255e0d687c39e6ef9685dced6",
+    "published_sha256": "a05c21fafd546c94e3079812749fa956e314e3f255e0d687c39e6ef9685dced6",
     "path_redacted": false
   },
   {
     "file": "findings-response.md",
-    "original_sha256": "1dd44366e20185fd660ec2aa4153e327b1c63cc8b80dc746fd1cb7cd2f3f8289",
-    "published_sha256": "1dd44366e20185fd660ec2aa4153e327b1c63cc8b80dc746fd1cb7cd2f3f8289",
+    "original_sha256": "0ed712e58b840283d995c1b38bacf3d97e482ce67a4ecb1f92c8d8d511ed615f",
+    "published_sha256": "0ed712e58b840283d995c1b38bacf3d97e482ce67a4ecb1f92c8d8d511ed615f",
     "path_redacted": false
   },
   {
@@ -25,8 +25,8 @@
   },
   {
     "file": "probes.txt",
-    "original_sha256": "2f512204999bd31922c809d54abd78b81164a031981fbc9f6a6f0ce220c674b9",
-    "published_sha256": "2f512204999bd31922c809d54abd78b81164a031981fbc9f6a6f0ce220c674b9",
+    "original_sha256": "1730b95b6384050229aeefb566fd8a885b90475f742caad4a2419069e6a5b531",
+    "published_sha256": "1730b95b6384050229aeefb566fd8a885b90475f742caad4a2419069e6a5b531",
     "path_redacted": false
   },
   {
@@ -69,6 +69,12 @@
     "file": "scripts/compare_sites_r5.py",
     "original_sha256": "119e4284b818383379009ff408c849bfd6b00efd6b7f5486eca3d88967b48441",
     "published_sha256": "119e4284b818383379009ff408c849bfd6b00efd6b7f5486eca3d88967b48441",
+    "path_redacted": false
+  },
+  {
+    "file": "scripts/mutate_r6.py",
+    "original_sha256": "44ef2ce97c310ccdcb142ab5864a5792040ad15c21f976030bb1d7edcdd96b7a",
+    "published_sha256": "44ef2ce97c310ccdcb142ab5864a5792040ad15c21f976030bb1d7edcdd96b7a",
     "path_redacted": false
   }
 ]

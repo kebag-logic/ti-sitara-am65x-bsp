@@ -1,13 +1,9 @@
-Source head: 06de6d6738c45329ac37208e006464b1df76a0ce
-Tree: 71e33b938036f4420cafa2535786587bf64818c7
+Source head: 21f788b6fc8a9e2035a341d48dbf183843da3ea5
+Tree: dde950f8cc4cc7a0a5cf9c923385e06b47346861
 Base: 7791ccc923a98c70d86637df26a0a0ee7677bf16 (main)
-Previous reviewed head: 04ae310052beccb8b4f01e763503a8ebf2f350a5
-Python: Python 3.14.10
+Previous reviewed head: 06de6d6738c45329ac37208e006464b1df76a0ce
 
-$ python3 -m venv <venv> && <venv>/bin/python -m pip install --require-hashes -r tools/requirements.txt
-installed: markdown-it-py==4.0.0 mdurl==0.1.2 
-
-$ python3 tools/check_doc_links.py
+$ python3 tools/check_doc_links.py   (Python 3.14.10, venv with tools/requirements.txt)
 documentation links: OK (23 documents, 0 findings; markdown-it-py 4.0.0)
 exit: 0
 
@@ -15,7 +11,7 @@ $ python3 tools/check_doc_style.py
 documentation style: OK (23 documents, 0 findings; markdown-it-py 4.0.0)
 exit: 0
 
-$ python3 -m unittest discover -v -s tools -p test_doc_checks.py
+$ python3 -m unittest discover -v -s tools -p test_doc_checks.py   (Python 3.14.10)
 test_counterexamples_fail_both_gates (test_doc_checks.CommandLine.test_counterexamples_fail_both_gates) ... ok
 test_documents_scope (test_doc_checks.CommandLine.test_documents_scope) ... ok
 test_exit_status (test_doc_checks.CommandLine.test_exit_status) ... ok
@@ -48,6 +44,7 @@ test_indented_and_contained_fences_end_where_commonmark_ends_them (test_doc_chec
 test_only_rendered_headings_and_html_attributes_are_anchors (test_doc_checks.LinkCounterexamples.test_only_rendered_headings_and_html_attributes_are_anchors) ... ok
 test_short_html_comments_hide_nothing_after_them (test_doc_checks.LinkCounterexamples.test_short_html_comments_hide_nothing_after_them) ... ok
 test_code_comments_headings_and_tables_are_not_paragraphs (test_doc_checks.StyleChecks.test_code_comments_headings_and_tables_are_not_paragraphs) ... ok
+test_combining_accents_end_a_run (test_doc_checks.StyleChecks.test_combining_accents_end_a_run) ... ok
 test_definition_after_a_blank_line_is_not_counted (test_doc_checks.StyleChecks.test_definition_after_a_blank_line_is_not_counted) ... ok
 test_definition_like_prose_counts (test_doc_checks.StyleChecks.test_definition_like_prose_counts) ... ok
 test_definition_line_inside_a_paragraph_is_prose (test_doc_checks.StyleChecks.test_definition_line_inside_a_paragraph_is_prose) ... ok
@@ -56,6 +53,7 @@ test_limit_and_wrapped_lists (test_doc_checks.StyleChecks.test_limit_and_wrapped
 test_link_labels_join_the_text_around_them (test_doc_checks.StyleChecks.test_link_labels_join_the_text_around_them) ... ok
 test_list_closes_after_a_blank_line (test_doc_checks.StyleChecks.test_list_closes_after_a_blank_line) ... ok
 test_malformed_link_text_counts (test_doc_checks.StyleChecks.test_malformed_link_text_counts) ... ok
+test_only_a_single_contraction_counts_once (test_doc_checks.StyleChecks.test_only_a_single_contraction_counts_once) ... ok
 test_only_bullets_and_1_interrupt_a_paragraph (test_doc_checks.StyleChecks.test_only_bullets_and_1_interrupt_a_paragraph) ... ok
 test_prose_after_a_leading_image_counts (test_doc_checks.StyleChecks.test_prose_after_a_leading_image_counts) ... ok
 test_quotes_are_prose (test_doc_checks.StyleChecks.test_quotes_are_prose) ... ok
@@ -75,35 +73,19 @@ test_tag_shaped_text_that_is_not_html_counts (test_doc_checks.StyleCounterexampl
 test_words_in_any_script_count (test_doc_checks.StyleCounterexamples.test_words_in_any_script_count) ... ok
 
 ----------------------------------------------------------------------
-Ran 57 tests in 0.032s
+Ran 59 tests in 0.042s
 
 OK
 exit: 0
 
-$ (cd /tmp && python3 <clone>/tools/check_doc_links.py)
-documentation links: OK (23 documents, 0 findings; markdown-it-py 4.0.0)
-exit: 0
-
-$ (cd /tmp && python3 <clone>/tools/check_doc_style.py)
-documentation style: OK (23 documents, 0 findings; markdown-it-py 4.0.0)
-exit: 0
-
-$ python3.11 (venv from the same pinned wheels): both gates and the tests
-Python 3.11.15
-documentation links: OK (23 documents, 0 findings; markdown-it-py 4.0.0)
-documentation style: OK (23 documents, 0 findings; markdown-it-py 4.0.0)
-.........................................................
-----------------------------------------------------------------------
-Ran 57 tests in 0.030s
+$ python3.11 -m unittest discover -s tools -p test_doc_checks.py   (Python 3.11.15)
+Ran 59 tests in 0.034s
 
 OK
-exit: 0
 
-$ python3 -E -s tools/check_doc_style.py   (system python3, no markdown-it-py)
+$ python3 -E -s tools/check_doc_style.py   (system Python, no markdown-it-py)
 markdown-it-py is missing: python3 -m pip install --require-hashes -r tools/requirements.txt
 exit: 1
-
-$ python3 -E -s tools/check_doc_links.py   (system python3, no markdown-it-py)
 markdown-it-py is missing: python3 -m pip install --require-hashes -r tools/requirements.txt
 exit: 1
 
@@ -120,7 +102,7 @@ push-privacy-check: 0 private line(s) in 7791ccc923a98c70d86637df26a0a0ee7677bf1
 exit: 0
 
 Banned-token grep and review-label grep:
-added lines 04ae310..HEAD:
+added lines 06de6d6738c45329ac37208e006464b1df76a0ce..HEAD:
 0
 added lines base..HEAD:
 0
@@ -128,5 +110,3 @@ commit messages base..HEAD:
 0
 review/round labels in tools and docs delta:
 0
-diff --check:
-exit: 0
