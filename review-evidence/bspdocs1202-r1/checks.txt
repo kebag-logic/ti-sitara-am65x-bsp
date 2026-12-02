@@ -1,3 +1,8 @@
+Source head: a60a3c2e082a5421c6a6c61928a1a4212ec6f1cb
+Tree: 9967772cca1669b7699baf5e1bf3982a78c2fcf8
+Base: 7791ccc923a98c70d86637df26a0a0ee7677bf16 (main)
+Python: Python 3.14.10
+
 $ python3 tools/check_doc_links.py
 documentation links: OK (23 documents, 0 findings)
 exit: 0
@@ -6,13 +11,44 @@ $ python3 tools/check_doc_style.py
 documentation style: OK (23 documents, 0 findings)
 exit: 0
 
-$ python3 -m unittest discover -s tools -p test_doc_checks.py
-.........
+$ python3 -m unittest discover -v -s tools -p test_doc_checks.py
+test_documents_scope (test_doc_checks.CommandLine.test_documents_scope) ... ok
+test_exit_status (test_doc_checks.CommandLine.test_exit_status) ... ok
+test_anchors_and_explicit_ids (test_doc_checks.LinkChecks.test_anchors_and_explicit_ids) ... ok
+test_escaped_brackets_are_text (test_doc_checks.LinkChecks.test_escaped_brackets_are_text) ... ok
+test_every_title_form_is_checked (test_doc_checks.LinkChecks.test_every_title_form_is_checked) ... ok
+test_html_attribute_forms (test_doc_checks.LinkChecks.test_html_attribute_forms) ... ok
+test_ignore_external_urls_code_and_comments (test_doc_checks.LinkChecks.test_ignore_external_urls_code_and_comments) ... ok
+test_indented_code_is_read_as_prose (test_doc_checks.LinkChecks.test_indented_code_is_read_as_prose) ... ok
+test_malformed_link_is_reported (test_doc_checks.LinkChecks.test_malformed_link_is_reported) ... ok
+test_missing_paths_anchors_and_escaping (test_doc_checks.LinkChecks.test_missing_paths_anchors_and_escaping) ... ok
+test_nested_labels_and_images (test_doc_checks.LinkChecks.test_nested_labels_and_images) ... ok
+test_references_and_html (test_doc_checks.LinkChecks.test_references_and_html) ... ok
+test_relative_root_encoded_and_fragment_links (test_doc_checks.LinkChecks.test_relative_root_encoded_and_fragment_links) ... ok
+test_setext_and_trailing_space_headings (test_doc_checks.LinkChecks.test_setext_and_trailing_space_headings) ... ok
+test_code_comments_and_tables (test_doc_checks.StyleChecks.test_code_comments_and_tables) ... ok
+test_definition_like_prose_counts (test_doc_checks.StyleChecks.test_definition_like_prose_counts) ... ok
+test_limit_and_wrapped_lists (test_doc_checks.StyleChecks.test_limit_and_wrapped_lists) ... ok
+test_prose_after_a_leading_image_counts (test_doc_checks.StyleChecks.test_prose_after_a_leading_image_counts) ... ok
+test_quotes_are_prose (test_doc_checks.StyleChecks.test_quotes_are_prose) ... ok
+test_setext_heading_text_is_not_counted (test_doc_checks.StyleChecks.test_setext_heading_text_is_not_counted) ... ok
+test_visible_link_labels_count (test_doc_checks.StyleChecks.test_visible_link_labels_count) ... ok
+
 ----------------------------------------------------------------------
-Ran 9 tests in 0.005s
+Ran 21 tests in 0.009s
 
 OK
 exit: 0
 
 $ git diff --check 7791ccc923a98c70d86637df26a0a0ee7677bf16 HEAD
 exit: 0
+
+$ (cd /tmp && python3 <clone>/tools/check_doc_links.py)
+documentation links: OK (23 documents, 0 findings)
+exit: 0
+
+$ git ls-files -s tools
+100755 tools/check_doc_links.py
+100755 tools/check_doc_style.py
+100644 tools/doc_common.py
+100644 tools/test_doc_checks.py

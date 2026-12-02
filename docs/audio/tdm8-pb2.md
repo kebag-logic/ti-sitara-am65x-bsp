@@ -18,7 +18,7 @@ The host sees one multichannel UAC2 interface, allowing validation of the FPGA r
 
 Everything above the device tree — the codec shim, the kernel fragment, the gadget builder, the `alsaloop` bridge, `/etc/tdm8/tdm8.env` — is shared with the other two boards.
 
-Read [tdm8 uac2](tdm8-uac2.md) first: this file only documents what is different, and §2, §7 and §10 there apply verbatim.
+Read [MYIR TDM8 and UAC2](tdm8-uac2.md) first: this file only documents what is different, and §2, §7 and §10 there apply verbatim.
 
 **Board revision.** This targets PocketBeagle 2 **rev A1**, the in-production one, which carries the **AM6254 — quad Cortex-A53 @ 1.4 GHz**, 512 MB DDR (SRM §1.1 / §1.2).
 
@@ -258,7 +258,7 @@ Turn it off and the 3-pin JST-SH serial console is your only way in.
 
 ## 2. Clock and framing contract
 
-Identical to the MYIR and SK links — see [tdm8 uac2, section 2](tdm8-uac2.md#2-the-clock-and-framing-contract-with-the-fpga).
+Identical to the MYIR and SK links — see [MYIR TDM8 and UAC2, section 2](tdm8-uac2.md#2-the-clock-and-framing-contract-with-the-fpga).
 
 The FPGA owns the oscillator and supplies bit clock and frame sync:
 
@@ -346,7 +346,7 @@ With the patch, the RX line advances about 140 times (3 s × 48000 / 1024); with
 
 A `chan<N> teardown timeout!` at stop, or an RCU stall on CPU 0 soon after the bridge starts, means the kernel still carries the build `#5` workaround: rebuild from the current `res/tdm8/patches/` and redeploy.
 
-**`res/spare-sd-pb2/boot/` carries the fix.** The tracked `Image-7.1.0-tdm8-pb2.gz` there was restaged on 2026-10-07 from a tree with this patch applied (`sha256 2f8029da5e4a4a56955fd9b12118331a73512dd6196eef7f6d5bbee38f847e33`), together with the Ethernet Cap device tree ([pb2 ethcap](../network/pb2-ethcap.md)).
+**`res/spare-sd-pb2/boot/` carries the fix.** The tracked `Image-7.1.0-tdm8-pb2.gz` there was restaged on 2026-10-07 from a tree with this patch applied (`sha256 2f8029da5e4a4a56955fd9b12118331a73512dd6196eef7f6d5bbee38f847e33`), together with the Ethernet Cap device tree ([PocketBeagle 2 Ethernet Cap](../network/pb2-ethcap.md)).
 
 Cards built from earlier checkouts of that directory carried the pre-patch build #4. Any rebuild re-stages it in one go:
 
@@ -441,7 +441,7 @@ Four labels are written, default `tdm8`:
 | `tdm8` | `k3-am62-pocketbeagle2-tdm8.dtb` — 8×8, four wires |
 | `tdm8-async` | `k3-am62-pocketbeagle2-tdm8-async.dtb` — 8×8, separate RX clocks |
 | `notdm8` | stock `k3-am62-pocketbeagle2.dtb` — same kernel, TDM8 off |
-| `ethcap` | `k3-am62-pocketbeagle2-ethcap.dtb` — Ethernet Cap on RGMII2, TDM8 off ([pb2 ethcap](../network/pb2-ethcap.md)) |
+| `ethcap` | `k3-am62-pocketbeagle2-ethcap.dtb` — Ethernet Cap on RGMII2, TDM8 off ([PocketBeagle 2 Ethernet Cap](../network/pb2-ethcap.md)) |
 
 `notdm8` is the point of this arrangement: it isolates a TDM8 device-tree problem from a kernel problem without reflashing anything.
 
@@ -453,7 +453,7 @@ Set `PB2_DEFAULT_LABEL=tdm8-async` (the old name `TDM8_DEFAULT_LABEL` still work
 
 ### Bootloaders — PocketBeagle 2 is **HS-FS**
 
-[silicon](../boards/silicon.md) is the full story; this is the part that matters here.
+[Silicon security variants and bootloader selection](../boards/silicon.md) is the full story; this is the part that matters here.
 
 PocketBeagle 2's bootloader does **not** come from `u-boot-official/`. `fetch.sh`
 clones BeagleBoard's fork — `https://openbeagle.org/beagleboard/u-boot.git`,
@@ -603,7 +603,7 @@ For a new kernel on an already booting board, use steps 0, 4, and `deploy` after
 
 #### 0. Host prerequisites
 
-[prerequisites](../build/prerequisites.md) has the full list. On Arch:
+[Host prerequisites and source trees](../build/prerequisites.md) has the full list. On Arch:
 
 ```sh
 sudo pacman -S --needed aarch64-linux-gnu-gcc arm-none-linux-gnueabihf-gcc \
@@ -669,7 +669,7 @@ Host-compatibility, run for every board:
 | | For |
 |---|---|
 | `res/uboot/fix-pylibfdt-swig.sh` | SWIG ≥ 4.3, which dropped the Python 2 macros U-Boot's vendored pylibfdt still uses |
-| `res/uboot/fix-binman-pkg-resources.sh` | setuptools ≥ 81, which removed `pkg_resources`; binman ≤ v2025.07 imports it. See [prerequisites, section 3.2](../build/prerequisites.md#32-python-build-dependencies) |
+| `res/uboot/fix-binman-pkg-resources.sh` | setuptools ≥ 81, which removed `pkg_resources`; binman ≤ v2025.07 imports it. See [Host prerequisites and source trees, section 3.2](../build/prerequisites.md#32-python-build-dependencies) |
 
 PocketBeagle 2 only, run when the argument is `PB2`:
 
@@ -797,7 +797,7 @@ Seven assignments across continuation lines risk selecting another board's bootl
 
 If one assignment goes missing the failure names a path you never typed, e.g. `missing input: .../res/spare-sd/boot/Image-....gz` when only `BOOTSRC` is lost — that `res/spare-sd/` is the MYIR default reasserting itself.
 
-*Needs:* steps 2, 4 and 5, and `sudo`, `mtools`, `dosfstools`, `e2fsprogs`, `util-linux` with a loadable `loop` module ([prerequisites, section 5](../build/prerequisites.md#5-gotchas)). *Produces:* `res/spare-sd-pb2/pocketbeagle2-tdm8.img`, a sparse 1.6 G MBR image.
+*Needs:* steps 2, 4 and 5, and `sudo`, `mtools`, `dosfstools`, `e2fsprogs`, `util-linux` with a loadable `loop` module ([Host prerequisites and source trees, section 5](../build/prerequisites.md#5-gotchas)). *Produces:* `res/spare-sd-pb2/pocketbeagle2-tdm8.img`, a sparse 1.6 G MBR image.
 
 *Success:* exit 0; the script prints the apparent and on-disk sizes, and lists what it put in each partition. Anything missing is named before it starts.
 
@@ -927,7 +927,7 @@ dmesg | grep -iE 'mcasp|tdm8|simple-card|uac2'
 Both `aplay` and `arecord` must work here — that is the whole point of this
 board. If one of them fails you are on the wrong tree or the wrong wire.
 
-Proving the wire, and the host side, are exactly as in [tdm8 uac2, section 6](tdm8-uac2.md#6-bring-up):
+Proving the wire, and the host side, are exactly as in [MYIR TDM8 and UAC2, section 6](tdm8-uac2.md#6-bring-up):
 
 ```sh
 arecord -D hw:TDM8,0 -c 8 -f S32_LE -r 48000 -d 2 /tmp/tdm8.wav
@@ -946,7 +946,7 @@ capture with healthy framing means FSYNC polarity
 
 ## 7. Tunables
 
-`/etc/tdm8/tdm8.env` is the MYIR table ([tdm8 uac2, section 8](tdm8-uac2.md#8-tunables)); PocketBeagle 2
+`/etc/tdm8/tdm8.env` is the MYIR table ([MYIR TDM8 and UAC2, section 8](tdm8-uac2.md#8-tunables)); PocketBeagle 2
 ships `TDM8_ENABLE=yes` and differs in four entries:
 
 | Variable | PB2 default | Notes |
@@ -954,14 +954,14 @@ ships `TDM8_ENABLE=yes` and differs in four entries:
 | `TDM8_ENABLE` | `yes` | `S99usb_gadgets` builds the TDM8 gadget + bridge at boot |
 | `TDM8_DIRECTION` | `duplex` | both trees are full duplex; there is no capture-only fallback on this board |
 | `TDM8_ECM` | `yes` | **not optional here** — no Ethernet, so `usb0` is the only network path |
-| `TDM8_USB0_IP` | `ADDRESS/24` | choose distinct addresses for all three boards sharing one host |
-| `TDM8_ECM_DEV_ADDR` | `MAC_ADDRESS` | ditto, distinct from the other two gadgets |
+| `TDM8_USB0_IP` | board-specific `/24`; see `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/tdm8/tdm8.env` | the MYIR, SK and PB2 files ship distinct addresses, so all three boards can share one host |
+| `TDM8_ECM_DEV_ADDR` | board-specific; see the same file | ditto, distinct from the other two gadgets |
 
 ---
 
 ## 8. Troubleshooting
 
-Everything in [tdm8 uac2, section 9](tdm8-uac2.md#9-troubleshooting) applies. Board-specific additions:
+Everything in [MYIR TDM8 and UAC2, section 9](tdm8-uac2.md#9-troubleshooting) applies. Board-specific additions:
 
 | Symptom | Cause |
 |---|---|

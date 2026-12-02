@@ -1,0 +1,26 @@
+Round-1 internal probe set (checker_probes.py), head a60a3c2:
+link  | ok             | expected 1 got 1 | double-quoted title, missing target
+link  | ok             | expected 1 got 1 | single-quoted title, missing target
+link  | ok             | expected 1 got 1 | parenthesised title, missing target
+link  | ok             | expected 1 got 1 | image nested in link, missing outer target
+link  | ok             | expected 1 got 1 | label with inner brackets, missing target
+link  | ok             | expected 1 got 1 | angle destination with space, missing
+link  | ok             | expected 0 got 0 | setext heading fragment
+link  | ok             | expected 0 got 0 | heading with trailing spaces fragment
+link  | ok             | expected 1 got 1 | existing file with bad fragment via html
+link  | FALSE-POSITIVE | expected 0 got 1 | link inside indented code block
+link  | ok             | expected 0 got 0 | escaped brackets are not a link
+link  | ok             | expected 0 got 0 | fragment percent-encoded heading
+link  | ok             | expected 0 got 0 | unicode heading slug
+link  | ok             | expected 0 got 0 | heading with emphasis and code
+style | ok             | expected 1 got 1 | 31 words after leading image
+style | ok             | expected 1 got 1 | 31 words after reference-definition-like start
+style | ok             | expected 1 got 1 | 31 words in HTML details block
+style | ok             | expected 0 got 0 | 31 words split across two quote paragraphs
+style | ok             | expected 0 got 0 | 31 words in table cell
+style | ok             | expected 0 got 0 | 30 words exactly
+style | ok             | expected 0 got 0 | hyphenated compound counts once
+anchors('Title\n=====') -> ['title']
+
+Round-1 external probe set (probe_checks.py), run in disposable copies:
+21 probes; 0 mismatches

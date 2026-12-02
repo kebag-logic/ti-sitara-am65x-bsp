@@ -6,7 +6,7 @@ Run repository commands from the repository root. Replace uppercase connection p
 
 fdisk /dev/sdx
 
-First partion:
+First partition:
 
 * make first partition at least 256M big
 * make it bootable
@@ -14,7 +14,7 @@ First partion:
 
 Second partition ( ext4 )
 
-* make second partition at big as needed
+* make second partition as big as needed
 * make it Linux  0x83
 
 write it
@@ -33,7 +33,7 @@ format it:
   `-a` disables alignment (restores 614400); `mformat`/old `mkdosfs` also write the full count.
 
   Reference (verified): dosfstools issue #165 <https://github.com/dosfstools/dosfstools/issues/165> (root cause: 4.1=0xC0000 vs 4.2=0xBFFEC, ROM needs the full count) and the `-a` workaround at Bootlin <https://bootlin.com/blog/workaround-for-creating-bootable-fat-partition-for-beagle-bone-am335x-on-recent-distros/>.
-* Second partion with mkfs.ext4 -L rootfs -o^64 for beyong 2038 limit
+* Second partition with mkfs.ext4 -L rootfs -o^64 for beyond 2038 limit
 
 
 Then in the boot partition copy:

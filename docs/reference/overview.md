@@ -1,4 +1,6 @@
-# PocketBeagle 2 sources to build from scratch
+# Original repository overview
+
+This page was the original root README, titled “PocketBeagle 2 sources to build from scratch”.
 
 Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
 
@@ -60,18 +62,18 @@ If no parameter is passed, `build.sh` selects MYIR.
 
 ## Guides
 
-* [prerequisites](../build/prerequisites.md) — **build-host prerequisites**: toolchains, `dtc`/`bc`,
+* [Host prerequisites and source trees](../build/prerequisites.md) — **build-host prerequisites**: toolchains, `dtc`/`bc`,
   `mtools` for the SD images, RAUC/DFU extras, and the loop-module gotcha
-* [myir am62x](../boards/myir-am62x.md) — the MYIR MYD-YM62X / MYC-YM62X hardware fact sheet
-* [uboot](../build/uboot.md) / [sd card](../build/sd-card.md) — bootloaders and SD layout
-* [Silicon](../boards/silicon.md): GP, HS-FS, and HS-SE bootloader selection for `tiboot3`, `tispl.bin`, and `u-boot.img`.
+* [MYIR AM62x hardware facts](../boards/myir-am62x.md) — the MYIR MYD-YM62X / MYC-YM62X hardware fact sheet
+* [U-Boot build and recovery](../build/uboot.md) / [SD card layout](../build/sd-card.md) — bootloaders and SD layout
+* [Silicon security variants and bootloader selection](../boards/silicon.md): GP, HS-FS, and HS-SE bootloader selection for `tiboot3`, `tispl.bin`, and `u-boot.img`.
 
   Explains HS-FS signing without payload encryption or customer keys, plus pre-flash verification using `res/uboot/check-bootloader.sh`.
-* [install kernel](../build/install-kernel.md) - build + deploy a mainline kernel, with a fallback;
+* [Kernel installation](../build/install-kernel.md) - build + deploy a mainline kernel, with a fallback;
   also how this BSP's kernel patch series (`res/tdm8/patches/`) is staged into
   `linux/` by `res/tdm8/apply-tdm8-kernel.sh`, which every kernel build runs
-* [avb am62x](../network/avb-am62x.md) — PipeWire AVB / Milan bring-up over `eth1`
-* [safe update](../build/safe-update.md) — A/B, RAUC and the USB-C DFU brick-net
+* [AM62x AVB bring-up](../network/avb-am62x.md) — PipeWire AVB / Milan bring-up over `eth1`
+* [A/B updates and recovery design](../build/safe-update.md) — A/B, RAUC and the USB-C DFU brick-net
 * [MYIR TDM8/UAC2](../audio/tdm8-uac2.md): eight inputs/outputs through McASP1/J11 to a USB Audio Class 2.0 gadget.
 
   Covers pinout, cable, FPGA clock/framing, codec shim, device tree, and alsaloop bridge.
@@ -88,7 +90,7 @@ If no parameter is passed, `build.sh` selects MYIR.
 * [PocketBeagle 2 Ethernet Cap rev B](../network/pb2-ethcap.md): DP83867IR on CPSW3G port 2 (RGMII2) as `eth0`.
 
   Covers CPTS PTP clock, TSN qdiscs, header-pin map, device tree, and the `ethcap` image.
-* [tdm8 validation](../testing/tdm8-validation.md) — bench log of the FPGA ↔ McASP1 link: what is
+* [Historical TDM8 validation log](../testing/tdm8-validation.md) — bench log of the FPGA ↔ McASP1 link: what is
   proven, what is not, and the reproducible procedure
 
 ## License

@@ -17,7 +17,7 @@ Rev A had RX_CTRL strapped to the forbidden mode 1; rev B fixed that, so this tr
 Do not boot it on a rev A board without adding that property.
 
 Everything else (kernel, bootloader chain, rootfs, card layout) is the
-PocketBeagle 2 build in [tdm8 pb2](../audio/tdm8-pb2.md). This file covers only what the
+PocketBeagle 2 build in [PocketBeagle 2 TDM8 and UAC2](../audio/tdm8-pb2.md). This file covers only what the
 cap adds.
 
 > **Status:** built and checked on the host (device tree, kernel config, image
@@ -36,14 +36,14 @@ xzcat pocketbeagle2-ethcap-2026.10.07-r2.img.xz |
   sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
-The first boot grows `/` to the whole card ([tdm8 pb2, section 5](../audio/tdm8-pb2.md#5-build-it-into-the-image),
+The first boot grows `/` to the whole card ([PocketBeagle 2 TDM8 and UAC2, section 5](../audio/tdm8-pb2.md#5-build-it-into-the-image),
 "First boot fills the card"). Then log in as below.
 
 ---
 
 ## 0. The commands, in order
 
-From the BSP root. Steps 1–3 of [tdm8 pb2, section 0](../audio/tdm8-pb2.md#0-the-commands-in-order) (sources, `./build.sh
+From the BSP root. Steps 1–3 of [PocketBeagle 2 TDM8 and UAC2, section 0](../audio/tdm8-pb2.md#0-the-commands-in-order) (sources, `./build.sh
 PB2`, `bootloader`) come first, once.
 
 ```sh
@@ -71,8 +71,8 @@ BOARD=TARGET PB2_DEFAULT_LABEL=ethcap ./build-tdm8-uac2-pb2.sh deploy
 Then log in:
 
 ```sh
-ssh root@ADDRESS          # over the cap; password "root" (BR2_TARGET_GENERIC_ROOT_PASSWD)
-ssh root@ADDRESS          # over USB-C (ECM), still there
+ssh root@CAP_ADDRESS      # over the cap; password "root" (BR2_TARGET_GENERIC_ROOT_PASSWD)
+ssh root@USB0_ADDRESS     # over USB-C (ECM), still there
 ```
 
 ---
@@ -81,7 +81,9 @@ ssh root@ADDRESS          # over USB-C (ECM), still there
 
 The cap's RGMII2 and MDIO lines land on **P1.02, P1.04, P2.01 and P2.03**, the four header pins the TDM8 link uses for McASP0.
 
-Each of them is two SoC balls tied together on the PocketBeagle 2 ([tdm8 pb2, section 1](../audio/tdm8-pb2.md#1-this-is-the-easy-board)): the TDM8 trees use one ball, this tree uses the other.
+Each of them is two SoC balls tied together on the PocketBeagle 2 ([PocketBeagle 2 TDM8 and UAC2, section 1](../audio/tdm8-pb2.md#1-this-is-the-easy-board)).
+
+The TDM8 trees use one ball; this tree uses the other.
 
 So a board runs one function at a time, chosen at the boot menu:
 
@@ -205,7 +207,7 @@ dmesg | grep -iE 'cpsw|mdio|dp83867|eth0'
 #   davinci_mdio 8000f00.mdio: phy[0]: device 8000f00.mdio:00, driver TI DP83867
 #   am65-cpsw-nuss 8000000.ethernet eth0: PHY [8000f00.mdio:00] driver [TI DP83867]
 #   ... eth0: Link is Up - 1Gbps/Full
-ip -br addr show eth0                    # ADDRESS/24, UP
+ip -br addr show eth0                    # CAP_ADDRESS/24, UP
 ethtool eth0 | grep -E 'Speed|Duplex|Link detected'
 ethtool -T eth0                          # PTP Hardware Clock: 0, hardware-transmit/receive
 ```
@@ -215,7 +217,7 @@ shared header pins:
 
 ```sh
 iperf3 -s                                # on the board
-iperf3 -c ADDRESS -t 30             # on the host, then add -R for the other way
+iperf3 -c CAP_ADDRESS -t 30         # on the host, then add -R for the other way
 ethtool -S eth0 | grep -iE 'err|crc|align|drop'   # must stay at 0
 ```
 
@@ -245,7 +247,7 @@ ptp4l -i eth0 -2 -m --tx_timestamp_timeout=20   # gPTP needs an AVB switch or pe
 | `res/kl-pb2-am62.config` | CPSW, DaVinci MDIO, GMII_SEL, DP83867 built in; CPTS, CPSW_QOS, VLAN, mqprio/cbs/etf/taprio |
 | `build-tdm8-uac2-pb2.sh` | fourth DTB, `ethcap` label in `stage`/`deploy`, `PB2_DEFAULT_LABEL`, card named after the default label, config check for the Ethernet stack |
 | `br2-external/configs/bb_pocketbeagle2_avb_defconfig` | `ethtool`, `iperf3` (`linuxptp` was already there) |
-| `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/network/interfaces` | `eth0` static `ADDRESS/24`, the AVB subnet; assign each board a distinct address |
+| `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/network/interfaces` | `eth0` static `/24` address on the AVB subnet, as shipped in this file; it is distinct from the MYIR and SK board addresses |
 | `br2-external/board/bb-pocketbeagle2/post-build.sh` | sshd: `PermitRootLogin yes`, `PasswordAuthentication yes` |
 
 **SSH password login.** root logs in with the password `root` (`BR2_TARGET_GENERIC_ROOT_PASSWD`), as well as with the keys in `/root/.ssh/authorized_keys`.

@@ -211,7 +211,7 @@ make -C ../buildroot host-rauc
 
 It also needs a signing key and certificate at `res/rauc/rauc-dev.{key,cert}.pem`.
 **The key is gitignored and not in the repo — provide your own** (see
-[safe update](safe-update.md)).
+[A/B updates and recovery design](safe-update.md)).
 
 ### 3.7 Board access
 

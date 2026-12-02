@@ -6,7 +6,7 @@ Run repository commands from the repository root. Replace uppercase connection p
 
 End-to-end build/deploy/bring-up for PipeWire AVB (Milan) on this board.
 
-Read [myir am62x](../boards/myir-am62x.md) first for the hardware, and the AVB validation procedures `ARM` branch for the full porting plan and rationale.
+Read [MYIR AM62x hardware facts](../boards/myir-am62x.md) first for the hardware. The full porting plan and rationale are in a separate validation repository that is not published.
 
 ## 0. Prerequisites (on the agent)
 
@@ -27,7 +27,7 @@ Artifacts: `out_myir/r5/tiboot3-am62x-gp-myc-am62x.bin`,
 
 The proven path is **`./build-am62-kernel.sh all`** — clone mainline **v7.1**, **reuse the board's own `/proc/config.gz`**, `olddefconfig`, cross-build `Image.gz`+modules, and deploy via `extlinux` with the original kernel kept as a serial-selectable fallback.
 
-Full step-by-step + caveats in [install kernel](../build/install-kernel.md). The board currently runs a rebuilt **`7.1.0 PREEMPT`**.
+Full step-by-step + caveats in [Kernel installation](../build/install-kernel.md). The board currently runs a rebuilt **`7.1.0 PREEMPT`**.
 
 For a fully **PREEMPT_RT** kernel, merge the RT/AVB fragment after the config step:
 `scripts/kconfig/merge_config.sh -m linux/.config res/kl-avb-rt.config`
@@ -41,7 +41,7 @@ cd <buildroot>
 make BR2_EXTERNAL=$(pwd)/../ti-sitara-am65x-bsp/br2-external myir_am62x_avb_defconfig
 make
 ```
-See [buildroot](../build/buildroot.md). The Milan PipeWire can be baked in
+See [Buildroot external tree](../build/buildroot.md). The Milan PipeWire can be baked in
 (`pipewire-milan`) or deployed at runtime via the pipewire-helper.
 
 ## 4. Deploy
@@ -51,7 +51,7 @@ See [buildroot](../build/buildroot.md). The Milan PipeWire can be baked in
   `mmcblk1p2`. Boot env in `res/uEnv.txt` (console `ttyS7,115200n8`).
 - **Network (target path)**: the management/deploy port is **`eth0`** (TFTP/NFS/ ssh); have U-Boot `tftp` the `Image`+`*.dtb` and keep the SD `uEnv.txt`/ `extlinux` as fail-over (never overwrite the only good SD boot — no JTAG).
 
-  **While `eth0` is down (cable)**, reach the board via the JUMP_HOST jump: `ssh TARGET` (= `ssh -J JUMP_HOST root@ADDRESS`). See [load kernel](../build/load-kernel.md).
+  **While `eth0` is down (cable)**, reach the board via the JUMP_HOST jump: `ssh TARGET` (= `ssh -J JUMP_HOST root@ADDRESS`). See [Manual kernel loading](../build/load-kernel.md).
 - **Recovery**: `snagboot` over USB DFU (`deploy.sh` has the `snagrecover` stub).
 
 ## 5. Bring up AVB
@@ -72,6 +72,8 @@ Never shape/VLAN `eth0` — it is the management/deploy path.
 
 ## 6. Validate
 
-Use the AVB validation procedures methodology (the `AVB validation` skill): AVB
+The validation procedure is not published with this repository.
+
+It measured AVB
 counters, AAF wire-payload extraction, and consume-path THD+N, against the REFERENCE_PEER
 and JUMP_HOST, captured with the CAPTURE_DEVICE on CAPTURE_HOST.

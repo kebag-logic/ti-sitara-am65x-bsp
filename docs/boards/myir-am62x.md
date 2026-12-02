@@ -52,17 +52,17 @@ MYC-YM6254-8E2D (quad Cortex-A53 @ 1.4 GHz, 2 GB DDR4, 8 GB eMMC).
   - **OSPI:** `0 1 1 1 / 0 0 1`
 - U-Boot supports **USB DFU** (the basis for `snagboot` no-JTAG recovery) — but **DFU/snagboot is not currently set up**, so a bad bootloader recovers only via an SD-card reader or serial.
 
-  Flash bootloaders recoverably (see [uboot](../build/uboot.md)).
+  Flash bootloaders recoverably (see [U-Boot build and recovery](../build/uboot.md)).
 - **Security variant**: docs do not state GP vs HS. The project targets **GP**
-  (build uses `gp-evm` + unsigned `tispl`; [silicon](silicon.md) notes GP/old silicon).
+  (build uses `gp-evm` + unsigned `tispl`; [Silicon security variants and bootloader selection](silicon.md) notes GP/old silicon).
 
 ## As-shipped software baseline (porting reference only)
 
 - Kernel **6.1.46** (`MYIR-TI/myir-ti-linux`, branch `myd-am62x-linux-6.1.46`).
 - U-Boot **2023.04** (`MYIR-TI/myir-ti-uboot`).
 - **Yocto / Arago** (not Buildroot). Root login: user `root`, **empty password**.
-  Hostname `TARGET`. Network: DHCP / random MAC (set static via
+  Hostname `myd-am62x`. Network: DHCP / random MAC (set static via
   `/etc/network/interfaces`).
 - **Now running:** a rebuilt **mainline `7.1.0 PREEMPT`** kernel (cross-built from
-  the board's own config — see [install kernel](../build/install-kernel.md)) + Buildroot rootfs, with
+  the board's own config — see [Kernel installation](../build/install-kernel.md)) + Buildroot rootfs, with
   the prior `6.16.0-…-dirty` mainline kept as an extlinux fallback.
