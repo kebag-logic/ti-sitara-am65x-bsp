@@ -8,8 +8,9 @@
 # env (with its options), or through busybox. Bash scripts are parsed with bash -n; the others with sh -n (dash
 # on Debian and Ubuntu) and bash --posix -n, since a board's /bin/sh is BusyBox ash, which neither matches
 # exactly. A shebang naming another shell (ksh, mksh, zsh, csh, tcsh, fish) fails: nothing here parses it.
-# Python files (*.py or a python shebang) must parse with this python3. Test suites with their own workflow,
-# such as tests/virtual/ (added with the QEMU virtual testing change, pull request #33), run there instead.
+# Python files (*.py or a python shebang) must parse with this python3. Test suites with their own workflow run
+# there instead: tests/virtual/ (added with the QEMU virtual testing change, pull request #33), and
+# tools/test_doc_checks.py, which needs the parser that the docs workflow installs (tools/requirements.txt).
 #
 # Needs git, bash, sh and python3, and make for the tests of tools/check_defconfigs.sh. Nothing runs on a board,
 # needs root, or touches the network. Exits 0 when every check passes and 1 otherwise.
@@ -83,7 +84,15 @@ sys.exit(1 if bad else 0)
 EOF
 fi
 
-python3 -m unittest discover -s tools -p 'test_*.py' || failed=$((failed + 1))
+# Every unit test suite of tools/ but the documentation checkers': the docs workflow installs their parser and
+# runs them. The suites left here need the standard library only.
+modules=()
+for test in tools/test_*.py; do
+    [ "$test" = tools/test_doc_checks.py ] || modules+=("$(basename "$test" .py)")
+done
+if [ "${#modules[@]}" -gt 0 ]; then
+    (cd tools && python3 -m unittest "${modules[@]}") || failed=$((failed + 1))
+fi
 
 echo "host tests: $([ "$failed" -eq 0 ] && echo OK || echo FAIL) ($failed failed)"
 [ "$failed" -eq 0 ]

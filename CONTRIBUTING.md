@@ -38,8 +38,8 @@ Each workflow runs one job, and the job id is the check's name. Keep job ids sta
 | workflow | check | what it proves | local command |
 |---|---|---|---|
 | `.github/workflows/build.yml` | `buildroot-defconfigs` | every `br2-external/configs/*_defconfig` resolves against the Buildroot release `fetch.sh` pins, with no line dropped by Kconfig | `tools/check_defconfigs.sh /tmp/defconfigs` |
-| `.github/workflows/host-tests.yml` | `host-tests` | every tracked shell and Python file parses; the unit tests of `tools/` pass | `tools/run_host_tests.sh` |
-| `.github/workflows/docs.yml` | `docs` | local links resolve; prose paragraphs stay within 30 words | the three commands in [documentation checks](docs/testing/documentation.md) |
+| `.github/workflows/host-tests.yml` | `host-tests` | every tracked shell and Python file parses; the unit tests of `tools/` pass, except the documentation checkers', which `docs` runs | `tools/run_host_tests.sh` |
+| `.github/workflows/docs.yml` | `docs` | local links resolve; prose paragraphs stay within 30 words | the commands in [documentation checks](docs/testing/documentation.md) |
 | `.github/workflows/privacy.yml` | `public-text` | the lines, file names and commit messages a pull request adds carry no private shapes | `python3 -I tools/check_public_text.py origin/main` |
 | `.github/workflows/virtual-smoke.yml` | `virtual-smoke` | a built image boots under QEMU and passes the control-plane smoke set | `docs/virtual-testing.md`, added with the QEMU virtual testing change |
 
@@ -53,7 +53,7 @@ The `public-text` job reads the base from the event. Under `act`, `event.json` n
 
 Workflows keep to what `act` and other local runners reproduce: no `if:`, no cache, and no action beyond checkout and upload-artifact.
 
-Their only expressions are the pull request's base SHA and `runner.temp`. A workflow outside this subset cannot be run locally before review.
+Their only expression is the pull request's base SHA; paths come from runner variables such as `$RUNNER_TEMP`. A workflow outside this subset cannot be run locally before review.
 
 A pull request's CI evidence section names the head it ran, the runner, and each job's result. Attach what the job uploaded, never a raw log carrying host paths.
 
@@ -77,7 +77,7 @@ A pull request's CI evidence section names the head it ran, the runner, and each
 - Comments explain why, and stay true when the code changes. A stale comment is a defect, not a nit.
 - No dead code and no commented-out blocks. Version control keeps history.
 - Host scripts are bash with `set -euo pipefail`. Scripts that run on a board are POSIX `sh`, because the board's shell is BusyBox `ash`.
-- Python in `tools/` uses the standard library only and runs under `python3 -I` where it can.
+- Python in `tools/` runs under `python3 -I` where it can, and uses the standard library only. The documentation gates' parser is the one exception, pinned in `tools/requirements.txt`.
 
 ## 6. Documentation
 
