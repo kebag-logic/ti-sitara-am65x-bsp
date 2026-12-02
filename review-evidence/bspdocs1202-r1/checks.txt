@@ -1,7 +1,7 @@
-Source head: 21f788b6fc8a9e2035a341d48dbf183843da3ea5
-Tree: dde950f8cc4cc7a0a5cf9c923385e06b47346861
+Source head: ed7e72b9fe73dc2b30f2003b82fb0f1c9c658f2d
+Tree: 578c96da95ce17ae2a4f51c5b6b46059d9b53215
 Base: 7791ccc923a98c70d86637df26a0a0ee7677bf16 (main)
-Previous reviewed head: 06de6d6738c45329ac37208e006464b1df76a0ce
+Previous reviewed head: 21f788b6fc8a9e2035a341d48dbf183843da3ea5
 
 $ python3 tools/check_doc_links.py   (Python 3.14.10, venv with tools/requirements.txt)
 documentation links: OK (23 documents, 0 findings; markdown-it-py 4.0.0)
@@ -73,13 +73,13 @@ test_tag_shaped_text_that_is_not_html_counts (test_doc_checks.StyleCounterexampl
 test_words_in_any_script_count (test_doc_checks.StyleCounterexamples.test_words_in_any_script_count) ... ok
 
 ----------------------------------------------------------------------
-Ran 59 tests in 0.042s
+Ran 59 tests in 0.031s
 
 OK
 exit: 0
 
 $ python3.11 -m unittest discover -s tools -p test_doc_checks.py   (Python 3.11.15)
-Ran 59 tests in 0.034s
+Ran 59 tests in 0.030s
 
 OK
 
@@ -89,11 +89,13 @@ exit: 1
 markdown-it-py is missing: python3 -m pip install --require-hashes -r tools/requirements.txt
 exit: 1
 
-$ Python 3.10 grammar parse of the four modules
-ok
+$ ASCII check of tools/test_doc_checks.py
+0
+
+$ raw U+0308 in tools/*.py (reviewer verification)
 exit: 0
 
-$ git diff --check 7791ccc923a98c70d86637df26a0a0ee7677bf16 HEAD
+$ git diff --check base HEAD
 exit: 0
 
 $ python3 <management>/push-privacy-check.py <clone> 7791ccc923a98c70d86637df26a0a0ee7677bf16   (bare)
@@ -101,12 +103,18 @@ push-privacy-check: 1 added/changed binary file(s) byte-scanned: docs/reference/
 push-privacy-check: 0 private line(s) in 7791ccc923a98c70d86637df26a0a0ee7677bf16..HEAD
 exit: 0
 
-Banned-token grep and review-label grep:
-added lines 06de6d6738c45329ac37208e006464b1df76a0ce..HEAD:
+Banned-token grep:
+added lines 21f788b6fc8a9e2035a341d48dbf183843da3ea5..HEAD:
 0
 added lines base..HEAD:
 0
 commit messages base..HEAD:
 0
-review/round labels in tools and docs delta:
+review/round labels in delta:
 0
+
+$ reserved files
+0
+
+$ AST of tools/test_doc_checks.py at 21f788b vs HEAD (comments are not in the AST)
+AST identical: True
