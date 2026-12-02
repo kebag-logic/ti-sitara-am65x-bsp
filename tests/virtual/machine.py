@@ -71,10 +71,12 @@ class FramePort:
         self.sock.bind(str(self.host_path))
 
     def netdev(self, ident: str) -> str:
+        """QEMU's -netdev value: a dgram link from QEMU's socket to the host's."""
         return (f"dgram,id={ident},local.type=unix,local.path={self.qemu_path},"
                 f"remote.type=unix,remote.path={self.host_path}")
 
     def send(self, frame: bytes) -> None:
+        """One whole frame to the guest NIC."""
         self.sock.sendto(frame, str(self.qemu_path))
 
     def drain(self) -> None:
@@ -102,6 +104,7 @@ class FramePort:
         return None
 
     def close(self) -> None:
+        """Close the host's socket."""
         self.sock.close()
 
 
@@ -137,6 +140,7 @@ class Console:
         self.reader.start()
 
     def _read(self) -> None:
+        """The reader thread: buffer every block, log each complete line redacted, until EOF."""
         partial = b""
         try:
             while block := self.sock.recv(65536):
@@ -168,6 +172,7 @@ class Console:
             return found
 
     def _why(self, seconds: float, timed_out: bool) -> str:
+        """A wait's error message: why it ended, and the redacted end of the console."""
         tail = redact(bytes(self.buffer))[-ERROR_TAIL:].decode(errors="replace")  # redact, then cut
         reason = f"no answer within {seconds:.0f} s" if timed_out else "the guest stopped"
         return f"{reason}; console tail:\n{tail}"
@@ -222,6 +227,7 @@ class Machine:
             raise
 
     def command(self) -> list[str]:
+        """QEMU's command line for this guest: the console on stdio when interactive, else a socket."""
         console = (["-serial", "mon:stdio"] if self.interactive else
                    ["-chardev", f"socket,id=console,path={self.sockets / 'console'},server=on,wait=on",
                     "-serial", "chardev:console"])
@@ -296,4 +302,5 @@ class Machine:
         return self
 
     def __exit__(self, *_exc) -> None:
+        """Stop the machine, whatever ended the block."""
         self.stop()

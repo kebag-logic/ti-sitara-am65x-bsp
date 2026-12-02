@@ -4,15 +4,18 @@
 
 usage: python3 -I tests/virtual/selftest.py [-v]
 
-Covers the AVDECC frame codec (against hand-written wire vectors too), input
-detection, preparation's failures and kernel-configuration reading,
-guest-profile.sh on synthetic root trees (including every refusal), the
-console log's redaction, QEMU start failures, and every smoke check against
-a simulated guest that either conforms or carries the defect the check exists
-to catch; each defect's FAIL is checked for its stated reason. The tests that
-stage a root need fakeroot, tar and mke2fs (tests/virtual/host-deps.sh), and
-are skipped, saying so, on a host without them. Requirement VT-6 of
-docs/virtual-testing.md.
+Covers the AVDECC frame codec (against hand-written wire vectors and each
+length and offset boundary), input detection, preparation's failures
+(damaged compressed data and a stale cache record included) and
+kernel-configuration reading, run.py's usage errors and exit statuses,
+guest-profile.sh and shell-functions.sh on synthetic root trees (every
+refusal, and that the reader runs no command), the console log's redaction,
+QEMU start failures, and every smoke check against a simulated guest that
+either conforms or carries the defect the check exists to catch; each
+defect's FAIL is checked for its stated reason. The profile tests need bash,
+sh and timeout; the tests that stage a root need fakeroot, tar and mke2fs
+(tests/virtual/host-deps.sh), and are skipped, saying so, on a host without
+them. Requirement VT-6 of docs/virtual-testing.md.
 """
 
 from __future__ import annotations
@@ -47,14 +50,30 @@ import run  # noqa: E402
 ENTITY_MAC = checks.ENTITY_MAC
 ENTITY_ID = av.entity_id_from_mac(ENTITY_MAC)
 STAGING_TOOLS = ("fakeroot", "tar", "mke2fs")
+# Octet offsets in an untagged frame: the AVTPDU follows the 14-octet Ethernet
+# header, and the AEM fields sit where avdecc.py's layout puts them.
+ETH_HEADER = 14
+SUBTYPE_DATA = ETH_HEADER + 1  # sv, version and message_type
+CONTROL_DATA_LENGTH = ETH_HEADER + 2  # status or valid_time, then control_data_length
+TARGET_ENTITY_ID = ETH_HEADER + 4
+CONTROLLER_ENTITY_ID = ETH_HEADER + av.COMMON_HEADER
+SEQUENCE_ID = CONTROLLER_ENTITY_ID + 8
+COMMAND_TYPE = SEQUENCE_ID + 2
+AEM_PAYLOAD = ETH_HEADER + av.AEM_PAYLOAD
+# In a READ_DESCRIPTOR response: configuration_index, reserved, then the
+# descriptor, whose type and index come first.
+RESPONSE_DESCRIPTOR_INDEX = AEM_PAYLOAD + 6
 
 
 def staging_tools_missing() -> list[str]:
+    """The staging tools this host lacks; /usr/sbin and /sbin count, as on Debian."""
     path = os.environ.get("PATH", "") + ":/usr/sbin:/sbin"
     return [tool for tool in STAGING_TOOLS if shutil.which(tool, path=path) is None]
 
 
 class Codec(unittest.TestCase):
+    """avdecc.py's frames and descriptors, against hand-written vectors and each boundary."""
+
     def test_discover_round_trip(self):
         frame = av.adp_discover(checks.CONTROLLER_MAC, 0x1122334455667788)
         self.assertEqual(frame[:6], av.ADP_MULTICAST)
@@ -77,7 +96,10 @@ class Codec(unittest.TestCase):
         frame[17] ^= 0x01  # a wrong control_data_length
         self.assertIsNone(av.parse_adp(bytes(frame)))
         frame = bytearray(available_frame())
-        frame[15] |= 0x10  # version 1
+        frame[SUBTYPE_DATA] |= 0x10  # version 1
+        self.assertIsNone(av.parse_adp(bytes(frame)))
+        frame = bytearray(available_frame())
+        frame[SUBTYPE_DATA] |= 0x80  # sv set
         self.assertIsNone(av.parse_adp(bytes(frame)))
 
     def test_aem_response(self):
@@ -90,9 +112,25 @@ class Codec(unittest.TestCase):
         self.assertEqual(av.identify_value(parsed.payload, 0), 255)
         with self.assertRaises(ValueError):
             av.identify_value(parsed.payload, 1)
-        versioned = bytearray(response)
-        versioned[15] |= 0x10
-        self.assertIsNone(av.parse_aem_response(bytes(versioned)))
+        for bit in (0x10, 0x80):  # version 1, then sv
+            with self.subTest(bit=bit):
+                marked = bytearray(response)
+                marked[SUBTYPE_DATA] |= bit
+                self.assertIsNone(av.parse_aem_response(bytes(marked)))
+        # control_data_length below the 12 octets after target_entity_id, in a
+        # frame long enough to hold them: not an AEM PDU.
+        short = bytearray(response)
+        struct.pack_into(">H", short, CONTROL_DATA_LENGTH, av.AECP_HEADER_AFTER_TARGET - 1)
+        self.assertIsNone(av.parse_aem_response(bytes(short)))
+        unsolicited = bytearray(response)
+        unsolicited[COMMAND_TYPE] |= 0x80
+        self.assertTrue(av.parse_aem_response(bytes(unsolicited)).unsolicited)
+
+    def test_identify_value_is_exactly_one_octet(self):
+        self.assertEqual(av.identify_value(av.control_payload(2, b"\x00"), 2), 0)
+        for payload in (av.control_payload(2, b"\xff\x00"), av.control_payload(2)):
+            with self.subTest(payload=payload), self.assertRaisesRegex(ValueError, "malformed"):
+                av.identify_value(payload, 2)
 
     def test_wire_vectors(self):
         """Frames written out by hand from the clause 6.2 and 9.2 layouts, not by the codec."""
@@ -133,13 +171,27 @@ class Codec(unittest.TestCase):
         self.assertEqual(av.descriptor_counts(configuration_descriptor({0x1A: 2})), {0x1A: 2})
         self.assertEqual(av.control_type(control_descriptor(av.CONTROL_TYPE_IDENTIFY, 0)),
                          av.CONTROL_TYPE_IDENTIFY)
-        for bad in (lambda: av.parse_entity_descriptor(configuration_descriptor({})),
-                    lambda: av.parse_entity_descriptor(entity_descriptor(configurations=1, current=1)),
-                    lambda: av.descriptor_counts(configuration_descriptor({1: 1})[:-2]),
-                    lambda: av.descriptor_counts(configuration_descriptor({1: 1}, offset=70)),
-                    lambda: av.control_type(control_descriptor(av.CONTROL_TYPE_IDENTIFY, 0)[:90]),
-                    lambda: av.control_type(control_descriptor(av.CONTROL_TYPE_IDENTIFY, 0, values_offset=90))):
-            with self.assertRaises(ValueError):
+        self.assertEqual(av.descriptor_counts(configuration_descriptor({})), {})  # exactly the fixed part
+        self.assertEqual(av.control_type(control_descriptor(av.CONTROL_TYPE_IDENTIFY, 0, values_offset=104,
+                                                            length=106)), av.CONTROL_TYPE_IDENTIFY)
+        identify = av.CONTROL_TYPE_IDENTIFY
+        for what, bad in (
+                ("a CONFIGURATION is no ENTITY", lambda: av.parse_entity_descriptor(configuration_descriptor({}))),
+                ("current_configuration past the count",
+                 lambda: av.parse_entity_descriptor(entity_descriptor(configurations=1, current=1))),
+                ("counts past the end", lambda: av.descriptor_counts(configuration_descriptor({1: 1})[:-2])),
+                ("counts inside the fixed part", lambda: av.descriptor_counts(configuration_descriptor({1: 1}, offset=70))),
+                ("counts at 72, inside the 74 fixed octets",
+                 lambda: av.descriptor_counts(configuration_descriptor({1: 1}, offset=72))),
+                ("a CONFIGURATION one octet short", lambda: av.descriptor_counts(configuration_descriptor({})[:73])),
+                ("a CONTROL cut at 90", lambda: av.control_type(control_descriptor(identify, 0)[:90])),
+                ("a CONTROL one octet short", lambda: av.control_type(control_descriptor(identify, 0)[:103])),
+                ("values_offset at 90", lambda: av.control_type(control_descriptor(identify, 0, values_offset=90))),
+                ("values_offset at 100, inside the 104 fixed octets",
+                 lambda: av.control_type(control_descriptor(identify, 0, values_offset=100))),
+                ("values_offset past the descriptor",
+                 lambda: av.control_type(control_descriptor(identify, 0, values_offset=106)))):
+            with self.subTest(what), self.assertRaises(ValueError):
                 bad()
 
     def test_descriptor_of_checks_what_was_asked(self):
@@ -152,6 +204,8 @@ class Codec(unittest.TestCase):
 
 
 class Inputs(unittest.TestCase):
+    """Input detection and preparation's failures that need no staging tools."""
+
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="vt-selftest-"))
 
@@ -159,6 +213,7 @@ class Inputs(unittest.TestCase):
         shutil.rmtree(self.dir)
 
     def write(self, name: str, data: bytes) -> Path:
+        """A file of that name and content in the test's directory."""
         path = self.dir / name
         path.write_bytes(data)
         return path
@@ -195,6 +250,31 @@ class Inputs(unittest.TestCase):
         with self.assertRaisesRegex(image.InputError, "does not decompress"):
             image.kernel_config(self.write("Broken", b"IKCFG_ST not gzip IKCFG_ED"))
 
+    def test_damaged_compressed_input_is_an_input_error(self):
+        """Truncated or corrupt gzip and xz data: one line of reason, from detect() and from decompression."""
+        mbr = bytes(510) + b"\x55\xaa"
+        image_gz = gzip.compress(mbr + os.urandom(1 << 16))
+        image_xz = bytearray(lzma.compress(mbr))
+        image_xz[len(image_xz) // 2] ^= 0xFF
+        for name, data in (("truncated.img.gz", image_gz[:20]),  # cut inside the first block
+                           ("corrupt.img.xz", bytes(image_xz)),
+                           ("half.img.gz", image_gz[:len(image_gz) // 2])):  # detect() passes, decompression fails
+            with self.subTest(name), self.assertRaisesRegex(image.InputError, "compressed data is damaged"):
+                image.prepare(self.write(name, data), self.dir / "work", lambda _line: None)
+        result = run_py("prepare", str(self.dir / "truncated.img.gz"), "--work", str(self.dir / "work"))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertEqual(len(result.stderr.strip().splitlines()), 1, result.stderr)
+        self.assertIn("compressed data is damaged (EOFError", result.stderr)
+
+    def test_unknown_required_check_is_a_usage_error(self):
+        """Exit 2 before preparing anything: the input does not even exist."""
+        result = run_py("smoke", str(self.dir / "absent.img"), "--require", "guest,configfs-gadet")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("unknown checks ['configfs-gadet']", result.stderr)
+        self.assertNotIn("no such file", result.stderr)
+        self.assertEqual(run.required("all"), set(checks.SmokeSet.CHECKS))
+        self.assertEqual(run.required("guest,identify"), {"guest", "identify"})
+
     def test_missing_tool_is_an_input_error(self):
         with self.assertRaisesRegex(image.InputError, "not-a-tool is not installed"):
             image._run("not-a-tool", "--version")
@@ -206,6 +286,7 @@ class Inputs(unittest.TestCase):
 
 
 def run_py(*args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+    """run.py with these arguments in a fresh interpreter; its exit status and output."""
     return subprocess.run([sys.executable, "-I", str(HERE / "run.py"), *args], capture_output=True,
                           text=True, env={**os.environ, **(env or {})})
 
@@ -221,6 +302,7 @@ class Prepare(unittest.TestCase):
         shutil.rmtree(self.dir)
 
     def tarball(self, files: dict[str, str | bytes]) -> Path:
+        """A root file system tarball with a BusyBox inittab, an init and these files."""
         path = self.dir / "rootfs.tar"
         with tarfile.open(path, "w") as archive:
             for directory in ("etc/network", "etc/init.d"):
@@ -245,6 +327,14 @@ class Prepare(unittest.TestCase):
         self.assertEqual(image.kernel_config(guest.kernel), image.required_options())
         image.prepare(source, self.dir / "work", logged.append)
         self.assertTrue(logged[-1].startswith("reusing "))
+        # A cache record that does not read back whole is stale: the guest is made again.
+        stamp_file = guest.root_disk.parent / "prepared.json"
+        for damaged in ("{not json", "[]", '{"stamp": 1}', b"\xff\xfe"):
+            with self.subTest(damaged=damaged):
+                (stamp_file.write_bytes if isinstance(damaged, bytes) else stamp_file.write_text)(damaged)
+                logged.clear()
+                self.assertEqual(image.prepare(source, self.dir / "work", logged.append), guest)
+                self.assertFalse(any(line.startswith("reusing ") for line in logged), logged)
 
     def test_profile_refusal_reaches_the_user(self):
         source = self.tarball({"etc/avb/avb.env": "AVB_XSK=1,2\n",
@@ -252,7 +342,8 @@ class Prepare(unittest.TestCase):
         result = run_py("prepare", str(source), "--work", str(self.dir / "work"))
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("stage-root.sh failed (exit status 1)", result.stderr)
-        self.assertIn("guest-profile: avb-gptp.sh does not start flexptpd", result.stderr)
+        self.assertIn("guest-profile: avb-gptp.sh's start() is not the board's one this profile replaces",
+                      result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
     def test_corrupt_tarball_exits_2(self):
@@ -271,11 +362,131 @@ BUSYBOX_INITTAB = """::sysinit:/bin/mount -t proc proc /proc
 ttyS3::respawn:/sbin/getty -L  ttyS3 115200 vt100 # GENERIC_SERIAL
 ::shutdown:/etc/init.d/rcK
 """
-GPTP = ('#!/bin/sh\n# exec /usr/sbin/flexptpd -i $IF in a comment is no command\nstart() {\n'
-        '\tstart-stop-daemon -S -b -m -p "$PIDF" -x /bin/sh -- -c \\\n'
-        '\t\t"exec /usr/sbin/flexptpd -i $IF -c $CONF -P $PRIO -q >> $LOG 2>&1"\n}\n')
-BRIDGE = ('\tdaemon milan-mediad \\\n\t\t-i "$IF" \\\n\t\t$xsk \\\n\t\t-D "hw:CARD=$CARD,DEV=0" \\\n'
-          '\t\t-E "hw:CARD=$CARD,DEV=0" \\\n\t\t-C "hw:CARD=$CARD" \\\n\t\t-c "$USBCH" \\\n\t\t-s || return 1\n')
+# The board's avb-gptp.sh and milan-bridge.sh in the shape the profile reads:
+# settings and helpers as stubs, then start() verbatim with the board's own
+# comments and blank lines, which bash's parser drops, then the dispatch.
+GPTP_START = r'''start() {
+	[ -d "/sys/class/net/$IF" ] || die "no $IF (booted without the ethcap label?)"
+	[ -r "$CONF" ] || die "no $CONF"
+
+	mkdir -p "$RUN"
+
+	if running; then
+		echo "avb-gptp: flexptpd already running (pid $(cat "$PIDF"))"
+		return 0
+	fi
+
+	# out of a login's cgroup, if start was typed in one (avb-cgroup.sh)
+	/usr/sbin/avb-cgroup.sh daemons $$ || die "flexptpd would start in a login's cgroup"
+
+	# the shell execs flexptpd, so the pid file names the daemon; -P puts
+	# every thread of it on SCHED_FIFO
+	start-stop-daemon -S -b -m -p "$PIDF" -x /bin/sh -- -c \
+		"exec /usr/sbin/flexptpd -i $IF -c $CONF -P $PRIO -q >> $LOG 2>&1"
+
+	sleep 1
+
+	running || die "flexptpd exited at once (see $LOG)"
+	echo "avb-gptp: flexptpd pid $(cat "$PIDF") on $IF, SCHED_FIFO $PRIO"
+}
+'''
+GPTP_EXEC = '\t\t"exec /usr/sbin/flexptpd -i $IF -c $CONF -P $PRIO -q >> $LOG 2>&1"\n'
+GPTP = r'''#!/bin/sh
+# exec /usr/sbin/flexptpd -i $IF in a comment is no command
+set -e
+IF=${AVB_INTERFACE:-eth0}
+RUN=/run/avb
+PIDF=$RUN/flexptpd.pid
+die() { echo "avb-gptp: $*" >&2; exit 1; }
+running() { [ -f "$PIDF" ] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
+''' + GPTP_START + r'''
+stop() { start-stop-daemon -K -q -p "$PIDF" || true; }
+
+case "${1:-status}" in
+start)   start ;;
+stop)    stop ;;
+restart) stop; start ;;
+*) echo "usage: $0 {start|stop|restart|status}" >&2; exit 1 ;;
+esac
+'''
+BRIDGE_MEDIAD = r'''	daemon milan-mediad \
+		-i "$IF" \
+		$xsk \
+		-D "hw:CARD=$CARD,DEV=0" \
+		-E "hw:CARD=$CARD,DEV=0" \
+		-C "hw:CARD=$CARD" \
+		-c "$USBCH" \
+'''
+BRIDGE_START = r'''start() {
+	if [ -n "$CGROUP_HELPER" ]; then
+		"$CGROUP_HELPER" daemons $$ || return 1
+	fi
+	mkdir -p "$RUN"
+	# the journal's directory, or, when it is a link not yet resolving, its target
+	jdir=$(dirname "$JOURNAL")
+	if [ ! -d "$jdir" ]; then
+		mkdir -p "$(readlink "$jdir" || echo "$jdir")"
+	fi
+
+	nosrp=
+	shaper=
+	if [ "$SRP" = none ]; then
+		nosrp=-n
+	elif [ -r "$RUN/shaper-class-a" ]; then
+		shaper="-Q $(cat "$RUN/shaper-class-a")"
+	fi
+
+	daemon milan-ctrld \
+		-i "$IF" \
+		-B auto \
+		-e "$ENTITY" \
+		-V "$VID" \
+		-N "$JOURNAL" \
+		$nosrp \
+		$shaper \
+		-s || return 1
+
+	pid=$(cat "$(pidf milan-ctrld)")
+	chrt -f -p "$PRIO" "$pid" >/dev/null
+	echo "milan-bridge: milan-ctrld pid $pid on $IF, SCHED_FIFO $PRIO"
+
+	# each thread sets its own priority and CPU; it waits for the gadget.
+	xsk=
+	if [ -n "$XSK" ]; then
+		xsk="-x $XSK"
+	fi
+''' + BRIDGE_MEDIAD + r'''		-t "$TCH" \
+		-l "$LCH" \
+		-o "$PTO" \
+		-L "$LEVEL" \
+		-M "$LEVEL_MAX" \
+		-R "$INFLIGHT" \
+		-Q "$QUEUE" \
+		-P "$MPRIO" \
+		-a "$CPU" \
+		-b "$RXCPU" \
+		-A "$PLAYCPU" \
+		-s || return 1
+
+	pid=$(cat "$(pidf milan-mediad)")
+	echo "milan-bridge: milan-mediad pid $pid on hw:CARD=$CARD ($USBCH channels each way): talkers" \
+	     "($TCH) SCHED_FIFO $MPRIO on CPU $CPU, listeners ($LCH) on CPU $RXCPU, playout on CPU $PLAYCPU"
+}
+'''
+BRIDGE = r'''#!/bin/sh
+XSK=${AVB_XSK-1,2}
+CARD=${AVB_GADGET_CARD:-MilanUSB}
+pidf() { echo "$RUN/$1.pid"; }
+daemon() { start-stop-daemon -S -b -m -p "$(pidf "$1")" -x "/usr/sbin/$1" -- "$@"; }
+''' + BRIDGE_START + r'''
+stop() { :; }
+case "${1:-status}" in
+start)   start ;;
+stop)    stop ;;
+journal-path) printf '%s\n' "$JOURNAL" ;;
+*) echo "usage: $0 {start|stop|status}" >&2; exit 1 ;;
+esac
+'''
 # The parts of the board's avb-shaper.sh the profile reads: its settings, the
 # vlan_up() it keeps and the start() it replaces, verbatim; the rest is stubs.
 SHAPER_START = r'''start() {
@@ -344,6 +555,8 @@ esac
 class Profile(unittest.TestCase):
     """guest-profile.sh against the shapes of the BSP's files it adapts."""
 
+    AVB_ENV = "AVB_INTERFACE=eth0\nAVB_XSK=1,2; AVB_CONTROL_RELAY=yes\n"  # a compound line stays as it is
+
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix="vt-profile-"))
         for sub in ("etc/init.d", "etc/network", "etc/avb", "usr/sbin"):
@@ -356,21 +569,27 @@ class Profile(unittest.TestCase):
         shutil.rmtree(self.root)
 
     def profile(self) -> subprocess.CompletedProcess:
+        """guest-profile.sh on the test's root; its exit status and output."""
         return subprocess.run(["sh", str(HERE / "guest-profile.sh"), str(self.root),
                                image.ETH_MAC, image.USB_MAC], capture_output=True, text=True)
 
     def avb_stack(self, changed: dict[str, str] | None = None) -> None:
-        """The four AVB files the profile adapts, as the board has them unless changed."""
-        files = {"etc/avb/avb.env": "AVB_INTERFACE=eth0\nAVB_XSK=1,2\nAVB_CONTROL_RELAY=yes\n",
-                 "usr/sbin/avb-gptp.sh": GPTP, "usr/sbin/milan-bridge.sh": BRIDGE,
-                 "usr/sbin/avb-shaper.sh": SHAPER}
+        """avb.env and the three AVB scripts the profile adapts, as the board has them unless changed."""
+        files = {"etc/avb/avb.env": self.AVB_ENV, "usr/sbin/avb-gptp.sh": GPTP,
+                 "usr/sbin/milan-bridge.sh": BRIDGE, "usr/sbin/avb-shaper.sh": SHAPER}
         for path, text in {**files, **(changed or {})}.items():
             (self.root / path).write_text(text)
 
     def refused(self, why: str) -> None:
+        """The profile exits 1 with this reason as its one line of error output."""
         result = self.profile()
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn(f"guest-profile: {why}", result.stderr)
+        self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+
+    def avb_notes(self) -> list[str]:
+        """The profile's notes about the AVB scripts."""
+        notes = (self.root / "etc/virtual-test/profile.txt").read_text().splitlines()
+        return [line for line in notes if line.startswith(("avb", "milan"))]
 
     def test_public_image(self):
         self.assertEqual(self.profile().returncode, 0)
@@ -388,23 +607,48 @@ class Profile(unittest.TestCase):
         notes = (self.root / "etc/virtual-test/profile.txt").read_text()
         self.assertIn("dmesg -n 1", notes)
         self.assertIn("interfaces replaced", notes)
-        self.assertNotIn("avb", notes)
+        self.assertEqual(self.avb_notes(), [])
 
     def test_avb_stack(self):
         self.avb_stack()
         result = self.profile()
         self.assertEqual(result.returncode, 0, result.stderr)
-        env = (self.root / "etc/avb/avb.env").read_text()
-        self.assertEqual([line for line in env.splitlines() if line.startswith("AVB_XSK")], ["AVB_XSK="])
+        self.assertEqual((self.root / "etc/avb/avb.env").read_text(), self.AVB_ENV)  # never edited
         gptp = (self.root / "usr/sbin/avb-gptp.sh").read_text()
         self.assertIn('\t\t"exec /usr/sbin/flexptpd -s -i $IF -c $CONF', gptp)
-        self.assertIn("# exec /usr/sbin/flexptpd -i $IF in a comment", gptp)  # comments stay as they are
+        self.assertEqual(gptp.count("flexptpd -s -i"), 1)
+        self.assertIn("# exec /usr/sbin/flexptpd -i $IF in a comment", gptp)  # outside start(), nothing changes
+        self.assertIn("restart) stop; start ;;", gptp)
         bridge = (self.root / "usr/sbin/milan-bridge.sh").read_text()
-        self.assertNotIn("hw:CARD", bridge)
-        self.assertIn('\t\t$xsk \\\n\t\t-S 0 \\\n\t\t-c "$USBCH" \\\n', bridge)
-        notes = (self.root / "etc/virtual-test/profile.txt").read_text().splitlines()
-        self.assertEqual(sum(line.startswith(("avb.env:", "avb-shaper.sh:", "avb-gptp.sh:", "milan-bridge.sh:"))
-                             for line in notes), 4)
+        self.assertNotIn('"hw:CARD=$CARD,DEV=0"', bridge)
+        self.assertNotIn("$xsk", bridge)
+        self.assertIn('\t\t-i "$IF" \\\n\t\t-S 0 \\\n\t\t-c "$USBCH" \\\n', bridge)
+        self.assertIn("XSK=${AVB_XSK-1,2}", bridge)
+        self.assertEqual(len(self.avb_notes()), 3, self.avb_notes())
+        for script in ("avb-gptp.sh", "milan-bridge.sh", "avb-shaper.sh"):
+            with self.subTest(script):
+                path = self.root / "usr/sbin" / script
+                self.assertEqual(path.stat().st_mode & 0o777, 0o755)
+                for shell in ("sh", "bash"):
+                    self.assertEqual(subprocess.run([shell, "-n", str(path)]).returncode, 0)
+
+    def test_another_avb_stack_is_left_alone(self):
+        """An avb.env without the Milan bridge's scripts (the myir board's) changes nothing."""
+        myir = "AVB_INTERFACE=eth1\nAVB_VLAN_ID=2\nPW_HELPER_DIR=/opt/pipewire-helper\nUAC2_SRATE=48000\n"
+        (self.root / "etc/avb/avb.env").write_text(myir)
+        (self.root / "etc/init.d/S95avb").write_text("#!/bin/sh\n/usr/sbin/setup-uac2-gadget.sh\n")
+        result = self.profile()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "etc/avb/avb.env").read_text(), myir)
+        self.assertEqual(self.avb_notes(), [])
+
+    def test_board_layout_is_accepted(self):
+        """Comments, blank lines and a "start()" line apart from its "{" are layout, not change."""
+        laid_out = GPTP.replace("start() {\n", "start()\n# the daemon\n{\n\n", 1)
+        self.avb_stack({"usr/sbin/avb-gptp.sh": laid_out})
+        result = self.profile()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("flexptpd -s -i", (self.root / "usr/sbin/avb-gptp.sh").read_text())
 
     def test_profiled_shaper_makes_only_the_vlan(self):
         """The profiled avb-shaper.sh start: the board's vlan_up runs, ethtool and mqprio do not."""
@@ -426,25 +670,50 @@ class Profile(unittest.TestCase):
                           "ip link set lo.2 up", "tc qdisc del dev lo root"])
 
     def test_refusals(self):
-        """Each AVB change refuses a script that does not have the exact text it adapts."""
+        """Each AVB change refuses a script whose parsed, active start() is not the board's one."""
+        not_board = "{}'s start() is not the board's one this profile replaces"
         renamed = SHAPER_START.replace('"$IF" root', '"$AVB_IF" root')
+        shaper_dispatch = "case \"${1:-status}\" in\nstart)  start ;;\n"
         cases = (
             ("renamed shaper variable", {"usr/sbin/avb-shaper.sh": SHAPER.replace(SHAPER_START, renamed)},
-             "avb-shaper.sh's start() is not the one this profile replaces"),
+             not_board.format("avb-shaper.sh")),
             ("a different shaper", {"usr/sbin/avb-shaper.sh": "#!/bin/sh\necho changed\nexit 77\n"},
-             "avb-shaper.sh does not define start() and vlan_up() once"),
+             "avb-shaper.sh does not define start()"),
             ("a shaper with a second start()", {"usr/sbin/avb-shaper.sh": SHAPER + SHAPER_START},
-             "avb-shaper.sh does not define start() and vlan_up() once"),
-            ("gPTP only in a comment", {"usr/sbin/avb-gptp.sh": "# exec /usr/sbin/flexptpd -i $IF \nexec /new\n"},
-             "avb-gptp.sh does not start flexptpd"),
-            ("gPTP started twice", {"usr/sbin/avb-gptp.sh": GPTP + GPTP},
-             "avb-gptp.sh does not start flexptpd"),
+             "avb-shaper.sh defines start() more than once"),
+            ("a shaper without vlan_up()",
+             {"usr/sbin/avb-shaper.sh": SHAPER.replace("vlan_up() {", "vlan_on() {")},
+             "avb-shaper.sh does not define vlan_up(), which the replacement calls"),
+            ("a shaper without its dispatch", {"usr/sbin/avb-shaper.sh": SHAPER.replace(shaper_dispatch, "case \"$1\" in\nstart)  start ;;\n")},
+             "avb-shaper.sh's dispatch (case \"${1:-status}\" in) does not run start() alone for start"),
+            ("a shaper whose dispatch runs more than start()",
+             {"usr/sbin/avb-shaper.sh": SHAPER.replace("start)  start ;;", "start)  stop; start ;;")},
+             "avb-shaper.sh's dispatch (case \"${1:-status}\" in) does not run start() alone for start"),
+            ("gPTP only in a comment", {"usr/sbin/avb-gptp.sh": GPTP.replace(GPTP_EXEC, "\t\t\"exec /new\"\n"
+                                                                                + "# " + GPTP_EXEC)},
+             not_board.format("avb-gptp.sh")),
+            ("gPTP's start only in a here-document, inactive text",
+             {"usr/sbin/avb-gptp.sh": GPTP.replace(GPTP_START, ": <<'OFF'\n" + GPTP_START + "OFF\n")},
+             "avb-gptp.sh does not define start()"),
+            ("gPTP's exec line inside a quoted, inactive block",
+             {"usr/sbin/avb-gptp.sh": GPTP.replace(GPTP_EXEC, "\t\t\"exec /new\"\n\t: '\n" + GPTP_EXEC + "'\n")},
+             not_board.format("avb-gptp.sh")),
+            ("gPTP's start defined in an if",
+             {"usr/sbin/avb-gptp.sh": GPTP.replace(GPTP_START, "if false; then\n" + GPTP_START + "fi\n")},
+             "avb-gptp.sh's start() is not a whole top-level command (lines 10-33)"),
+            ("gPTP that does not parse", {"usr/sbin/avb-gptp.sh": GPTP + "if then\n"},
+             "avb-gptp.sh does not parse (sh -n and bash -n)"),
+            ("a command on start()'s first line",
+             {"usr/sbin/avb-gptp.sh": GPTP.replace("start() {\n", "IF=eth1; start() {\n", 1)},
+             "avb-gptp.sh: replacing start() would change more than start()"),
             ("three -D devices", {"usr/sbin/milan-bridge.sh": BRIDGE.replace("-E ", "-D ").replace("-C ", "-D ")},
-             "milan-bridge.sh does not pass the gadget's -D, -E and -C ALSA devices once"),
+             not_board.format("milan-bridge.sh")),
             ("no -C device", {"usr/sbin/milan-bridge.sh": BRIDGE.replace('\t\t-C "hw:CARD=$CARD" \\\n', "")},
-             "milan-bridge.sh does not pass the gadget's -D, -E and -C ALSA devices once"),
-            ("no AVB_XSK", {"etc/avb/avb.env": "AVB_INTERFACE=eth0\n"},
-             "avb.env does not set AVB_XSK exactly once"),
+             not_board.format("milan-bridge.sh")),
+            ("the bridge's devices inside a quoted, inactive block",
+             {"usr/sbin/milan-bridge.sh": BRIDGE.replace(BRIDGE_MEDIAD, '\t: \'\n' + BRIDGE_MEDIAD + "'\n"
+                                                         + '\tdaemon milan-mediad -c "$USBCH" \\\n')},
+             not_board.format("milan-bridge.sh")),
         )
         for what, changed, why in cases:
             with self.subTest(what):
@@ -453,47 +722,75 @@ class Profile(unittest.TestCase):
         (self.root / "etc/inittab").write_text("::sysinit:/sbin/openrc sysinit\n")
         self.refused("/etc/inittab does not run /etc/init.d/rcS: not the BSP's BusyBox init")
 
+    def test_the_reader_runs_no_command(self):
+        """shell-functions.sh reads a script's functions without running any of its commands."""
+        marker = self.root / "ran"
+        script = self.root / "probe.sh"
+        script.write_text(f'touch "{marker}"\nx=$(touch "{marker}")\ncase "${{1:-status}}" in\n'
+                          f'start) touch "{marker}" ;;\nesac\nf() {{ touch "{marker}"; }}\n')
+        shown = subprocess.run(["bash", str(HERE / "shell-functions.sh"), "show", str(script), "f"],
+                               capture_output=True, text=True)
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertEqual(shown.stdout, f'f () \n{{ \n    touch "{marker}"\n}}\n')
+        absent = subprocess.run(["bash", str(HERE / "shell-functions.sh"), "show", str(script), "g"])
+        self.assertEqual(absent.returncode, 1)
+        self.assertFalse(marker.exists())
+
 
 # -- a simulated guest -----------------------------------------------------------------------
 
 UDC_BUSY = "/usr/sbin/tdm8-uac2.sh: line 340: echo: write error: Device or resource busy|"
+MODEL_ID = 0x001BC5BBEE031384
+# entity_capabilities: AEM, vendor unique, class A, gPTP, and both index-valid
+# bits, AEM_IDENTIFY_CONTROL_INDEX_VALID among them (clause 6.2).
+CAPABILITIES = 0xC588
+VALID_TIME = 10  # ADP's valid_time field (units of 2 s), in the top 5 bits of the length field
 
 
-def available_frame(identify_index: int = 1) -> bytes:
-    adpdu = struct.pack(">BBHQQI", av.SUBTYPE_ADP, av.ADP_ENTITY_AVAILABLE, (10 << 11) | 56,
-                        ENTITY_ID, 0x001BC5BBEE031384, 0xC588) + bytes(56 - 12)
-    adpdu = adpdu[:52] + struct.pack(">H", identify_index) + adpdu[54:]
-    return av.ethernet(av.ADP_MULTICAST, ENTITY_MAC, av.ETHERTYPE_AVTP, adpdu)
+def available_frame(identify_index: int = 1, capabilities: int = CAPABILITIES) -> bytes:
+    """The entity's ENTITY_AVAILABLE to the ADP multicast, naming this IDENTIFY control."""
+    adpdu = bytearray(struct.pack(">BBHQQI", av.SUBTYPE_ADP, av.ADP_ENTITY_AVAILABLE,
+                                  (VALID_TIME << 11) | av.ADP_CONTROL_DATA_LENGTH,
+                                  ENTITY_ID, MODEL_ID, capabilities))
+    adpdu += bytes(av.COMMON_HEADER + av.ADP_CONTROL_DATA_LENGTH - len(adpdu))
+    struct.pack_into(">H", adpdu, av.ADP_IDENTIFY_CONTROL_INDEX, identify_index)
+    return av.ethernet(av.ADP_MULTICAST, ENTITY_MAC, av.ETHERTYPE_AVTP, bytes(adpdu))
 
 
 def aem_response(command: bytes, status: int, payload: bytes) -> bytes:
-    pdu = command[14:]
+    """The entity's AEM_RESPONSE to an AEM_COMMAND frame: its IDs and command echoed, this status and payload."""
+    pdu = command[ETH_HEADER:]
     target, controller, sequence, command_type = struct.unpack_from(">QQHH", pdu, 4)
     body = struct.pack(">BBHQQHH", av.SUBTYPE_AECP, av.AECP_AEM_RESPONSE,
-                       (status << 11) | (12 + len(payload)), target, controller, sequence,
-                       command_type) + payload
+                       (status << 11) | (av.AECP_HEADER_AFTER_TARGET + len(payload)), target, controller,
+                       sequence, command_type) + payload
     return av.ethernet(command[6:12], ENTITY_MAC, av.ETHERTYPE_AVTP, body)
 
 
 def entity_descriptor(entity_id: int = ENTITY_ID, configurations: int = 1, current: int = 0) -> bytes:
-    d = bytearray(312)
-    struct.pack_into(">HHQQ", d, 0, av.DESCRIPTOR_ENTITY, 0, entity_id, 0x001BC5BBEE031384)
-    d[48:62] = b"Virtual entity"
-    struct.pack_into(">HH", d, 308, configurations, current)
+    """An ENTITY descriptor (clause 7.2.1) naming this entity and its configurations."""
+    d = bytearray(av.ENTITY_LENGTH)
+    struct.pack_into(">HHQQ", d, 0, av.DESCRIPTOR_ENTITY, 0, entity_id, MODEL_ID)
+    name = b"Virtual entity"
+    d[av.ENTITY_NAME:av.ENTITY_NAME + len(name)] = name
+    struct.pack_into(">HH", d, av.ENTITY_CONFIGURATIONS, configurations, current)
     return bytes(d)
 
 
 def configuration_descriptor(counts: dict[int, int], index: int = 0, offset: int = 74) -> bytes:
-    d = bytearray(74)
+    """A CONFIGURATION descriptor (clause 7.2.2) whose descriptor_counts start at offset."""
+    d = bytearray(av.CONFIGURATION_FIXED)
     struct.pack_into(">HH", d, 0, av.DESCRIPTOR_CONFIGURATION, index)
-    struct.pack_into(">HH", d, 70, len(counts), offset)
+    struct.pack_into(">HH", d, av.CONFIGURATION_COUNTS, len(counts), offset)
     return bytes(d) + b"".join(struct.pack(">HH", k, v) for k, v in counts.items())
 
 
-def control_descriptor(kind: int, index: int, values_offset: int = 104) -> bytes:
-    d = bytearray(104)
+def control_descriptor(kind: int, index: int, values_offset: int = 104, length: int = 104) -> bytes:
+    """A CONTROL descriptor (clause 7.2.22) of this type, index, values_offset and length in octets."""
+    d = bytearray(length)
     struct.pack_into(">HH", d, 0, av.DESCRIPTOR_CONTROL, index)
-    struct.pack_into(">QIH", d, 82, kind, 0, values_offset)
+    struct.pack_into(">Q", d, av.CONTROL_TYPE, kind)
+    struct.pack_into(">H", d, av.CONTROL_VALUES_OFFSET, values_offset)
     return bytes(d)
 
 
@@ -505,12 +802,15 @@ class Port:
         self.on_send = lambda frame: None
 
     def send(self, frame: bytes) -> None:
+        """Hand the frame to the simulated guest."""
         self.on_send(frame)
 
     def drain(self) -> None:
+        """Drop every frame queued so far, as FramePort.drain does."""
         self.inbox.clear()
 
     def wait_for(self, _seconds, match):
+        """The first queued frame match() accepts, discarding those before it; None when none does."""
         while self.inbox:
             frame = self.inbox.popleft()
             if match(frame):
@@ -524,47 +824,65 @@ OTHER_CONTROL = 0x90E0F00000000005  # a control type that is not IDENTIFY
 class SimulatedGuest:
     """A guest whose entity, gadget and relay behave as the Milan bridge image's do, unless broken.
 
-    The entity has `configurations` configurations, `current` the current one,
-    and in it two CONTROL descriptors: 0 is another control, 1 is IDENTIFY.
+    broken names one defect (each is described where it is applied). The
+    entity has `configurations` configurations, `current` the current one,
+    and in it `controls` CONTROL descriptors: those in `identify` are IDENTIFY,
+    the rest another control. ADP names `adp_index` as identify_control_index,
+    valid unless `index_valid` is false.
     """
 
     def __init__(self, broken: str = "", files=("tdm8-uac2.sh", "milan-ctrld", "control-relay.sh"),
-                 configurations: int = 1, current: int = 0):
+                 configurations: int = 1, current: int = 0, controls: int = 2, identify=(1,),
+                 adp_index: int = 1, index_valid: bool = True):
         self.broken, self.files, self.identify = broken, set(files), 0
         self.configurations, self.current = configurations, current
+        self.controls, self.identify_controls = controls, set(identify)
+        self.capabilities = CAPABILITIES if index_valid else CAPABILITIES & ~av.AEM_IDENTIFY_CONTROL_INDEX_VALID
+        self.adp_index = adp_index
         self.control_reads: list[int] = []  # the configuration_index of each CONTROL read
+        self.set_controls: list[int] = []  # the descriptor_index of each SET_CONTROL
         self.eth, self.usb = Port(), Port()
         self.eth.on_send, self.usb.on_send = self.from_eth, self.from_usb
 
     def run(self, command: str, _seconds: float = 60.0):
+        """Answer the commands the checks type: file tests, identity, the gadget program; others succeed."""
         if command.startswith("[ -x /usr/sbin/"):
             return (0 if command.split("/")[-1].rstrip(" ]") in self.files else 1), ""
         if command.startswith("uname -m"):
             cpus = 1 if self.broken == "one-cpu" else 4
             return 0, f"aarch64\n7.1.0-rt\n#1 SMP PREEMPT_RT\n{cpus}\neth0\nlo\nusb0\n"
-        if "gadget-up" in command:
+        if command == checks.GADGET_SCRIPT:
             return 0, self.gadget()
         return 0, ""  # pidof, control-relay.sh status
 
     def gadget(self) -> str:
+        """The gadget program's KEY=value lines: binding refused for the absent UDC, unless broken."""
         status = {"profile": "/etc/avb/uac2-milan.env", "up_rc": "1", "up_err": UDC_BUSY,
                   "udc_refused": "1", "functions": "ncm.usb0 uac2.0", "links": "ncm.usb0 uac2.0",
                   "udc": "", "ncm_id": "WINNCM", "down_rc": "0", "after": "removed"}
-        if self.broken == "gadget-binds":
-            status.update(up_rc="0", up_err="", udc_refused="0")
-        elif self.broken == "gadget-unrelated-failure":  # stopped before binding, for another reason
-            status.update(up_rc="2", up_err="tdm8-uac2: unsupported TDM8_FORMAT=S8|", udc_refused="0")
-        elif self.broken == "gadget-missing-status":
+        defects = {
+            "gadget-binds": {"up_rc": "0", "up_err": "", "udc_refused": "0"},
+            # stopped before binding, for another reason
+            "gadget-unrelated-failure": {"up_rc": "2", "up_err": "tdm8-uac2: unsupported TDM8_FORMAT=S8|",
+                                         "udc_refused": "0"},
+            "gadget-teardown-fails": {"down_rc": "1", "after": "left"},
+            "gadget-left-behind": {"after": "left"},  # gadget-down says 0, but the directory stays
+            "gadget-no-uac2": {"functions": "ncm.usb0", "links": "ncm.usb0"},
+            "gadget-ncm-not-winncm": {"ncm_id": "RNDIS"},
+            "gadget-udc-bound": {"udc": checks.NO_UDC},
+        }
+        status.update(defects.get(self.broken, {}))
+        if self.broken == "gadget-missing-status":
             del status["up_rc"]
-        elif self.broken == "gadget-teardown-fails":
-            status.update(down_rc="1", after="left")
         return "".join(f"{key}={value}\n" for key, value in status.items())
 
     def from_eth(self, frame: bytes) -> None:
+        """A frame the host sent to eth0: ADP is answered and relayed to usb0, AEM answered."""
         adp = av.parse_adp(frame)
         if adp and adp.message_type == av.ADP_ENTITY_DISCOVER:
             if adp.entity_id == 0 and self.broken != "silent":
-                available = available_frame(0 if self.broken == "identify-index-mismatch" else 1)
+                available = available_frame(0 if self.broken == "identify-index-mismatch" else self.adp_index,
+                                            self.capabilities)
                 if self.broken == "adp-unicast":  # ENTITY_AVAILABLE sent to the controller, not the multicast
                     available = checks.CONTROLLER_MAC + available[6:]
                 self.eth.inbox.append(available)
@@ -577,16 +895,18 @@ class SimulatedGuest:
         if pdu and pdu[0] == av.SUBTYPE_AECP:
             if self.broken == "foreign-controller-first":  # another controller's answer arrives first
                 foreign = bytearray(self.answer(frame, foreign=True))
-                foreign[26:34] = (checks.CONTROLLER_ID ^ 0xFF).to_bytes(8, "big")
+                struct.pack_into(">Q", foreign, CONTROLLER_ENTITY_ID, checks.CONTROLLER_ID ^ 0xFF)
                 self.eth.inbox.append(bytes(foreign))
             self.eth.inbox.append(self.altered(frame, self.answer(frame)))
 
     def from_usb(self, frame: bytes) -> None:
+        """A frame from the USB host's side: the relay passes it to eth0."""
         self.eth.inbox.append(frame)
 
     def answer(self, command: bytes, foreign: bool = False) -> bytes:
-        command_type = struct.unpack_from(">H", command, 14 + 22)[0]
-        payload = command[14 + 24:]
+        """The entity's response to an AEM command; foreign: as if to another controller, with other values."""
+        command_type = struct.unpack_from(">H", command, COMMAND_TYPE)[0]
+        payload = command[AEM_PAYLOAD:]
         if command_type == av.CMD_READ_DESCRIPTOR:
             configuration, _, kind, index = struct.unpack_from(">HHHH", payload, 0)
             if foreign or self.broken == "entity-mismatch":
@@ -596,38 +916,47 @@ class SimulatedGuest:
             if kind == av.DESCRIPTOR_ENTITY:
                 descriptor = entity_descriptor(named, self.configurations, self.current)
             elif kind == av.DESCRIPTOR_CONFIGURATION:
-                counts = {av.DESCRIPTOR_CONTROL: 65 if self.broken == "too-many-controls" else 2}
+                counts = {av.DESCRIPTOR_CONTROL: 65 if self.broken == "too-many-controls" else self.controls}
                 offset = 70 if self.broken == "counts-overlap-header" else 74
                 descriptor = configuration_descriptor(counts, index, offset)
             else:
                 self.control_reads.append(configuration)
                 if configuration != self.current:
                     return aem_response(command, 2, payload[:8])  # NO_SUCH_DESCRIPTOR
-                kinds = {0: OTHER_CONTROL, 1: av.CONTROL_TYPE_IDENTIFY}
-                if self.broken == "no-identify":
-                    kinds[1] = OTHER_CONTROL
-                descriptor = control_descriptor(kinds[index], index)
+                identify = index in self.identify_controls and self.broken != "no-identify"
+                descriptor = control_descriptor(av.CONTROL_TYPE_IDENTIFY if identify else OTHER_CONTROL, index)
                 if self.broken == "short-control":
                     descriptor = descriptor[:90]
             return aem_response(command, 0, payload[:4] + descriptor)
-        if command_type == av.CMD_SET_CONTROL and self.broken != "identify-stuck" and not foreign:
-            self.identify = payload[4]
+        if command_type == av.CMD_SET_CONTROL and not foreign:
+            self.set_controls.append(struct.unpack_from(">H", payload, 2)[0])
+            if self.broken != "identify-stuck":
+                self.identify = payload[4]
         return aem_response(command, 0, payload[:4] + bytes([self.identify ^ (0xFF if foreign else 0)]))
 
     def altered(self, command: bytes, response: bytes) -> bytes:
         """The response, with the one field a malformed-response defect breaks."""
         response = bytearray(response)
         if self.broken == "wrong-target":
-            response[18:26] = (ENTITY_ID ^ 1).to_bytes(8, "big")
+            struct.pack_into(">Q", response, TARGET_ENTITY_ID, ENTITY_ID ^ 1)
         elif self.broken == "wrong-source":
             response[6:12] = bytes.fromhex("025654009999")
         elif self.broken == "wrong-destination":
             response[0:6] = bytes.fromhex("025654009999")
         elif self.broken == "wrong-descriptor-index":
-            if struct.unpack_from(">H", command, 36)[0] == av.CMD_READ_DESCRIPTOR:
-                struct.pack_into(">H", response, 44, 99)
+            if struct.unpack_from(">H", command, COMMAND_TYPE)[0] == av.CMD_READ_DESCRIPTOR:
+                struct.pack_into(">H", response, RESPONSE_DESCRIPTOR_INDEX, 99)
         elif self.broken == "nonzero-version":
-            response[15] |= 0x10
+            response[SUBTYPE_DATA] |= 0x10
+        elif self.broken == "sv-set":
+            response[SUBTYPE_DATA] |= 0x80
+        elif self.broken == "unsolicited":  # the u bit: a notification, not this command's response
+            response[COMMAND_TYPE] |= 0x80
+        elif self.broken == "other-command":  # the response names a command type this one is not
+            struct.pack_into(">H", response, COMMAND_TYPE,
+                             struct.unpack_from(">H", response, COMMAND_TYPE)[0] ^ 0x0040)
+        elif self.broken == "other-sequence":  # the response to an earlier or later command
+            struct.pack_into(">H", response, SEQUENCE_ID, struct.unpack_from(">H", response, SEQUENCE_ID)[0] ^ 1)
         return bytes(response)
 
 
@@ -731,9 +1060,10 @@ class StartFailure(unittest.TestCase):
                 self.assertEqual(list(self.sockets.iterdir()), [])
 
     def smoke(self) -> int:
+        """run.smoke on the test's guest, quietly; its exit status."""
         (self.dir / "input").write_bytes(b"input")
         args = argparse.Namespace(report=str(self.dir / "report"), input=str(self.dir / "input"),
-                                  append=machine.DEFAULT_APPEND, require="", boot_timeout=1.0)
+                                  append=machine.DEFAULT_APPEND, require=set(), boot_timeout=1.0)
         with contextlib.redirect_stderr(io.StringIO()):
             return run.smoke(args, self.guest)
 
@@ -741,6 +1071,24 @@ class StartFailure(unittest.TestCase):
         machine.QEMU = "/nonexistent/qemu-system-aarch64"
         self.assertEqual(self.smoke(), 2)
         self.assertEqual(list(self.sockets.iterdir()), [])
+
+    def test_boot_exits_2_when_qemu_gives_no_guest(self):
+        """The interactive console: QEMU's error status is exit 2 with one line; a normal end is 0."""
+        saved = image.prepare, sys.argv
+        image.prepare = lambda _source, _work: self.guest
+        try:
+            for qemu, status in (("/nonexistent/qemu-system-aarch64", 2), (shutil.which("false"), 2),
+                                 (shutil.which("true"), 0)):
+                with self.subTest(qemu=qemu):
+                    machine.QEMU = qemu
+                    sys.argv = ["run.py", "boot", str(self.dir / "input"), "--work", str(self.dir / "work")]
+                    errors = io.StringIO()
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+                        self.assertEqual(run.main(), status)
+                    self.assertEqual(len(errors.getvalue().splitlines()), 1 if status else 0, errors.getvalue())
+                    self.assertEqual(list(self.sockets.iterdir()), [])
+        finally:
+            image.prepare, sys.argv = saved
 
     def test_unbindable_frame_socket_exits_2(self):
         """A socket directory too deep for a Unix socket path: no machine, exit 2, nothing left."""
@@ -752,7 +1100,10 @@ class StartFailure(unittest.TestCase):
 
 
 class Checks(unittest.TestCase):
+    """Every check against the simulated guest: conforming, then with each defect."""
+
     def results(self, guest: SimulatedGuest) -> dict[str, checks.Result]:
+        """Each check's result against this guest, by name."""
         return {r.name: r for r in checks.SmokeSet(guest).run()}
 
     def test_conforming_guest_passes(self):
@@ -789,6 +1140,10 @@ class Checks(unittest.TestCase):
                  "gadget-up failed (status 2) without the kernel refusing the absent UDC"),
                 ("gadget-missing-status", "configfs-gadget", "the gadget script stopped early: no up_rc"),
                 ("gadget-teardown-fails", "configfs-gadget", "gadget-down failed (status 1)"),
+                ("gadget-left-behind", "configfs-gadget", "gadget-down left the gadget behind"),
+                ("gadget-no-uac2", "configfs-gadget", "functions ['ncm.usb0']: want uac2 and ncm or ecm"),
+                ("gadget-ncm-not-winncm", "configfs-gadget", "NCM has no WINNCM compatible ID"),
+                ("gadget-udc-bound", "configfs-gadget", "UDC attribute is 'virtual-test-no-udc'"),
                 ("silent", "adp-discovery", "no ENTITY_AVAILABLE from 02:56:54:00:00:01"),
                 ("adp-unicast", "adp-discovery", "no ENTITY_AVAILABLE from 02:56:54:00:00:01 to the ADP multicast"),
                 ("entity-mismatch", "aecp-descriptors",
@@ -797,6 +1152,11 @@ class Checks(unittest.TestCase):
                 ("wrong-source", "aecp-descriptors", "sent from 02:56:54:00:99:99, not the entity's"),
                 ("wrong-destination", "aecp-descriptors", "sent to 02:56:54:00:99:99, not the controller"),
                 ("nonzero-version", "aecp-descriptors", "no valid AEM response to command 0x0004"),
+                ("sv-set", "aecp-descriptors", "no valid AEM response to command 0x0004"),
+                ("unsolicited", "aecp-descriptors", "rejected: command_type 0x0004 (unsolicited) is not "
+                                                    "the response to 0x0004"),
+                ("other-command", "aecp-descriptors", "rejected: command_type 0x0044 is not the response to 0x0004"),
+                ("other-sequence", "aecp-descriptors", "no valid AEM response to command 0x0004"),
                 ("wrong-descriptor-index", "aecp-descriptors", "answered with 0x0000/99"),
                 ("counts-overlap-header", "aecp-descriptors", "descriptor_counts_offset 70 overlaps"),
                 ("too-many-controls", "identify", "65 CONTROL descriptors, more than the 64 scanned"),
@@ -814,6 +1174,29 @@ class Checks(unittest.TestCase):
     def test_another_controllers_responses_are_ignored(self):
         results = self.results(SimulatedGuest("foreign-controller-first"))
         self.assertEqual({r.verdict for r in results.values()}, {"PASS"}, results)
+
+    def test_identify_control_boundaries(self):
+        """64 controls are scanned; ADP's index counts only when valid, and picks among several."""
+        guest = SimulatedGuest(controls=checks.MAX_CONTROLS, identify=(63,),
+                               adp_index=63)
+        self.assertEqual(self.results(guest)["identify"].verdict, "PASS")
+        self.assertEqual(guest.set_controls, [63, 63])
+        unnamed = SimulatedGuest(adp_index=0, index_valid=False)  # identify_control_index 0, marked invalid
+        self.assertEqual(self.results(unnamed)["identify"].verdict, "PASS", self.results(unnamed)["identify"])
+        several = SimulatedGuest(controls=4, identify=(1, 3), adp_index=3)
+        self.assertEqual(self.results(several)["identify"].data, {"control_index": 3})
+        self.assertEqual(several.set_controls, [3, 3])
+        result = self.results(SimulatedGuest(controls=4, identify=(1, 3), index_valid=False))["identify"]
+        self.assertEqual((result.verdict, result.detail),
+                         ("FAIL", "IDENTIFY controls [1, 3], and ADP marks no identify_control_index valid "
+                                  "to choose one"))
+
+    def test_stale_frames_do_not_answer_discovery(self):
+        """An ENTITY_AVAILABLE queued before discovery starts is drained, not taken as the answer."""
+        guest = SimulatedGuest("silent")
+        guest.eth.inbox.append(available_frame())
+        result = self.results(guest)["adp-discovery"]
+        self.assertEqual(result.verdict, "FAIL", result)
 
     def test_controls_are_read_in_the_current_configuration(self):
         guest = SimulatedGuest(configurations=2, current=1)

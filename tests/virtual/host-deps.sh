@@ -19,9 +19,10 @@ case "${1:-}" in
 esac
 
 # tool:Debian package. QEMU's -netdev dgram, which the frame ports use, needs 7.2 or later.
+# bash and timeout run shell-functions.sh, which reads the image's service scripts.
 tools="qemu-system-aarch64:qemu-system-arm fakeroot:fakeroot debugfs:e2fsprogs
 mke2fs:e2fsprogs mcopy:mtools mdir:mtools mtype:mtools sfdisk:fdisk curl:curl
-sha256sum:coreutils python3:python3"
+sha256sum:coreutils timeout:coreutils bash:bash python3:python3"
 
 path=$PATH:/usr/sbin:/sbin  # debugfs, mke2fs and sfdisk live there on Debian
 missing=

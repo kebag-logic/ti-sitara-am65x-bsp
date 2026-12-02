@@ -15,9 +15,10 @@ slot layout), else the kernel the default extlinux label of a FAT boot
 partition names. Its embedded configuration must enable every option of
 kernel/virt.config. The image is only read; everything made from it goes to
 the work directory, keyed by the input's sha256 so a second run reuses it.
-Anything that keeps an input from giving a guest, a failed staging tool
-included, is an InputError whose message carries the tool's own reason.
-Requirement VT-1 of docs/virtual-testing.md.
+Anything that keeps an input from giving a guest is an InputError with one
+line of reason: a failed staging tool (its own reason follows), and damaged
+compressed data. A prepared.json that does not read back is stale, so the
+guest is prepared again. Requirement VT-1 of docs/virtual-testing.md.
 """
 
 from __future__ import annotations
@@ -42,6 +43,9 @@ USB_MAC = "02:56:54:00:01:01"  # and this one usb0
 SECTOR = 512
 CHUNK = 1 << 20
 STDERR_LINES = 5  # of a failed tool's stderr, kept in the InputError: its reason, not its noise
+# What gzip and lzma raise for truncated or corrupt data (gzip.BadGzipFile is an
+# OSError); prepare() turns each into an InputError naming the input.
+DECOMPRESSION_ERRORS = (EOFError, lzma.LZMAError, zlib.error, gzip.BadGzipFile)
 
 
 class InputError(Exception):
@@ -59,6 +63,7 @@ class Guest:
 
 
 def sha256_file(path: Path) -> str:
+    """The file's sha256, in hex, read in CHUNK pieces."""
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for block in iter(lambda: stream.read(CHUNK), b""):
@@ -76,6 +81,7 @@ def _opener(head: bytes):
 
 
 def _is_tar(block: bytes) -> bool:
+    """Whether a first block carries the POSIX tar magic at offset 257."""
     return len(block) >= 262 and block[257:262] == b"ustar"
 
 
@@ -136,6 +142,7 @@ def _partitions(disk: Path) -> list[int]:
 
 
 def _ext4_has_init(disk: Path, offset: int) -> bool:
+    """Whether the ext4 partition at this byte offset holds /sbin/init (debugfs stat)."""
     stat = subprocess.run(["debugfs", "-R", "stat /sbin/init", f"{disk}?offset={offset}"],
                           text=True, capture_output=True)
     return stat.returncode == 0 and "Inode:" in stat.stdout
@@ -237,13 +244,34 @@ def _stamp(input_sha256: str) -> str:
     """What decides whether a prepared guest is still current: the input, and the code
     and options that stage, profile and vet it."""
     tools = b"".join((HERE / name).read_bytes()
-                     for name in ("guest-profile.sh", "stage-root.sh", "image.py", "kernel/virt.config"))
+                     for name in ("guest-profile.sh", "shell-functions.sh", "stage-root.sh", "image.py",
+                                  "kernel/virt.config"))
     return f"{input_sha256} {hashlib.sha256(tools).hexdigest()} {ETH_MAC} {USB_MAC}"
+
+
+def _recorded(stamp_file: Path) -> dict | None:
+    """What an earlier prepare() recorded, or None when it does not read back whole."""
+    try:
+        recorded = json.loads(stamp_file.read_text())
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(recorded, dict) or not all(isinstance(recorded.get(key), str)
+                                                 for key in ("stamp", "kind", "kernel_source")):
+        return None
+    return recorded
 
 
 def prepare(source: Path, work: Path, log=print) -> Guest:
     """Make (or reuse) the root disk and kernel for one input; InputError when impossible."""
-    source = source.resolve()
+    try:
+        return _prepare(source.resolve(), work, log)
+    except DECOMPRESSION_ERRORS as error:
+        raise InputError(f"{source}: its compressed data is damaged "
+                         f"({type(error).__name__}: {error})") from None
+
+
+def _prepare(source: Path, work: Path, log) -> Guest:
+    """prepare(), whose decompression errors the caller turns into an InputError."""
     if not source.is_file():
         raise InputError(f"{source}: no such file")
     kind = detect(source)
@@ -252,9 +280,9 @@ def prepare(source: Path, work: Path, log=print) -> Guest:
     out.mkdir(parents=True, exist_ok=True)
     stamp_file, root_disk, kernel = out / "prepared.json", out / "root.ext4", out / "Image"
     stamp = _stamp(digest)
-    if stamp_file.is_file():
-        recorded = json.loads(stamp_file.read_text())
-        if recorded.get("stamp") == stamp and root_disk.is_file() and kernel.is_file():
+    recorded = _recorded(stamp_file) if stamp_file.is_file() else None
+    if recorded is not None:
+        if recorded["stamp"] == stamp and root_disk.is_file() and kernel.is_file():
             log(f"reusing {out} (prepared from this input before)")
             return Guest(root_disk, kernel, recorded["kind"], recorded["kernel_source"])
 

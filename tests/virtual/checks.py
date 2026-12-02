@@ -38,6 +38,38 @@ NO_UDC = "virtual-test-no-udc"
 # missing key means the script stopped early.
 GADGET_KEYS = ("profile", "up_rc", "up_err", "udc_refused", "functions", "links", "udc",
                "down_rc", "after")
+# configfs-gadget's guest program, one step per line; Console.run runs it in a
+# subshell, as one line. Each step says why it is there.
+GADGET_SCRIPT = "; ".join((
+    # The gadget profile S99usb_gadgets would use: the bridge's (AVB_GADGET_ENV in
+    # avb.env) when the image has one, else tdm8.env.
+    "env=/etc/tdm8/tdm8.env",
+    "if [ -r /etc/avb/avb.env ]; then . /etc/avb/avb.env; "
+    "[ -n \"${AVB_GADGET_ENV:-}\" ] && [ -r \"$AVB_GADGET_ENV\" ] && env=$AVB_GADGET_ENV; fi",
+    "echo profile=$env",
+    # tdm8-uac2.sh reads its environment, then that profile: the absent UDC's name
+    # goes at the end of a copy, where it overrides the profile's own.
+    f"{{ cat $env; echo TDM8_UDC={NO_UDC}; }} > /tmp/vt-gadget.env",
+    "export TDM8_ENV=/tmp/vt-gadget.env",
+    # Start from no gadget: rcS may have built one, and the check must see this run's.
+    "/usr/sbin/tdm8-uac2.sh gadget-down >/dev/null 2>&1",
+    # The kernel's refusal is a dmesg line: count the lines first, to read only
+    # what gadget-up adds.
+    "logged=$(dmesg | wc -l)",
+    "/usr/sbin/tdm8-uac2.sh gadget-up 2>/tmp/vt-gadget.err; echo up_rc=$?",
+    # The error output, joined with | so it stays on its KEY=value line.
+    "echo up_err=$(tr '\\n' '|' < /tmp/vt-gadget.err)",
+    "echo udc_refused=$(dmesg | tail -n +$((logged + 1)) | grep -c \"couldn't find an available UDC\")",
+    "g=/sys/kernel/config/usb_gadget/g",
+    # A configuration's links are named function.instance, so grep '\\.' keeps
+    # them and drops its attributes (MaxPower, bmAttributes, strings).
+    "echo functions=$(ls $g/functions); echo links=$(ls $g/configs/*/ | grep '\\.')",
+    "echo udc=$(cat $g/UDC)",
+    "for f in $g/functions/ncm.*; do [ -d $f ] && echo ncm_id=$(cat $f/os_desc/interface.ncm/compatible_id); done",
+    # The teardown must succeed and remove the gadget directory.
+    "/usr/sbin/tdm8-uac2.sh gadget-down >/dev/null 2>&1; echo down_rc=$?",
+    "[ -d $g ] && echo after=left || echo after=removed",
+))
 
 
 @dataclass
@@ -53,6 +85,9 @@ class Result:
 class SmokeSet:
     """The checks against one machine, in the order run() runs them."""
 
+    # Each name is a method below, with "-" for "_"; run.py's --require reads this list.
+    CHECKS = ("guest", "configfs-gadget", "adp-discovery", "aecp-descriptors", "identify", "relay-untag")
+
     def __init__(self, machine: Machine):
         self.machine = machine
         self.results: dict[str, Result] = {}
@@ -63,11 +98,9 @@ class SmokeSet:
 
     def run(self) -> list[Result]:
         """Every check in order; a check that raises is a FAIL that names the exception."""
-        for check in (self.guest, self.configfs_gadget, self.adp_discovery,
-                      self.aecp_descriptors, self.identify, self.relay_untag):
-            name = check.__name__.replace("_", "-")
+        for name in self.CHECKS:
             try:
-                result = check()
+                result = getattr(self, name.replace("-", "_"))()
             except Exception as error:  # a broken check is a FAIL, never a crash of the set
                 result = Result(name, "FAIL", f"{type(error).__name__}: {error}")
             self.results[name] = result
@@ -76,6 +109,7 @@ class SmokeSet:
     # -- helpers ---------------------------------------------------------------------------------
 
     def _has(self, path: str) -> bool:
+        """Whether the guest has an executable file at path."""
         return self.machine.run(f"[ -x {path} ]")[0] == 0
 
     def _blocked(self, name: str, earlier: str, lacking: str) -> Result:
@@ -97,7 +131,9 @@ class SmokeSet:
         if response.target_entity_id != self.entity.entity_id:
             return f"target_entity_id 0x{response.target_entity_id:016x} is not the entity"
         if response.command_type != command_type or response.unsolicited:
-            return f"command_type 0x{response.command_type:04x} answers another command"
+            unsolicited = " (unsolicited)" if response.unsolicited else ""
+            return (f"command_type 0x{response.command_type:04x}{unsolicited} is not the response "
+                    f"to 0x{command_type:04x}")
         return None
 
     def _aem(self, command_type: int, payload: bytes) -> av.AemResponse:
@@ -112,6 +148,7 @@ class SmokeSet:
         rejected = []
 
         def answers(raw: bytes) -> bool:
+            """Whether a frame is the entity's valid answer; a rejected one is kept for the error."""
             response = av.parse_aem_response(raw)
             if (response is None or response.controller_entity_id != CONTROLLER_ID
                     or response.sequence_id != self.sequence):
@@ -168,29 +205,7 @@ class SmokeSet:
         name = "configfs-gadget"
         if not self._has("/usr/sbin/tdm8-uac2.sh"):
             return Result(name, "SKIP", "the image has no USB gadget script (tdm8-uac2.sh)")
-        # The profile S99usb_gadgets would use: the bridge's, when the image has one.
-        # The script sources it after reading its environment, so the absent UDC's
-        # name goes at the end of a copy, where it overrides the profile's own.
-        script = ("env=/etc/tdm8/tdm8.env; "
-                  "if [ -r /etc/avb/avb.env ]; then . /etc/avb/avb.env; "
-                  "[ -n \"${AVB_GADGET_ENV:-}\" ] && [ -r \"$AVB_GADGET_ENV\" ] && env=$AVB_GADGET_ENV; fi; "
-                  "echo profile=$env; "
-                  f"{{ cat $env; echo TDM8_UDC={NO_UDC}; }} > /tmp/vt-gadget.env; "
-                  "export TDM8_ENV=/tmp/vt-gadget.env; "
-                  "/usr/sbin/tdm8-uac2.sh gadget-down >/dev/null 2>&1; "
-                  "logged=$(dmesg | wc -l); "
-                  "/usr/sbin/tdm8-uac2.sh gadget-up 2>/tmp/vt-gadget.err; echo up_rc=$?; "
-                  "echo up_err=$(tr '\\n' '|' < /tmp/vt-gadget.err); "
-                  "echo udc_refused=$(dmesg | tail -n +$((logged + 1)) | "
-                  "grep -c \"couldn't find an available UDC\"); "
-                  "g=/sys/kernel/config/usb_gadget/g; "
-                  "echo functions=$(ls $g/functions); echo links=$(ls $g/configs/*/ | grep '\\.'); "
-                  "echo udc=$(cat $g/UDC); "
-                  "for f in $g/functions/ncm.*; do [ -d $f ] && "
-                  "echo ncm_id=$(cat $f/os_desc/interface.ncm/compatible_id); done; "
-                  "/usr/sbin/tdm8-uac2.sh gadget-down >/dev/null 2>&1; echo down_rc=$?; "
-                  "[ -d $g ] && echo after=left || echo after=removed")
-        _, out = self.machine.run(script, 120)
+        _, out = self.machine.run(GADGET_SCRIPT, 120)
         found = dict(re.findall(r"^(\w+)=(.*)$", out, re.M))
         missing = [key for key in GADGET_KEYS if key not in found]
         if missing:
@@ -233,6 +248,7 @@ class SmokeSet:
             return Result(name, "FAIL", f"milan-ctrld is installed but not running:\n{log.strip()}")
 
         def available(raw: bytes) -> bool:
+            """Whether a frame is the entity's ENTITY_AVAILABLE to the ADP multicast."""
             adp = av.parse_adp(raw)
             return (adp is not None and adp.source == ENTITY_MAC and adp.destination == av.ADP_MULTICAST
                     and adp.message_type == av.ADP_ENTITY_AVAILABLE)
@@ -271,7 +287,9 @@ class SmokeSet:
         """The IDENTIFY control follows SET_CONTROL and reads back through GET_CONTROL (clause 7.4.25-26).
 
         The CONTROL descriptors are read from the current configuration. When
-        ADP says identify_control_index is valid, it must name the same control.
+        ADP says identify_control_index is valid, it must name one of its
+        IDENTIFY controls, and that one is tested. Without it, the configuration
+        must have exactly one, as nothing says which of several to test.
         """
         name = "identify"
         if self.configuration is None:
@@ -279,15 +297,20 @@ class SmokeSet:
         controls = self.counts.get(av.DESCRIPTOR_CONTROL, 0)
         if controls > MAX_CONTROLS:
             return Result(name, "FAIL", f"{controls} CONTROL descriptors, more than the {MAX_CONTROLS} scanned")
-        index = next((i for i in range(controls)
-                      if av.control_type(self._descriptor(av.DESCRIPTOR_CONTROL, i, self.configuration))
-                      == av.CONTROL_TYPE_IDENTIFY), None)
-        if index is None:
+        identify = [i for i in range(controls)
+                    if av.control_type(self._descriptor(av.DESCRIPTOR_CONTROL, i, self.configuration))
+                    == av.CONTROL_TYPE_IDENTIFY]
+        if not identify:
             return Result(name, "FAIL", f"configuration {self.configuration} has no IDENTIFY control")
+        named = self.entity.identify_control_index
+        index = named if named in identify else identify[0]
         if (self.entity.entity_capabilities & av.AEM_IDENTIFY_CONTROL_INDEX_VALID
                 and self.entity.identify_control_index != index):
             return Result(name, "FAIL", f"ADP names IDENTIFY control {self.entity.identify_control_index}, "
-                                        f"the descriptors control {index}")
+                                        f"the descriptors control {', '.join(map(str, identify))}")
+        if not self.entity.entity_capabilities & av.AEM_IDENTIFY_CONTROL_INDEX_VALID and len(identify) > 1:
+            return Result(name, "FAIL", f"IDENTIFY controls {identify}, and ADP marks no "
+                                        "identify_control_index valid to choose one")
         seen = []
         for command, value in ((av.CMD_SET_CONTROL, 255), (av.CMD_GET_CONTROL, None),
                                (av.CMD_SET_CONTROL, 0), (av.CMD_GET_CONTROL, None)):

@@ -34,13 +34,19 @@ INPUT is a RAUC bundle, a root file system tarball or an SD card image. Compress
 
 A RAUC bundle needs `unsquashfs`. Set `UNSQUASHFS` to Buildroot's `output/host/bin/unsquashfs` when the host has none.
 
-`smoke` exits 0 when no check fails, 1 when one does, and 2 when the input or QEMU gives no guest.
+`smoke` exits 0 when no check fails, 1 when one does, and 2 when the input or QEMU gives no guest. `prepare` exits 2 the same way.
 
-The report lands beside the prepared guest, or in `--report DIR`.
+`boot` exits 0 when QEMU ends normally: Ctrl-A X, or the guest powers off. It exits 2 when QEMU cannot start or ends with an error status.
 
 Exit 2 always comes with a one-line reason. A failed staging tool, a profile refusal included, passes on the end of its own error output.
 
+Damaged compressed input, such as a truncated download, is exit 2 too. A usage error, such as an unknown `--require` name, exits 2 before anything is prepared.
+
+The report lands beside the prepared guest, or in `--report DIR`.
+
 The report holds `smoke.md`, `smoke.json`, the console log and QEMU's log. The prepared guest is cached in `tests/virtual/work/`, keyed by the input's sha256.
+
+A cache record that does not read back whole counts as stale, so the guest is prepared again.
 
 The console log, the report and error messages replace the kernel banner's build user and host with placeholders. No check needs them, and a report can become public.
 
@@ -74,16 +80,31 @@ The kernel's embedded configuration must enable every option in `tests/virtual/k
 - SD card mounts are removed from `/etc/fstab`.
 - The watchdog, root resizing, the PHC timestamp worker (`S41ptp0prio`) and RAUC's mark-good are skipped.
 
-With the AVB stack present, four service files change too:
+With the Milan bridge's AVB services present, three scripts change. Each change replaces one whole function, `start()`:
 
-- `avb.env`: `AVB_XSK` is emptied, so media uses packet sockets, as virtio has one queue pair.
-- `avb-shaper.sh`: `start()` keeps only the board's `vlan_up`, as virtio has no TX channels, PHY, mqprio or CBS.
+- `avb-shaper.sh`: `start()` keeps the board's `vlan_up` and its qdisc and class A file cleanup. It drops the TX channel, PHY, mqprio and CBS setup virtio lacks.
 - `avb-gptp.sh`: flexptpd takes software timestamps (`-s`), as virtio has no PHC.
-- `milan-bridge.sh`: the media daemon simulates the USB host (`-S 0`), as QEMU has no USB device controller.
+- `milan-bridge.sh`: the media daemon simulates the USB host (`-S 0`), as QEMU has no USB device controller. Without `-x`, it uses packet sockets, as virtio has one queue pair.
 
-Each AVB change first checks that the exact text it replaces is there once, as an active line. If a script changes shape, the profile refuses the image.
+`avb.env` is never edited, so every setting in it stays as the image has it.
 
-The shaper's whole `start()` must match, so no other duty is dropped with the ones virtio lacks.
+An image without these scripts keeps its services unchanged. Another AVB stack, such as the myir board's, boots as built.
+
+### How the profile checks a script
+
+`tests/virtual/shell-functions.sh` reads each script with bash's own parser. It never runs the script's commands, so a comment, a string or a here-document defines nothing.
+
+The profile refuses the image, with one line of reason, unless all of these hold:
+
+- the script parses under `sh -n` and `bash -n`;
+- its parsed `start()` equals the board's one the profile carries, so comments and layout may differ, but no command or word;
+- `start()` is a whole top-level command, defined once;
+- its dispatch, `case "${1:-status}" in`, runs `start()` alone for `start`;
+- the shaper defines `vlan_up()`, which the replacement calls.
+
+After the replacement, the script must still parse, define the profile's `start()`, keep every other function, and run the same top-level commands.
+
+The contract is what bash parses. A function made by `eval` or by sourcing another file is outside it.
 
 ## The checks
 
@@ -100,11 +121,15 @@ A SKIP names the missing piece. A check that needs an earlier one's result repea
 
 `--require` turns chosen SKIPs into FAILs, so a run on a full image cannot pass by skipping.
 
-An AEM response counts only if it comes from the entity to this controller, names the entity and the command, and has version 0.
+An AEM response counts only if it comes from the entity to this controller and names the entity and the command.
+
+Its sequence ID must also match, its `sv` and version must be 0, and it must not be unsolicited.
 
 A READ_DESCRIPTOR response must carry the descriptor asked for, in the configuration asked for. Descriptors shorter than their fixed fields are refused.
 
-When ADP marks `identify_control_index` valid, it must name the IDENTIFY control the descriptors show.
+When ADP marks `identify_control_index` valid, it must name one of the IDENTIFY controls the descriptors show, and that one is tested.
+
+Without a valid index, the configuration must have exactly one IDENTIFY control. Nothing would say which of several to test.
 
 Each check has failing-first cases in `selftest.py`. A simulated guest carries a defect, and the self-test proves the check FAILs, for the stated reason.
 
@@ -154,7 +179,7 @@ The workflow uses no `if:`, no cache and no action beyond checkout and upload-ar
 
 ## Adding a check
 
-1. Add a method to `SmokeSet` in `checks.py` and list it in `run.py`'s `CHECKS`.
+1. Add a method to `SmokeSet` in `checks.py` and list its name in `SmokeSet.CHECKS`, the one list `run.py` reads too.
 2. SKIP only when the image lacks the feature, and name what is missing.
 3. Teach `selftest.py`'s simulated guest the conforming behaviour and one defect, and assert the FAIL's reason.
 4. Add the row to the table above, and the limit to the list above.

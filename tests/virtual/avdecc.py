@@ -27,9 +27,18 @@ ADP_CONTROL_DATA_LENGTH = 56  # clause 6.2.1.7: the octets after entity_id
 AECP_AEM_COMMAND = 0
 AECP_AEM_RESPONSE = 1
 AECP_HEADER_AFTER_TARGET = 12  # controller_entity_id, sequence_id, u + command_type
+UNSOLICITED = 0x8000  # the u bit above command_type (clause 9.2)
 # The octet after the subtype holds sv (1 bit), version (3 bits) and
 # message_type (4 bits). 1722.1 PDUs are sent with sv and version 0.
 HEADER_SV_VERSION = 0xF0
+# The next 16 bits: status or valid_time (5 bits), then control_data_length.
+CONTROL_DATA_LENGTH_MASK = 0x07FF
+# Octet offsets in an AVTPDU. Every ADPDU and AECPDU starts with a 12-octet
+# common header: subtype, sv/version/message_type, status/length, then the
+# entity_id (ADP) or target_entity_id (AECP) at offset 4 (clauses 6.2 and 9.2).
+COMMON_HEADER = 12
+ADP_IDENTIFY_CONTROL_INDEX = 52  # after current_configuration_index (clause 6.2)
+AEM_PAYLOAD = 24  # an AEM PDU's command-specific data, after command_type (clause 9.2)
 
 # The ADPDU entity_capabilities bit saying identify_control_index names the
 # entity's IDENTIFY control (clause 6.2).
@@ -49,6 +58,14 @@ DESCRIPTOR_CONTROL = 0x001A
 ENTITY_LENGTH = 312
 CONFIGURATION_FIXED = 74
 CONTROL_FIXED = 104
+# Field offsets within those descriptors, from their clauses.
+ENTITY_NAME = 48  # entity_name, 64 octets (clause 7.2.1)
+ENTITY_FIRMWARE_VERSION = 116  # firmware_version, 64 octets
+ENTITY_CONFIGURATIONS = 308  # configurations_count, then current_configuration
+CONFIGURATION_COUNTS = 70  # descriptor_counts_count, then descriptor_counts_offset (clause 7.2.2)
+CONTROL_TYPE = 82  # control_type, an EUI-64 (clause 7.2.22)
+CONTROL_VALUES_OFFSET = 94  # values_offset, after control_type and reset_time
+STRING_LENGTH = 64  # every AVDECC string field
 
 CONTROL_TYPE_IDENTIFY = 0x90E0F00000000001  # clause 7.3.5.2
 STATUS_SUCCESS = 0
@@ -125,14 +142,14 @@ def adp_discover(source: bytes, entity_id: int = 0, vlan: tuple[int, int] | None
 def parse_adp(frame: bytes) -> Adpdu | None:
     """The ADPDU in a frame, or None when the frame is not a well-formed ADPDU."""
     pdu = avtp_payload(frame)
-    if pdu is None or len(pdu) < 12 + ADP_CONTROL_DATA_LENGTH or pdu[0] != SUBTYPE_ADP:
+    if pdu is None or len(pdu) < COMMON_HEADER + ADP_CONTROL_DATA_LENGTH or pdu[0] != SUBTYPE_ADP:
         return None
     if pdu[1] & HEADER_SV_VERSION:
         return None
-    if struct.unpack_from(">H", pdu, 2)[0] & 0x7FF != ADP_CONTROL_DATA_LENGTH:
+    if struct.unpack_from(">H", pdu, 2)[0] & CONTROL_DATA_LENGTH_MASK != ADP_CONTROL_DATA_LENGTH:
         return None
     entity_id, model_id, capabilities = struct.unpack_from(">QQI", pdu, 4)
-    identify_index = struct.unpack_from(">H", pdu, 52)[0]
+    identify_index = struct.unpack_from(">H", pdu, ADP_IDENTIFY_CONTROL_INDEX)[0]
     return Adpdu(frame[:6], frame[6:12], pdu[1] & 0x0F, entity_id, model_id, capabilities,
                  identify_index)
 
@@ -150,17 +167,18 @@ def aem_command(destination: bytes, source: bytes, target_entity_id: int,
 def parse_aem_response(frame: bytes) -> AemResponse | None:
     """The AEM_RESPONSE in a frame, or None when the frame is anything else."""
     pdu = avtp_payload(frame)
-    if pdu is None or len(pdu) < 24 or pdu[0] != SUBTYPE_AECP or pdu[1] & 0x0F != AECP_AEM_RESPONSE:
+    if (pdu is None or len(pdu) < AEM_PAYLOAD or pdu[0] != SUBTYPE_AECP
+            or pdu[1] & 0x0F != AECP_AEM_RESPONSE):
         return None
     if pdu[1] & HEADER_SV_VERSION:
         return None
     status_length = struct.unpack_from(">H", pdu, 2)[0]
-    length = status_length & 0x7FF
-    if length < AECP_HEADER_AFTER_TARGET or len(pdu) < 12 + length:
+    length = status_length & CONTROL_DATA_LENGTH_MASK
+    if length < AECP_HEADER_AFTER_TARGET or len(pdu) < COMMON_HEADER + length:
         return None
     target, controller, sequence, command = struct.unpack_from(">QQHH", pdu, 4)
-    return AemResponse(frame[:6], frame[6:12], target, controller, sequence, command & 0x7FFF,
-                       bool(command & 0x8000), status_length >> 11, pdu[24:12 + length])
+    return AemResponse(frame[:6], frame[6:12], target, controller, sequence, command & ~UNSOLICITED,
+                       bool(command & UNSOLICITED), status_length >> 11, pdu[AEM_PAYLOAD:COMMON_HEADER + length])
 
 
 def read_descriptor(descriptor_type: int, descriptor_index: int, configuration: int = 0) -> bytes:
@@ -199,12 +217,13 @@ def parse_entity_descriptor(descriptor: bytes) -> dict:
     if len(descriptor) < ENTITY_LENGTH or struct.unpack_from(">H", descriptor, 0)[0] != DESCRIPTOR_ENTITY:
         raise ValueError("not an ENTITY descriptor")
     entity_id, model_id = struct.unpack_from(">QQ", descriptor, 4)
-    configurations, current = struct.unpack_from(">HH", descriptor, 308)
+    configurations, current = struct.unpack_from(">HH", descriptor, ENTITY_CONFIGURATIONS)
     if current >= configurations:
         raise ValueError(f"current_configuration {current} of {configurations} configurations")
     return {"entity_id": entity_id, "entity_model_id": model_id,
-            "entity_name": _string(descriptor[48:112]),
-            "firmware_version": _string(descriptor[116:180]),
+            "entity_name": _string(descriptor[ENTITY_NAME:ENTITY_NAME + STRING_LENGTH]),
+            "firmware_version": _string(descriptor[ENTITY_FIRMWARE_VERSION:
+                                                   ENTITY_FIRMWARE_VERSION + STRING_LENGTH]),
             "configurations_count": configurations, "current_configuration": current}
 
 
@@ -213,7 +232,7 @@ def descriptor_counts(descriptor: bytes) -> dict[int, int]:
     if (len(descriptor) < CONFIGURATION_FIXED
             or struct.unpack_from(">H", descriptor, 0)[0] != DESCRIPTOR_CONFIGURATION):
         raise ValueError("not a CONFIGURATION descriptor")
-    count, offset = struct.unpack_from(">HH", descriptor, 70)
+    count, offset = struct.unpack_from(">HH", descriptor, CONFIGURATION_COUNTS)
     if offset < CONFIGURATION_FIXED:
         raise ValueError(f"descriptor_counts_offset {offset} overlaps the fixed fields")
     if offset + 4 * count > len(descriptor):
@@ -222,13 +241,13 @@ def descriptor_counts(descriptor: bytes) -> dict[int, int]:
 
 
 def control_type(descriptor: bytes) -> int:
-    """A CONTROL descriptor's control_type (clause 7.2.22, offset 82)."""
+    """A CONTROL descriptor's control_type (clause 7.2.22), once its fixed part and values_offset fit."""
     if len(descriptor) < CONTROL_FIXED or struct.unpack_from(">H", descriptor, 0)[0] != DESCRIPTOR_CONTROL:
         raise ValueError("not a CONTROL descriptor")
-    values_offset = struct.unpack_from(">H", descriptor, 94)[0]
+    values_offset = struct.unpack_from(">H", descriptor, CONTROL_VALUES_OFFSET)[0]
     if not CONTROL_FIXED <= values_offset <= len(descriptor):
         raise ValueError(f"CONTROL values_offset {values_offset} is outside the descriptor")
-    return struct.unpack_from(">Q", descriptor, 82)[0]
+    return struct.unpack_from(">Q", descriptor, CONTROL_TYPE)[0]
 
 
 def control_payload(descriptor_index: int, value: bytes | None = None) -> bytes:

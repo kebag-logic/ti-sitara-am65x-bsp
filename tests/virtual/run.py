@@ -8,9 +8,13 @@ usage: run.py smoke INPUT [--work DIR] [--report DIR] [--boot-timeout S] [--requ
 
 INPUT is a RAUC bundle, a root file system tarball or an SD card image (see
 image.py). smoke exits 0 when no check FAILs, 1 when one does, 2 when the
-input or QEMU cannot give a guest; prepare and boot exit 2 the same way. A
-SKIP names what the image lacks, or the earlier check whose FAIL it waits on;
---require turns the named checks' SKIP into FAIL (all: every check).
+input or QEMU cannot give a guest; prepare exits 2 the same way. boot exits
+0 when QEMU ends normally (Ctrl-A X, or the guest powers off) and 2 when it
+cannot start or exits with an error status. Every exit 2 prints one line of
+reason; a usage error, an unknown --require name included, exits 2 before
+anything is prepared. A SKIP names what the image lacks, or the earlier check
+whose FAIL it waits on; --require turns the named checks' SKIP into FAIL (all:
+every check).
 docs/virtual-testing.md says what a PASS here proves and what it cannot
 (requirements VT-1 and VT-2 there).
 """
@@ -32,7 +36,7 @@ import checks  # noqa: E402  (after the path above)
 import image  # noqa: E402
 import machine  # noqa: E402
 
-CHECKS = ("guest", "configfs-gadget", "adp-discovery", "aecp-descriptors", "identify", "relay-untag")
+CHECKS = checks.SmokeSet.CHECKS
 
 
 def report(results: list[checks.Result], out: Path, meta: dict) -> None:
@@ -58,21 +62,25 @@ def report(results: list[checks.Result], out: Path, meta: dict) -> None:
 
 
 def required(spec: str) -> set[str]:
-    """The checks --require names ('all' is every check); exits on an unknown name."""
+    """The checks --require names ('all' is every check).
+
+    argparse calls it on the argument, so an unknown name is a usage error
+    (exit 2) before any input is prepared.
+    """
     names = set(CHECKS) if spec == "all" else {n for n in spec.split(",") if n}
     unknown = names - set(CHECKS)
     if unknown:
-        raise SystemExit(f"--require: unknown checks {sorted(unknown)}; known: {', '.join(CHECKS)}")
+        raise argparse.ArgumentTypeError(f"unknown checks {sorted(unknown)}; known: {', '.join(CHECKS)}")
     return names
 
 
 def smoke(args, guest: image.Guest) -> int:
+    """Boot the guest, run every check, write the report; the exit status (module docstring)."""
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = Path(args.report) if args.report else guest.root_disk.parent / f"smoke-{stamp}"
     out.mkdir(parents=True, exist_ok=True)
     meta = {"input": Path(args.input).name, "input_sha256": image.sha256_file(Path(args.input)),
             "kind": guest.kind, "kernel_source": guest.kernel_source}
-    must = required(args.require)
     try:
         vm = machine.Machine(guest, out, args.append)
         vm.start()
@@ -87,7 +95,7 @@ def smoke(args, guest: image.Guest) -> int:
             return 2
         results = checks.SmokeSet(vm).run()
     for r in results:
-        if r.verdict == "SKIP" and r.name in must:
+        if r.verdict == "SKIP" and r.name in args.require:
             r.verdict, r.detail = "FAIL", f"required, but skipped: {r.detail}"
     report(results, out, meta)
     print(f"report: {out}")
@@ -95,6 +103,7 @@ def smoke(args, guest: image.Guest) -> int:
 
 
 def main() -> int:
+    """The command line; the exit status (module docstring)."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("command", choices=("smoke", "boot", "prepare"))
     parser.add_argument("input", help="RAUC bundle, root file system tarball or SD card image")
@@ -103,7 +112,7 @@ def main() -> int:
     parser.add_argument("--report", help="smoke report directory (default: beside the prepared guest)")
     parser.add_argument("--boot-timeout", type=float, default=300.0,
                         help="seconds from QEMU's start to the end of the guest's rcS")
-    parser.add_argument("--require", default="",
+    parser.add_argument("--require", default=set(), type=required,
                         help="comma-separated checks whose SKIP is a FAIL, or 'all'")
     parser.add_argument("--append", default=machine.DEFAULT_APPEND, help="the kernel command line")
     args = parser.parse_args()
@@ -124,7 +133,12 @@ def main() -> int:
             print(f"boot: {error}", file=sys.stderr)
             return 2
         with vm:
-            return vm.process.wait()
+            status = vm.process.wait()
+        if status:
+            print(f"boot: QEMU exited with status {status}: no guest (QEMU's reason is above)",
+                  file=sys.stderr)
+            return 2
+        return 0
     return smoke(args, guest)
 
 
