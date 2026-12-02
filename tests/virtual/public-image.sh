@@ -7,7 +7,7 @@
 # differs from the pin: the CI never boots an image it did not pin.
 # The pin is the pb2-ethcap-2026.10.07-r2 release (README.pb2-ethcap.md). Its
 # kernel is not PREEMPT_RT and it has no AVB services, so the AVDECC and relay
-# checks SKIP.
+# checks SKIP. Requirement VT-7 of docs/virtual-testing.md.
 
 set -eu
 

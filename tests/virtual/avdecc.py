@@ -4,7 +4,9 @@
 Builds and parses raw Ethernet frames carrying IEEE 1722.1-2021 ADPDUs
 (clause 6.2) and AECP AEM PDUs (clauses 9.2 and 7.4). Every function is pure:
 no sockets, no clock, so the self-tests exercise the same code the smoke set
-puts on the wire.
+puts on the wire. A parser returns None, or raises ValueError, for any frame or
+descriptor whose fixed fields do not fit the layout: the checks then report
+what was wrong instead of reading past it (docs/virtual-testing.md, VT-3).
 """
 
 from __future__ import annotations
@@ -25,6 +27,13 @@ ADP_CONTROL_DATA_LENGTH = 56  # clause 6.2.1.7: the octets after entity_id
 AECP_AEM_COMMAND = 0
 AECP_AEM_RESPONSE = 1
 AECP_HEADER_AFTER_TARGET = 12  # controller_entity_id, sequence_id, u + command_type
+# The octet after the subtype holds sv (1 bit), version (3 bits) and
+# message_type (4 bits). 1722.1 PDUs are sent with sv and version 0.
+HEADER_SV_VERSION = 0xF0
+
+# The ADPDU entity_capabilities bit saying identify_control_index names the
+# entity's IDENTIFY control (clause 6.2).
+AEM_IDENTIFY_CONTROL_INDEX_VALID = 0x00004000
 
 CMD_READ_DESCRIPTOR = 0x0004
 CMD_SET_CONTROL = 0x0018
@@ -34,20 +43,27 @@ DESCRIPTOR_ENTITY = 0x0000
 DESCRIPTOR_CONFIGURATION = 0x0001
 DESCRIPTOR_CONTROL = 0x001A
 
-CONTROL_TYPE_IDENTIFY = 0x90E0F00000000001  # clause 7.3.4, Table 7-104
+# The fixed part of each descriptor the smoke set reads, in octets: ENTITY is
+# fixed-size (clause 7.2.1); CONFIGURATION's descriptor_counts and CONTROL's
+# values follow their fixed fields (clauses 7.2.2 and 7.2.22).
+ENTITY_LENGTH = 312
+CONFIGURATION_FIXED = 74
+CONTROL_FIXED = 104
+
+CONTROL_TYPE_IDENTIFY = 0x90E0F00000000001  # clause 7.3.5.2
 STATUS_SUCCESS = 0
 
 
 @dataclass(frozen=True)
 class Adpdu:
-    """The ADPDU fields the smoke set reads, plus the sender's MAC."""
+    """The ADPDU fields the smoke set reads, plus the frame's addresses."""
 
+    destination: bytes
     source: bytes
     message_type: int
     entity_id: int
     entity_model_id: int
     entity_capabilities: int
-    available_index: int
     identify_control_index: int
 
 
@@ -55,6 +71,7 @@ class Adpdu:
 class AemResponse:
     """One AECP AEM response; command_type has the unsolicited bit removed."""
 
+    destination: bytes
     source: bytes
     target_entity_id: int
     controller_entity_id: int
@@ -110,13 +127,14 @@ def parse_adp(frame: bytes) -> Adpdu | None:
     pdu = avtp_payload(frame)
     if pdu is None or len(pdu) < 12 + ADP_CONTROL_DATA_LENGTH or pdu[0] != SUBTYPE_ADP:
         return None
+    if pdu[1] & HEADER_SV_VERSION:
+        return None
     if struct.unpack_from(">H", pdu, 2)[0] & 0x7FF != ADP_CONTROL_DATA_LENGTH:
         return None
     entity_id, model_id, capabilities = struct.unpack_from(">QQI", pdu, 4)
-    available_index = struct.unpack_from(">I", pdu, 36)[0]
     identify_index = struct.unpack_from(">H", pdu, 52)[0]
-    return Adpdu(frame[6:12], pdu[1] & 0x0F, entity_id, model_id, capabilities,
-                 available_index, identify_index)
+    return Adpdu(frame[:6], frame[6:12], pdu[1] & 0x0F, entity_id, model_id, capabilities,
+                 identify_index)
 
 
 def aem_command(destination: bytes, source: bytes, target_entity_id: int,
@@ -134,24 +152,40 @@ def parse_aem_response(frame: bytes) -> AemResponse | None:
     pdu = avtp_payload(frame)
     if pdu is None or len(pdu) < 24 or pdu[0] != SUBTYPE_AECP or pdu[1] & 0x0F != AECP_AEM_RESPONSE:
         return None
+    if pdu[1] & HEADER_SV_VERSION:
+        return None
     status_length = struct.unpack_from(">H", pdu, 2)[0]
     length = status_length & 0x7FF
     if length < AECP_HEADER_AFTER_TARGET or len(pdu) < 12 + length:
         return None
     target, controller, sequence, command = struct.unpack_from(">QQHH", pdu, 4)
-    return AemResponse(frame[6:12], target, controller, sequence, command & 0x7FFF,
+    return AemResponse(frame[:6], frame[6:12], target, controller, sequence, command & 0x7FFF,
                        bool(command & 0x8000), status_length >> 11, pdu[24:12 + length])
 
 
 def read_descriptor(descriptor_type: int, descriptor_index: int, configuration: int = 0) -> bytes:
-    """READ_DESCRIPTOR's command payload (clause 7.4.5.1)."""
+    """READ_DESCRIPTOR's command payload (clause 7.4.5.1).
+
+    configuration is the CONFIGURATION that holds the descriptor; it is 0 for
+    the ENTITY and for a CONFIGURATION itself, which descriptor_index selects.
+    """
     return struct.pack(">HHHH", configuration, 0, descriptor_type, descriptor_index)
 
 
-def descriptor_of(response_payload: bytes) -> bytes:
-    """The descriptor inside a READ_DESCRIPTOR response, after configuration_index and reserved."""
+def descriptor_of(response_payload: bytes, descriptor_type: int, descriptor_index: int,
+                  configuration: int = 0) -> bytes:
+    """The descriptor in a READ_DESCRIPTOR response, which must be the one requested.
+
+    The response repeats configuration_index, then carries the descriptor,
+    whose first fields are its type and index (clause 7.4.5.2).
+    """
     if len(response_payload) < 8:
         raise ValueError("READ_DESCRIPTOR response too short for a descriptor")
+    got_configuration, _, got_type, got_index = struct.unpack_from(">HHHH", response_payload, 0)
+    if (got_configuration, got_type, got_index) != (configuration, descriptor_type, descriptor_index):
+        raise ValueError(f"READ_DESCRIPTOR for 0x{descriptor_type:04x}/{descriptor_index} in "
+                         f"configuration {configuration} answered with 0x{got_type:04x}/{got_index} "
+                         f"in configuration {got_configuration}")
     return response_payload[4:]
 
 
@@ -162,10 +196,12 @@ def _string(raw: bytes) -> str:
 
 def parse_entity_descriptor(descriptor: bytes) -> dict:
     """The ENTITY descriptor fields the smoke report records (clause 7.2.1)."""
-    if len(descriptor) < 312 or struct.unpack_from(">H", descriptor, 0)[0] != DESCRIPTOR_ENTITY:
+    if len(descriptor) < ENTITY_LENGTH or struct.unpack_from(">H", descriptor, 0)[0] != DESCRIPTOR_ENTITY:
         raise ValueError("not an ENTITY descriptor")
     entity_id, model_id = struct.unpack_from(">QQ", descriptor, 4)
     configurations, current = struct.unpack_from(">HH", descriptor, 308)
+    if current >= configurations:
+        raise ValueError(f"current_configuration {current} of {configurations} configurations")
     return {"entity_id": entity_id, "entity_model_id": model_id,
             "entity_name": _string(descriptor[48:112]),
             "firmware_version": _string(descriptor[116:180]),
@@ -174,9 +210,12 @@ def parse_entity_descriptor(descriptor: bytes) -> dict:
 
 def descriptor_counts(descriptor: bytes) -> dict[int, int]:
     """A CONFIGURATION descriptor's descriptor_counts, as {descriptor_type: count} (clause 7.2.2)."""
-    if len(descriptor) < 74 or struct.unpack_from(">H", descriptor, 0)[0] != DESCRIPTOR_CONFIGURATION:
+    if (len(descriptor) < CONFIGURATION_FIXED
+            or struct.unpack_from(">H", descriptor, 0)[0] != DESCRIPTOR_CONFIGURATION):
         raise ValueError("not a CONFIGURATION descriptor")
     count, offset = struct.unpack_from(">HH", descriptor, 70)
+    if offset < CONFIGURATION_FIXED:
+        raise ValueError(f"descriptor_counts_offset {offset} overlaps the fixed fields")
     if offset + 4 * count > len(descriptor):
         raise ValueError("descriptor_counts runs past the descriptor")
     return dict(struct.unpack_from(">HH", descriptor, offset + 4 * i) for i in range(count))
@@ -184,8 +223,11 @@ def descriptor_counts(descriptor: bytes) -> dict[int, int]:
 
 def control_type(descriptor: bytes) -> int:
     """A CONTROL descriptor's control_type (clause 7.2.22, offset 82)."""
-    if len(descriptor) < 90 or struct.unpack_from(">H", descriptor, 0)[0] != DESCRIPTOR_CONTROL:
+    if len(descriptor) < CONTROL_FIXED or struct.unpack_from(">H", descriptor, 0)[0] != DESCRIPTOR_CONTROL:
         raise ValueError("not a CONTROL descriptor")
+    values_offset = struct.unpack_from(">H", descriptor, 94)[0]
+    if not CONTROL_FIXED <= values_offset <= len(descriptor):
+        raise ValueError(f"CONTROL values_offset {values_offset} is outside the descriptor")
     return struct.unpack_from(">Q", descriptor, 82)[0]
 
 

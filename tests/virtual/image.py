@@ -15,6 +15,9 @@ slot layout), else the kernel the default extlinux label of a FAT boot
 partition names. Its embedded configuration must enable every option of
 kernel/virt.config. The image is only read; everything made from it goes to
 the work directory, keyed by the input's sha256 so a second run reuses it.
+Anything that keeps an input from giving a guest, a failed staging tool
+included, is an InputError whose message carries the tool's own reason.
+Requirement VT-1 of docs/virtual-testing.md.
 """
 
 from __future__ import annotations
@@ -29,6 +32,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,6 +41,7 @@ ETH_MAC = "02:56:54:00:00:01"  # locally administered; the guest names this NIC 
 USB_MAC = "02:56:54:00:01:01"  # and this one usb0
 SECTOR = 512
 CHUNK = 1 << 20
+STDERR_LINES = 5  # of a failed tool's stderr, kept in the InputError: its reason, not its noise
 
 
 class InputError(Exception):
@@ -96,8 +101,17 @@ def detect(path: Path) -> str:
     raise InputError(f"{path}: not a RAUC bundle, a root file system tarball or a disk image")
 
 
-def _run(*args: str, **kwargs) -> subprocess.CompletedProcess:
-    return subprocess.run(args, check=True, text=True, capture_output=True, **kwargs)
+def _run(*args: str) -> subprocess.CompletedProcess:
+    """Run one staging tool; InputError with the end of its stderr when it fails."""
+    tool = Path(args[0]).name
+    try:
+        return subprocess.run(args, check=True, text=True, capture_output=True)
+    except FileNotFoundError:
+        raise InputError(f"{tool} is not installed (tests/virtual/host-deps.sh lists the host tools)") from None
+    except subprocess.CalledProcessError as error:
+        reason = "\n".join(error.stderr.strip().splitlines()[-STDERR_LINES:]) or "no error output"
+        what = Path(args[2]).name if tool == "fakeroot" else tool  # fakeroot runs stage-root.sh
+        raise InputError(f"{what} failed (exit status {error.returncode}):\n{reason}") from None
 
 
 def _plain_image(path: Path, scratch: Path) -> Path:
@@ -114,7 +128,9 @@ def _plain_image(path: Path, scratch: Path) -> Path:
 
 def _partitions(disk: Path) -> list[int]:
     """Byte offsets of the disk image's partitions, in table order."""
-    table = json.loads(_run("sfdisk", "-J", str(disk)).stdout)["partitiontable"]
+    table = json.loads(_run("sfdisk", "-J", str(disk)).stdout).get("partitiontable")
+    if not table:
+        raise InputError(f"{disk.name}: sfdisk finds no partition table")
     sector = int(table.get("sectorsize", SECTOR))
     return [int(part["start"]) * sector for part in table.get("partitions", [])]
 
@@ -171,7 +187,10 @@ def _raucb_rootfs(bundle: Path, scratch: Path) -> Path:
     content = scratch / "bundle"
     _run(unsquashfs, "-no-xattrs", "-d", str(content), str(bundle))
     manifest = configparser.ConfigParser()
-    manifest.read(content / "manifest.raucm")
+    try:
+        manifest.read(content / "manifest.raucm")
+    except configparser.Error as error:
+        raise InputError(f"{bundle}: its manifest does not parse: {error}") from None
     if not manifest.has_option("image.rootfs", "filename"):
         raise InputError(f"{bundle}: its manifest has no [image.rootfs] filename")
     tarball = content / manifest.get("image.rootfs", "filename")
@@ -195,7 +214,10 @@ def kernel_config(kernel: Path) -> dict[str, str] | None:
     end = data.find(b"IKCFG_ED", start)
     if start < 0 or end < 0:
         return None
-    text = gzip.decompress(data[start + 8:end]).decode()
+    try:
+        text = gzip.decompress(data[start + 8:end]).decode()
+    except (OSError, EOFError, zlib.error, UnicodeDecodeError) as error:
+        raise InputError(f"the kernel's embedded configuration does not decompress: {error}") from None
     return dict(re.findall(r"^(CONFIG_\w+)=(.*)$", text, re.M))
 
 
@@ -212,8 +234,10 @@ def missing_options(config: dict[str, str]) -> list[str]:
 
 
 def _stamp(input_sha256: str) -> str:
-    """What decides whether a prepared guest is still current: the input and the staging code."""
-    tools = b"".join((HERE / name).read_bytes() for name in ("guest-profile.sh", "stage-root.sh"))
+    """What decides whether a prepared guest is still current: the input, and the code
+    and options that stage, profile and vet it."""
+    tools = b"".join((HERE / name).read_bytes()
+                     for name in ("guest-profile.sh", "stage-root.sh", "image.py", "kernel/virt.config"))
     return f"{input_sha256} {hashlib.sha256(tools).hexdigest()} {ETH_MAC} {USB_MAC}"
 
 

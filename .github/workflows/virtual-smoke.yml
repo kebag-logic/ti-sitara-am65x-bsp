@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# The virtual smoke set (docs/virtual-testing.md) on every pull request
-# and on every push to main: the host-side self-tests, then the public release
-# image booted under QEMU with the control-plane checks.
+# The virtual smoke set (docs/virtual-testing.md, requirement VT-7) on every
+# pull request and on every push to main: the host-side self-tests, then the
+# public release image booted under QEMU with the control-plane checks.
 #
 # Runs as it is under act and under a plain bash runner, so a local run is the
 # same job: no `if:`, no cache, and only checkout and upload-artifact as

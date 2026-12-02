@@ -2,9 +2,23 @@
 
 `tests/virtual/` boots a built image under QEMU and runs a control-plane smoke set. It needs no board, no root and no network.
 
-It answers one question before a board is touched: does this image start its services and speak AVDECC correctly?
+It answers one question before a board is touched: does this image boot, run its init scripts, and answer the smoke set's AVDECC commands as it should?
 
 Timing and hardware stay board-only. The section [What it cannot prove](#what-it-cannot-prove) lists exactly what a PASS here does not cover.
+
+## Requirements
+
+The scripts' comments cite these by ID.
+
+| ID | requirement |
+|---|---|
+| VT-1 | One command turns a built bundle or image into a guest and boots it, with the image only read. |
+| VT-2 | The smoke set reports PASS, FAIL or SKIP per check, with one line saying why. |
+| VT-3 | An AVDECC answer counts only if it is the entity's well-formed reply to the command sent. |
+| VT-4 | No root, tap, bridge or host network; no build user or host in a report. |
+| VT-5 | The guest differs from the image only in the profile changes listed below. |
+| VT-6 | Each check has a self-test that fails it for its stated reason. |
+| VT-7 | CI runs the self-tests and the smoke set on every pull request, and `act` reproduces it. |
 
 ## One command
 
@@ -20,11 +34,17 @@ INPUT is a RAUC bundle, a root file system tarball or an SD card image. Compress
 
 A RAUC bundle needs `unsquashfs`. Set `UNSQUASHFS` to Buildroot's `output/host/bin/unsquashfs` when the host has none.
 
-`smoke` exits 0 when no check fails, 1 when one does, and 2 when the input gives no guest. The report lands beside the prepared guest, or in `--report DIR`.
+`smoke` exits 0 when no check fails, 1 when one does, and 2 when the input or QEMU gives no guest.
+
+The report lands beside the prepared guest, or in `--report DIR`.
+
+Exit 2 always comes with a one-line reason. A failed staging tool, a profile refusal included, passes on the end of its own error output.
 
 The report holds `smoke.md`, `smoke.json`, the console log and QEMU's log. The prepared guest is cached in `tests/virtual/work/`, keyed by the input's sha256.
 
-The console log replaces the kernel banner's build user and host with placeholders. A report can become a public CI artifact, and no check needs them.
+The console log, the report and error messages replace the kernel banner's build user and host with placeholders. No check needs them, and a report can become public.
+
+A banner cut off before its closing parenthesis, by a timeout or by QEMU's exit, loses everything after the parenthesis.
 
 ## The virtual machine
 
@@ -48,37 +68,55 @@ The kernel's embedded configuration must enable every option in `tests/virtual/k
 `guest-profile.sh` adapts the copied root before boot. Every change is printed on the console and recorded in the report.
 
 - The board's serial getty is off; a root shell runs on the PL011.
-- The two virtio NICs are named eth0 and usb0, then raised with no address.
-- SD card mounts, the watchdog, root resizing and RAUC's mark-good are skipped.
-- With the AVB stack present, media uses packet sockets, as virtio has one queue pair.
-- The shaper only makes the AVB VLAN, as virtio has no mqprio or CBS offload.
-- gPTP runs with software timestamps, as virtio has no PHC.
-- The media daemon simulates the USB host's clock, as QEMU has no USB device controller.
+- Kernel messages are kept off the console (`dmesg -n 1`), because the host types commands into it.
+- The two virtio NICs are named eth0 and usb0 before rcS, then raised with no address.
+- `/etc/network/interfaces` is replaced: loopback only, no address and no DHCP client.
+- SD card mounts are removed from `/etc/fstab`.
+- The watchdog, root resizing, the PHC timestamp worker (`S41ptp0prio`) and RAUC's mark-good are skipped.
 
-Each AVB change checks the exact text it replaces. If a service script changes shape, the profile refuses the image instead of guessing.
+With the AVB stack present, four service files change too:
+
+- `avb.env`: `AVB_XSK` is emptied, so media uses packet sockets, as virtio has one queue pair.
+- `avb-shaper.sh`: `start()` keeps only the board's `vlan_up`, as virtio has no TX channels, PHY, mqprio or CBS.
+- `avb-gptp.sh`: flexptpd takes software timestamps (`-s`), as virtio has no PHC.
+- `milan-bridge.sh`: the media daemon simulates the USB host (`-S 0`), as QEMU has no USB device controller.
+
+Each AVB change first checks that the exact text it replaces is there once, as an active line. If a script changes shape, the profile refuses the image.
+
+The shaper's whole `start()` must match, so no other duty is dropped with the ones virtio lacks.
 
 ## The checks
 
 | check | PASS means | SKIP when |
 |---|---|---|
 | `guest` | aarch64, 4 CPUs, eth0 and usb0 present; the report says whether the kernel is PREEMPT_RT | never |
-| `configfs-gadget` | the gadget script builds its UAC2 and network functions, links them, refuses an absent UDC and tears down | no `tdm8-uac2.sh` |
+| `configfs-gadget` | the gadget script builds its UAC2 and network functions and links them; the kernel refuses the absent UDC; it tears down | no `tdm8-uac2.sh` |
 | `adp-discovery` | ENTITY_DISCOVER on eth0 gets ENTITY_AVAILABLE from the entity | no `milan-ctrld` |
-| `aecp-descriptors` | READ_DESCRIPTOR returns the ENTITY and the current CONFIGURATION | no entity found |
-| `identify` | the IDENTIFY control takes SET_CONTROL 255 then 0, and GET_CONTROL reads each back | no descriptors read |
+| `aecp-descriptors` | READ_DESCRIPTOR returns the ENTITY and the current CONFIGURATION | as `adp-discovery`, or it FAILed |
+| `identify` | the current configuration has an IDENTIFY control; it takes SET_CONTROL 255 then 0, and GET_CONTROL reads each back | as `aecp-descriptors`, or it FAILed |
 | `relay-untag` | a priority-tagged ADP frame reaches usb0 untagged, ADP from usb0 reaches eth0, an AAF frame stays off usb0 | no `control-relay.sh` |
 
-A SKIP always names the missing piece. `--require` turns chosen SKIPs into FAILs, so a run on a full image cannot pass by skipping.
+A SKIP names the missing piece. A check that needs an earlier one's result repeats that SKIP, or names the earlier check that FAILed.
 
-Each check has a failing-first case in `selftest.py`. A simulated guest carries the defect, and the self-test proves the check reports FAIL.
+`--require` turns chosen SKIPs into FAILs, so a run on a full image cannot pass by skipping.
+
+An AEM response counts only if it comes from the entity to this controller, names the entity and the command, and has version 0.
+
+A READ_DESCRIPTOR response must carry the descriptor asked for, in the configuration asked for. Descriptors shorter than their fixed fields are refused.
+
+When ADP marks `identify_control_index` valid, it must name the IDENTIFY control the descriptors show.
+
+Each check has failing-first cases in `selftest.py`. A simulated guest carries a defect, and the self-test proves the check FAILs, for the stated reason.
 
 ## What a PASS proves
 
-- The image boots its own kernel and init on the board's CPU complex.
-- Its init scripts start the services in their real order, with the image's own configuration.
-- The AVDECC entity answers discovery and AEM commands with well-formed frames.
-- The control relay's traffic-control rules copy, untag and block frames as designed.
-- The gadget script's configfs work is complete up to binding.
+- The image boots its own kernel and init on the board's CPU complex, and rcS runs to completion.
+- The services the checks probe are running: `milan-ctrld`, and the control relay by its own status.
+- The entity answers the smoke set's discovery and AEM commands, with the fields the checks validate.
+- The control relay copies, untags and blocks the three probe frames as designed.
+- The gadget script builds and links every function, and fails only at binding, for the absent UDC.
+
+Init scripts the checks do not probe may fail without a FAIL here. Their output is in the console log.
 
 ## What it cannot prove
 
@@ -98,6 +136,8 @@ The board's hardware is absent, so none of its drivers run here.
 
 Interoperability is limited to the frames the smoke set itself sends. Other controllers and other entities are board work.
 
+The AVDECC checks validate the fields they read, not every field of every PDU. Full protocol conformance is board work too.
+
 A profiled guest differs from the shipped image in the listed ways. A PASS covers that profiled guest, not the shipped bytes.
 
 ## In CI
@@ -116,5 +156,5 @@ The workflow uses no `if:`, no cache and no action beyond checkout and upload-ar
 
 1. Add a method to `SmokeSet` in `checks.py` and list it in `run.py`'s `CHECKS`.
 2. SKIP only when the image lacks the feature, and name what is missing.
-3. Teach `selftest.py`'s simulated guest the conforming behaviour and one defect.
+3. Teach `selftest.py`'s simulated guest the conforming behaviour and one defect, and assert the FAIL's reason.
 4. Add the row to the table above, and the limit to the list above.

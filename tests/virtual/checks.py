@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """The control-plane smoke set, run against one booted guest.
 
-Each check returns PASS, FAIL or SKIP with one line saying why. A check
-SKIPs only when the image does not carry what it tests (the AVDECC entity
-daemon, the USB control relay, the gadget script), and the line names the
-missing piece. Checks run in order and later ones read what earlier ones
-found (the entity ADP discovered, the descriptors AECP read).
+Each check returns PASS, FAIL or SKIP with one line saying why. A check SKIPs
+when the image does not carry what it tests (the AVDECC entity daemon, the USB
+control relay, the gadget script), and the line names the missing piece. A
+check that needs an earlier one's result (the entity ADP discovered, the
+configuration AECP read) SKIPs when that check could not give it: the line then
+repeats the earlier SKIP's missing piece, or names the earlier check that
+FAILed. Requirements VT-2 and VT-3 of docs/virtual-testing.md.
 """
 
 from __future__ import annotations
@@ -16,10 +18,10 @@ import struct
 from dataclasses import dataclass, field
 
 import avdecc as av
-from image import ETH_MAC, USB_MAC
+from image import ETH_MAC
 from machine import Machine
 
-ETH = bytes.fromhex(ETH_MAC.replace(":", ""))
+ENTITY_MAC = bytes.fromhex(ETH_MAC.replace(":", ""))
 # The host's own MACs on each link: a controller on the Ethernet side, and the
 # USB host's end of the gadget network on the other.
 CONTROLLER_MAC = bytes.fromhex("025654000002")
@@ -28,11 +30,20 @@ CONTROLLER_ID = av.entity_id_from_mac(CONTROLLER_MAC)
 AECP_WAIT_S = 2.0  # TCG answers well past 1722.1's 250 ms command timeout
 AECP_TRIES = 3
 DISCOVERY_S = 30.0
+# The CONTROL descriptors scanned for IDENTIFY: an entity has a handful, and
+# each read costs a round trip under TCG, so a count past this is a defect.
+MAX_CONTROLS = 64
 NO_UDC = "virtual-test-no-udc"
+# What configfs-gadget's guest script prints, one KEY=value line each; a
+# missing key means the script stopped early.
+GADGET_KEYS = ("profile", "up_rc", "up_err", "udc_refused", "functions", "links", "udc",
+               "down_rc", "after")
 
 
 @dataclass
 class Result:
+    """One check's outcome: verdict is PASS, FAIL or SKIP; detail's first line says why."""
+
     name: str
     verdict: str
     detail: str
@@ -44,51 +55,87 @@ class SmokeSet:
 
     def __init__(self, machine: Machine):
         self.machine = machine
+        self.results: dict[str, Result] = {}
         self.entity: av.Adpdu | None = None
+        self.configuration: int | None = None
         self.counts: dict[int, int] = {}
         self.sequence = 0
 
     def run(self) -> list[Result]:
-        results = []
+        """Every check in order; a check that raises is a FAIL that names the exception."""
         for check in (self.guest, self.configfs_gadget, self.adp_discovery,
                       self.aecp_descriptors, self.identify, self.relay_untag):
+            name = check.__name__.replace("_", "-")
             try:
-                results.append(check())
+                result = check()
             except Exception as error:  # a broken check is a FAIL, never a crash of the set
-                results.append(Result(check.__name__.replace("_", "-"), "FAIL",
-                                      f"{type(error).__name__}: {error}"))
-        return results
+                result = Result(name, "FAIL", f"{type(error).__name__}: {error}")
+            self.results[name] = result
+        return list(self.results.values())
 
     # -- helpers ---------------------------------------------------------------------------------
 
     def _has(self, path: str) -> bool:
         return self.machine.run(f"[ -x {path} ]")[0] == 0
 
+    def _blocked(self, name: str, earlier: str, lacking: str) -> Result:
+        """The SKIP of a check that needs what the earlier check did not give.
+
+        It repeats the earlier SKIP's missing piece, or names the earlier FAIL.
+        """
+        before = self.results[earlier]
+        if before.verdict == "SKIP":
+            return Result(name, "SKIP", before.detail)
+        return Result(name, "SKIP", f"not run: {earlier} FAILed, so there is {lacking}")
+
+    def _rejected(self, response: av.AemResponse, command_type: int) -> str | None:
+        """Why a response to this controller's current command is not the entity's answer."""
+        if response.destination != CONTROLLER_MAC:
+            return f"sent to {response.destination.hex(':')}, not the controller"
+        if response.source != self.entity.source:
+            return f"sent from {response.source.hex(':')}, not the entity's {self.entity.source.hex(':')}"
+        if response.target_entity_id != self.entity.entity_id:
+            return f"target_entity_id 0x{response.target_entity_id:016x} is not the entity"
+        if response.command_type != command_type or response.unsolicited:
+            return f"command_type 0x{response.command_type:04x} answers another command"
+        return None
+
     def _aem(self, command_type: int, payload: bytes) -> av.AemResponse:
-        """One AEM command to the discovered entity, retried; the matching response."""
+        """One AEM command to the discovered entity, retried; the entity's response.
+
+        A response counts only when it is addressed to this controller (controller
+        ID and sequence ID), comes from the entity, and names the command.
+        """
         self.sequence = (self.sequence + 1) & 0xFFFF
         frame = av.aem_command(self.entity.source, CONTROLLER_MAC, self.entity.entity_id,
                                CONTROLLER_ID, self.sequence, command_type, payload)
+        rejected = []
 
         def answers(raw: bytes) -> bool:
             response = av.parse_aem_response(raw)
-            return (response is not None and not response.unsolicited
-                    and response.sequence_id == self.sequence
-                    and response.command_type == command_type
-                    and response.controller_entity_id == CONTROLLER_ID)
+            if (response is None or response.controller_entity_id != CONTROLLER_ID
+                    or response.sequence_id != self.sequence):
+                return False  # another controller's traffic, or another command's
+            why = self._rejected(response, command_type)
+            if why:
+                rejected.append(why)
+            return why is None
 
         for _ in range(AECP_TRIES):
             self.machine.eth.send(frame)
             raw = self.machine.eth.wait_for(AECP_WAIT_S, answers)
             if raw is not None:
                 return av.parse_aem_response(raw)
-        raise TimeoutError(f"no AEM response to command 0x{command_type:04x}")
+        why = f"; a response was rejected: {rejected[-1]}" if rejected else ""
+        raise TimeoutError(f"no valid AEM response to command 0x{command_type:04x}{why}")
 
-    def _descriptor(self, descriptor_type: int, index: int) -> bytes:
-        response = self._aem(av.CMD_READ_DESCRIPTOR, av.read_descriptor(descriptor_type, index))
+    def _descriptor(self, descriptor_type: int, index: int, configuration: int = 0) -> bytes:
+        """The descriptor READ_DESCRIPTOR returns, checked to be the one requested."""
+        response = self._aem(av.CMD_READ_DESCRIPTOR,
+                             av.read_descriptor(descriptor_type, index, configuration))
         if response.status != av.STATUS_SUCCESS:
             raise ValueError(f"READ_DESCRIPTOR 0x{descriptor_type:04x}/{index}: status {response.status}")
-        return av.descriptor_of(response.payload)
+        return av.descriptor_of(response.payload, descriptor_type, index, configuration)
 
     # -- the checks ------------------------------------------------------------------------------
 
@@ -112,7 +159,12 @@ class SmokeSet:
         return Result("guest", "PASS", f"{release} ({kind}), 4 CPUs, eth0 and usb0", data)
 
     def configfs_gadget(self) -> Result:
-        """The image's gadget script builds its whole gadget in configfs; only binding fails."""
+        """The image's gadget script builds its whole gadget in configfs; only binding fails.
+
+        The binding must fail because no UDC has the name given: the kernel then
+        logs that it found no available UDC. Any other gadget-up error, a missing
+        status line or a failed teardown is a FAIL.
+        """
         name = "configfs-gadget"
         if not self._has("/usr/sbin/tdm8-uac2.sh"):
             return Result(name, "SKIP", "the image has no USB gadget script (tdm8-uac2.sh)")
@@ -126,7 +178,11 @@ class SmokeSet:
                   f"{{ cat $env; echo TDM8_UDC={NO_UDC}; }} > /tmp/vt-gadget.env; "
                   "export TDM8_ENV=/tmp/vt-gadget.env; "
                   "/usr/sbin/tdm8-uac2.sh gadget-down >/dev/null 2>&1; "
-                  "/usr/sbin/tdm8-uac2.sh gadget-up; echo up_rc=$?; "
+                  "logged=$(dmesg | wc -l); "
+                  "/usr/sbin/tdm8-uac2.sh gadget-up 2>/tmp/vt-gadget.err; echo up_rc=$?; "
+                  "echo up_err=$(tr '\\n' '|' < /tmp/vt-gadget.err); "
+                  "echo udc_refused=$(dmesg | tail -n +$((logged + 1)) | "
+                  "grep -c \"couldn't find an available UDC\"); "
                   "g=/sys/kernel/config/usb_gadget/g; "
                   "echo functions=$(ls $g/functions); echo links=$(ls $g/configs/*/ | grep '\\.'); "
                   "echo udc=$(cat $g/UDC); "
@@ -136,26 +192,36 @@ class SmokeSet:
                   "[ -d $g ] && echo after=left || echo after=removed")
         _, out = self.machine.run(script, 120)
         found = dict(re.findall(r"^(\w+)=(.*)$", out, re.M))
-        functions = found.get("functions", "").split()
-        links = found.get("links", "").split()
+        missing = [key for key in GADGET_KEYS if key not in found]
+        if missing:
+            return Result(name, "FAIL", f"the gadget script stopped early: no {', '.join(missing)}"
+                                        f"\n{out.strip()}")
+        functions = found["functions"].split()
+        links = found["links"].split()
         net = [f for f in functions if f.startswith(("ncm.", "ecm."))]
         problems = []
-        if found.get("up_rc") == "0":
+        if found["up_rc"] == "0":
             problems.append(f"binding to the absent UDC {NO_UDC} succeeded")
+        elif found["udc_refused"] in ("", "0"):
+            problems.append(f"gadget-up failed (status {found['up_rc']}) without the kernel refusing "
+                            f"the absent UDC: {found['up_err'] or 'no error output'}")
         if not any(f.startswith("uac2.") for f in functions) or not net:
             problems.append(f"functions {functions or 'none'}: want uac2 and ncm or ecm")
         if sorted(links) != sorted(functions):
             problems.append(f"configuration links {links} differ from functions {functions}")
-        if found.get("udc"):
+        if found["udc"]:
             problems.append(f"UDC attribute is {found['udc']!r}")
         if any(f.startswith("ncm.") for f in net) and not found.get("ncm_id", "").startswith("WINNCM"):
             problems.append("NCM has no WINNCM compatible ID")
-        if found.get("after") != "removed":
+        if found["down_rc"] != "0":
+            problems.append(f"gadget-down failed (status {found['down_rc']})")
+        if found["after"] != "removed":
             problems.append("gadget-down left the gadget behind")
-        data = {"profile": found.get("profile"), "functions": functions}
+        data = {"profile": found["profile"], "functions": functions, "up_err": found["up_err"]}
         if problems:
             return Result(name, "FAIL", "; ".join(problems) + f"\n{out.strip()}", data)
-        return Result(name, "PASS", f"{' + '.join(functions)} linked, binding refused, torn down", data)
+        return Result(name, "PASS", f"{' + '.join(functions)} linked, the kernel refused the absent UDC, "
+                                    "torn down", data)
 
     def adp_discovery(self) -> Result:
         """The entity answers ENTITY_DISCOVER on eth0 with ENTITY_AVAILABLE (1722.1 clause 6.2.4)."""
@@ -168,7 +234,8 @@ class SmokeSet:
 
         def available(raw: bytes) -> bool:
             adp = av.parse_adp(raw)
-            return adp is not None and adp.source == ETH and adp.message_type == av.ADP_ENTITY_AVAILABLE
+            return (adp is not None and adp.source == ENTITY_MAC and adp.destination == av.ADP_MULTICAST
+                    and adp.message_type == av.ADP_ENTITY_AVAILABLE)
 
         self.machine.eth.drain()
         for _ in range(int(DISCOVERY_S)):
@@ -179,34 +246,48 @@ class SmokeSet:
                 data = {"entity_id": f"0x{self.entity.entity_id:016x}",
                         "entity_model_id": f"0x{self.entity.entity_model_id:016x}"}
                 return Result(name, "PASS", f"entity {data['entity_id']}, model {data['entity_model_id']}", data)
-        return Result(name, "FAIL", f"no ENTITY_AVAILABLE from {ETH_MAC} in {DISCOVERY_S:.0f} s")
+        return Result(name, "FAIL", f"no ENTITY_AVAILABLE from {ETH_MAC} to the ADP multicast "
+                                    f"in {DISCOVERY_S:.0f} s")
 
     def aecp_descriptors(self) -> Result:
         """READ_DESCRIPTOR returns the ENTITY and its current CONFIGURATION (clause 7.4.5)."""
         name = "aecp-descriptors"
         if self.entity is None:
-            return Result(name, "SKIP", "no entity was discovered")
+            return self._blocked(name, "adp-discovery", "no entity to address")
         entity = av.parse_entity_descriptor(self._descriptor(av.DESCRIPTOR_ENTITY, 0))
         if entity["entity_id"] != self.entity.entity_id:
             return Result(name, "FAIL", f"ENTITY descriptor names 0x{entity['entity_id']:016x}, "
                                         f"ADP 0x{self.entity.entity_id:016x}")
-        configuration = self._descriptor(av.DESCRIPTOR_CONFIGURATION, entity["current_configuration"])
-        self.counts = av.descriptor_counts(configuration)
+        current = entity["current_configuration"]
+        self.counts = av.descriptor_counts(self._descriptor(av.DESCRIPTOR_CONFIGURATION, current))
+        self.configuration = current
         data = {"entity_name": entity["entity_name"], "firmware_version": entity["firmware_version"],
+                "current_configuration": current,
                 "descriptor_counts": {f"0x{k:04x}": v for k, v in sorted(self.counts.items())}}
         return Result(name, "PASS", f"\"{entity['entity_name']}\", configuration "
-                                    f"{entity['current_configuration']} with {len(self.counts)} descriptor types", data)
+                                    f"{current} with {len(self.counts)} descriptor types", data)
 
     def identify(self) -> Result:
-        """The IDENTIFY control follows SET_CONTROL and reads back through GET_CONTROL (clause 7.4.25-26)."""
+        """The IDENTIFY control follows SET_CONTROL and reads back through GET_CONTROL (clause 7.4.25-26).
+
+        The CONTROL descriptors are read from the current configuration. When
+        ADP says identify_control_index is valid, it must name the same control.
+        """
         name = "identify"
-        if self.entity is None or not self.counts:
-            return Result(name, "SKIP", "no entity descriptors were read")
-        index = next((i for i in range(min(self.counts.get(av.DESCRIPTOR_CONTROL, 0), 64))
-                      if av.control_type(self._descriptor(av.DESCRIPTOR_CONTROL, i)) == av.CONTROL_TYPE_IDENTIFY),
-                     None)
+        if self.configuration is None:
+            return self._blocked(name, "aecp-descriptors", "no configuration to read")
+        controls = self.counts.get(av.DESCRIPTOR_CONTROL, 0)
+        if controls > MAX_CONTROLS:
+            return Result(name, "FAIL", f"{controls} CONTROL descriptors, more than the {MAX_CONTROLS} scanned")
+        index = next((i for i in range(controls)
+                      if av.control_type(self._descriptor(av.DESCRIPTOR_CONTROL, i, self.configuration))
+                      == av.CONTROL_TYPE_IDENTIFY), None)
         if index is None:
-            return Result(name, "FAIL", "the configuration has no IDENTIFY control")
+            return Result(name, "FAIL", f"configuration {self.configuration} has no IDENTIFY control")
+        if (self.entity.entity_capabilities & av.AEM_IDENTIFY_CONTROL_INDEX_VALID
+                and self.entity.identify_control_index != index):
+            return Result(name, "FAIL", f"ADP names IDENTIFY control {self.entity.identify_control_index}, "
+                                        f"the descriptors control {index}")
         seen = []
         for command, value in ((av.CMD_SET_CONTROL, 255), (av.CMD_GET_CONTROL, None),
                                (av.CMD_SET_CONTROL, 0), (av.CMD_GET_CONTROL, None)):

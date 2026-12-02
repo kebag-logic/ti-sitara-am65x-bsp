@@ -6,7 +6,8 @@
 # It is unpacked into the empty directory STAGING, adapted by guest-profile.sh
 # and written as the ext4 file ROOT_DISK. Run under one fakeroot session, so
 # the image's owners and modes survive unpacking and mke2fs without privilege.
-# SOURCE is only read.
+# SOURCE is only read. ETH_MAC and USB_MAC go to guest-profile.sh, which names
+# the guest's NICs after them. Requirement VT-1 of docs/virtual-testing.md.
 
 set -eu
 
@@ -15,6 +16,8 @@ kind=$1
 source=$2
 staging=$3
 disk=$4
+eth_mac=$5
+usb_mac=$6
 
 case "$kind" in
 tar) tar -xpf "$source" -C "$staging" ;;  # GNU tar detects gzip and xz by itself
@@ -30,7 +33,7 @@ esac
 [ -e "$staging/sbin/init" ] || [ -L "$staging/sbin/init" ] ||
 	{ echo "stage-root: no /sbin/init in $source" >&2; exit 1; }
 
-sh "$here/guest-profile.sh" "$staging" "$5" "$6"
+sh "$here/guest-profile.sh" "$staging" "$eth_mac" "$usb_mac"
 
 # The image's size plus a quarter and 256 MiB: the guest writes logs and
 # journals, and the snapshot drive keeps every write out of this file anyway.

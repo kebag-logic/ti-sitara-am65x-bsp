@@ -7,6 +7,7 @@
 # root), so it suits Debian and Ubuntu hosts such as the CI runner. A host
 # that already has every tool is never changed.
 # unsquashfs, needed only for RAUC bundles, is reported but never required.
+# Requirements VT-1 and VT-7 of docs/virtual-testing.md.
 
 set -eu
 

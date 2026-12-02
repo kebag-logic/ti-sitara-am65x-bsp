@@ -8,9 +8,11 @@ usage: run.py smoke INPUT [--work DIR] [--report DIR] [--boot-timeout S] [--requ
 
 INPUT is a RAUC bundle, a root file system tarball or an SD card image (see
 image.py). smoke exits 0 when no check FAILs, 1 when one does, 2 when the
-input or QEMU cannot give a guest. A SKIP names what the image lacks;
+input or QEMU cannot give a guest; prepare and boot exit 2 the same way. A
+SKIP names what the image lacks, or the earlier check whose FAIL it waits on;
 --require turns the named checks' SKIP into FAIL (all: every check).
-docs/virtual-testing.md says what a PASS here proves and what it cannot.
+docs/virtual-testing.md says what a PASS here proves and what it cannot
+(requirements VT-1 and VT-2 there).
 """
 
 from __future__ import annotations
@@ -34,7 +36,12 @@ CHECKS = ("guest", "configfs-gadget", "adp-discovery", "aecp-descriptors", "iden
 
 
 def report(results: list[checks.Result], out: Path, meta: dict) -> None:
-    """smoke.json and smoke.md in out, and the table on stdout."""
+    """smoke.json and smoke.md in out, and the table on stdout.
+
+    A detail can quote guest output, so it passes the console log's redaction.
+    """
+    for r in results:
+        r.detail = machine.redact(r.detail.encode()).decode()
     rows = [f"| {r.name} | {r.verdict} | {r.detail.splitlines()[0] if r.detail else ''} |"
             for r in results]
     table = "\n".join(["| check | verdict | detail |", "|---|---|---|", *rows])
@@ -51,6 +58,7 @@ def report(results: list[checks.Result], out: Path, meta: dict) -> None:
 
 
 def required(spec: str) -> set[str]:
+    """The checks --require names ('all' is every check); exits on an unknown name."""
     names = set(CHECKS) if spec == "all" else {n for n in spec.split(",") if n}
     unknown = names - set(CHECKS)
     if unknown:
@@ -65,7 +73,13 @@ def smoke(args, guest: image.Guest) -> int:
     meta = {"input": Path(args.input).name, "input_sha256": image.sha256_file(Path(args.input)),
             "kind": guest.kind, "kernel_source": guest.kernel_source}
     must = required(args.require)
-    with machine.Machine(guest, out, args.append) as vm:
+    try:
+        vm = machine.Machine(guest, out, args.append)
+        vm.start()
+    except (machine.MachineError, OSError) as error:
+        print(f"smoke: {error}", file=sys.stderr)
+        return 2
+    with vm:
         try:
             meta["release"] = vm.wait_ready(args.boot_timeout)
         except machine.MachineError as error:
@@ -103,7 +117,12 @@ def main() -> int:
     if args.command == "prepare":
         return 0
     if args.command == "boot":
-        vm = machine.Machine(guest, guest.root_disk.parent / "boot", args.append, interactive=True)
+        try:
+            vm = machine.Machine(guest, guest.root_disk.parent / "boot", args.append, interactive=True)
+            vm.start()
+        except (machine.MachineError, OSError) as error:
+            print(f"boot: {error}", file=sys.stderr)
+            return 2
         with vm:
             return vm.process.wait()
     return smoke(args, guest)

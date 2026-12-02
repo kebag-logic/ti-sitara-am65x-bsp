@@ -6,6 +6,8 @@ Its root is a snapshot drive: the guest writes freely and the disk file never
 changes. The PL011 console and both NICs end in Unix sockets in a private
 temporary directory, so no frame reaches a host network and nothing needs
 privilege. Each NIC carries whole Ethernet frames, one per datagram.
+Requirements VT-1 (one command boots the image) and VT-4 (no privilege, no
+host network, no build identity in a report): docs/virtual-testing.md.
 """
 
 from __future__ import annotations
@@ -25,19 +27,33 @@ from image import ETH_MAC, USB_MAC, Guest
 QEMU = os.environ.get("QEMU_SYSTEM_AARCH64", "qemu-system-aarch64")
 # The board's CPU isolation policy is kept (an RT kernel under TCG starved RCU
 # without it); net.ifnames=0 keeps udev from renaming the NICs the guest names.
+# hugepages=16 keeps the board's 32 MiB of 2 MiB pages, where the media daemon
+# puts its buffers, so the guest's memory is laid out as on the board.
+# panic=-1 reboots a panicking kernel at once, and QEMU's -no-reboot turns that
+# reboot into QEMU's exit: a panic ends the run instead of waiting out the boot.
 DEFAULT_APPEND = ("console=ttyAMA0 root=/dev/vda rootfstype=ext4 rw rootwait panic=-1 "
                   "net.ifnames=0 isolcpus=domain,managed_irq,1-3 nohz_full=1-3 "
                   "rcu_nocbs=1-3 irqaffinity=0 rcu_nocb_poll hugepages=16")
 READY = re.compile(rb"VIRTUAL-TEST-READY (\S+)\r?\n")  # the whole line: the release may arrive in parts
 # The kernel banner's "(user@host)" names who built the kernel, and on which machine.
-# No check reads it, and a report may become a public CI artifact, so the console log
-# and error messages carry it redacted. The stream the checks match against is unchanged.
-BUILD_IDENTITY = re.compile(rb"(Linux version \S+ )\([^()\s]+@[^()\s]+\)")
+# No check reads it, and a report may become a public CI artifact, so the console log,
+# the report and error messages carry it redacted. The stream the checks match
+# against is unchanged.
+BUILD_IDENTITY = re.compile(rb"(Linux version \S+ )\([^()\r\n]*@[^()\r\n]*\)")
+# A banner whose "(" is not closed before the line or the data ends: the stream
+# stopped (a timeout, QEMU's exit) inside the identity, so all of it is withheld.
+UNFINISHED_IDENTITY = re.compile(rb"(Linux version \S+ )\([^()\r\n]*(?=[\r\n]|\Z)")
+WITHHELD = b"(<build user>@<build host>)"
+ERROR_TAIL = 3000  # characters of console output an error message quotes
 
 
 def redact(data: bytes) -> bytes:
-    """data with the kernel banner's build user and host replaced by placeholders."""
-    return BUILD_IDENTITY.sub(rb"\1(<build user>@<build host>)", data)
+    """data with the kernel banner's build user and host replaced by placeholders.
+
+    A banner cut before its closing parenthesis loses everything after "(".
+    """
+    data = BUILD_IDENTITY.sub(rb"\1" + WITHHELD, data)
+    return UNFINISHED_IDENTITY.sub(rb"\1" + WITHHELD[:-1], data)
 
 
 class MachineError(Exception):
@@ -94,41 +110,51 @@ class Console:
 
     A reader thread keeps the whole console stream, so a check can look back at
     boot output and the stream never blocks the guest. Each complete line also
-    goes to the log file, redacted, so a banner split across reads is still caught.
+    goes to the log file, redacted, so a banner split across reads is still caught;
+    an unfinished last line is redacted as cut when the stream ends.
     """
 
-    def __init__(self, path: Path, log: Path):
+    def __init__(self, path: Path, log: Path, alive=lambda: True):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         for _ in range(100):  # QEMU creates the socket just after it starts
             try:
                 self.sock.connect(str(path))
                 break
             except (FileNotFoundError, ConnectionRefusedError):
+                if not alive():
+                    self.sock.close()
+                    raise MachineError("QEMU exited before it opened its console socket")
                 time.sleep(0.1)
         else:
-            raise MachineError(f"QEMU never opened its console socket {path}")
+            self.sock.close()
+            raise MachineError("QEMU never opened its console socket")
         self.buffer = bytearray()
         self.changed = threading.Condition()
         self.log = log.open("ab")
         self.closed = False
         self.serial = 0
-        threading.Thread(target=self._read, daemon=True).start()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
 
     def _read(self) -> None:
         partial = b""
-        while block := self.sock.recv(65536):
-            *lines, partial = (partial + block).split(b"\n")
-            for line in lines:
-                self.log.write(redact(line) + b"\n")
+        try:
+            while block := self.sock.recv(65536):
+                *lines, partial = (partial + block).split(b"\n")
+                for line in lines:
+                    self.log.write(redact(line) + b"\n")
+                self.log.flush()
+                with self.changed:
+                    self.buffer += block
+                    self.changed.notify_all()
+        except OSError:
+            pass  # close() shut the socket down while QEMU still held it open
+        finally:
+            self.log.write(redact(partial))
             self.log.flush()
             with self.changed:
-                self.buffer += block
+                self.closed = True
                 self.changed.notify_all()
-        self.log.write(redact(partial))
-        self.log.flush()
-        with self.changed:
-            self.closed = True
-            self.changed.notify_all()
 
     def wait_for(self, pattern: re.Pattern, start: int, seconds: float, alive=lambda: True):
         """The first match of pattern in the stream after offset start; MachineError on timeout."""
@@ -142,7 +168,7 @@ class Console:
             return found
 
     def _why(self, seconds: float, timed_out: bool) -> str:
-        tail = redact(bytes(self.buffer))[-3000:].decode(errors="replace")  # redact, then cut
+        tail = redact(bytes(self.buffer))[-ERROR_TAIL:].decode(errors="replace")  # redact, then cut
         reason = f"no answer within {seconds:.0f} s" if timed_out else "the guest stopped"
         return f"{reason}; console tail:\n{tail}"
 
@@ -168,6 +194,12 @@ class Console:
         return int(end.group(1)), output.replace("\r", "")
 
     def close(self) -> None:
+        """End the stream, let the reader write its last line, then close the log."""
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass  # the peer already closed it
+        self.reader.join(10)
         self.sock.close()
         self.log.close()
 
@@ -178,11 +210,16 @@ class Machine:
     def __init__(self, guest: Guest, out: Path, append: str = DEFAULT_APPEND,
                  interactive: bool = False):
         self.guest, self.out, self.append, self.interactive = guest, out, append, interactive
-        self.sockets = Path(tempfile.mkdtemp(prefix="vt-", dir=os.environ.get("XDG_RUNTIME_DIR")))
-        self.eth = FramePort(self.sockets, "eth0")
-        self.usb = FramePort(self.sockets, "usb0")
         self.process: subprocess.Popen | None = None
         self.console: Console | None = None
+        self.eth = self.usb = None
+        self.sockets = Path(tempfile.mkdtemp(prefix="vt-", dir=os.environ.get("XDG_RUNTIME_DIR")))
+        try:
+            self.eth = FramePort(self.sockets, "eth0")
+            self.usb = FramePort(self.sockets, "usb0")
+        except OSError:
+            self.stop()
+            raise
 
     def command(self) -> list[str]:
         console = (["-serial", "mon:stdio"] if self.interactive else
@@ -203,17 +240,24 @@ class Machine:
                 *console]
 
     def alive(self) -> bool:
+        """Whether QEMU is still running."""
         return self.process is not None and self.process.poll() is None
 
     def start(self) -> None:
-        self.out.mkdir(parents=True, exist_ok=True)
-        if self.interactive:
-            self.process = subprocess.Popen(self.command())
-            return
-        qemu_log = (self.out / "qemu.log").open("wb")
-        self.process = subprocess.Popen(self.command(), stdin=subprocess.DEVNULL,
-                                        stdout=qemu_log, stderr=subprocess.STDOUT)
-        self.console = Console(self.sockets / "console", self.out / "console.log")
+        """Start QEMU and connect its console; MachineError, with nothing left behind, if it cannot."""
+        try:
+            self.out.mkdir(parents=True, exist_ok=True)
+            if self.interactive:
+                self.process = subprocess.Popen(self.command())
+                return
+            with (self.out / "qemu.log").open("wb") as qemu_log:
+                self.process = subprocess.Popen(self.command(), stdin=subprocess.DEVNULL,
+                                                stdout=qemu_log, stderr=subprocess.STDOUT)
+            self.console = Console(self.sockets / "console", self.out / "console.log", self.alive)
+        except (OSError, MachineError) as error:
+            exited = "" if self.process is None else f" (QEMU exit status {self.process.poll()})"
+            self.stop()
+            raise MachineError(f"QEMU did not start: {error}{exited}; see {self.out / 'qemu.log'}") from None
 
     def wait_ready(self, seconds: float) -> str:
         """Wait for the end of the guest's rcS; the kernel release it reports."""
@@ -226,9 +270,11 @@ class Machine:
         return found.group(1).decode()
 
     def run(self, command: str, seconds: float = 60.0) -> tuple[int, str]:
+        """Run one shell command in the guest (Console.run); its exit status and output."""
         return self.console.run(command, seconds, self.alive)
 
     def stop(self) -> None:
+        """Stop QEMU, close the console and the frame ports, remove the socket directory."""
         if self.process is not None and self.process.poll() is None:
             self.process.terminate()
             try:
@@ -238,12 +284,15 @@ class Machine:
                 self.process.wait()
         if self.console is not None:
             self.console.close()
-        self.eth.close()
-        self.usb.close()
+        for port in (self.eth, self.usb):
+            if port is not None:
+                port.close()
         shutil.rmtree(self.sockets, ignore_errors=True)
 
     def __enter__(self) -> "Machine":
-        self.start()
+        """Start the machine, unless start() already did; stop() runs on leaving."""
+        if self.process is None:
+            self.start()
         return self
 
     def __exit__(self, *_exc) -> None:
