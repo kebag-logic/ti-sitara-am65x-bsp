@@ -119,19 +119,22 @@ class StyleChecks(unittest.TestCase):
         self.assertEqual(analyze(paragraph)[0][1], 31)
 
     def test_combining_accents_end_a_run(self):
-        # A decomposed "naïve" is "nai", U+0308 and "ve"; the combining accent ends a run, so it is two words.
-        naive = "naïve"
+        # "nai\u0308ve" is "nai", a combining diaeresis (U+0308) and "ve"; the accent ends a run, so it is two words.
+        # 28 + 2 = 30 is within the limit; 29 + 2 = 31 is reported.
+        naive = "nai\u0308ve"
         self.assertEqual(analyze("word " * 28 + naive), [])
         self.assertEqual(analyze("word " * 29 + naive)[0][1], 31)
 
     def test_only_a_single_contraction_counts_once(self):
         # "rock'n'roll" holds two apostrophes: "rock'n" is one contraction and "roll" is a second word.
+        # 28 + 2 = 30 is within the limit; 29 + 2 = 31 is reported.
         self.assertEqual(analyze("word " * 28 + "rock'n'roll"), [])
         self.assertEqual(analyze("word " * 29 + "rock'n'roll")[0][1], 31)
 
     def test_link_labels_join_the_text_around_them(self):
         # A link adds no word boundary: "well-[known](...)" renders as the compound "well-known", one word.
-        for word in ("well-[known](https://example.org)", "do[n’t](https://example.org)", "well-known", "don’t"):
+        # "\u2019" is the typographic apostrophe (RIGHT SINGLE QUOTATION MARK), which also joins a contraction.
+        for word in ("well-[known](https://example.org)", "do[n\u2019t](https://example.org)", "well-known", "don\u2019t"):
             with self.subTest(word=word):
                 self.assertEqual(analyze("word " * 29 + word), [])
         # The same linked compound after 30 words still fails, printed as rendered.
@@ -176,8 +179,9 @@ class StyleCounterexamples(unittest.TestCase):
         self.assertReported("word " * 20 + "\n    # " + "word " * 11 + "\n", 31)
 
     def test_words_in_any_script_count(self):
-        self.assertReported("é " * 31, 31)
-        self.assertReported("слово " * 31, 31)
+        # "\u00e9" is a Latin e with acute accent; "\u0441\u043b\u043e\u0432\u043e" is the Cyrillic word "slovo".
+        self.assertReported("\u00e9 " * 31, 31)
+        self.assertReported("\u0441\u043b\u043e\u0432\u043e " * 31, 31)
 
     def test_email_autolinks_count(self):
         # The address is shown as link text: 30 words, then "user", "example" and "org" make 33.
