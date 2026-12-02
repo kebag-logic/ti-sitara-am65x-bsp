@@ -1,117 +1,160 @@
-Probe receipts at source head d8037dd382acbc554f96a6c2a1b7899d93d9416f. Fixtures are synthetic.
+Probe receipts at source head 04ae310052beccb8b4f01e763503a8ebf2f350a5. Fixtures are synthetic. Gates run with markdown-it-py 4.0.0 from tools/requirements.txt.
 
-== 1. Internal round 2 fault probes (probe_gates.py from the review packet), new head
-== link probes (head parser)
-             baseline broken link: reported [(1, 'missing target: absent.md')]
-             single-quoted title: reported [(1, 'missing target: absent.md')]
-             parenthesised title: reported [(1, 'missing target: absent.md')]
-             nested label: reported [(1, 'missing target: absent.md')]
-             image inside link: reported [(1, 'missing target: absent.png')]
-             unquoted href: reported [(1, 'missing target: absent.md')]
-             ref label whitespace: reported [(1, 'missing target: absent.md'), (1, 'missing target: absent.md'), (3, 'missing target: absent.md')]
-             ref label newline: reported [(1, 'missing target: absent.md'), (1, 'missing target: absent.md'), (4, 'missing target: absent.md')]
-             setext anchor: clean []
-             escaped brackets: clean []
-FAIL-CLOSED  indented code (documented limit, reported): reported [(3, 'missing target: absent.md')]
-             definition, destination on next line, unused: clean []
-             definition, destination on next line, used: reported [(1, 'undefined reference')]
-             definition inside block quote, used: reported [(3, 'undefined reference')]
-             fence closed by info-string line (CommonMark: not a close): reported [(6, 'missing target: absent.md')]
-             <!-- inside a code span: reported [(3, 'missing target: absent.md')]
-             stray backtick pairs across paragraphs: reported [(3, 'missing target: absent.md')]
-             inline code with triple backticks at line start: reported [(3, 'missing target: absent.md')]
-             link inside raw HTML block line: reported [(3, 'missing target: absent.md')]
-             unbalanced ](: clean []
-== style probes (head parser)
-             30 words passes: blocks=[30] findings=[] rendered=30
-             31 words fails: blocks=[31] findings=[(1, 31)] rendered=31
-             leading image + 31: blocks=[31] findings=[(1, 31)] rendered=31
-             leading image newline + 31: blocks=[31] findings=[(1, 31)] rendered=31
-             trailing image + 31: blocks=[31] findings=[(1, 31)] rendered=31
-             definition-like prose: blocks=[33] findings=[(1, 33)] rendered=33
-             ordered marker != 1 inside paragraph (CommonMark: cannot interrupt): blocks=[36] findings=[(1, 36)] rendered=36
-             definition line inside paragraph (CommonMark: cannot interrupt): blocks=[37] findings=[(1, 37)] rendered=37
-             quote split by bare >: blocks=[20, 11] findings=[] rendered=20
+== 1. Internal review probes: probe_r3.py and render.mjs from the round 3 internal packet, unchanged
+Reference renderer: micromark 4.0.2 + micromark-extension-gfm 3.0.0, Node 22.
+At d8037dd the same set gave 16 silent link forms and 10 undercounts.
+[link] reported | definition inside a block quote, used as shortcut | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md'), (3, 'missing target: absent.md')]
+[link] reported | definition inside a list item, used as shortcut | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md'), (3, 'missing target: absent.md')]
+[link] reported | definition with destination on the next line | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md'), (4, 'missing target: absent.md')]
+[link] reported | code-span-shaped destination | renderer local urls=['%60absent.md%60'] broken=['%60absent.md%60'] | gate=[(1, 'missing target: %60absent.md%60')]
+[link] reported | empty comment <!--> opening a line | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(3, 'missing target: absent.md')]
+[link] reported | empty comment <!---> opening a line | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(3, 'missing target: absent.md')]
+[link] reported | inline <!--> before a later --> | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md')]
+[link] reported | 4-space indented ``` (indented code, not a fence) | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(4, 'missing target: absent.md')]
+[link] reported | unclosed fence inside a list item ended by the list | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(6, 'missing target: absent.md')]
+[link] reported | unclosed fence inside a block quote ended by the quote | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(4, 'missing target: absent.md')]
+[link] reported | fake anchor from indented code above a setext underline | renderer local urls=['#title'] broken=['#title'] | gate=[(1, 'missing heading: #title')]
+[link] reported | fake anchor from an HTML block above a setext underline | renderer local urls=['#title'] broken=['#title'] | gate=[(1, 'missing heading: #title')]
+[link] reported | fake id from a code span | renderer local urls=['#custom'] broken=['#custom'] | gate=[(1, 'missing heading: #custom')]
+[link] reported | fake id from prose text | renderer local urls=['#custom'] broken=['#custom'] | gate=[(1, 'missing heading: #custom')]
+[link] reported | anchor of a heading holding a reference link | renderer local urls=['#see-guideg', 'guide.md'] broken=['#see-guideg'] | gate=[(1, 'missing heading: #see-guideg')]
+[link] reported | anchor of a heading holding an entity | renderer local urls=['#a-amp-b'] broken=['#a-amp-b'] | gate=[(1, 'missing heading: #a-amp-b')]
+[link] reported | multi-line setext heading | renderer local urls=['#long-heading'] broken=['#long-heading'] | gate=[(1, 'missing heading: #long-heading'), (3, 'setext heading spans several lines; write it on one line so its anchor can be checked')]
+[link] reported | multi-line setext heading, ordered marker 2 inside | renderer local urls=['#intro-2-title'] broken=['#intro-2-title'] | gate=[(1, 'missing heading: #intro-2-title'), (3, 'setext heading spans several lines; write it on one line so its anchor can be checked')]
+[link] reported | code span with ] inside a label | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md')]
+[link] reported | HTML tag wrapped over two lines | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md')]
+[link] reported | link in a table cell | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(3, 'missing target: absent.md')]
+[link] reported | image reference | renderer local urls=['absent.png'] broken=['absent.png'] | gate=[(1, 'missing target: absent.png'), (3, 'missing target: absent.png')]
+[link] reported | link label holding a comment | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md')]
+[link] reported | pipe-led line inside a paragraph | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(2, 'missing target: absent.md')]
+[link] reported | tab-indented fence opener | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(4, 'missing target: absent.md')]
+[link] silent passes: 0 of 25 cases
+[style] reported   | block quote paragraph followed by an unquoted --- | renderer paragraph words=31 | gate max=31
+[style] reported   | block quote paragraph followed by an unquoted === | renderer paragraph words=31 | gate max=31
+[style] reported   | pipe-led continuation line (no delimiter row, so no table) | renderer paragraph words=31 | gate max=31
+[style] reported   | 4-space indented # continuation line | renderer paragraph words=31 | gate max=31
+[style] reported   | 4-space indented | continuation line | renderer paragraph words=31 | gate max=31
+[style] reported   | non-ASCII words | renderer paragraph words=31 | gate max=31
+[style] reported   | Cyrillic words | renderer paragraph words=31 | gate max=31
+[style] reported   | literal end-tag-shaped text | renderer paragraph words=31 | gate max=31
+[style] reported   | email autolink | renderer paragraph words=32 | gate max=32
+[style] reported   | literal start-tag-shaped text | renderer paragraph words=32 | gate max=32
+[style] clean      | HTML block line above a setext underline | renderer paragraph words=0 | gate max=0
+[style] reported   | HTML end tags (fixed form) | renderer paragraph words=31 | gate max=31
+[style] undercounts: 0 of 12 cases
 
-== 2. External round 2 probes (review_probes.py from the review packet), new head
-{"case": "double_title", "findings": [[1, "missing target: missing.md"]]}
-{"case": "single_title", "findings": [[1, "missing target: missing.md"]]}
-{"case": "parenthesised_title", "findings": [[1, "missing target: missing.md"]]}
-{"case": "angle_destination", "findings": [[1, "missing target: missing file.md"]]}
-{"case": "nested_label", "findings": [[1, "missing target: missing.md"]]}
-{"case": "image_inside_link_outer_missing", "findings": [[1, "missing target: missing.md"]]}
-{"case": "image_inside_link_inner_missing", "findings": [[1, "missing target: missing.png"]]}
-{"case": "malformed_title", "findings": [[1, "malformed link"]]}
-{"case": "reference_space_normalisation", "findings": []}
-{"case": "undefined_reference", "findings": [[1, "undefined reference"]]}
-{"case": "collapsed_reference", "findings": [[1, "missing target: missing.md"], [3, "missing target: missing.md"]]}
-{"case": "shortcut_reference", "findings": [[1, "missing target: missing.md"], [3, "missing target: missing.md"]]}
-{"case": "unused_reference", "findings": [[1, "missing target: missing.md"]]}
-{"case": "html_unquoted", "findings": [[1, "missing target: missing.md"]]}
-{"case": "html_single", "findings": [[1, "missing target: missing.md"]]}
-{"case": "html_double", "findings": [[1, "missing target: missing.png"]]}
-{"case": "html_bad_fragment", "findings": [[1, "missing heading: good.md#absent"]]}
-{"case": "escaped_brackets", "findings": []}
-{"case": "fenced_code", "findings": []}
-{"case": "comment", "findings": []}
-{"case": "indented_code_fail_closed", "findings": [[3, "missing target: missing.md"]]}
-{"case": "setext", "findings": []}
-{"case": "trailing_heading_space", "findings": []}
-{"case": "percent_encoded_fragment", "findings": []}
-{"case": "unicode_fragment", "findings": []}
-{"case": "emphasis_and_code_heading", "findings": []}
-{"case": "multiline_setext_whole_heading_fragment", "findings": [[1, "missing heading: #long-heading"], [5, "setext heading spans several lines; write it on one line so its anchor can be checked"]]}
-{"case": "multiline_setext_invalid_fragment", "findings": [[1, "missing heading: #heading"], [5, "setext heading spans several lines; write it on one line so its anchor can be checked"]]}
-{"case": "image_then_31_words", "findings": [[1, 31, "![image](good.md) word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word extra"]]}
-{"case": "image_then_wrapped_31_words", "findings": [[1, 31, "![image](good.md) word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word extra"]]}
-{"case": "quote_separator", "findings": []}
-{"case": "definition_like_prose", "findings": [[1, 33, "[a]: b word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word"]]}
-{"case": "html_details_31_words", "findings": [[3, 31, "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word extra"]]}
-{"case": "table_31_words", "findings": []}
-{"case": "exactly_30_words", "findings": []}
-{"case": "hyphenated_compound", "findings": []}
-{"case": "full_reference_30_visible_words", "findings": []}
-{"case": "reference_image_30_visible_words", "findings": []}
-{"case": "html_closing_tag_30_visible_words", "findings": []}
-{"case": "multiline_heading_wrong_fragment_cli", "expected_status": 1, "actual_status": 1, "output": "README.md:1: missing heading: #heading\nREADME.md:5: setext heading spans several lines; write it on one line so its anchor can be checked\ndocumentation links: FAIL (2 documents, 2 findings)\n"}
-{"case": "closing_html_tag_boundary_cli", "expected_status": 0, "actual_status": 0, "output": "documentation style: OK (2 documents, 0 findings)\n"}
+== 2. External review probes: review_probes.py from the round 3 external packet
+Two prior controls asserted round 3 limits that the CommonMark contract replaces; only those two expectations were changed in a scratch copy:
+    57c57
+    <         "indented_code_fail_closed": ("Text\n\n    [x](missing.md)", True),
+    ---
+    >         "indented_code_fail_closed": ("Text\n\n    [x](missing.md)", False),  # r4 contract: indented code is code
+    66c66
+    <         "internal_multiline_definition_unused": ("[unused]:\n  missing.md", False),
+    ---
+    >         "internal_multiline_definition_unused": ("[unused]:\n  missing.md", True),  # r4 contract: every CommonMark definition is checked
+Exit status of the copy: 0 (0 = no gate silently accepted a rendered broken link or an over-limit paragraph).
+    prior_case double_title: findings [[1, 'missing target: missing.md']]
+    prior_case single_title: findings [[1, 'missing target: missing.md']]
+    prior_case parenthesised_title: findings [[1, 'missing target: missing.md']]
+    prior_case angle_destination: findings [[1, 'missing target: missing%20file.md']]
+    prior_case nested_label: findings [[1, 'missing target: missing.md']]
+    prior_case image_inside_link_outer_missing: findings [[1, 'missing target: missing.md']]
+    prior_case image_inside_link_inner_missing: findings [[1, 'missing target: missing.png']]
+    prior_case malformed_title: findings [[1, 'text looks like a link but is not rendered as one']]
+    prior_case reference_space_normalisation: findings []
+    prior_case undefined_reference: findings [[1, 'text looks like a link but is not rendered as one']]
+    prior_case collapsed_reference: findings [[1, 'missing target: missing.md'], [3, 'missing target: missing.md']]
+    prior_case shortcut_reference: findings [[1, 'missing target: missing.md'], [3, 'missing target: missing.md']]
+    prior_case unused_reference: findings [[1, 'missing target: missing.md']]
+    prior_case html_unquoted: findings [[1, 'missing target: missing.md']]
+    prior_case html_single: findings [[1, 'missing target: missing.md']]
+    prior_case html_double: findings [[1, 'missing target: missing.png']]
+    prior_case html_bad_fragment: findings [[1, 'missing heading: good.md#absent']]
+    prior_case escaped_brackets: findings []
+    prior_case fenced_code: findings []
+    prior_case comment: findings []
+    prior_case indented_code_fail_closed: findings []
+    prior_case setext: findings []
+    prior_case trailing_heading_space: findings []
+    prior_case percent_encoded_fragment: findings []
+    prior_case unicode_fragment: findings []
+    prior_case emphasis_and_code_heading: findings []
+    prior_case multiline_setext_whole_heading_fragment: findings [[1, 'missing heading: #long-heading'], [3, 'setext heading spans several lines; write it on one line so its anchor can be checked']]
+    prior_case multiline_setext_invalid_fragment: findings [[1, 'missing heading: #heading'], [3, 'setext heading spans several lines; write it on one line so its anchor can be checked']]
+    prior_case internal_reference_newline: findings [[1, 'missing target: missing.md'], [4, 'missing target: missing.md']]
+    prior_case internal_multiline_definition_unused: findings [[1, 'missing target: missing.md']]
+    prior_case internal_multiline_definition_used: findings [[1, 'missing target: missing.md'], [3, 'missing target: missing.md']]
+    prior_case internal_quoted_definition_used: findings [[1, 'missing target: missing.md'], [3, 'missing target: missing.md']]
+    prior_case internal_fence_info_is_not_closer: findings [[6, 'missing target: missing.md']]
+    prior_case internal_comment_marker_inside_code: findings [[3, 'missing target: missing.md']]
+    prior_case internal_stray_backticks_across_paragraphs: findings [[3, 'missing target: missing.md']]
+    prior_case internal_triple_backtick_inline: findings [[3, 'missing target: missing.md']]
+    prior_case internal_raw_html_block: findings [[3, 'missing target: missing.md']]
+    prior_case internal_unbalanced_brackets: findings []
+    prior_case image_then_31_words: findings [[1, 31]]
+    prior_case image_then_wrapped_31_words: findings [[1, 31]]
+    prior_case quote_separator: findings []
+    prior_case definition_like_prose: findings [[1, 33]]
+    prior_case html_details_31_words: findings [[3, 31]]
+    prior_case table_31_words: findings []
+    prior_case exactly_30_words: findings []
+    prior_case hyphenated_compound: findings []
+    prior_case full_reference_30_visible_words: findings []
+    prior_case reference_image_30_visible_words: findings []
+    prior_case html_closing_tag_30_visible_words: findings []
+    prior_case internal_trailing_image: findings [[1, 31]]
+    prior_case internal_noninterrupting_ordered_marker: findings [[1, 36]]
+    prior_case internal_definition_inside_paragraph: findings [[1, 37]]
+    prior_case multiline_heading_wrong_fragment_cli: expected exit 1, actual 1
+    prior_case closing_html_tag_boundary_cli: expected exit 0, actual 0
+    prior_case non_utf8_links: expected exit 1, actual 1
+    prior_case non_utf8_style: expected exit 1, actual 1
+    new_case F1_setext_boundary: required exit 1, actual 1
+    new_case F1_thematic_boundary: required exit 1, actual 1
+    new_case F1_premature_split_repairing: required exit 1, actual 1
+    new_case F2_indented_fence: required exit 1, actual 1
+    new_case F2_list_fence_scope: required exit 1, actual 1
+    new_case F3_reference_destination: required exit 1, actual 1
+    new_case F3_html_attribute: required exit 1, actual 1
+    new_case F1_premature_split_words: required exit 1, actual 1
+    new_case F2_indented_fence_words: required exit 1, actual 1
+    new_case F4_pipe_prose: required exit 1, actual 1
+    new_case F4_quote_underline: required exit 1, actual 1
+    new_case F4_indented_hash_continuation: required exit 1, actual 1
+    silent_acceptances 0: findings None
 
-== 3. Additional probes of the new scanner (own_probes.py)
-OK  link  unclosed inline comment is literal: [(3, 'missing target: absent.md')]
-OK  link  block comment across blank lines hides: []
-OK  link  text after --> visible: [(1, 'missing target: absent.md')]
-OK  link  longer closing fence closes: [(4, 'missing target: absent.md')]
-OK  link  tilde inside backtick fence does not close: []
-OK  link  code span across lines in a paragraph hidden: []
-OK  link  code span cannot cross a list item: [(2, 'missing target: absent.md')]
-OK  link  code span cannot cross a heading: [(2, 'missing target: absent.md')]
-OK  link  escaped backtick leaves the link visible: [(1, 'missing target: absent.md')]
-OK  link  double backtick span with single inside: []
-OK  link  link after span on same line: [(1, 'missing target: absent.md')]
-OK  link  heading with code keeps anchor: []
-OK  link  list continuation then --- is no heading: [(5, 'missing heading: #continued')]
-OK  link  one-line setext still anchors: []
-OK  link  thematic *** not a heading: [(4, 'missing heading: #text')]
-OK  link  not utf-8 handled by gate: [(1, 'not valid UTF-8')]
-OK  style paired span 30: blocks=[30] expected max=30
-OK  style paired span 31: blocks=[31] expected max=31
-OK  style nested tags 30: blocks=[30] expected max=30
-OK  style nested tags 31: blocks=[31] expected max=31
-OK  style code-only line continues paragraph: blocks=[31] expected max=31
-OK  style plus after code span is not a list: blocks=[31] expected max=31
-OK  style bullet interrupts paragraph: blocks=[20, 11] expected max=20
-OK  style 1. interrupts paragraph: blocks=[20, 11] expected max=20
-OK  style 2. inside a list starts an item: blocks=[20, 11] expected max=20
-OK  style definition after blank still excluded: blocks=[5] expected max=5
-OK  style list closed by unindented para after blank, then 2.: blocks=[1, 32] expected max=32
+== 3. Regression tests: fail on the round 3 gate code (d8037dd tools/), pass on this head
+The head's tools/test_doc_checks.py was run against d8037dd's three gate modules (no markdown-it-py needed there), then against this head.
+CommandLine.test_counterexamples_fail_both_gates: 2 failing before; after: ok
+LinkChecks.test_ignore_external_urls_code_and_comments: 1 failing before; after: ok
+LinkChecks.test_link_shaped_text_is_reported: 4 failing before; after: ok
+LinkChecks.test_multiline_setext_heading_is_reported: 1 failing before; after: ok
+LinkCounterexamples.test_backticks_inside_destinations_and_attributes: 3 failing before; after: ok
+LinkCounterexamples.test_code_spans_end_where_commonmark_ends_them: 3 failing before; after: ok
+LinkCounterexamples.test_definitions_in_containers_and_wrapped: 3 failing before; after: ok
+LinkCounterexamples.test_heading_slugs_use_rendered_text: 2 failing before; after: ok
+LinkCounterexamples.test_indented_and_contained_fences_end_where_commonmark_ends_them: 3 failing before; after: ok
+LinkCounterexamples.test_only_rendered_headings_and_html_attributes_are_anchors: 4 failing before; after: ok
+LinkCounterexamples.test_short_html_comments_hide_nothing_after_them: 3 failing before; after: ok
+StyleChecks.test_code_comments_headings_and_tables_are_not_paragraphs: 1 failing before; after: ok
+StyleCounterexamples.test_an_indented_fence_line_is_code_and_hides_nothing_after_it: 1 failing before; after: ok
+StyleCounterexamples.test_code_spans_end_where_commonmark_ends_them: 1 failing before; after: ok
+StyleCounterexamples.test_email_autolinks_count: 1 failing before; after: ok
+StyleCounterexamples.test_indented_continuation_lines_are_prose: 1 failing before; after: ok
+StyleCounterexamples.test_paragraph_before_a_quoted_thematic_break: 1 failing before; after: ok
+StyleCounterexamples.test_pipe_line_without_a_delimiter_row_is_prose: 3 failing before; after: ok
+StyleCounterexamples.test_quoted_paragraph_before_an_unquoted_underline: 2 failing before; after: ok
+StyleCounterexamples.test_tag_shaped_text_that_is_not_html_counts: 2 failing before; after: ok
+StyleCounterexamples.test_words_in_any_script_count: 2 failing before; after: ok
+total failing (sub)tests before: 44; tests after: 50, all ok: True
+Round 3 tools: FAILED (failures=40, errors=4)
+This head: OK (Ran 50 tests in 0.040s)
 
-== 4. Link sites and paragraphs: round 2 parser vs new parser, on the round 2 head's guides (a60a3c2)
-PARSER TOTAL link sites: old=127 new=127
-paragraph segmentation differs in 0 documents
-
-== 5. Link sites and paragraphs: round 2 parser vs new parser, on the new head's guides
-PARSER TOTAL link sites: old=128 new=128
-paragraph segmentation differs in 1 documents
-  docs/testing/documentation.md: old max=28 new max=28 old blocks=34 new blocks=34
-   only-old: [(17, 9)]
-   only-new: [(17, 10)]
+== 4. Coverage: link sites and anchors on this head's guides, round 3 parser against this head's parser (scripts/compare_sites_r4.py)
+old sites: 131; new sites: 134
+only old: []
+only new: [(('docs/build/sd-card.md', 'https://bootlin.com/blog/workaround-for-creating-bootable-fat-partition-for-beagle-bone-am335x-on-recent-distros/'), 1), (('docs/build/sd-card.md', 'https://github.com/dosfstools/dosfstools/issues/165'), 1), (('docs/reference/overview.md', 'mailto:<redacted>'), 1)]
+anchor differences (only old, only new): {'docs/testing/tdm8-validation.md': (['tdm8-link-bring-up-and-validation-log-ax7101-j11--am62x-mcasp1'], ['tdm8-link-bring-up-and-validation-log-ax7101-j11---am62x-mcasp1'])}
+The three extra sites are autolinks, which are external and so not checked; the mailto target is redacted here.
+The one anchor difference is the tdm8-validation.md title, which holds the text '<->'. CommonMark renders it as text, so GitHub's slug keeps its hyphen; the round 3 parser removed it as if it were a tag. No document links to that anchor.

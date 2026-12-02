@@ -1,0 +1,634 @@
+test_counterexamples_fail_both_gates (test_doc_checks.CommandLine.test_counterexamples_fail_both_gates) ... 
+  test_counterexamples_fail_both_gates (test_doc_checks.CommandLine.test_counterexamples_fail_both_gates) (module='check_doc_links') ... FAIL
+  test_counterexamples_fail_both_gates (test_doc_checks.CommandLine.test_counterexamples_fail_both_gates) (module='check_doc_style') ... FAIL
+test_documents_scope (test_doc_checks.CommandLine.test_documents_scope) ... ok
+test_exit_status (test_doc_checks.CommandLine.test_exit_status) ... ok
+test_unreadable_document_fails_both_gates (test_doc_checks.CommandLine.test_unreadable_document_fails_both_gates) ... ok
+test_anchors_and_explicit_ids (test_doc_checks.LinkChecks.test_anchors_and_explicit_ids) ... ok
+test_code_spans_and_comments_do_not_leak (test_doc_checks.LinkChecks.test_code_spans_and_comments_do_not_leak) ... ok
+test_escaped_brackets_are_text (test_doc_checks.LinkChecks.test_escaped_brackets_are_text) ... ok
+test_every_title_form_is_checked (test_doc_checks.LinkChecks.test_every_title_form_is_checked) ... ok
+test_fence_closes_only_on_a_bare_run_of_its_character (test_doc_checks.LinkChecks.test_fence_closes_only_on_a_bare_run_of_its_character) ... ok
+test_html_attribute_forms (test_doc_checks.LinkChecks.test_html_attribute_forms) ... ok
+test_ignore_external_urls_code_and_comments (test_doc_checks.LinkChecks.test_ignore_external_urls_code_and_comments) ... FAIL
+test_link_shaped_text_is_reported (test_doc_checks.LinkChecks.test_link_shaped_text_is_reported) ... 
+  test_link_shaped_text_is_reported (test_doc_checks.LinkChecks.test_link_shaped_text_is_reported) (text="[x](absent.md 'unterminated)") ... ERROR
+  test_link_shaped_text_is_reported (test_doc_checks.LinkChecks.test_link_shaped_text_is_reported) (text='[x](a b.md)') ... ERROR
+  test_link_shaped_text_is_reported (test_doc_checks.LinkChecks.test_link_shaped_text_is_reported) (text='[Guide][undefined]') ... ERROR
+  test_link_shaped_text_is_reported (test_doc_checks.LinkChecks.test_link_shaped_text_is_reported) (text='[Guide][]') ... ERROR
+test_missing_paths_anchors_and_escaping (test_doc_checks.LinkChecks.test_missing_paths_anchors_and_escaping) ... ok
+test_multiline_setext_heading_is_reported (test_doc_checks.LinkChecks.test_multiline_setext_heading_is_reported) ... FAIL
+test_nested_labels_and_images (test_doc_checks.LinkChecks.test_nested_labels_and_images) ... ok
+test_references_and_html (test_doc_checks.LinkChecks.test_references_and_html) ... ok
+test_relative_root_encoded_and_fragment_links (test_doc_checks.LinkChecks.test_relative_root_encoded_and_fragment_links) ... ok
+test_setext_thematic_and_trailing_space_headings (test_doc_checks.LinkChecks.test_setext_thematic_and_trailing_space_headings) ... ok
+test_unreadable_documents_are_findings (test_doc_checks.LinkChecks.test_unreadable_documents_are_findings) ... ok
+test_backticks_inside_destinations_and_attributes (test_doc_checks.LinkCounterexamples.test_backticks_inside_destinations_and_attributes) ... 
+  test_backticks_inside_destinations_and_attributes (test_doc_checks.LinkCounterexamples.test_backticks_inside_destinations_and_attributes) (text='[x](`absent.md`)\n') ... FAIL
+  test_backticks_inside_destinations_and_attributes (test_doc_checks.LinkCounterexamples.test_backticks_inside_destinations_and_attributes) (text='[x]\n\n[x]: `absent.md`\n') ... FAIL
+  test_backticks_inside_destinations_and_attributes (test_doc_checks.LinkCounterexamples.test_backticks_inside_destinations_and_attributes) (text='<a title="`" href="absent.md">x</a>`\n') ... FAIL
+test_code_spans_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_code_spans_end_where_commonmark_ends_them) ... 
+  test_code_spans_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_code_spans_end_where_commonmark_ends_them) (text='`title\n---\n[x](absent.md) `\n') ... FAIL
+  test_code_spans_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_code_spans_end_where_commonmark_ends_them) (text='a `\n***\n[x](absent.md) `\n') ... FAIL
+  test_code_spans_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_code_spans_end_where_commonmark_ends_them) (text='`a\n2. b` [x](absent.md) `c\n') ... FAIL
+test_definitions_in_containers_and_wrapped (test_doc_checks.LinkCounterexamples.test_definitions_in_containers_and_wrapped) ... 
+  test_definitions_in_containers_and_wrapped (test_doc_checks.LinkCounterexamples.test_definitions_in_containers_and_wrapped) (text='> [r]: absent.md\n\n[r]\n') ... FAIL
+  test_definitions_in_containers_and_wrapped (test_doc_checks.LinkCounterexamples.test_definitions_in_containers_and_wrapped) (text='- [r]: absent.md\n\n[r]\n') ... FAIL
+  test_definitions_in_containers_and_wrapped (test_doc_checks.LinkCounterexamples.test_definitions_in_containers_and_wrapped) (text='[r]:\nabsent.md\n\n[r]\n') ... FAIL
+test_heading_slugs_use_rendered_text (test_doc_checks.LinkCounterexamples.test_heading_slugs_use_rendered_text) ... 
+  test_heading_slugs_use_rendered_text (test_doc_checks.LinkCounterexamples.test_heading_slugs_use_rendered_text) (text='## See [guide][g]\n\n[g]: guide.md\n\n[x](#see-guideg)\n') ... FAIL
+test_heading_slugs_use_rendered_text (test_doc_checks.LinkCounterexamples.test_heading_slugs_use_rendered_text) ... FAIL
+test_indented_and_contained_fences_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_indented_and_contained_fences_end_where_commonmark_ends_them) ... 
+  test_indented_and_contained_fences_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_indented_and_contained_fences_end_where_commonmark_ends_them) (text='    ```\n\n[x](absent.md)\n') ... FAIL
+  test_indented_and_contained_fences_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_indented_and_contained_fences_end_where_commonmark_ends_them) (text='\t```\n\n[x](absent.md)\n') ... FAIL
+  test_indented_and_contained_fences_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_indented_and_contained_fences_end_where_commonmark_ends_them) (text='- item\n  ```\n  code\n\n[x](absent.md)\n') ... FAIL
+test_only_rendered_headings_and_html_attributes_are_anchors (test_doc_checks.LinkCounterexamples.test_only_rendered_headings_and_html_attributes_are_anchors) ... 
+  test_only_rendered_headings_and_html_attributes_are_anchors (test_doc_checks.LinkCounterexamples.test_only_rendered_headings_and_html_attributes_are_anchors) (text='    Title\n---\n\n[x](#title)\n') ... FAIL
+  test_only_rendered_headings_and_html_attributes_are_anchors (test_doc_checks.LinkCounterexamples.test_only_rendered_headings_and_html_attributes_are_anchors) (text='<div>Title</div>\n---\n\n[x](#title)\n') ... FAIL
+  test_only_rendered_headings_and_html_attributes_are_anchors (test_doc_checks.LinkCounterexamples.test_only_rendered_headings_and_html_attributes_are_anchors) (text='`<a id="custom"></a>`\n\n[x](#custom)\n') ... FAIL
+  test_only_rendered_headings_and_html_attributes_are_anchors (test_doc_checks.LinkCounterexamples.test_only_rendered_headings_and_html_attributes_are_anchors) (text='Set name="custom" in the file.\n\n[x](#custom)\n') ... FAIL
+test_short_html_comments_hide_nothing_after_them (test_doc_checks.LinkCounterexamples.test_short_html_comments_hide_nothing_after_them) ... 
+  test_short_html_comments_hide_nothing_after_them (test_doc_checks.LinkCounterexamples.test_short_html_comments_hide_nothing_after_them) (text='<!-->\n[x](absent.md)\n') ... FAIL
+  test_short_html_comments_hide_nothing_after_them (test_doc_checks.LinkCounterexamples.test_short_html_comments_hide_nothing_after_them) (text='<!--->\n[x](absent.md)\n') ... FAIL
+  test_short_html_comments_hide_nothing_after_them (test_doc_checks.LinkCounterexamples.test_short_html_comments_hide_nothing_after_them) (text='a <!--> [x](absent.md) -->\n') ... FAIL
+test_code_comments_headings_and_tables_are_not_paragraphs (test_doc_checks.StyleChecks.test_code_comments_headings_and_tables_are_not_paragraphs) ... FAIL
+test_definition_after_a_blank_line_is_not_counted (test_doc_checks.StyleChecks.test_definition_after_a_blank_line_is_not_counted) ... ok
+test_definition_like_prose_counts (test_doc_checks.StyleChecks.test_definition_like_prose_counts) ... ok
+test_definition_line_inside_a_paragraph_is_prose (test_doc_checks.StyleChecks.test_definition_line_inside_a_paragraph_is_prose) ... ok
+test_html_tags_add_no_words (test_doc_checks.StyleChecks.test_html_tags_add_no_words) ... ok
+test_limit_and_wrapped_lists (test_doc_checks.StyleChecks.test_limit_and_wrapped_lists) ... ok
+test_list_closes_after_a_blank_line (test_doc_checks.StyleChecks.test_list_closes_after_a_blank_line) ... ok
+test_malformed_link_text_counts (test_doc_checks.StyleChecks.test_malformed_link_text_counts) ... ok
+test_only_bullets_and_1_interrupt_a_paragraph (test_doc_checks.StyleChecks.test_only_bullets_and_1_interrupt_a_paragraph) ... ok
+test_prose_after_a_leading_image_counts (test_doc_checks.StyleChecks.test_prose_after_a_leading_image_counts) ... ok
+test_quotes_are_prose (test_doc_checks.StyleChecks.test_quotes_are_prose) ... ok
+test_setext_heading_text_is_not_counted (test_doc_checks.StyleChecks.test_setext_heading_text_is_not_counted) ... ok
+test_structure_is_read_before_code_is_hidden (test_doc_checks.StyleChecks.test_structure_is_read_before_code_is_hidden) ... ok
+test_visible_link_labels_count (test_doc_checks.StyleChecks.test_visible_link_labels_count) ... ok
+test_word_rule (test_doc_checks.StyleChecks.test_word_rule) ... ok
+test_an_indented_fence_line_is_code_and_hides_nothing_after_it (test_doc_checks.StyleCounterexamples.test_an_indented_fence_line_is_code_and_hides_nothing_after_it) ... 
+  test_an_indented_fence_line_is_code_and_hides_nothing_after_it (test_doc_checks.StyleCounterexamples.test_an_indented_fence_line_is_code_and_hides_nothing_after_it) (text='    ```\n\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n') ... FAIL
+test_code_spans_end_where_commonmark_ends_them (test_doc_checks.StyleCounterexamples.test_code_spans_end_where_commonmark_ends_them) ... 
+  test_code_spans_end_where_commonmark_ends_them (test_doc_checks.StyleCounterexamples.test_code_spans_end_where_commonmark_ends_them) (text='`a\n2. b` word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word `c\n') ... FAIL
+test_email_autolinks_count (test_doc_checks.StyleCounterexamples.test_email_autolinks_count) ... 
+  test_email_autolinks_count (test_doc_checks.StyleCounterexamples.test_email_autolinks_count) (text='word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word <user@example.org>') ... FAIL
+test_indented_continuation_lines_are_prose (test_doc_checks.StyleCounterexamples.test_indented_continuation_lines_are_prose) ... 
+  test_indented_continuation_lines_are_prose (test_doc_checks.StyleCounterexamples.test_indented_continuation_lines_are_prose) (text='word word word word word word word word word word word word word word word word word word word word \n    # word word word word word word word word word word word \n') ... FAIL
+test_paragraph_before_a_quoted_thematic_break (test_doc_checks.StyleCounterexamples.test_paragraph_before_a_quoted_thematic_break) ... 
+  test_paragraph_before_a_quoted_thematic_break (test_doc_checks.StyleCounterexamples.test_paragraph_before_a_quoted_thematic_break) (text='word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n> ---\n') ... FAIL
+test_pipe_line_without_a_delimiter_row_is_prose (test_doc_checks.StyleCounterexamples.test_pipe_line_without_a_delimiter_row_is_prose) ... 
+  test_pipe_line_without_a_delimiter_row_is_prose (test_doc_checks.StyleCounterexamples.test_pipe_line_without_a_delimiter_row_is_prose) (text='| word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n') ... FAIL
+  test_pipe_line_without_a_delimiter_row_is_prose (test_doc_checks.StyleCounterexamples.test_pipe_line_without_a_delimiter_row_is_prose) (text='word word word word word word word word word word word word word word word word word word word word \n| word word word word word word word word word word word \n') ... FAIL
+  test_pipe_line_without_a_delimiter_row_is_prose (test_doc_checks.StyleCounterexamples.test_pipe_line_without_a_delimiter_row_is_prose) (text='word word word word word word word word word word word word word word word word word word word word \n    | word word word word word word word word word word word \n') ... FAIL
+test_quoted_paragraph_before_an_unquoted_underline (test_doc_checks.StyleCounterexamples.test_quoted_paragraph_before_an_unquoted_underline) ... 
+  test_quoted_paragraph_before_an_unquoted_underline (test_doc_checks.StyleCounterexamples.test_quoted_paragraph_before_an_unquoted_underline) (text='> word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n---\n') ... FAIL
+  test_quoted_paragraph_before_an_unquoted_underline (test_doc_checks.StyleCounterexamples.test_quoted_paragraph_before_an_unquoted_underline) (text='> word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n===\n') ... FAIL
+test_tag_shaped_text_that_is_not_html_counts (test_doc_checks.StyleCounterexamples.test_tag_shaped_text_that_is_not_html_counts) ... 
+  test_tag_shaped_text_that_is_not_html_counts (test_doc_checks.StyleCounterexamples.test_tag_shaped_text_that_is_not_html_counts) (text='word word word word word word word word word word word word word word word word word word word word <x=1 two three four five six seven eight nine ten> end') ... FAIL
+  test_tag_shaped_text_that_is_not_html_counts (test_doc_checks.StyleCounterexamples.test_tag_shaped_text_that_is_not_html_counts) (text='word word word word word word word word word word word word word word word word word word word word </not a tag with ten literal words shown here now> end') ... FAIL
+test_words_in_any_script_count (test_doc_checks.StyleCounterexamples.test_words_in_any_script_count) ... 
+  test_words_in_any_script_count (test_doc_checks.StyleCounterexamples.test_words_in_any_script_count) (text='é é é é é é é é é é é é é é é é é é é é é é é é é é é é é é é ') ... FAIL
+  test_words_in_any_script_count (test_doc_checks.StyleCounterexamples.test_words_in_any_script_count) (text='слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово ') ... FAIL
+
+======================================================================
+ERROR: test_link_shaped_text_is_reported (test_doc_checks.LinkChecks.test_link_shaped_text_is_reported) (text="[x](absent.md 'unterminated)")
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 221, in test_link_shaped_text_is_reported
+    self.assertEqual(self.findings(text), [(1, check_doc_links.LINK_SHAPED_TEXT)])
+                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'check_doc_links' has no attribute 'LINK_SHAPED_TEXT'
+
+======================================================================
+ERROR: test_link_shaped_text_is_reported (test_doc_checks.LinkChecks.test_link_shaped_text_is_reported) (text='[x](a b.md)')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 221, in test_link_shaped_text_is_reported
+    self.assertEqual(self.findings(text), [(1, check_doc_links.LINK_SHAPED_TEXT)])
+                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'check_doc_links' has no attribute 'LINK_SHAPED_TEXT'
+
+======================================================================
+ERROR: test_link_shaped_text_is_reported (test_doc_checks.LinkChecks.test_link_shaped_text_is_reported) (text='[Guide][undefined]')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 221, in test_link_shaped_text_is_reported
+    self.assertEqual(self.findings(text), [(1, check_doc_links.LINK_SHAPED_TEXT)])
+                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'check_doc_links' has no attribute 'LINK_SHAPED_TEXT'
+
+======================================================================
+ERROR: test_link_shaped_text_is_reported (test_doc_checks.LinkChecks.test_link_shaped_text_is_reported) (text='[Guide][]')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 221, in test_link_shaped_text_is_reported
+    self.assertEqual(self.findings(text), [(1, check_doc_links.LINK_SHAPED_TEXT)])
+                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AttributeError: module 'check_doc_links' has no attribute 'LINK_SHAPED_TEXT'
+
+======================================================================
+FAIL: test_counterexamples_fail_both_gates (test_doc_checks.CommandLine.test_counterexamples_fail_both_gates) (module='check_doc_links')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 390, in test_counterexamples_fail_both_gates
+    self.assertEqual(status, 1)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^
+AssertionError: 0 != 1
+
+======================================================================
+FAIL: test_counterexamples_fail_both_gates (test_doc_checks.CommandLine.test_counterexamples_fail_both_gates) (module='check_doc_style')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 392, in test_counterexamples_fail_both_gates
+    self.assertIn(f"docs/{name}.md:", output)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'docs/split.md:' not found in 'docs/setext.md:3: 31 words (maximum 30):  word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\ndocs/thematic.md:5: 31 words (maximum 30): word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word\ndocumentation style: FAIL (7 documents, 2 findings)\n'
+
+======================================================================
+FAIL: test_ignore_external_urls_code_and_comments (test_doc_checks.LinkChecks.test_ignore_external_urls_code_and_comments)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 250, in test_ignore_external_urls_code_and_comments
+    self.assertEqual(self.findings(
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^
+        "[Web](https://example.org/absent)\n"
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        "    [Indented](absent.md)\n"
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ), [])
+    ^^^^^^
+AssertionError: Lists differ: [(8, 'missing target: absent.md')] != []
+
+First list contains 1 additional elements.
+First extra element 0:
+(8, 'missing target: absent.md')
+
+- [(8, 'missing target: absent.md')]
++ []
+
+======================================================================
+FAIL: test_multiline_setext_heading_is_reported (test_doc_checks.LinkChecks.test_multiline_setext_heading_is_reported)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 301, in test_multiline_setext_heading_is_reported
+    self.assertEqual([line for line, _ in result], [1, 3])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [1, 5] != [1, 3]
+
+First differing element 1:
+5
+3
+
+- [1, 5]
+?     ^
+
++ [1, 3]
+?     ^
+
+
+======================================================================
+FAIL: test_backticks_inside_destinations_and_attributes (test_doc_checks.LinkCounterexamples.test_backticks_inside_destinations_and_attributes) (text='[x](`absent.md`)\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_backticks_inside_destinations_and_attributes (test_doc_checks.LinkCounterexamples.test_backticks_inside_destinations_and_attributes) (text='[x]\n\n[x]: `absent.md`\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_backticks_inside_destinations_and_attributes (test_doc_checks.LinkCounterexamples.test_backticks_inside_destinations_and_attributes) (text='<a title="`" href="absent.md">x</a>`\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_code_spans_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_code_spans_end_where_commonmark_ends_them) (text='`title\n---\n[x](absent.md) `\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_code_spans_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_code_spans_end_where_commonmark_ends_them) (text='a `\n***\n[x](absent.md) `\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_code_spans_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_code_spans_end_where_commonmark_ends_them) (text='`a\n2. b` [x](absent.md) `c\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_definitions_in_containers_and_wrapped (test_doc_checks.LinkCounterexamples.test_definitions_in_containers_and_wrapped) (text='> [r]: absent.md\n\n[r]\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_definitions_in_containers_and_wrapped (test_doc_checks.LinkCounterexamples.test_definitions_in_containers_and_wrapped) (text='- [r]: absent.md\n\n[r]\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_definitions_in_containers_and_wrapped (test_doc_checks.LinkCounterexamples.test_definitions_in_containers_and_wrapped) (text='[r]:\nabsent.md\n\n[r]\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_heading_slugs_use_rendered_text (test_doc_checks.LinkCounterexamples.test_heading_slugs_use_rendered_text) (text='## See [guide][g]\n\n[g]: guide.md\n\n[x](#see-guideg)\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_heading_slugs_use_rendered_text (test_doc_checks.LinkCounterexamples.test_heading_slugs_use_rendered_text)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 344, in test_heading_slugs_use_rendered_text
+    self.assertEqual(self.findings("## See [guide][g]\n\n[g]: guide.md\n\n[x](#see-guide)\n"), [])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [(5, 'missing heading: #see-guide')] != []
+
+First list contains 1 additional elements.
+First extra element 0:
+(5, 'missing heading: #see-guide')
+
+- [(5, 'missing heading: #see-guide')]
++ []
+
+======================================================================
+FAIL: test_indented_and_contained_fences_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_indented_and_contained_fences_end_where_commonmark_ends_them) (text='    ```\n\n[x](absent.md)\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_indented_and_contained_fences_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_indented_and_contained_fences_end_where_commonmark_ends_them) (text='\t```\n\n[x](absent.md)\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_indented_and_contained_fences_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_indented_and_contained_fences_end_where_commonmark_ends_them) (text='- item\n  ```\n  code\n\n[x](absent.md)\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_only_rendered_headings_and_html_attributes_are_anchors (test_doc_checks.LinkCounterexamples.test_only_rendered_headings_and_html_attributes_are_anchors) (text='    Title\n---\n\n[x](#title)\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_only_rendered_headings_and_html_attributes_are_anchors (test_doc_checks.LinkCounterexamples.test_only_rendered_headings_and_html_attributes_are_anchors) (text='<div>Title</div>\n---\n\n[x](#title)\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_only_rendered_headings_and_html_attributes_are_anchors (test_doc_checks.LinkCounterexamples.test_only_rendered_headings_and_html_attributes_are_anchors) (text='`<a id="custom"></a>`\n\n[x](#custom)\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_only_rendered_headings_and_html_attributes_are_anchors (test_doc_checks.LinkCounterexamples.test_only_rendered_headings_and_html_attributes_are_anchors) (text='Set name="custom" in the file.\n\n[x](#custom)\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_short_html_comments_hide_nothing_after_them (test_doc_checks.LinkCounterexamples.test_short_html_comments_hide_nothing_after_them) (text='<!-->\n[x](absent.md)\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_short_html_comments_hide_nothing_after_them (test_doc_checks.LinkCounterexamples.test_short_html_comments_hide_nothing_after_them) (text='<!--->\n[x](absent.md)\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_short_html_comments_hide_nothing_after_them (test_doc_checks.LinkCounterexamples.test_short_html_comments_hide_nothing_after_them) (text='a <!--> [x](absent.md) -->\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 312, in assertReported
+    self.assertTrue(self.findings(text))
+    ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^
+AssertionError: [] is not true
+
+======================================================================
+FAIL: test_code_comments_headings_and_tables_are_not_paragraphs (test_doc_checks.StyleChecks.test_code_comments_headings_and_tables_are_not_paragraphs)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 53, in test_code_comments_headings_and_tables_are_not_paragraphs
+    self.assertEqual(analyze(text), [])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [(14, 40, 'word word word word word word w[166 chars]rd')] != []
+
+First list contains 1 additional elements.
+First extra element 0:
+(14, 40, 'word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word')
+
++ []
+- [(14,
+-   40,
+-   'word word word word word word word word word word word word word word word '
+-   'word word word word word word word word word word word word word word word '
+-   'word word word word word word word word word word')]
+
+======================================================================
+FAIL: test_an_indented_fence_line_is_code_and_hides_nothing_after_it (test_doc_checks.StyleCounterexamples.test_an_indented_fence_line_is_code_and_hides_nothing_after_it) (text='    ```\n\nword word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [31]
+
+Second list contains 1 additional elements.
+First extra element 0:
+31
+
+- []
++ [31]
+
+======================================================================
+FAIL: test_code_spans_end_where_commonmark_ends_them (test_doc_checks.StyleCounterexamples.test_code_spans_end_where_commonmark_ends_them) (text='`a\n2. b` word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word `c\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [32]
+
+Second list contains 1 additional elements.
+First extra element 0:
+32
+
+- []
++ [32]
+
+======================================================================
+FAIL: test_email_autolinks_count (test_doc_checks.StyleCounterexamples.test_email_autolinks_count) (text='word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word <user@example.org>')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [33]
+
+Second list contains 1 additional elements.
+First extra element 0:
+33
+
+- []
++ [33]
+
+======================================================================
+FAIL: test_indented_continuation_lines_are_prose (test_doc_checks.StyleCounterexamples.test_indented_continuation_lines_are_prose) (text='word word word word word word word word word word word word word word word word word word word word \n    # word word word word word word word word word word word \n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [31]
+
+Second list contains 1 additional elements.
+First extra element 0:
+31
+
+- []
++ [31]
+
+======================================================================
+FAIL: test_paragraph_before_a_quoted_thematic_break (test_doc_checks.StyleCounterexamples.test_paragraph_before_a_quoted_thematic_break) (text='word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n> ---\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [31]
+
+Second list contains 1 additional elements.
+First extra element 0:
+31
+
+- []
++ [31]
+
+======================================================================
+FAIL: test_pipe_line_without_a_delimiter_row_is_prose (test_doc_checks.StyleCounterexamples.test_pipe_line_without_a_delimiter_row_is_prose) (text='| word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [31]
+
+Second list contains 1 additional elements.
+First extra element 0:
+31
+
+- []
++ [31]
+
+======================================================================
+FAIL: test_pipe_line_without_a_delimiter_row_is_prose (test_doc_checks.StyleCounterexamples.test_pipe_line_without_a_delimiter_row_is_prose) (text='word word word word word word word word word word word word word word word word word word word word \n| word word word word word word word word word word word \n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [31]
+
+Second list contains 1 additional elements.
+First extra element 0:
+31
+
+- []
++ [31]
+
+======================================================================
+FAIL: test_pipe_line_without_a_delimiter_row_is_prose (test_doc_checks.StyleCounterexamples.test_pipe_line_without_a_delimiter_row_is_prose) (text='word word word word word word word word word word word word word word word word word word word word \n    | word word word word word word word word word word word \n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [31]
+
+Second list contains 1 additional elements.
+First extra element 0:
+31
+
+- []
++ [31]
+
+======================================================================
+FAIL: test_quoted_paragraph_before_an_unquoted_underline (test_doc_checks.StyleCounterexamples.test_quoted_paragraph_before_an_unquoted_underline) (text='> word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n---\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [31]
+
+Second list contains 1 additional elements.
+First extra element 0:
+31
+
+- []
++ [31]
+
+======================================================================
+FAIL: test_quoted_paragraph_before_an_unquoted_underline (test_doc_checks.StyleCounterexamples.test_quoted_paragraph_before_an_unquoted_underline) (text='> word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word \n===\n')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [31]
+
+Second list contains 1 additional elements.
+First extra element 0:
+31
+
+- []
++ [31]
+
+======================================================================
+FAIL: test_tag_shaped_text_that_is_not_html_counts (test_doc_checks.StyleCounterexamples.test_tag_shaped_text_that_is_not_html_counts) (text='word word word word word word word word word word word word word word word word word word word word <x=1 two three four five six seven eight nine ten> end')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [32]
+
+Second list contains 1 additional elements.
+First extra element 0:
+32
+
+- []
++ [32]
+
+======================================================================
+FAIL: test_tag_shaped_text_that_is_not_html_counts (test_doc_checks.StyleCounterexamples.test_tag_shaped_text_that_is_not_html_counts) (text='word word word word word word word word word word word word word word word word word word word word </not a tag with ten literal words shown here now> end')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [31]
+
+Second list contains 1 additional elements.
+First extra element 0:
+31
+
+- []
++ [31]
+
+======================================================================
+FAIL: test_words_in_any_script_count (test_doc_checks.StyleCounterexamples.test_words_in_any_script_count) (text='é é é é é é é é é é é é é é é é é é é é é é é é é é é é é é é ')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [31]
+
+Second list contains 1 additional elements.
+First extra element 0:
+31
+
+- []
++ [31]
+
+======================================================================
+FAIL: test_words_in_any_script_count (test_doc_checks.StyleCounterexamples.test_words_in_any_script_count) (text='слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово слово ')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round3-tools-copy>/tools/test_doc_checks.py", line 127, in assertReported
+    self.assertEqual([found_count for _, found_count, _ in found], [count])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != [31]
+
+Second list contains 1 additional elements.
+First extra element 0:
+31
+
+- []
++ [31]
+
+----------------------------------------------------------------------
+Ran 50 tests in 0.039s
+
+FAILED (failures=40, errors=4)
+rc=1

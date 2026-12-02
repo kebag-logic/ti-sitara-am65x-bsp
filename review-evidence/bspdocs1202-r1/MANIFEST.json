@@ -1,20 +1,20 @@
 [
   {
     "file": "README.md",
-    "original_sha256": "05cd8a7f229aee7432a60b627e271bbb172244420a8f3077f8bf2ab1a08003ea",
-    "published_sha256": "05cd8a7f229aee7432a60b627e271bbb172244420a8f3077f8bf2ab1a08003ea",
+    "original_sha256": "99c656a6fe86d12d44f7564d25f4ba2b40ba859b3ba0447d5724cc4bf25aed70",
+    "published_sha256": "99c656a6fe86d12d44f7564d25f4ba2b40ba859b3ba0447d5724cc4bf25aed70",
     "path_redacted": false
   },
   {
     "file": "checks.txt",
-    "original_sha256": "0c81422b3eab35c3fb883cbb0abf12a78996245f8b60d62c43ab44d2c1f7c8db",
-    "published_sha256": "0c81422b3eab35c3fb883cbb0abf12a78996245f8b60d62c43ab44d2c1f7c8db",
+    "original_sha256": "a5f47076abd5a87548e33d7b2d9fd81a60a5391b12b1061f5a1191a4f6fe00b2",
+    "published_sha256": "a5f47076abd5a87548e33d7b2d9fd81a60a5391b12b1061f5a1191a4f6fe00b2",
     "path_redacted": false
   },
   {
     "file": "findings-response.md",
-    "original_sha256": "2567bb48f851ae39097da767e5348aa8996987c0727ecf0cd2e71802e1d2e7d2",
-    "published_sha256": "2567bb48f851ae39097da767e5348aa8996987c0727ecf0cd2e71802e1d2e7d2",
+    "original_sha256": "ac2b27868cbf885db1f58ddb67c704af2aeac7702270e30aeb3e3f0caef9bb77",
+    "published_sha256": "ac2b27868cbf885db1f58ddb67c704af2aeac7702270e30aeb3e3f0caef9bb77",
     "path_redacted": false
   },
   {
@@ -25,8 +25,8 @@
   },
   {
     "file": "probes.txt",
-    "original_sha256": "8211b1826c1db1c75bc5dd36491129c26f549522f9d5a8b9db141c496857eeba",
-    "published_sha256": "8211b1826c1db1c75bc5dd36491129c26f549522f9d5a8b9db141c496857eeba",
+    "original_sha256": "f33a8aab3ad5fcbc2e8bbd59710b0f03d6226c09fa459b2f88d6bb7820f4afa2",
+    "published_sha256": "f33a8aab3ad5fcbc2e8bbd59710b0f03d6226c09fa459b2f88d6bb7820f4afa2",
     "path_redacted": false
   },
   {
@@ -39,6 +39,18 @@
     "file": "scripts/own_probes.py",
     "original_sha256": "6a805a7c07d0ff9cc930a80afe1883046dce6c5127087a6e9abace8727425cd6",
     "published_sha256": "6a805a7c07d0ff9cc930a80afe1883046dce6c5127087a6e9abace8727425cd6",
+    "path_redacted": false
+  },
+  {
+    "file": "tests-before-round3-tools.txt",
+    "original_sha256": "c94ce29c28d898e1f760fe71ff2a368108e75ae15aae8812631840be3d063157",
+    "published_sha256": "c94ce29c28d898e1f760fe71ff2a368108e75ae15aae8812631840be3d063157",
+    "path_redacted": false
+  },
+  {
+    "file": "scripts/compare_sites_r4.py",
+    "original_sha256": "096f62119f3d7e417bef693187e19981b9b3e2593780b400663daf407622a485",
+    "published_sha256": "096f62119f3d7e417bef693187e19981b9b3e2593780b400663daf407622a485",
     "path_redacted": false
   }
 ]
