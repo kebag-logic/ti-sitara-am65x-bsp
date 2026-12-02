@@ -2,16 +2,16 @@
 
 - PR: https://github.com/kebag-logic/ti-sitara-am65x-bsp/pull/32
 - Base: `7791ccc923a98c70d86637df26a0a0ee7677bf16` (`main`).
-- Source head: `a60a3c2e082a5421c6a6c61928a1a4212ec6f1cb` (round 2).
-- Previous reviewed head: `67ce884017fdf0928af12baffe3ffcd8f0497442` (round 1).
+- Source head: `d8037dd382acbc554f96a6c2a1b7899d93d9416f` (round 3).
+- Previous reviewed head: `a60a3c2e082a5421c6a6c61928a1a4212ec6f1cb` (round 2).
 - [Command output](checks.txt)
-- [Round 1 probe sets at this head](probes.txt)
-- [Response to each round 1 finding](findings-response.md)
+- [Probe results at this head](probes.txt), from [the additional probes](scripts/own_probes.py) and [the coverage comparison](scripts/compare_sites.py)
+- [Response to each round 2 finding](findings-response.md)
 - [Moved files](moved-files.json)
 
 ## Scope
 
-All 22 documentation files and assets were moved in one dedicated rename commit, `a4866cc`. Round 2 adds no moves.
+All 22 documentation files and assets were moved in one dedicated rename commit, `a4866cc`. Rounds 2 and 3 add no moves.
 
 The public base has 15 topic Markdown READMEs, plus the root overview and `README.silcons`. The remaining five moves are the Buildroot README, the boot-flow page, and three assets.
 
@@ -21,11 +21,12 @@ The root README is a short entry point. The original overview remains under `doc
 
 - Links: PASS, 23 Markdown documents, zero findings.
 - Style: PASS, 23 Markdown documents, zero findings; maximum paragraph length 30 words.
-- Checker regression tests: PASS, 21 tests, including every round 1 probe case and the command-line exit status.
-- Round 1 probe sets: 20 of 21 and 21 of 21 match. The one difference is the documented indented-code limit, which fails closed.
+- Checker regression tests: PASS, 29 tests, including every round 2 probe form and the command-line exit status.
+- Round 2 probe sets: no silent link and no undercounted paragraph remain. The indented-code limit is documented and fails closed.
+- Link sites: 127 on the round 2 head's guides and 128 on this head's guides, the same with the round 2 parser and the new one.
 - Required privacy check: PASS, zero private lines against the full base SHA; changed PDF bytes scanned.
 - Banned-token grep: PASS, zero matches in added lines and commit messages.
-- Protected files unchanged: `AGENTS.md`, `CONTRIBUTING.md`, `docs/virtual-testing.md`.
+- Reserved workflow files `AGENTS.md`, `CONTRIBUTING.md` and `docs/virtual-testing.md` are absent at base and head; the PR does not add them.
 - PDF: unchanged since round 1; 35 pages retained, 37 symbolic substitutions.
 
 ## Limits

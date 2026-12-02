@@ -1,6 +1,7 @@
-Source head: a60a3c2e082a5421c6a6c61928a1a4212ec6f1cb
-Tree: 9967772cca1669b7699baf5e1bf3982a78c2fcf8
+Source head: d8037dd382acbc554f96a6c2a1b7899d93d9416f
+Tree: e85b73055ea1d582e1dea82506e5b131be3c59be
 Base: 7791ccc923a98c70d86637df26a0a0ee7677bf16 (main)
+Previous reviewed head: a60a3c2e082a5421c6a6c61928a1a4212ec6f1cb
 Python: Python 3.14.10
 
 $ python3 tools/check_doc_links.py
@@ -15,27 +16,35 @@ $ python3 -m unittest discover -v -s tools -p test_doc_checks.py
 test_documents_scope (test_doc_checks.CommandLine.test_documents_scope) ... ok
 test_exit_status (test_doc_checks.CommandLine.test_exit_status) ... ok
 test_anchors_and_explicit_ids (test_doc_checks.LinkChecks.test_anchors_and_explicit_ids) ... ok
+test_code_spans_and_comments_do_not_leak (test_doc_checks.LinkChecks.test_code_spans_and_comments_do_not_leak) ... ok
 test_escaped_brackets_are_text (test_doc_checks.LinkChecks.test_escaped_brackets_are_text) ... ok
 test_every_title_form_is_checked (test_doc_checks.LinkChecks.test_every_title_form_is_checked) ... ok
+test_fence_closes_only_on_a_bare_run (test_doc_checks.LinkChecks.test_fence_closes_only_on_a_bare_run) ... ok
 test_html_attribute_forms (test_doc_checks.LinkChecks.test_html_attribute_forms) ... ok
 test_ignore_external_urls_code_and_comments (test_doc_checks.LinkChecks.test_ignore_external_urls_code_and_comments) ... ok
 test_indented_code_is_read_as_prose (test_doc_checks.LinkChecks.test_indented_code_is_read_as_prose) ... ok
 test_malformed_link_is_reported (test_doc_checks.LinkChecks.test_malformed_link_is_reported) ... ok
 test_missing_paths_anchors_and_escaping (test_doc_checks.LinkChecks.test_missing_paths_anchors_and_escaping) ... ok
+test_multiline_setext_heading_is_reported (test_doc_checks.LinkChecks.test_multiline_setext_heading_is_reported) ... ok
 test_nested_labels_and_images (test_doc_checks.LinkChecks.test_nested_labels_and_images) ... ok
 test_references_and_html (test_doc_checks.LinkChecks.test_references_and_html) ... ok
 test_relative_root_encoded_and_fragment_links (test_doc_checks.LinkChecks.test_relative_root_encoded_and_fragment_links) ... ok
 test_setext_and_trailing_space_headings (test_doc_checks.LinkChecks.test_setext_and_trailing_space_headings) ... ok
+test_unreadable_documents_are_findings (test_doc_checks.LinkChecks.test_unreadable_documents_are_findings) ... ok
 test_code_comments_and_tables (test_doc_checks.StyleChecks.test_code_comments_and_tables) ... ok
 test_definition_like_prose_counts (test_doc_checks.StyleChecks.test_definition_like_prose_counts) ... ok
+test_definition_line_inside_a_paragraph_is_prose (test_doc_checks.StyleChecks.test_definition_line_inside_a_paragraph_is_prose) ... ok
+test_html_tags_add_no_words (test_doc_checks.StyleChecks.test_html_tags_add_no_words) ... ok
 test_limit_and_wrapped_lists (test_doc_checks.StyleChecks.test_limit_and_wrapped_lists) ... ok
+test_only_bullets_and_1_interrupt_a_paragraph (test_doc_checks.StyleChecks.test_only_bullets_and_1_interrupt_a_paragraph) ... ok
 test_prose_after_a_leading_image_counts (test_doc_checks.StyleChecks.test_prose_after_a_leading_image_counts) ... ok
 test_quotes_are_prose (test_doc_checks.StyleChecks.test_quotes_are_prose) ... ok
 test_setext_heading_text_is_not_counted (test_doc_checks.StyleChecks.test_setext_heading_text_is_not_counted) ... ok
+test_structure_is_read_before_code_is_hidden (test_doc_checks.StyleChecks.test_structure_is_read_before_code_is_hidden) ... ok
 test_visible_link_labels_count (test_doc_checks.StyleChecks.test_visible_link_labels_count) ... ok
 
 ----------------------------------------------------------------------
-Ran 21 tests in 0.009s
+Ran 29 tests in 0.018s
 
 OK
 exit: 0
@@ -45,6 +54,10 @@ exit: 0
 
 $ (cd /tmp && python3 <clone>/tools/check_doc_links.py)
 documentation links: OK (23 documents, 0 findings)
+exit: 0
+
+$ (cd /tmp && python3 <clone>/tools/check_doc_style.py)
+documentation style: OK (23 documents, 0 findings)
 exit: 0
 
 $ git ls-files -s tools

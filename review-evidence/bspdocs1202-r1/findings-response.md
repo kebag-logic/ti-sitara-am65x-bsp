@@ -1,69 +1,69 @@
-# Round 2 response to round 1 findings
+# Round 3 response to round 2 findings
 
-- Reviewed head: `67ce884017fdf0928af12baffe3ffcd8f0497442`.
-- Round 2 head: `a60a3c2e082a5421c6a6c61928a1a4212ec6f1cb`.
+- Reviewed head: `a60a3c2e082a5421c6a6c61928a1a4212ec6f1cb`.
+- Round 3 head: `d8037dd382acbc554f96a6c2a1b7899d93d9416f`.
 - Delta commits:
-  - `0b26fd7`: the gates, their tests, and the gate contract.
-  - `a60a3c2`: the guide text.
+  - `effb53a`: the gates, their tests, and the gate contract.
+  - `d8037dd`: the tunables tables, the SK boot-variant step, and one key label.
 
-## Internal review, round 1
+## Internal review, round 2
 
-- **F1, placeholders as defaults.**
-  - The default columns in the three audio guides now name each board's tracked `tdm8.env` file.
-  - The notes say the shipped addresses are distinct, which the tracked files confirm.
-  - The Ethernet Cap guide uses `CAP_ADDRESS` and `USB0_ADDRESS`. The manual steps use `ETH1_ADDRESS` and `USB0_ADDRESS`.
-  - The `interfaces` row describes the shipped static address without repeating it.
-  - The vendor factory hostname `myd-am62x` is restored.
-  - The index states both labelling rules.
-- **F2, local account name.** The recovery paragraph now says "the console user is in `dialout`".
-- **F3, unpublished references.** The AVB guide states that the porting plan and validation procedure are not published. The unparseable phrase is gone.
-- **F4, split sentence.** The P0 bootloader sentence is rejoined. The paragraph is split at a sentence boundary instead.
-- **F5, SRAM note.** The note now matches the image: the SDK 08.00 R5 SPL layout, plus the SDK 08.01 TF-A relocation note.
-- **F6, unchecked forms.**
-  - A shared parser in `tools/doc_common.py` now reads single-quoted and parenthesised titles, images inside link labels, and nested label brackets.
-  - It also handles setext headings, trailing spaces after a heading, and escaped brackets.
-  - A `](` that does not parse is reported as `malformed link`.
-  - The style check counts prose next to an image.
-  - `docs/testing/documentation.md` lists every accepted form and both known limits.
-  - Tests cover each case, the document scope, and the exit status.
-- **F7, script readability.**
-  - Link resolution is a named function, `local_target`, with a docstring for each rule.
-  - Each pattern has a comment, and every function has a docstring.
-  - `link_sites` returns an explicit `problem` field instead of a `None` sentinel. Each `main` returns 0 or 1.
-  - The `documents` docstring is corrected.
-  - The two CLI scripts are mode 100755; the library and test modules have no shebang.
-  - Each module header states usage, exit status, and limits.
+- **F1, tunables tables against the tracked `tdm8.env` files.**
+  - MYIR (`docs/audio/tdm8-uac2.md`, section 8): the column is now "MYIR value", the value in the tracked MYIR file.
+  - `TDM8_ENABLE` is `yes`. The notes say `S99usb_gadgets` falls back to `no` only without the file.
+  - The table adds the three rows it lacked: `TDM8_DIRECTION`, `TDM8_ECM_DEV_ADDR` and `TDM8_ECM_HOST_ADDR`.
+  - "All of" is replaced by "every variable that file sets", which the tracked file confirms.
+  - SK (`docs/audio/tdm8-sk-am62b.md`, section 7): `TDM8_DIRECTION` is `capture`, as shipped.
+  - The framing now says the SK file sets the MYIR variables, plus the two commented split-card entries. Its values differ only in direction and the three addresses.
+  - SK step 3 states the shipped `capture`, says which value each boot label needs, and flags the mismatch with the default duplex `tdm8` label.
+  - The flag does not say which is intended. No source file is changed; an owner issue can settle it.
+  - PB2 (`docs/audio/tdm8-pb2.md`, section 7): "differs in four entries" is replaced. Only the three address entries differ from MYIR; the other rows are marked "(as MYIR)".
+  - Each address row points at its tracked file, and no address is repeated.
+- **F2, latent fail-open forms in the shared parser.** Each form now fails closed, and each has a test.
+  - A fence closes only on a line holding nothing but its fence run.
+  - A backtick fence whose info string holds a backtick is inline code, not a fence.
+  - Code spans and inline comments are found in one left-to-right scan, so `<!--` inside code is code.
+  - Neither crosses a blank line or a block start (heading, table row, list item, quote).
+  - An unmatched backtick, or an inline `<!--` without `-->`, stays visible text.
+  - Block structure is read before inline code is hidden, so a code-only line or a `+` after a code span does not split a paragraph.
+  - Style splits follow CommonMark interruption. Outside a list, only a bullet or an ordered marker numbered 1 interrupts a paragraph; a definition-shaped line inside one is prose.
+  - The `](` sentence is narrowed in the gate header, the parser docstring and `docs/testing/documentation.md`: "a bracketed label followed by `(` that does not parse as a link".
+  - The known limits are listed, and each one can only add findings.
+- **F3, readability.**
+  - The style gate holds the open paragraph in `paragraph`, with separate `is_list_item` and `in_list` flags; no parameter name is reused.
+  - `doc_common.py` names the problem strings `UNDEFINED` and `MALFORMED`.
+  - Why-comments are added for the bracket rule in shortcut references and for keeping malformed-link text in word counts.
+  - Each test class has a docstring. Every derived count and every count-only assertion carries a comment saying what it counts.
+- **F4, evidence figure.** The round 2 archive said 126 link sites on the current guides. That figure was the round 1 head's guides.
+  - On the round 2 head's guides, both parsers find 127.
+  - On the round 3 head's guides, both find 128. The new site is the link from the MYIR direction row to the SK guide.
+  - `probes.txt` sections 4 and 5 record both comparisons.
+- **R1, residue.** `docs/testing/manual-steps.md` now says "your `USER1@HOST1` + `USER2@HOST2` keys".
+- **R2, residue.** The archive README now says: "Reserved workflow files `AGENTS.md`, `CONTRIBUTING.md` and `docs/virtual-testing.md` are absent at base and head; the PR does not add them."
 
-## External review, round 1
+## External review, round 2
 
-- **F1, host account.** Fixed together with internal F2.
-- **F2, link forms.** Single-quoted and parenthesised titles and unquoted HTML attributes are now checked. Reference labels are compared with whitespace collapsed. All four cases are tested.
-- **F3, image-led prose.** Images no longer end a paragraph and add no words. A test covers the 30 and 31 word boundary after a leading image.
-- **F4, inventory count.** The public base has 15 topic Markdown READMEs. The PR body and this archive now say 15, and the 22-file total is unchanged.
-- **F5, dead import.** The unused `Path` import is removed. No unused imports remain in the four modules.
-- **F6, traceability.** Each module header names #32 and the clause of its scope that the module enforces.
-- **Residue R1.** Both malformed sentences in the MYIR guide are fixed.
-
-## Internal residue
-
-- R1: the count is now 15 in the PR body and in this archive.
-- R2: the `sd-card.md` typos are fixed.
-- R3: lower-case file-stem link labels now use the index titles, 64 sites in all.
-- R4: the overview is titled "Original repository overview" and records its original title.
-- R5: the gPTP sentence restores its causal link.
-- R6: the `fetch.sh` gap names `LINUX_REPO` and the three empty clone destinations.
+- **F1, multi-line setext heading.** The gate no longer guesses an anchor from the last line.
+  - A setext heading over several lines is reported as a finding, and it yields no anchor.
+  - A renderer's joining rule for such a heading cannot be confirmed offline, so the gate reports the heading rather than guess.
+  - A test covers a link to `#heading`: it is a missing heading, and the heading itself is reported.
+  - A link to `#long-heading` gives the same result (`probes.txt`, section 2).
+  - An underline after a list item or its continuation lines is no longer read as a heading.
+- **F2, HTML end tags.** Start and end tags are both removed from word counts. Tests cover paired and nested tags at 30 and 31 words.
+- **F3, tunables tables.** Fixed together with internal F1.
+- **F4, evidence figure.** Fixed together with internal F4.
 
 ## Suggestions
 
-- S4 is done: setext and trailing-space headings and escaped brackets are now supported. Indented code blocks are documented as a limit, and their links are still reported.
-- S1, S2, S3 and S5 are open; they are listed for the owner, not dropped:
-  - S1: this PR adds no CI workflow; wiring the three documented commands into CI is left to the owner.
-  - S2: the PDF is not changed again; its colophon and companion page keep the change notice.
-  - S3: the repeated historical banner is kept.
-  - S5: no new README is added outside `docs/`.
+- R985-2-S2 is done: a Markdown file that is not valid UTF-8 is a finding in both gates, not a traceback. It is tested.
+- R985-2-S3 is done with external F1.
+- R985-2-S1 is open for the owner. The PB2 Ethernet Cap guide cites a handover document without naming its repository. This PR does not guess the repository.
+- Round 1 suggestions S1, S2, S3 and S5 stay open for the owner, as listed in round 2.
 
-## Probe results at the round 2 head
+## Probe results at the round 3 head
 
-- Internal probe set: 20 of 21 match. The remaining case is a link inside an indented code block, the documented limit. It fails closed.
-- External probe set: 21 of 21 match.
-- Link-site coverage on the current guides is unchanged: 126 sites before and after the parser change.
+- Internal round 2 fault probes: no `SILENT` and no `UNDERCOUNT` line. The indented-code case is the documented limit and fails closed.
+- External round 2 probes: both command-line cases return the expected exit status. The multi-line setext cases are reported, as described above.
+- On the current guides, the round 2 parser and the new parser find the same link sites and the same anchors.
+- Paragraph segmentation matches the round 2 parser on the round 2 head's guides.
+- On the new guides, one paragraph differs: the new `docs/testing/documentation.md` line describing `<!--`. The round 2 parser read that `<!--` inside code as a comment start, which is F2 form 2; the new count is correct.

@@ -1,20 +1,20 @@
 [
   {
     "file": "README.md",
-    "original_sha256": "8d31e3874beedd6e811fd00f846f7dca1ac2799b40636342883b4231464e1277",
-    "published_sha256": "8d31e3874beedd6e811fd00f846f7dca1ac2799b40636342883b4231464e1277",
+    "original_sha256": "05cd8a7f229aee7432a60b627e271bbb172244420a8f3077f8bf2ab1a08003ea",
+    "published_sha256": "05cd8a7f229aee7432a60b627e271bbb172244420a8f3077f8bf2ab1a08003ea",
     "path_redacted": false
   },
   {
     "file": "checks.txt",
-    "original_sha256": "c692e042e612d241e97d6cff263ddcef171b55f966ad89ca177adefd3b7ff4b1",
-    "published_sha256": "c692e042e612d241e97d6cff263ddcef171b55f966ad89ca177adefd3b7ff4b1",
+    "original_sha256": "0c81422b3eab35c3fb883cbb0abf12a78996245f8b60d62c43ab44d2c1f7c8db",
+    "published_sha256": "0c81422b3eab35c3fb883cbb0abf12a78996245f8b60d62c43ab44d2c1f7c8db",
     "path_redacted": false
   },
   {
     "file": "findings-response.md",
-    "original_sha256": "64510a518219fb5d7088a210f88b62ed91a45ef5ca4a919a052f1d74c4b4475b",
-    "published_sha256": "64510a518219fb5d7088a210f88b62ed91a45ef5ca4a919a052f1d74c4b4475b",
+    "original_sha256": "2567bb48f851ae39097da767e5348aa8996987c0727ecf0cd2e71802e1d2e7d2",
+    "published_sha256": "2567bb48f851ae39097da767e5348aa8996987c0727ecf0cd2e71802e1d2e7d2",
     "path_redacted": false
   },
   {
@@ -25,8 +25,20 @@
   },
   {
     "file": "probes.txt",
-    "original_sha256": "52f6978da126eb4ddcbf012bc1dbc66bf457d284f7dd82463a27265113941d61",
-    "published_sha256": "52f6978da126eb4ddcbf012bc1dbc66bf457d284f7dd82463a27265113941d61",
+    "original_sha256": "8211b1826c1db1c75bc5dd36491129c26f549522f9d5a8b9db141c496857eeba",
+    "published_sha256": "8211b1826c1db1c75bc5dd36491129c26f549522f9d5a8b9db141c496857eeba",
+    "path_redacted": false
+  },
+  {
+    "file": "scripts/compare_sites.py",
+    "original_sha256": "4c7902c274ddfce3ffd436928d1a755328df1cfc1349c1bc9672ca225b8ce07b",
+    "published_sha256": "4c7902c274ddfce3ffd436928d1a755328df1cfc1349c1bc9672ca225b8ce07b",
+    "path_redacted": false
+  },
+  {
+    "file": "scripts/own_probes.py",
+    "original_sha256": "6a805a7c07d0ff9cc930a80afe1883046dce6c5127087a6e9abace8727425cd6",
+    "published_sha256": "6a805a7c07d0ff9cc930a80afe1883046dce6c5127087a6e9abace8727425cd6",
     "path_redacted": false
   }
 ]
