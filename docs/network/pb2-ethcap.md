@@ -1,19 +1,23 @@
 # PocketBeagle 2 + Kebag-Logic Ethernet Cap (rev B)
 
-The [Ethernet Cap](https://github.com/kebag-logic/pocketbeagle2_ethernet_cap)
-puts a TI **DP83867IR** gigabit PHY and an RJ45 magjack on the PocketBeagle 2's
-P1/P2 headers. The PHY sits on the AM62x **CPSW3G port 2 (RGMII2)**, so the
-board gets a real `eth0`, with the CPTS hardware PTP clock and the CPSW
-TSN offloads (taprio/EST, mqprio, cbs) the cap exists to expose.
+Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
 
-This targets **rev B**, the `revb-respin` merge (its
-`documentation/handover_revb_respin.md` is the hardware side of this file).
-Rev A had RX_CTRL strapped to the forbidden mode 1; rev B fixed that, so this
-tree does **not** carry `ti,dp83867-rxctrl-strap-quirk`. Do not boot it on a
-rev A board without adding that property.
+Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+
+The [Ethernet Cap](https://github.com/kebag-logic/pocketbeagle2_ethernet_cap) puts a TI **DP83867IR** gigabit PHY and an RJ45 magjack on the PocketBeagle 2's P1/P2 headers.
+
+The PHY connects to AM62x CPSW3G port 2 (RGMII2), exposing `eth0`.
+
+It provides the CPTS hardware PTP clock and CPSW TSN offloads: taprio/EST, mqprio, and cbs.
+
+This targets **rev B**, the `revb-respin` merge (its `documentation/handover_revb_respin.md` is the hardware side of this file).
+
+Rev A had RX_CTRL strapped to the forbidden mode 1; rev B fixed that, so this tree does **not** carry `ti,dp83867-rxctrl-strap-quirk`.
+
+Do not boot it on a rev A board without adding that property.
 
 Everything else (kernel, bootloader chain, rootfs, card layout) is the
-PocketBeagle 2 build in `README.tdm8-pb2.md`. This file covers only what the
+PocketBeagle 2 build in [tdm8 pb2](../audio/tdm8-pb2.md). This file covers only what the
 cap adds.
 
 > **Status:** built and checked on the host (device tree, kernel config, image
@@ -32,14 +36,14 @@ xzcat pocketbeagle2-ethcap-2026.10.07-r2.img.xz |
   sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
-The first boot grows `/` to the whole card (`README.tdm8-pb2.md` §5,
+The first boot grows `/` to the whole card ([tdm8 pb2, section 5](../audio/tdm8-pb2.md#5-build-it-into-the-image),
 "First boot fills the card"). Then log in as below.
 
 ---
 
 ## 0. The commands, in order
 
-From the BSP root. Steps 1–3 of `README.tdm8-pb2.md` §0 (sources, `./build.sh
+From the BSP root. Steps 1–3 of [tdm8 pb2, section 0](../audio/tdm8-pb2.md#0-the-commands-in-order) (sources, `./build.sh
 PB2`, `bootloader`) come first, once.
 
 ```sh
@@ -75,11 +79,11 @@ ssh root@ADDRESS          # over USB-C (ECM), still there
 
 ## 1. Cap or TDM8, not both
 
-The cap's RGMII2 and MDIO lines land on **P1.02, P1.04, P2.01 and P2.03**, the
-four header pins the TDM8 link uses for McASP0. Each of them is two SoC balls
-tied together on the PocketBeagle 2 (`README.tdm8-pb2.md` §1): the TDM8 trees
-use one ball, this tree uses the other. So a board runs one function at a
-time, chosen at the boot menu:
+The cap's RGMII2 and MDIO lines land on **P1.02, P1.04, P2.01 and P2.03**, the four header pins the TDM8 link uses for McASP0.
+
+Each of them is two SoC balls tied together on the PocketBeagle 2 ([tdm8 pb2, section 1](../audio/tdm8-pb2.md#1-this-is-the-easy-board)): the TDM8 trees use one ball, this tree uses the other.
+
+So a board runs one function at a time, chosen at the boot menu:
 
 | Label | Tree | For |
 |---|---|---|
@@ -87,16 +91,15 @@ time, chosen at the boot menu:
 | `tdm8` / `tdm8-async` | the TDM8 trees | FPGA jumper wires, no cap |
 | `notdm8` | stock `k3-am62-pocketbeagle2.dtb` | fallback, nothing on the headers |
 
-All four trees are on every card. `PB2_DEFAULT_LABEL` only picks the one that
-boots when nobody touches the console. Booting a TDM8 label with the cap
-fitted does no harm electrically: the cap's lines are PHY inputs, MDIO pulled
-up, or the parked partner balls. But the TDM8 card does not work, and nor does
-Ethernet.
+All four trees are on every card. `PB2_DEFAULT_LABEL` only picks the one that boots when nobody touches the console.
 
-The rootfs is the same for both. Under `ethcap`, `S99usb_gadgets` still builds
-the UAC2+ECM gadget, so `usb0` stays up as a second way in. The alsaloop
-bridge waits for a `TDM8` card that never appears, gives up after
-`TDM8_WAIT_CARDS`, and nothing else is affected.
+Booting a TDM8 label with the cap fitted does no harm electrically: the cap's lines are PHY inputs, MDIO pulled up, or the parked partner balls.
+
+But the TDM8 card does not work, and nor does Ethernet.
+
+The rootfs is the same for both. Under `ethcap`, `S99usb_gadgets` still builds the UAC2+ECM gadget, so `usb0` stays up as a second way in.
+
+The alsaloop bridge waits for a `TDM8` card that never appears, gives up after `TDM8_WAIT_CARDS`, and nothing else is affected.
 
 ---
 
@@ -125,9 +128,9 @@ and checked against the PocketBeagle 2 SRM §4.2 tables:
 | P1.06 | `INT_PWDN_N` | E19 | `0x1ac` | 7 | `GPIO1_13`, input | AD18 `0x140` GPIO0_78 |
 | P1.14, P2.23 | `VDD_3V3` | | | | feeds the cap | |
 
-RGMII2 is in the PocketBeagle 2's 3.3 V `VDDSHV2` domain, which matches the
-PHY's 3.3 V VDDIO. Every other P1/P2 pin passes straight through to the cap's
-stacking headers (J2/J3) and is left exactly as the stock tree has it.
+RGMII2 is in the PocketBeagle 2's 3.3 V `VDDSHV2` domain, which matches the PHY's 3.3 V VDDIO.
+
+Every other P1/P2 pin passes straight through to the cap's stacking headers (J2/J3) and is left exactly as the stock tree has it.
 
 ---
 
@@ -137,39 +140,35 @@ stacking headers (J2/J3) and is left exactly as the stock tree has it.
 `k3-am62-pocketbeagle2.dts` like the TDM8 trees do, and `apply-tdm8-pb2-dts.sh`
 installs and registers all three. The delta, and why:
 
-* **CPSW3G on, port 1 off, port 2 = `rgmii-id`.** The PCB adds no clock
-  delay, so `rgmii-id` is the honest description. `am65-cpsw-nuss` turns on
-  the AM62x MAC's fixed internal TX delay and hands the PHY `rgmii-rxid`, so
-  the DP83867 adds only the RX delay. `rgmii-rxid` in the DT (the handover's
-  other suggestion) makes v7.1 warn that RGMII without a MAC TX delay is
-  unsupported, which is why the SK trees use `rgmii-id` too.
-* **`ti,rx-internal-delay = 1.75 ns`**, the handover's starting value. Rev B
-  routes RX_CLK 14.1 mm (~95 ps) longer than RD0..3, so the receiver sees about
-  1.85 ns. TX_CLK is 15.4 mm (~103 ps) long, on top of the MAC's fixed delay.
+* **CPSW3G on, port 1 off, port 2 = `rgmii-id`.** The PCB adds no clock delay, so `rgmii-id` is the honest description.
+
+  `am65-cpsw-nuss` turns on the AM62x MAC's fixed internal TX delay and hands the PHY `rgmii-rxid`, so the DP83867 adds only the RX delay.
+
+  `rgmii-rxid` in the DT (the handover's other suggestion) makes v7.1 warn that RGMII without a MAC TX delay is unsupported, which is why the SK trees use `rgmii-id` too.
+* **`ti,rx-internal-delay = 1.75 ns`**, the handover's starting value. Rev B routes RX_CLK 14.1 mm (~95 ps) longer than RD0..3, so the receiver sees about 1.85 ns.
+
+  TX_CLK is 15.4 mm (~103 ps) long, on top of the MAC's fixed delay.
 * **PHY at `reg = <0>`**: RX_D0/RX_D2/RX_D4 carry no strap resistors (§4).
   `compatible = "ethernet-phy-id2000.a231"` lets the PHY device be created
   without an MDIO read while its reset line is still asserted.
-* **`reset-gpios` = GPIO1_14 (P1.08)**, assert 100 µs (≥ 1 µs needed), release
-  then wait 1 ms (195 µs needed before the first MDIO access, SNLS484J). The
-  straps latch on that edge, and by then the RGMII pads are already no-pull
-  inputs. phylib also holds the PHY in reset while `eth0` is down.
-* **No PHY interrupt.** INT/PWDN_N is an open-drain level interrupt, and the
-  DaVinci GPIO controller takes only edge triggers, so phylib polls (about
-  1 s to see a link change). E19 is a plain input, readable with `gpioget`.
-* **`enet-phy-lane-swap`.** Rev B routes the MDI pairs mirrored (A↔D, B↔C)
-  and turns on DP83867 port mirroring with the LED_0 strap. The driver writes
-  the same bit again, so a marginal strap read cannot leave the swapped
-  routing without the swap.
+* **`reset-gpios` = GPIO1_14 (P1.08)**, assert 100 µs (≥ 1 µs needed), release then wait 1 ms (195 µs needed before the first MDIO access, SNLS484J).
+
+  The straps latch on that edge, and by then the RGMII pads are already no-pull inputs. phylib also holds the PHY in reset while `eth0` is down.
+* **No PHY interrupt.** INT/PWDN_N is an open-drain level interrupt, and the DaVinci GPIO controller takes only edge triggers, so phylib polls (about 1 s to see a link change).
+
+  E19 is a plain input, readable with `gpioget`.
+* **`enet-phy-lane-swap`.** Rev B routes the MDI pairs mirrored (A↔D, B↔C) and turns on DP83867 port mirroring with the LED_0 strap.
+
+  The driver writes the same bit again, so a marginal strap read cannot leave the swapped routing without the swap.
 * **Partner balls parked** at mux 7, `PIN_INPUT` (no pull, receiver on): E18,
   D20, A13, B20, B18, AD18. This is the handover's "keep the second balls as
   inputs with no pull".
-* **`&ad7291` disabled.** P1.19/21/23/25/27 are the PocketBeagle 2's AIN0..4,
-  which the on-board MSPM0 samples and presents as an emulated AD7291. With
-  the cap they carry the RGMII receive bus, so the readings mean nothing, and
-  Linux should not ask for conversions on live 125 MHz lines.
-* **`&main_uart1` disabled.** P1.06/P1.08 are UART1 RXD/TXD in the stock tree.
-  U-Boot still muxes them before Linux runs. Disabling the node stops
-  anything in Linux from muxing them back.
+* **`&ad7291` disabled.** P1.19/21/23/25/27 are the PocketBeagle 2's AIN0..4, which the on-board MSPM0 samples and presents as an emulated AD7291.
+
+  With the cap they carry the RGMII receive bus, so the readings mean nothing, and Linux should not ask for conversions on live 125 MHz lines.
+* **`&main_uart1` disabled.** P1.06/P1.08 are UART1 RXD/TXD in the stock tree. U-Boot still muxes them before Linux runs.
+
+  Disabling the node stops anything in Linux from muxing them back.
 * **Stable MAC.** Port 2 has no eFuse MAC in `k3-am62-main.dtsi`. Port 1 is
   off, so port 2 takes its `ti,syscon-efuse`: the board's own TI address, not
   a random one on every boot.
@@ -190,9 +189,9 @@ The interface is `eth0`, because it is the only CPSW port enabled.
 | LED_0 | R31 5k76 up, R32 2k49 down | 3 | **port mirroring on**, LED active high |
 | LED_1, LED_2 | none | 1 | TX skew strap 2.0 ns (overridden by the driver), LEDs active high |
 
-Mode 1 relies on the PHY's internal 9 kΩ pull-down, with nothing on the SoC
-side pulling the other way. That holds because the RGMII pads are no-pull
-inputs at power-up and again when Linux releases the reset.
+Mode 1 relies on the PHY's internal 9 kΩ pull-down, with nothing on the SoC side pulling the other way.
+
+That holds because the RGMII pads are no-pull inputs at power-up and again when Linux releases the reset.
 
 ---
 
@@ -246,10 +245,9 @@ ptp4l -i eth0 -2 -m --tx_timestamp_timeout=20   # gPTP needs an AVB switch or pe
 | `res/kl-pb2-am62.config` | CPSW, DaVinci MDIO, GMII_SEL, DP83867 built in; CPTS, CPSW_QOS, VLAN, mqprio/cbs/etf/taprio |
 | `build-tdm8-uac2-pb2.sh` | fourth DTB, `ethcap` label in `stage`/`deploy`, `PB2_DEFAULT_LABEL`, card named after the default label, config check for the Ethernet stack |
 | `br2-external/configs/bb_pocketbeagle2_avb_defconfig` | `ethtool`, `iperf3` (`linuxptp` was already there) |
-| `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/network/interfaces` | `eth0` static `ADDRESS/24`, the bench AVB subnet (`.10` MYIR, `.11` SK) |
+| `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/network/interfaces` | `eth0` static `ADDRESS/24`, the AVB subnet; assign each board a distinct address |
 | `br2-external/board/bb-pocketbeagle2/post-build.sh` | sshd: `PermitRootLogin yes`, `PasswordAuthentication yes` |
 
-**SSH password login.** root logs in with the password `root`
-(`BR2_TARGET_GENERIC_ROOT_PASSWD`), as well as with the keys in
-`/root/.ssh/authorized_keys`. Everyone knows that password, and `eth0` puts the
-board on a real network: run `passwd` before the board leaves the bench.
+**SSH password login.** root logs in with the password `root` (`BR2_TARGET_GENERIC_ROOT_PASSWD`), as well as with the keys in `/root/.ssh/authorized_keys`.
+
+Everyone knows that password, and `eth0` puts the board on a real network: run `passwd` before the board leaves the bench.

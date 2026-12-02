@@ -10,7 +10,7 @@
  * k3-am625x-myd-6254-tdm8.dtb. The vendor blob is never modified. The @PH_*@
  * placeholders are replaced with phandle values above the vendor blob's highest.
  *
- * Wiring (see README.tdm8-uac2.md for the full table). The FPGA owns the audio
+ * Wiring (see docs/audio/tdm8-uac2.md for the full table). The FPGA owns the audio
  * oscillator and is bit-clock + frame master, so ACLKX/AFSX are SoC inputs:
  *
  *   J11-21  GPMC0_BE0n_CLE  pad 0x0090 mux2  MCASP1_ACLKX  <- FPGA BCLK  12.288 MHz

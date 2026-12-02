@@ -1,12 +1,17 @@
 # Build-host prerequisites — MYIR AM6254 BSP
 
+Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
+
+Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+
 What the build host needs, grouped by what you are actually trying to do. Nothing
 here is needed on the **board** — this is all host side.
 
-Package names are given for Arch (the host this tree is developed on) and Debian/
-Ubuntu. Tools marked **verified** were checked against the scripts in this repo;
-tools marked *(upstream)* come from TI's / the project's own documented lists and
-are needed only when you rebuild that component.
+Package names are given for Arch (the host this tree is developed on) and Debian/ Ubuntu.
+
+Tools marked verified were checked against this repository's scripts.
+
+Tools marked upstream come from TI or project documentation; they are needed only when rebuilding that component.
 
 ---
 
@@ -114,12 +119,11 @@ looks like a compiler problem rather than a missing package:
 | `yamllint` / `yamllint` | `yamllint` | U-Boot **binman**'s `ti-board-config` entry type, which every K3 `tiboot3.bin` uses. Note the Arch package is plain `yamllint`, not `python-yamllint`. |
 | `python-jsonschema` / `python3-jsonschema` | `jsonschema` | binman, same path. |
 
-**`setuptools` being installed is not enough on its own.** U-Boot's binman up to
-**v2025.07** opens its package data with `pkg_resources`, a setuptools module
-that was deprecated for years and **removed in setuptools 81**. On a current
-host (Arch ships setuptools 84 against Python 3.14) the import fails even though
-`setuptools` is there, and because `build.sh` has no `set -e` the build then
-finishes with an empty output directory rather than stopping:
+Installing `setuptools` alone is insufficient. U-Boot binman through v2025.07 accesses package data through `pkg_resources`, deprecated for years and removed in setuptools 81.
+
+The recorded Arch environment used setuptools 84 with Python 3.14; the import failed despite setuptools being installed.
+
+Because `build.sh` lacks `set -e`, the build finished with an empty output directory instead of stopping:
 
 ```
 File ".../tools/binman/control.py", line 16, in <module>
@@ -135,17 +139,17 @@ Upstream moved those call sites to `importlib.resources` in **v2025.10**, so:
 | ≤ v2025.07 | uses `pkg_resources` | needs `res/uboot/fix-binman-pkg-resources.sh` |
 | ≥ v2025.10 | uses `importlib.resources` | clean |
 
-`u-boot-official` is v2026.04 and needs nothing. Only `u-boot-pb`, BeagleBoard's
-PocketBeagle 2 fork pinned at `v2025.04-rc4-pocketbeagle2`, is old enough to hit
-it — `build.sh` runs the fix for whichever tree the board selects, and it is a
-no-op on a tree that does not need it. Downgrading to `setuptools<81` host-wide
-would also work, but that is a big hammer for one old tree.
+`u-boot-official` is v2026.04 and needs nothing.
 
-Careful with the pycryptodome pair: `pycryptodome` imports as `Crypto`,
-`pycryptodomex` imports as `Cryptodome`. U-Boot's `tools/binman/requirements.txt`
-asks for **`pycryptodomex`**, and only its `pre-load` entry type uses it, which
-the K3 images do not. OP-TEE's signing step wants `Crypto`. `swig` is needed by
-any U-Boot config with `CONFIG_BINMAN` — see §5.
+Only `u-boot-pb`, BeagleBoard's PocketBeagle 2 fork at `v2025.04-rc4-pocketbeagle2`, is old enough to need this fix.
+
+`build.sh` runs it for the selected tree; it does nothing when unnecessary.
+
+Downgrading to `setuptools<81` host-wide would also work, but that is a big hammer for one old tree.
+
+Careful with the pycryptodome pair: `pycryptodome` imports as `Crypto`, `pycryptodomex` imports as `Cryptodome`. U-Boot's `tools/binman/requirements.txt` asks for **`pycryptodomex`**, and only its `pre-load` entry type uses it, which the K3 images do not.
+
+OP-TEE's signing step wants `Crypto`. `swig` is needed by any U-Boot config with `CONFIG_BINMAN` — see §5.
 
 Check them the way the build does:
 
@@ -177,12 +181,13 @@ device, so they need **all** of:
   Passwordless sudo makes the run unattended; otherwise expect several prompts.
 * **A loadable `loop` module.** See the gotcha in §5 — this is the most common
   failure and it produces a very unhelpful error.
-* **`mtools` (`mformat`) — required, not optional.** The scripts deliberately do
-  *not* use `mkfs.vfat`: dosfstools 4.2 aligns the FAT and shrinks the
-  total-sector count at offset `0x20` (614400 → 614376), which the K3 boot ROM
-  silently rejects — the board hangs with no output, although U-Boot reads the
-  card fine. `mformat -R 6` keeps the full count. See dosfstools issue #165.
-  Installing `dosfstools` does no harm, but nothing in this repo calls it.
+* `mtools` (`mformat`) is mandatory. The scripts deliberately avoid `mkfs.vfat`.
+
+  Dosfstools 4.2 aligns FAT, shrinking the total-sector count at offset `0x20` from 614400 to 614376.
+
+  The K3 boot ROM silently rejects that layout: the board hangs without output, although U-Boot can read the card.
+
+  `mformat -R 6` keeps the full count. See dosfstools issue #165. Installing `dosfstools` does no harm, but nothing in this repo calls it.
 * **`e2fsprogs`** for `mkfs.ext4`, **`util-linux`** for `sfdisk`/`losetup`.
 * **`mkimage`** for `build-spare-sd-ab.sh` only, which compiles `res/ab/boot.cmd`
   into `boot.scr`. It is taken from the U-Boot build tree
@@ -206,7 +211,7 @@ make -C ../buildroot host-rauc
 
 It also needs a signing key and certificate at `res/rauc/rauc-dev.{key,cert}.pem`.
 **The key is gitignored and not in the repo — provide your own** (see
-`README.safe-update.md`).
+[safe update](safe-update.md)).
 
 ### 3.7 Board access
 
@@ -253,8 +258,8 @@ printf '%-32s %s\n' 'passwordless sudo' \
 ```
 
 Everything reported `MISSING` only matters for the tasks listed against it in §1.
-A host that can build the kernel, the device tree and an SD image does **not**
-need `rauc`, `dfu-util`, `snagrecover` or the arm32 toolchain.
+
+A host that can build the kernel, the device tree and an SD image does **not** need `rauc`, `dfu-util`, `snagrecover` or the arm32 toolchain.
 
 ---
 
@@ -262,18 +267,18 @@ need `rauc`, `dfu-util`, `snagrecover` or the arm32 toolchain.
 
 ### `failed to set up loop device: No such file or directory`
 
-The image scripts stop here when the `loop` module cannot be loaded. On a rolling
-distro the cause is almost always **a kernel upgrade with no reboot**: the package
-manager removed `/lib/modules/$(uname -r)`, so *nothing* can be modprobed.
+The image scripts stop here when the `loop` module cannot be loaded.
+
+On a rolling distro the cause is almost always **a kernel upgrade with no reboot**: the package manager removed `/lib/modules/$(uname -r)`, so *nothing* can be modprobed.
 
 ```sh
 uname -r                 # 7.2.4-arch1-2
 ls -d /lib/modules/*/    # 7.2.6-arch2-1   <- mismatch
 ```
 
-**Fix: reboot.** If you cannot reboot, the module that matches the *running*
-kernel can be recovered from the package cache and loaded directly — do not force
-the new kernel's module in, the vermagic will not match:
+Fix this by rebooting. Alternatively, recover the matching running-kernel module from the package cache and load it directly.
+
+Do not force-load the new kernel's module: its vermagic will differ.
 
 ```sh
 # Arch: pull the exact module out of the cached package for the running kernel
@@ -316,10 +321,10 @@ scripts/dtc/pylibfdt/libfdt_wrap.c:5618:20: error: implicit declaration of
   function 'PyInt_AsLong'; did you mean 'PyLong_AsLong'?
 ```
 
-Your `swig` is 4.3 or newer (Arch ships 4.5.x) and U-Boot's vendored
-`scripts/dtc/pylibfdt/libfdt.i_shipped` is older than that. Two of its typemaps
-use the Python 2 spellings `PyInt_AsLong()` / `PyString_FromString()`, which
-compiled under Python 3 only because SWIG's runtime header defined them away.
+Your `swig` is 4.3 or newer (Arch ships 4.5.x) and U-Boot's vendored `scripts/dtc/pylibfdt/libfdt.i_shipped` is older than that.
+
+Two of its typemaps use the Python 2 spellings `PyInt_AsLong()` / `PyString_FromString()`, which compiled under Python 3 only because SWIG's runtime header defined them away.
+
 SWIG 4.3 removed that Python 2 compatibility layer.
 
 `build.sh` patches this automatically via `res/uboot/fix-pylibfdt-swig.sh`
@@ -330,12 +335,13 @@ SWIG 4.3 removed that Python 2 compatibility layer.
 ./res/uboot/fix-pylibfdt-swig.sh u-boot-official
 ```
 
-**Do not** try to dodge it with `DTC=/usr/bin/dtc`. That does skip the swig step
-— U-Boot then assumes the distro's pylibfdt — but U-Boot passes
-`-Wno-graph_child_address` (`scripts/Makefile.lib:366`), a check name upstream
-dtc 1.8.x does not have, so the DTB rules fail instead with
-`FATAL ERROR: Unrecognized check name "graph_child_address"`. U-Boot needs its
-own dtc, so its own pylibfdt has to build.
+**Do not** try to dodge it with `DTC=/usr/bin/dtc`.
+
+That skips swig and uses the distribution's pylibfdt.
+
+However, U-Boot passes `-Wno-graph_child_address` (`scripts/Makefile.lib:366`), unknown to upstream dtc 1.8.x. DTB rules then fail with `FATAL ERROR: Unrecognized check name "graph_child_address"`.
+
+U-Boot needs its own dtc, so its own pylibfdt has to build.
 
 ### `Unknown entry type 'ti-board-config' ... No module named 'yamllint'`
 
@@ -344,10 +350,9 @@ own dtc, so its own pylibfdt has to build.
 binman: Unknown entry type 'ti-board-config' in node '/binman/board-cfg/ti-board-config'
 ```
 
-Install `yamllint` — on Arch the package is plain `yamllint`, **not**
-`python-yamllint`, which does not exist. binman's `ti-board-config` entry type
-imports it, and every K3 `tiboot3.bin` is built from those entries, so the build
-gets all the way through the SPL link and then stops here.
+Install `yamllint`. The recorded Arch package name is `yamllint`; `python-yamllint` did not exist.
+
+Binman's `ti-board-config` imports it. Every K3 `tiboot3.bin` uses those entries, so a missing package stops the build after SPL linking.
 
 ### `pahole` / BTF
 

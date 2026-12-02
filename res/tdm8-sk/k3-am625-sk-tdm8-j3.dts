@@ -15,7 +15,7 @@
  * board -> FPGA direction is simply not available on this connector; use
  * k3-am625-sk-tdm8.dts (McASP1) for a full 8x8 link.
  *
- * Wiring (J3 is the 40-pin RPi-compatible header; see README.tdm8-sk-am62b.md):
+ * Wiring (J3 is the 40-pin RPi-compatible header; see docs/audio/tdm8-sk-am62b.md):
  *
  *   J3-39  MCASP0_ACLKR  pad 0x01b0 mux0  ball A20  <- FPGA BCLK  12.288 MHz
  *   J3-12  MCASP0_AFSR   pad 0x01ac mux0  ball E19  <- FPGA FSYNC 48 kHz
@@ -30,7 +30,7 @@
  *     TIFS build on your board really does emit trace there it will keep
  *     driving J3-39 as an output against the FPGA's BCLK.  Check for TIFS
  *     traffic on J3-39 before connecting, and put a series resistor in the
- *     BCLK wire.  See README.tdm8-sk-am62b.md.
+ *     BCLK wire.  See docs/audio/tdm8-sk-am62b.md.
  *   - J3-33 is EHRPWM1_B, owned by &epwm1 in the SK device tree.
  */
 

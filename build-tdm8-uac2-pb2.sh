@@ -22,7 +22,7 @@
 #
 # and the stock k3-am62-pocketbeagle2.dtb is kept as a third extlinux entry, so
 # a bad TDM8 tree is one serial-console keystroke away from a working boot.
-# See README.tdm8-pb2.md.
+# See docs/audio/tdm8-pb2.md.
 #
 # A fourth tree is for the Kebag-Logic PocketBeagle 2 Ethernet Cap (rev B):
 #
@@ -31,7 +31,7 @@
 # The cap's RGMII2/MDIO lines sit on P1.02/P1.04/P2.01/P2.03, the TDM8 pins, so
 # a board runs either the cap or the TDM8 link, never both.  All four trees go
 # on every card; PB2_DEFAULT_LABEL=ethcap makes the cap's the one that boots.
-# See README.pb2-ethcap.md.
+# See docs/network/pb2-ethcap.md.
 #
 # This script does not BUILD a bootloader - `./build.sh PB2` does that, from
 # BeagleBoard's U-Boot fork (fetch.sh clones openbeagle.org/beagleboard/u-boot
@@ -47,7 +47,7 @@
 #
 # HS-FS is authenticated but not encrypted and not tied to a customer key: the
 # signing key is U-Boot's own arch/arm/mach-k3/keys/custMpk.pem, so no
-# TI_SECURE_DEV_PKG and no eFuse programming are involved.  See README.tdm8-pb2.md
+# TI_SECURE_DEV_PKG and no eFuse programming are involved.  See docs/audio/tdm8-pb2.md
 # §5.  Everything else this script touches is the kernel, the device trees and
 # extlinux.conf, which is all a TDM8 link needs.
 #

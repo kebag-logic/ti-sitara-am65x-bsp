@@ -8,8 +8,8 @@
 #
 # Board-independent: which McASP, which pins and which direction(s) the link
 # carries all come from the device tree and /etc/tdm8/tdm8.env. Used by the
-# MYIR AM6254 (McASP1 on J11, see README.tdm8-uac2.md) and the TI SK-AM62B-P1
-# (McASP1, or McASP0 on the 40-pin header J3, see README.tdm8-sk-am62b.md).
+# MYIR AM6254 (McASP1 on J11, see docs/audio/tdm8-uac2.md) and the TI SK-AM62B-P1
+# (McASP1, or McASP0 on the 40-pin header J3, see docs/audio/tdm8-sk-am62b.md).
 #
 #   FPGA 8 slots out -> McASP AXR rx -> hw:TDM8 capture  -> alsaloop -> gadget playback -> USB IN  -> host
 #   host -> USB OUT  -> gadget capture -> alsaloop -> hw:TDM8 playback -> McASP AXR tx -> FPGA 8 slots in

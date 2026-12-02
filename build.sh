@@ -64,7 +64,7 @@ case $1 in
 		UB_A53_PATH=${UBOOT_DIR_PB}/out_${DEFAULT_OUT_FOLDER}/a53
 		# HS-FS board: binman builds tiboot3-am62x-hs-fs-evm.bin (symlinked
 		# to tiboot3.bin) plus the HS-SE one, and no GP image. Verify what
-		# comes out with res/uboot/check-bootloader.sh - see README.silcons.
+		# comes out with res/uboot/check-bootloader.sh - see docs/boards/silicon.md.
 		[ -d "$UBOOT_DIR_PB" ] || {
 			echo "PB2 needs BeagleBoard's U-Boot fork at $UBOOT_DIR_PB" >&2
 			echo "run ./fetch.sh first (clones it at v2025.04-rc4-pocketbeagle2)" >&2

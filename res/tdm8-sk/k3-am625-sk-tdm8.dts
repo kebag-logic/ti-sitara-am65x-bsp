@@ -25,7 +25,7 @@
  * through the FET switch / buffer steered by the TCA6424 expander.  Only AXR2
  * (J3-15) and AXR1 (J3-31) come out on the 40-pin header, so the FPGA cable
  * taps the bus at the M.2 E-key connector or at the buffer - see
- * README.tdm8-sk-am62b.md for the connector table and the FET lines.
+ * docs/audio/tdm8-sk-am62b.md for the connector table and the FET lines.
  */
 
 #include "k3-am625-sk.dts"
@@ -132,7 +132,7 @@
  *
  * The polarity is NOT documented in the device tree, so this BSP does not hog
  * them - a wrong guess would drive the codec and the FPGA into each other.
- * Find the right states with gpioset first (README.tdm8-sk-am62b.md), then
+ * Find the right states with gpioset first (docs/audio/tdm8-sk-am62b.md), then
  * uncomment and fix the levels here to make them survive a reboot:
  *
  *	&exp1 {

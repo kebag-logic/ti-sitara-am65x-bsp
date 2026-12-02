@@ -17,7 +17,7 @@
 #
 # Both are staged, and the stock k3-am625-sk.dtb is kept as a third extlinux
 # entry, so a bad TDM8 tree is one serial-console keystroke away from a
-# working boot.  See README.tdm8-sk-am62b.md.
+# working boot.  See docs/audio/tdm8-sk-am62b.md.
 #
 # Usage: build-tdm8-uac2-sk.sh [fetch|shim|dts|config|dtb|build|stage|deploy|all|image]
 #        all   = ... build + deploy over ssh (live board)

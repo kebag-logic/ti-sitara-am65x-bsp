@@ -1,8 +1,12 @@
 # TDM8 (8 in / 8 out) → USB Audio Class 2.0 gadget on the MYIR AM6254
 
-Stream an 8-channel-in / 8-channel-out TDM8 link into a **USB Audio Class 2.0
-device** that the AM62x presents on its USB-C OTG port. The TDM8 peer is the
-Kebag-Logic AVB **FPGA**; it has no control bus and owns the audio oscillator.
+Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
+
+Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+
+Stream an 8-channel-in / 8-channel-out TDM8 link into a **USB Audio Class 2.0 device** that the AM62x presents on its USB-C OTG port.
+
+The TDM8 peer is the Kebag-Logic AVB **FPGA**; it has no control bus and owns the audio oscillator.
 
 ```
   FPGA  ──8 slots──▶ MCASP1_AXR2 ──▶ hw:TDM8 capture  ──alsaloop──▶ gadget playback ──USB IN ──▶ host
@@ -10,17 +14,16 @@ Kebag-Logic AVB **FPGA**; it has no control bus and owns the audio oscillator.
         ◀─BCLK 12.288 MHz ── FSYNC 48 kHz ──  (FPGA is bit-clock and frame master)
 ```
 
-Read `README.board-facts.md` first for the board, and `README.install-kernel.md`
+Read [myir am62x](../boards/myir-am62x.md) first for the board, and [install kernel](../build/install-kernel.md)
 for the kernel build/deploy conventions this reuses.
 
 ---
 
 ## 1. Which I/O to use — **McASP1 on the J11 expansion header**
 
-J11 is the 2×15 "8 bit GPMC" header on the MYD-YM62X baseboard (Foxconn
-`13201215CNG4M80T01`, 2.54 mm pitch — mates with any 30-way IDC socket). Every
-GPMC0 *control* pin on it doubles as a **MCASP1** signal at **pad mux mode 2**,
-which is exactly the four-wire TDM8 link plus power and ground on one connector.
+J11 is the 2×15 "8 bit GPMC" header on the MYD-YM62X baseboard (Foxconn `13201215CNG4M80T01`, 2.54 mm pitch — mates with any 30-way IDC socket).
+
+Every GPMC0 *control* pin on it doubles as a **MCASP1** signal at **pad mux mode 2**, which is exactly the four-wire TDM8 link plus power and ground on one connector.
 
 ### J11 as wired on the baseboard
 
@@ -96,31 +99,36 @@ agree across all three.
 
 * **3V3 I/O.** Every GPMC0 pad on J11 is a 3.3 V bank. Level-match the FPGA side;
   do not drive 1V8-only pins at 3V3 or vice-versa.
-* **`JP2` must be OPEN.** `SoC_GPMC0_WAIT0` (our FSYNC, J11-15) is also wired
-  through `R571` 22 Ω and jumper **JP2** to `LVDS0_TP_PEN` on the LVDS connector.
-  The schematic note reads *"JP2 & JP3 Connect: LVDS / JP2 & JP3 Disconnect:
-  GPMC"*. Leave JP2 disconnected, or FSYNC carries a stub to the LVDS header.
+* **`JP2` must be OPEN.** `SoC_GPMC0_WAIT0` (our FSYNC, J11-15) is also wired through `R571` 22 Ω and jumper **JP2** to `LVDS0_TP_PEN` on the LVDS connector.
+
+  The schematic note reads *"JP2 & JP3 Connect: LVDS / JP2 & JP3 Disconnect: GPMC"*. Leave JP2 disconnected, or FSYNC carries a stub to the LVDS header.
+
   (`JP3`/`GPMC0_DIR` is the same story but we do not use that pin.)
-* **None of the four TDM8 pins is a boot strap.** `GPMC0_CLK`, `WEn`, `OEn_REn`,
-  `WAIT0`, `ADVn_ALE` and `BE0n_CLE` have an empty Bootstrap column in the MYIR
-  pin list. By contrast **`GPMC0_AD0..AD7` on J11 (pins 6,8,10,12,16,18,20,22) are
-  `BOOTMODE00..07`** — never let the FPGA drive those while the board is in reset.
-* **Signal integrity.** BCLK is 12.288 MHz on a pin header. Keep the cable short
-  (≤ 15 cm ribbon), put a 22–33 Ω series resistor at each driver, and use the
-  ground pins at J11-13/14 next to the signals rather than only the end pins.
+* **None of the four TDM8 pins is a boot strap.** `GPMC0_CLK`, `WEn`, `OEn_REn`, `WAIT0`, `ADVn_ALE` and `BE0n_CLE` have an empty Bootstrap column in the MYIR pin list.
+
+  By contrast **`GPMC0_AD0..AD7` on J11 (pins 6,8,10,12,16,18,20,22) are `BOOTMODE00..07`** — never let the FPGA drive those while the board is in reset.
+* **Signal integrity.** BCLK is 12.288 MHz on a pin header.
+
+  Keep ribbon length ≤15 cm and place a 22–33 Ω series resistor at each driver.
+
+  Use ground pins J11-13/14 beside the signals, rather than only the end pins.
 
 ### Why not McASP0 or McASP2
 
-* **McASP0** is consumed on the baseboard. `SoC_MCASP0_ACLKX/AFSX/AXR0/AXR1`
-  (SoM L13–L16) land on a **74CBTLV3257PW** 4-bit 2:1 bus mux driven by
-  `AUDIO_SEL`/`JP1`, which routes them either to the SII9022 HDMI I2S or to the
-  SGTL5000 codec. Its other pins (`MCASP0_AFSR/ACLKR/AXR2/AXR3`, SoM L7/L8/L11/L12)
-  are wired as UART1. Nothing reaches a header.
-* **McASP2** has eight data lanes on J11 (`GPMC0_AD0..AD7`, mux 3) but **no clock
-  pair there**: `MCASP2_ACLKX/AFSX` exist only on `GPMC0_AD12/AD13` (not on J11),
-  on the RGMII2 pins (that is the AVB Ethernet port) and on `UART0_RTSn/CTSn`
-  (used on the baseboard for `LVDS1_I2C_SDA/SCL`). And those eight lanes are the
-  BOOTMODE straps.
+* **McASP0** is consumed on the baseboard.
+
+  `SoC_MCASP0_ACLKX/AFSX/AXR0/AXR1` (SoM L13–L16) land on a **74CBTLV3257PW** 4-bit 2:1 bus mux driven by `AUDIO_SEL`/`JP1`, which routes them either to the SII9022 HDMI I2S or to the SGTL5000 codec.
+
+  Its other pins (`MCASP0_AFSR/ACLKR/AXR2/AXR3`, SoM L7/L8/L11/L12) are wired as UART1. Nothing reaches a header.
+* McASP2 exposes eight data lanes on J11 (`GPMC0_AD0..AD7`, mux 3), but no clock pair.
+
+  `MCASP2_ACLKX/AFSX` appear only on:
+
+  - `GPMC0_AD12/AD13`, absent from J11.
+  - RGMII2 pins, used by the AVB Ethernet port.
+  - `UART0_RTSn/CTSn`, used for baseboard `LVDS1_I2C_SDA/SCL`.
+
+  And those eight lanes are the BOOTMODE straps.
 
 ### USB side
 
@@ -138,9 +146,9 @@ Even 8 ch × 32 bit × 96 kHz fits.
 
 ## 2. The clock and framing contract with the FPGA
 
-The FPGA is **bit-clock and frame master**. That is deliberate: no
-`AUDIO_EXT_REFCLK` / MCLK pad reaches J11, so the AM62x cannot hand the FPGA a
-master clock, and a local oscillator on the FPGA gives the better jitter anyway.
+The FPGA is **bit-clock and frame master**.
+
+That is deliberate: no `AUDIO_EXT_REFCLK` / MCLK pad reaches J11, so the AM62x cannot hand the FPGA a master clock, and a local oscillator on the FPGA gives the better jitter anyway.
 
 | | |
 |---|---|
@@ -155,14 +163,13 @@ If the FPGA emits slot 0 *on* the FSYNC edge instead, switch the device tree to
 `simple-audio-card,frame-inversion`. Both live in
 `res/tdm8/k3-am625x-myd-6254-tdm8.dtsi`.
 
-**The rate is whatever the FPGA clocks.** McASP is a slave here; nothing in ALSA
-can force 48 kHz onto the wire. `TDM8_RATE` in `/etc/tdm8/tdm8.env` only tells
-the software what to expect — it must match the FPGA build.
+**The rate is whatever the FPGA clocks.** McASP is a slave here; nothing in ALSA can force 48 kHz onto the wire.
 
-McASP runs in **synchronous** mode (no `ti,async-mode`), because `ACLKR`/`AFSR`
-have no pad on J11: receive is clocked from the transmit clock domain. A
-side-effect is that both directions must use the same rate, channel count and
-sample width — which is what the bridge wants anyway.
+`TDM8_RATE` in `/etc/tdm8/tdm8.env` only tells the software what to expect — it must match the FPGA build.
+
+McASP runs in **synchronous** mode (no `ti,async-mode`), because `ACLKR`/`AFSR` have no pad on J11: receive is clocked from the transmit clock domain.
+
+A side-effect is that both directions must use the same rate, channel count and sample width — which is what the bridge wants anyway.
 
 ---
 
@@ -184,14 +191,9 @@ sample width — which is what the bridge wants anyway.
 | `br2-external/configs/myir_am62x_avb_defconfig` | Adds `alsaloop`, `amixer`, `libsamplerate`. |
 | `build-spare-sd.sh`, `build-spare-sd-ab.sh`, `build-rauc-bundle.sh` | Gained `KIMG_NAME` / `ROOTTAR` / `KIMG` / `DTB` / `DTB_NAME` overrides so the TDM8 kernel and device tree can go into an image. `build-spare-sd.sh` also takes `BOOTSRC` / `UBOUT` / `R5_NAME` so a second board can pass its own boot chain. Defaults are unchanged. |
 
-The rootfs overlay is split in two since the TI SK-AM62B-P1 was added
-(`README.tdm8-sk-am62b.md`): `br2-external/board/common/rootfs-overlay` holds
-the board-independent gadget/bridge scripts and
-`br2-external/board/myir-am62x/rootfs-overlay` keeps everything MYIR-specific
-(AVB, RAUC, `fw_env.config`, `tdm8.env`, network). `BR2_ROOTFS_OVERLAY` in
-`myir_am62x_avb_defconfig` lists both, board-specific last — **re-run the
-defconfig**, a stale Buildroot `.config` still points at the old single path and
-silently produces a rootfs with no `tdm8-uac2.sh`.
+The rootfs overlay is split in two since the TI SK-AM62B-P1 was added ([tdm8 sk am62b](tdm8-sk-am62b.md)): `br2-external/board/common/rootfs-overlay` holds the board-independent gadget/bridge scripts and `br2-external/board/myir-am62x/rootfs-overlay` keeps everything MYIR-specific (AVB, RAUC, `fw_env.config`, `tdm8.env`, network).
+
+`BR2_ROOTFS_OVERLAY` in `myir_am62x_avb_defconfig` lists both, board-specific last — **re-run the defconfig**, a stale Buildroot `.config` still points at the old single path and silently produces a rootfs with no `tdm8-uac2.sh`.
 
 ### The BCDMA cyclic-RX kernel patch
 
@@ -200,47 +202,48 @@ fix in `drivers/dma/ti/k3-udma.c`. Without it an 8-channel capture
 dies after exactly one period with `read error: Input/output error`, whatever
 the period size, on every AM62x board in this BSP.
 
-On a BCDMA `DEV_TO_MEM` cyclic channel the upstream driver programs the PDMA
-static TR Z (`BSTCNT`) in elements, but the PDMA counts it in bursts of `elcnt`
-elements. The two agree only while `elcnt` is 1. These boards set
-`rx-num-evt = <32>`, so McASP asks for 32-word bursts, the PDMA closes a packet
-only every 32 periods while every period's last TR carries EOP, and the cyclic
-TR descriptor retires after the first period. The patch computes Z per period
-in bursts, as the packet-mode branch already does, and keeps EOP on every RX
-period: that is what lets a BCDMA RX channel finish a teardown.
+On a BCDMA `DEV_TO_MEM` cyclic channel the upstream driver programs the PDMA static TR Z (`BSTCNT`) in elements, but the PDMA counts it in bursts of `elcnt` elements.
 
-The first version of this fix (kernel build `#5`, 2026-09-17) took EOP off RX
-instead. Capture ran, but every capture stop then timed out in
-`udma_synchronize()` (`chan<N> teardown timeout!`) and fell back to the hard
-channel reset. The alsaloop bridge restarts capture on every xrun, and on the
-PocketBeagle 2 that left CPU 0 in an interrupt livelock (RCU stall) seconds
-after the bridge started. This version (build `#6`, 2026-09-28) ran the bridge
-for 30 minutes with one teardown completion per capture stop and no stall.
+The two agree only while `elcnt` is 1.
 
-`res/tdm8/apply-tdm8-kernel.sh` stages it with the codec shim, so every phase
-that builds a kernel applies it first: it is not a manual step, and nothing is
-committed into the `linux` submodule. Proof on the board:
+These boards set `rx-num-evt = <32>`, requesting 32-word McASP bursts.
+
+The PDMA closes a packet every 32 periods, but every period's last TR carries EOP. The cyclic TR descriptor therefore retires after the first period.
+
+The patch computes Z per period in bursts, matching the packet-mode branch. It retains EOP on every RX period, allowing BCDMA RX teardown to finish.
+
+The first version of this fix (kernel build `#5`, 2026-09-17) took EOP off RX instead.
+
+Capture ran, but every capture stop then timed out in `udma_synchronize()` (`chan<N> teardown timeout!`) and fell back to the hard channel reset.
+
+The alsaloop bridge restarts capture on every xrun, and on the PocketBeagle 2 that left CPU 0 in an interrupt livelock (RCU stall) seconds after the bridge started.
+
+This version (build `#6`, 2026-09-28) ran the bridge for 30 minutes with one teardown completion per capture stop and no stall.
+
+`res/tdm8/apply-tdm8-kernel.sh` stages it with the codec shim, so every phase that builds a kernel applies it first: it is not a manual step, and nothing is committed into the `linux` submodule.
+
+Proof on the board:
 
 ```sh
 arecord -D hw:TDM8,0 -c8 -f S32_LE -r48000 -d3 /tmp/c.wav
 ls -l /tmp/c.wav        # exit 0 and exactly 4608044 bytes
 ```
 
-**No stop-time residue.** With this version a capture stop completes its
-teardown. A `chan<N> teardown timeout!` at stop, or an RCU stall on CPU 0 soon
-after the bridge starts, means the kernel still carries the build `#5`
-workaround: rebuild from the current `res/tdm8/patches/` and redeploy. `README.tdm8-pb2.md` section 3 has the full write-up.
+**No stop-time residue.** With this version a capture stop completes its teardown.
+
+A `chan<N> teardown timeout!` at stop, or an RCU stall on CPU 0 soon after the bridge starts, means the kernel still carries the build `#5` workaround: rebuild from the current `res/tdm8/patches/` and redeploy.
+
+[tdm8 pb2, section 3](tdm8-pb2.md#3-what-this-adds-to-the-bsp) has the full write-up.
 
 ### Why a device-tree *injector* and not a `.dtbo` overlay
 
-Mainline has no MYIR DTS; the board boots a vendor binary, and that binary
-carries **no `__symbols__`**. A `.dtbo` therefore cannot reference the McASP node
-by label, and the raw-phandle workaround breaks because `fdtoverlay` renumbers
-overlay-local phandles. So `mk-tdm8-dtb.py` decompiles the vendor blob, injects
-the sections at their absolute node paths with phandles allocated above the
-blob's highest (`0x58` → `0x59..0x5c`), and recompiles. The result is a **new**
-file; the original `k3-am625x-myd-6254.dtb` stays on the boot partition as the
-fallback entry's `fdt`.
+Mainline has no MYIR DTS; the board boots a vendor binary, and that binary carries **no `__symbols__`**.
+
+A `.dtbo` therefore cannot reference the McASP node by label, and the raw-phandle workaround breaks because `fdtoverlay` renumbers overlay-local phandles.
+
+So `mk-tdm8-dtb.py` decompiles the vendor blob, injects the sections at their absolute node paths with phandles allocated above the blob's highest (`0x58` → `0x59..0x5c`), and recompiles.
+
+The result is a **new** file; the original `k3-am625x-myd-6254.dtb` stays on the boot partition as the fallback entry's `fdt`.
 
 Verify the delta at any time:
 
@@ -255,13 +258,9 @@ two new root nodes.
 
 ### The kernel config delta is tiny
 
-The board's running config already has `SND_SOC_DAVINCI_MCASP`, `SND_SIMPLE_CARD`,
-`USB_DWC3_AM62`, `USB_F_UAC2`, `USB_U_AUDIO`, `USB_CONFIGFS_F_UAC2` and
-`USB_CONFIGFS_ECM` as modules. The only genuinely new symbol is
-`CONFIG_SND_SOC_KL_TDM8_DUMMY`. The fragment also pins
-`CONFIG_LOCALVERSION="-tdm8"` and turns `LOCALVERSION_AUTO` off so `uname -r`
-reads `7.1.0-tdm8` and this kernel's `/lib/modules` never collides with the
-`7.1.0-dirty` tree already on the board.
+The board's running config already has `SND_SOC_DAVINCI_MCASP`, `SND_SIMPLE_CARD`, `USB_DWC3_AM62`, `USB_F_UAC2`, `USB_U_AUDIO`, `USB_CONFIGFS_F_UAC2` and `USB_CONFIGFS_ECM` as modules. The only genuinely new symbol is `CONFIG_SND_SOC_KL_TDM8_DUMMY`.
+
+The fragment also pins `CONFIG_LOCALVERSION="-tdm8"` and turns `LOCALVERSION_AUTO` off so `uname -r` reads `7.1.0-tdm8` and this kernel's `/lib/modules` never collides with the `7.1.0-dirty` tree already on the board.
 
 ---
 
@@ -322,13 +321,12 @@ section produces an **image** that comes up with TDM8 working from a cold flash.
 
 ### The commands, in order
 
-From the BSP root, and the numbers are the steps below, each of which says what
-it needs, produces and proves. This is the MYIR sequence; `README.tdm8-pb2.md`
-section 5 and `README.tdm8-sk-am62b.md` section 5 carry the other two, which
-build script, the boot staging directory and the bootloader target.
+From the BSP root, and the numbers are the steps below, each of which says what it needs, produces and proves.
+
+This is the MYIR sequence; [tdm8 pb2, section 5](tdm8-pb2.md#5-build-it-into-the-image) and [tdm8 sk am62b, section 5](tdm8-sk-am62b.md#5-build-it-into-the-image) carry the other two, which build script, the boot staging directory and the bootloader target.
 
 ```sh
-# 0. host prerequisites - README.prereq.md, and ./fetch.sh once for the sources
+# 0. host prerequisites - docs/build/prerequisites.md, and ./fetch.sh once for the sources
 ./build.sh MYIR                              # 1. bootloaders -> u-boot-official/out_myir
 ./build-tdm8-uac2.sh image                   # 2. kernel + patches + shim + DTB + modules
 sed -i 's/^TDM8_ENABLE=no/TDM8_ENABLE=yes/' \
@@ -354,9 +352,9 @@ ls -l /tmp/c.wav        # exit 0 and exactly 4608044 bytes
 
 ### Order matters — read this first
 
-The steps are not independent. Two of them bake the output of an earlier step
-into their own output, so running them out of order produces an image that looks
-fine and silently does not work:
+The steps are not independent.
+
+Two steps incorporate earlier outputs. Running them out of order can produce an apparently valid image that silently fails:
 
 ```
   0  host prerequisites
@@ -390,7 +388,7 @@ fine and silently does not work:
 
 ### Step 0 — host prerequisites
 
-See `README.prereq.md`. For this pipeline specifically: an `aarch64-linux-gnu-`
+See [prerequisites](../build/prerequisites.md). For this pipeline specifically: an `aarch64-linux-gnu-`
 toolchain, `bc`, `dtc`, `python3`, and — for step 5 — `sudo`, a loadable `loop`
 module, `mtools`, `e2fsprogs` and `util-linux`.
 
@@ -417,12 +415,11 @@ and `out_myir/a53/u-boot.img`, which step 5 copies onto the boot partition.
 
 `image` is `fetch → shim → config → dtb → build → stage`. It touches no board.
 
-The `shim` phase is where **every** out-of-tree kernel change is staged: the
-codec shim into `sound/soc/codecs/`, and every `res/tdm8/patches/*.patch` into
-the kernel tree, the BCDMA cyclic-RX fix among them (section 3). It is
-a re-clone or a kernel bump costs nothing, and a patch that no longer applies
-stops the build by name. `build` runs it too, so `./build-tdm8-uac2.sh build`
-on its own cannot produce an unpatched `Image.gz`.
+The `shim` phase is where **every** out-of-tree kernel change is staged: the codec shim into `sound/soc/codecs/`, and every `res/tdm8/patches/*.patch` into the kernel tree, the BCDMA cyclic-RX fix among them (section 3).
+
+It is a re-clone or a kernel bump costs nothing, and a patch that no longer applies stops the build by name.
+
+`build` runs it too, so `./build-tdm8-uac2.sh build` on its own cannot produce an unpatched `Image.gz`.
 
 | Output | Path | Consumed by |
 |---|---|---|
@@ -432,11 +429,9 @@ on its own cannot produce an unpatched `Image.gz`.
 | **modules `7.1.0-tdm8`** | `.kstage-tdm8/lib/modules/` | **step 4** |
 | staged boot partition | `res/spare-sd/boot/` | step 5 (a) |
 
-`stage` is non-destructive: kernels, DTBs and extlinux labels already in
-`res/spare-sd/boot/` are kept as fallback entries, and re-running replaces our own
-`tdm8`/`notdm8` labels rather than stacking duplicates. The generated
-`extlinux.conf` defaults to `tdm8` and adds `notdm8` — same kernel, stock device
-tree — to separate a device-tree problem from a kernel problem without reflashing.
+`stage` is non-destructive: kernels, DTBs and extlinux labels already in `res/spare-sd/boot/` are kept as fallback entries, and re-running replaces our own `tdm8`/`notdm8` labels rather than stacking duplicates.
+
+The generated `extlinux.conf` defaults to `tdm8` and adds `notdm8` — same kernel, stock device tree — to separate a device-tree problem from a kernel problem without reflashing.
 
 ### Step 3 — decide whether TDM8 starts at boot
 
@@ -489,12 +484,9 @@ tar tzf ../buildroot/output/images/rootfs.tar.gz |
 
 ### Step 5 — build the image
 
-> **Host note:** (a) and (b) write through a loop device, so they need `sudo`, a
-> working `loop` module, `mtools` and `e2fsprogs`. The scripts preflight both and
-> refuse to start otherwise. On a rolling distro a kernel upgrade without a reboot
-> removes `/lib/modules/$(uname -r)` and `losetup` then fails with a bare
-> `failed to set up loop device: No such file or directory` — see
-> `README.prereq.md` §5.
+**Host note:** (a) and (b) write through a loop device, so they need `sudo`, a working `loop` module, `mtools` and `e2fsprogs`. The scripts preflight both and refuse to start otherwise.
+
+On a rolling distro a kernel upgrade without a reboot removes `/lib/modules/$(uname -r)` and `losetup` then fails with a bare `failed to set up loop device: No such file or directory` — see [prerequisites, section 5](../build/prerequisites.md#5-gotchas).
 
 **(a) Single-slot spare microSD** — bootloaders + kernel + rootfs, `dd`-able:
 
@@ -504,12 +496,11 @@ KIMG_NAME=Image-7.1.0-tdm8.gz \
   ./build-spare-sd.sh res/spare-sd/spare-am62x-tdm8.img
 ```
 
-**`ROOTTAR` is not optional.** Without it the script uses
-`res/spare-sd/rootfs.tar.gz`, a stale snapshot of a previous board rootfs — the
-card then boots the TDM8 kernel with none of the TDM8 userspace or modules.
-`KIMG_NAME` is only the presence check; the whole staged `res/spare-sd/boot/`
-tree is copied, so the card boots `tdm8` by default with `notdm8`, `rebuilt` and
-`linux` selectable on the serial console.
+`ROOTTAR` is mandatory. Otherwise the script selects `res/spare-sd/rootfs.tar.gz`, a stale rootfs snapshot.
+
+The resulting card boots the TDM8 kernel without TDM8 userspace or modules.
+
+`KIMG_NAME` is only the presence check; the whole staged `res/spare-sd/boot/` tree is copied, so the card boots `tdm8` by default with `notdm8`, `rebuilt` and `linux` selectable on the serial console.
 
 **(b) A/B microSD** (safe-update P2a — MBR, two rootfs slots, U-Boot bootchooser):
 
@@ -520,10 +511,9 @@ ROOTTAR=../buildroot/output/images/rootfs.tar.gz \
   ./build-spare-sd-ab.sh res/spare-sd/spare-am62x-ab-tdm8.img
 ```
 
-`KIMG` defaults to `linux/arch/arm64/boot/Image`, which after step 2 *is* the
-TDM8 kernel. The DTB lands in each slot as **`/boot/k3-am625x-myd-6254-71.dtb`** —
-that filename is hard-coded in `res/ab/boot.cmd`, so only the *content* changes;
-override `DTB_NAME` only if you edit `boot.cmd` to match.
+`KIMG` defaults to `linux/arch/arm64/boot/Image`, which after step 2 *is* the TDM8 kernel.
+
+The DTB lands in each slot as **`/boot/k3-am625x-myd-6254-71.dtb`** — that filename is hard-coded in `res/ab/boot.cmd`, so only the *content* changes; override `DTB_NAME` only if you edit `boot.cmd` to match.
 
 **(c) RAUC bundle** — OTA onto a board already running the A/B layout:
 
@@ -537,14 +527,13 @@ scp res/rauc/myir-am62x-tdm8.raucb TARGET:/tmp/
 ssh TARGET 'rauc install /tmp/myir-am62x-tdm8.raucb && reboot'
 ```
 
-The bundle carries a whole slot (rootfs + `/boot/Image` + DTB + modules), so the
-inactive slot gets the TDM8 kernel and the bootchooser rolls back on its own if
-it fails to boot. See `README.safe-update.md`.
+The bundle carries a whole slot (rootfs + `/boot/Image` + DTB + modules), so the inactive slot gets the TDM8 kernel and the bootchooser rolls back on its own if it fails to boot.
 
-(b) and (c) derive the module directory name from the Image itself
-(`strings … 'Linux version'`). Pinning `CONFIG_LOCALVERSION="-tdm8"` is what makes
-that reliable — with the board config's default `LOCALVERSION_AUTO=y` the release
-picks up a git hash and `-dirty`, and `modprobe` then fails on a `uname` mismatch.
+See [safe update](../build/safe-update.md).
+
+(b) and (c) derive the module directory name from the Image itself (`strings … 'Linux version'`).
+
+Pinning `CONFIG_LOCALVERSION="-tdm8"` is what makes that reliable — with the board config's default `LOCALVERSION_AUTO=y` the release picks up a git hash and `-dirty`, and `modprobe` then fails on a `uname` mismatch.
 
 ### Step 6 — verify, then flash
 
@@ -631,10 +620,9 @@ FSYNC polarity — add `simple-audio-card,frame-inversion`.
 
 The FPGA's oscillator and the USB host's clock are independent.
 
-* **host → board (USB OUT)** is handled in hardware-ish: the gadget declares
-  `c_sync=async`, so f_uac2 exposes an explicit **feedback endpoint** and the
-  host rate-adapts. The feedback value is driven by the ALSA control
-  `Capture Pitch 1000000` on the gadget card (nominal 1 000 000):
+* **host → board (USB OUT)** is handled in hardware-ish: the gadget declares `c_sync=async`, so f_uac2 exposes an explicit **feedback endpoint** and the host rate-adapts.
+
+  The feedback value is driven by the ALSA control `Capture Pitch 1000000` on the gadget card (nominal 1 000 000):
 
   ```sh
   amixer -c UAC2Gadget controls | grep Pitch
@@ -705,9 +693,10 @@ gives per-stream hw/appl pointers and XRUN counts.
 
 ## 10. Relationship to the AVB stack
 
-This is a *separate* path from `README.avb-am62x.md`. There, a UAC2 interface is
-plugged into a **Type-A host** port and driven by `snd-usb-audio`; here the board
-itself **is** the UAC2 device on the OTG port. They can coexist — nothing here
-touches `eth1`, the CBS shaper or gPTP. Once the TDM8 card is up, the same 8
-channels can be handed to PipeWire/`module-avb` instead of (or as well as) the
-gadget; that is a bridge-layer change only, no kernel or device-tree work.
+This is a *separate* path from [avb am62x](../network/avb-am62x.md).
+
+There, a UAC2 interface is plugged into a **Type-A host** port and driven by `snd-usb-audio`; here the board itself **is** the UAC2 device on the OTG port.
+
+They can coexist — nothing here touches `eth1`, the CBS shaper or gPTP.
+
+Once TDM8 works, its eight channels can feed PipeWire/`module-avb` instead of, or alongside, the gadget. This changes only the bridge layer, not kernel or device tree.

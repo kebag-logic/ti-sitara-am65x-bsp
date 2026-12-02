@@ -89,7 +89,7 @@ stage() {
 	cp "$OUT_DTB" "$boot/ti/$DTB_NAME.dtb"
 
 	# reuse the cmdline the staged config already uses; fall back to the one the
-	# board actually boots with (see README.install-kernel.md)
+	# board actually boots with (see docs/build/install-kernel.md)
 	# NB: grep -m1 stops per FILE, so two files yield two lines - head -1 after.
 	append=$(grep -h 'append' "$boot/extlinux/extlinux.conf" \
 		"$boot/extlinux/extlinux.conf.orig" 2>/dev/null |

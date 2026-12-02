@@ -1,10 +1,12 @@
 # Fetched/external source trees (built by build.sh, not part of this repo)
+__pycache__/
+*.pyc
 /optee_os/
 /trusted-firmware-a/
 /ti-linux-firmware/
 /u-boot-official/
 # BeagleBoard's U-Boot fork, cloned by fetch.sh; only PocketBeagle 2 uses it,
-# because mainline has no board support for it yet (README.tdm8-pb2.md 5.1)
+# because mainline has no board support for it yet (docs/audio/tdm8-pb2.md 5.1)
 /u-boot-pb/
 
 # Kernel module staging + large generated/backup artifacts

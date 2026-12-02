@@ -1,5 +1,9 @@
 # br2-external: KL AM62x AVB rootfs
 
+Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
+
+Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+
 A Buildroot external tree (`BR2_EXTERNAL`) for the AM62x AVB / TDM8 rootfs. It
 is rootfs-only — the kernel and bootloaders are built by the BSP `build.sh` and
 `build-tdm8-uac2*.sh`, not by Buildroot.
@@ -36,11 +40,9 @@ br2-external/
     rootfs-overlay/etc/network/interfaces
 ```
 
-`BR2_ROOTFS_OVERLAY` in each defconfig lists **two** directories — `common`
-first, the board's own second, so a board can override a shared file. If you
-have an older Buildroot `.config` lying around it still points at the single
-`board/myir-am62x/rootfs-overlay` path and will silently produce a rootfs with
-no `tdm8-uac2.sh`: re-run the defconfig target, do not just `make`.
+`BR2_ROOTFS_OVERLAY` in each defconfig lists **two** directories — `common` first, the board's own second, so a board can override a shared file.
+
+If you have an older Buildroot `.config` lying around it still points at the single `board/myir-am62x/rootfs-overlay` path and will silently produce a rootfs with no `tdm8-uac2.sh`: re-run the defconfig target, do not just `make`.
 
 ## Build
 
@@ -52,8 +54,8 @@ make
 ```
 
 Output: `output/images/rootfs.ext4` (+ `rootfs.tar.gz`). Deploy per the BSP
-`README.sd-card.md` / TFTP-NFS instructions, or feed `rootfs.tar.gz` to
-`build-spare-sd.sh` (see `README.tdm8-uac2.md` §5 / `README.tdm8-sk-am62b.md` §5).
+[sd card](sd-card.md) / TFTP-NFS instructions, or feed `rootfs.tar.gz` to
+`build-spare-sd.sh` (see [tdm8 uac2, section 5](../audio/tdm8-uac2.md#5-build-it-into-the-image) / [tdm8 sk am62b, section 5](../audio/tdm8-sk-am62b.md#5-build-it-into-the-image)).
 
 Build one board at a time: the two defconfigs share `output/` unless you pass
 `O=`.

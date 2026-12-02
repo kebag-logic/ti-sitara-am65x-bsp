@@ -1,3 +1,10 @@
+# Boot flow
+
+Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
+
+Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+
+```text
 +------------------------------------------------------------------------+
 |        TIFS            |      Main R5          |        A53            |
 +------------------------------------------------------------------------+
@@ -63,3 +70,4 @@
 |    +--------+          |                       |                       |
 |                        |                       |                       |
 +------------------------------------------------------------------------+
+```
