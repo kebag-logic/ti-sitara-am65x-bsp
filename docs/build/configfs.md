@@ -4,7 +4,7 @@ Historical guide: versions, deployment state, and validation claims below descri
 
 Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
 
-To mount the configfs 
+To mount the configfs
 ```
  mount -t configfs none /sys/kernel/config/
 ```

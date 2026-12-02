@@ -9,7 +9,7 @@ This is the repository base used to work with the pocketbeagle 2(PB2).
 The goal of this repository is to track the list of information and repository that make the PB2 work.
 
 Additionally, it will provide the support for the caps PB ethernet cap.
-The first main supported cap for this repository will be the 
+The first main supported cap for this repository will be the
 [Ethernet Cap](https://github.com/kebag-logic/pocketbeagle2_ethernet_cap)
 
 ## Resources
@@ -41,7 +41,7 @@ https://software-dl.ti.com/mcu-plus-sdk/esd/AM62X/11_01_00_16/exports/docs/api_g
 
 The Jailhouse partitions a system and allows a system to run barelmetal
 application beside a linux OS more details:
- 
+
 * [Jailhouse from TI and the AM62x perspective](https://software-dl.ti.com/processor-sdk-linux/esd/AM62X/latest/exports/docs/linux/Foundational_Components/Hypervisor/Jailhouse.html#enabling-hypervisor-on-part-family-device-names-platform)
 * [JailHouse Hypervisor](https://github.com/siemens/jailhouse)
 
