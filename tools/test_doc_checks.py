@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Regression tests for the documentation gates required by kebag-logic/ti-sitara-am65x-bsp#32.
 
+Setup: python3 -m pip install --require-hashes -r tools/requirements.txt
 Usage: python3 -m unittest discover -s tools -p 'test_doc_checks.py'   (from the repository root)
 
 Each test writes small Markdown fixtures into a temporary repository root and checks the findings, boundaries and
-exit status of tools/check_doc_links.py and tools/check_doc_style.py.
+exit status of tools/check_doc_links.py and tools/check_doc_style.py. The gates measure what CommonMark renders,
+so every expected result below is what a CommonMark renderer with GitHub tables shows for the fixture.
 """
 
 import contextlib
@@ -22,6 +24,14 @@ from doc_common import documents
 THIRTY = " ".join(["word"] * 30)
 
 
+def run_main(module, root):
+    """Run a gate's main() on root; return (exit status, printed output)."""
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        status = module.main(root)
+    return status, output.getvalue()
+
+
 class StyleChecks(unittest.TestCase):
     """Word counts and paragraph boundaries of tools/check_doc_style.py."""
 
@@ -36,9 +46,10 @@ class StyleChecks(unittest.TestCase):
         # A line holding only ">" separates two quote paragraphs.
         self.assertEqual(analyze("> " + "word " * 20 + "\n>\n> " + "word " * 11), [])
 
-    def test_code_comments_and_tables(self):
+    def test_code_comments_headings_and_tables_are_not_paragraphs(self):
         long_line = "word " * 40
-        text = f"# {long_line}\n\n| {long_line} |\n\n<!-- {long_line} -->\n\n````sh\n```\n{long_line}\n````\n"
+        text = (f"# {long_line}\n\n| {long_line} |\n|---|\n| {long_line} |\n\n<!-- {long_line} -->\n\n"
+                f"````sh\n```\n{long_line}\n````\n\n    {long_line}\n")
         self.assertEqual(analyze(text), [])
         self.assertEqual(analyze(f"Short `{long_line}` code."), [])
 
@@ -57,6 +68,11 @@ class StyleChecks(unittest.TestCase):
         self.assertEqual(analyze("[a]: b " + "word " * 31)[0][1], 33)
         self.assertEqual(analyze('[a]: https://example.org/x "Title"'), [])
 
+    def test_definition_after_a_blank_line_is_not_counted(self):
+        # A definition whose title holds 31 words: counted, the paragraph above it would exceed 30.
+        title = " ".join(["word"] * 31)
+        self.assertEqual(analyze("word " * 20 + f'\n\n[a]: target.md "{title}"\n'), [])
+
     def test_definition_line_inside_a_paragraph_is_prose(self):
         # A definition cannot interrupt a paragraph: 20 words, "a", "b", then 9 words make one 31-word paragraph.
         self.assertEqual(analyze("word " * 20 + "\n[a]: b\n" + "word " * 9)[0][1], 31)
@@ -69,9 +85,15 @@ class StyleChecks(unittest.TestCase):
         # Inside a list, any ordered marker starts a sibling item.
         self.assertEqual(analyze("1. " + "word " * 20 + "\n2. " + "word " * 11), [])
 
+    def test_list_closes_after_a_blank_line(self):
+        # After a blank line, an unindented paragraph closes the list, so "2." no longer interrupts it:
+        # 20 words, "2", then 11 words make 32.
+        self.assertEqual(analyze("- item\n\n" + "word " * 20 + "\n2. " + "word " * 11)[0][1], 32)
+
     def test_structure_is_read_before_code_is_hidden(self):
         # A line holding only code continues the paragraph, and "+" after a code span is no list marker.
         self.assertEqual(analyze("word " * 20 + "\n`code`\n" + "word " * 11)[0][1], 31)
+        # "+" holds no letter or digit, so it adds no word: 20 + 11 = 31.
         self.assertEqual(analyze("word " * 20 + "\n`a` + " + "word " * 11)[0][1], 31)
 
     def test_html_tags_add_no_words(self):
@@ -80,13 +102,71 @@ class StyleChecks(unittest.TestCase):
                 self.assertEqual(analyze(opening + THIRTY + closing), [])
                 self.assertEqual(analyze(opening + THIRTY + " extra" + closing)[0][1], 31)
 
+    def test_word_rule(self):
+        # A bare URL adds no words; a hyphenated compound and a contraction count once each.
+        self.assertEqual(analyze(THIRTY + " https://example.org/one/two/three"), [])
+        self.assertEqual(analyze("word " * 28 + "well-known don't"), [])
+        self.assertEqual(analyze("word " * 29 + "well-known don't")[0][1], 31)
+
     def test_setext_heading_text_is_not_counted(self):
         self.assertEqual(analyze("word " * 31 + "\n=====\n"), [])
         self.assertEqual(analyze("word " * 31 + "\n-----\n"), [])
 
+    def test_malformed_link_text_counts(self):
+        # A link that does not parse is literal text: 29 words, then "x", "absent", "md" and "unterminated": 33.
+        self.assertEqual(analyze("word " * 29 + "[x](absent.md 'unterminated)")[0][1], 33)
 
-class LinkChecks(unittest.TestCase):
-    """Findings of tools/check_doc_links.py for one document, docs/index.md, in a temporary repository."""
+
+class StyleCounterexamples(unittest.TestCase):
+    """Paragraphs a CommonMark renderer shows with at least 31 words; each must be reported."""
+
+    def assertReported(self, text, count):
+        """Each fixture is its own subtest, so every one is reported on its own."""
+        with self.subTest(text=text):
+            found = analyze(text)
+            self.assertEqual([found_count for _, found_count, _ in found], [count])
+
+    def test_quoted_paragraph_before_an_unquoted_underline(self):
+        # A lazy line cannot be a setext underline: the quote paragraph stays a paragraph.
+        self.assertReported("> " + "word " * 31 + "\n---\n", 31)
+        # "===" is lazy paragraph text; it holds no letter or digit, so it adds no word.
+        self.assertReported("> " + "word " * 31 + "\n===\n", 31)
+
+    def test_paragraph_before_a_quoted_thematic_break(self):
+        self.assertReported("word " * 31 + "\n> ---\n", 31)
+
+    def test_pipe_line_without_a_delimiter_row_is_prose(self):
+        self.assertReported("| " + "word " * 31 + "\n", 31)
+        self.assertReported("word " * 20 + "\n| " + "word " * 11 + "\n", 31)
+        self.assertReported("word " * 20 + "\n    | " + "word " * 11 + "\n", 31)
+
+    def test_indented_continuation_lines_are_prose(self):
+        # Indented code cannot interrupt a paragraph, so "#" there is text; it holds no letter or digit.
+        self.assertReported("word " * 20 + "\n    # " + "word " * 11 + "\n", 31)
+
+    def test_words_in_any_script_count(self):
+        self.assertReported("é " * 31, 31)
+        self.assertReported("слово " * 31, 31)
+
+    def test_email_autolinks_count(self):
+        # The address is shown as link text: 30 words, then "user", "example" and "org" make 33.
+        self.assertReported(THIRTY + " <user@example.org>", 33)
+
+    def test_tag_shaped_text_that_is_not_html_counts(self):
+        # Not valid HTML tags, so the renderer shows them as text. 20 words, "x", "1", nine more and "end": 32.
+        self.assertReported("word " * 20 + "<x=1 two three four five six seven eight nine ten> end", 32)
+        self.assertReported("word " * 20 + "</not a tag with ten literal words shown here now> end", 31)
+
+    def test_code_spans_end_where_commonmark_ends_them(self):
+        # The span "`a\n2. b`" closes on its own backtick; the 31 words after it and the "c" of "`c" are prose: 32.
+        self.assertReported("`a\n2. b` " + "word " * 31 + "`c\n", 32)
+
+    def test_an_indented_fence_line_is_code_and_hides_nothing_after_it(self):
+        self.assertReported("    ```\n\n" + "word " * 31 + "\n", 31)
+
+
+class LinkFixture(unittest.TestCase):
+    """A temporary repository with docs/guide.md and an asset; findings() checks text written to docs/index.md."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -100,6 +180,10 @@ class LinkChecks(unittest.TestCase):
     def findings(self, text):
         self.source.write_text(text)
         return check(self.source, self.root)
+
+
+class LinkChecks(LinkFixture):
+    """Findings of tools/check_doc_links.py for one document, docs/index.md."""
 
     def test_relative_root_encoded_and_fragment_links(self):
         self.assertEqual(self.findings(
@@ -130,21 +214,30 @@ class LinkChecks(unittest.TestCase):
         self.assertEqual([reason for _, reason in result], ["missing target: absent.md"])
         self.assertEqual(len(self.findings("[![b](absent.png)](guide.md)")), 1)
 
-    def test_malformed_link_is_reported(self):
-        self.assertEqual(self.findings("[x](absent.md 'unterminated)"), [(1, "malformed link")])
+    def test_link_shaped_text_is_reported(self):
+        # CommonMark shows these as text, so the intended link would be lost without a finding.
+        for text in ("[x](absent.md 'unterminated)", "[x](a b.md)", "[Guide][undefined]", "[Guide][]"):
+            with self.subTest(text=text):
+                self.assertEqual(self.findings(text), [(1, check_doc_links.LINK_SHAPED_TEXT)])
+        # Brackets alone are text, not a lost link.
+        for text in ("](", "Bits [6:3] of the register.", "[a] [b] [c]"):
+            with self.subTest(text=text):
+                self.assertEqual(self.findings(text), [])
 
     def test_escaped_brackets_are_text(self):
         self.assertEqual(self.findings(r"\[x\](absent.md)"), [])
 
     def test_references_and_html(self):
         self.assertEqual(self.findings(
-            "[Guide][ref]\n[ref][]\n[ref]\n[ref]: guide.md#guide\n"
+            "[Guide][ref]\n[ref][]\n[ref]\n\n[ref]: guide.md#guide\n\n"
             '<img src="../asset%20(copy).png">\n'
         ), [])
-        self.assertEqual(self.findings("[Guide][undefined]"), [(1, "undefined reference")])
         # An unused definition is still checked: one missing-target finding.
         self.assertEqual(len(self.findings("[unused]: absent.md")), 1)
         self.assertEqual(self.findings("[Guide][two  Words]\n\n[two words]: guide.md"), [])
+        # A link inside a shortcut label: the inner reference is the rendered link. Two findings: that link
+        # (line 1) and its definition (line 3) both name the missing target.
+        self.assertEqual([line for line, _ in self.findings("[outer [inner]]\n\n[inner]: absent.md\n")], [1, 3])
 
     def test_html_attribute_forms(self):
         # Each attribute form yields one finding: a missing target, or for the last a missing heading.
@@ -157,12 +250,16 @@ class LinkChecks(unittest.TestCase):
         self.assertEqual(self.findings(
             "[Web](https://example.org/absent)\n"
             "`[Example](absent.md)`\n<!-- [Comment](absent.md) -->\n"
-            "~~~text\n[Code](absent.md)\n~~~\n"
+            "~~~text\n[Code](absent.md)\n~~~\n\n"
+            "    [Indented](absent.md)\n"
         ), [])
 
-    def test_fence_closes_only_on_a_bare_run(self):
+    def test_fence_closes_only_on_a_bare_run_of_its_character(self):
         # "```sh" inside a fence is content, so the fence closes on the bare run after it.
         self.assertEqual(self.findings("```\ncode\n```sh\n```\n\n[x](absent.md)\n"), [(6, "missing target: absent.md")])
+        # "~~~" does not close a backtick fence.
+        self.assertEqual(self.findings("```\n~~~\n[x](absent.md)\n```\n\n[y](absent.md)\n"),
+                         [(6, "missing target: absent.md")])
         # A backtick in the info string makes "```a```" inline code, not a fence opener.
         self.assertEqual(self.findings("```a``` text\n\n[x](absent.md)\n"), [(3, "missing target: absent.md")])
 
@@ -175,31 +272,78 @@ class LinkChecks(unittest.TestCase):
         self.assertEqual(len(self.findings("Text <!-- here.\n\n[x](absent.md)\n")), 1)
         # A comment block that starts a line may span blank lines.
         self.assertEqual(self.findings("<!--\n\n[x](absent.md)\n\n-->\n"), [])
+        # An escaped backtick opens no code span.
+        self.assertEqual(len(self.findings("\\`not code [x](absent.md) `\n")), 1)
+        # A heading ends the paragraph, so the backtick before it opens no span across the heading.
+        self.assertEqual(len(self.findings("`a\n# H\n[x](absent.md) `\n")), 1)
 
     def test_unreadable_documents_are_findings(self):
         self.source.write_bytes(b"\xff\xfe\n")
         self.assertEqual(check(self.source, self.root), [(1, "not valid UTF-8")])
-
-    def test_indented_code_is_read_as_prose(self):
-        # Documented limit: indented code blocks are not recognised, so the example fails closed.
-        self.assertEqual(len(self.findings("Text.\n\n    [x](absent.md)\n")), 1)
+        (self.root / "docs" / "guide.md").write_bytes(b"# Guide\n\xff\n")
+        self.assertEqual(self.findings("[x](guide.md#guide)\n"), [(1, "target is not valid UTF-8: guide.md#guide")])
 
     def test_anchors_and_explicit_ids(self):
         self.assertEqual(anchors('# One\n## One\n## One\n<a id="custom"></a>'),
                          {"one", "one-1", "one-2", "custom"})
 
-    def test_setext_and_trailing_space_headings(self):
+    def test_setext_thematic_and_trailing_space_headings(self):
         self.assertEqual(anchors("Title\n=====\n\nSub title\n---\n\n## Spaced  \n"),
                          {"title", "sub-title", "spaced"})
         self.assertEqual(anchors("- item\n---\n"), set())
         self.assertEqual(anchors("- item\ncontinued\n---\n"), set())
+        # A thematic break ends the paragraph; it makes no heading.
+        self.assertEqual(anchors("Title\n***\n"), set())
 
     def test_multiline_setext_heading_is_reported(self):
         # No anchor is guessed for a heading over several lines; the heading itself is a finding.
         result = self.findings("[x](#heading)\n\nLong\nheading\n-------\n")
-        self.assertEqual([line for line, _ in result], [1, 5])
+        self.assertEqual([line for line, _ in result], [1, 3])
         self.assertIn("missing heading", result[0][1])
         self.assertIn("setext heading spans several lines", result[1][1])
+
+
+class LinkCounterexamples(LinkFixture):
+    """Local links a CommonMark renderer shows with a missing target or fragment; each must be reported."""
+
+    def assertReported(self, text):
+        """Each fixture is its own subtest, so every one is reported on its own."""
+        with self.subTest(text=text):
+            self.assertTrue(self.findings(text))
+
+    def test_definitions_in_containers_and_wrapped(self):
+        for text in ("> [r]: absent.md\n\n[r]\n", "- [r]: absent.md\n\n[r]\n", "[r]:\nabsent.md\n\n[r]\n"):
+            self.assertReported(text)
+
+    def test_backticks_inside_destinations_and_attributes(self):
+        for text in ("[x](`absent.md`)\n", "[x]\n\n[x]: `absent.md`\n",
+                     '<a title="`" href="absent.md">x</a>`\n'):
+            self.assertReported(text)
+
+    def test_short_html_comments_hide_nothing_after_them(self):
+        for text in ("<!-->\n[x](absent.md)\n", "<!--->\n[x](absent.md)\n", "a <!--> [x](absent.md) -->\n"):
+            self.assertReported(text)
+
+    def test_indented_and_contained_fences_end_where_commonmark_ends_them(self):
+        for text in ("    ```\n\n[x](absent.md)\n", "\t```\n\n[x](absent.md)\n",
+                     "- item\n  ```\n  code\n\n[x](absent.md)\n"):
+            self.assertReported(text)
+
+    def test_code_spans_end_where_commonmark_ends_them(self):
+        for text in ("`title\n---\n[x](absent.md) `\n", "a `\n***\n[x](absent.md) `\n",
+                     "`a\n2. b` [x](absent.md) `c\n"):
+            self.assertReported(text)
+
+    def test_only_rendered_headings_and_html_attributes_are_anchors(self):
+        for text in ("    Title\n---\n\n[x](#title)\n", "<div>Title</div>\n---\n\n[x](#title)\n",
+                     '`<a id="custom"></a>`\n\n[x](#custom)\n', 'Set name="custom" in the file.\n\n[x](#custom)\n'):
+            self.assertReported(text)
+
+    def test_heading_slugs_use_rendered_text(self):
+        self.assertReported("## See [guide][g]\n\n[g]: guide.md\n\n[x](#see-guideg)\n")
+        self.assertEqual(self.findings("## See [guide][g]\n\n[g]: guide.md\n\n[x](#see-guide)\n"), [])
+        self.assertReported("## A &amp; B\n\n[x](#a-amp-b)\n")
+        self.assertEqual(self.findings("## A &amp; B\n\n[x](#a--b)\n"), [])
 
 
 class CommandLine(unittest.TestCase):
@@ -215,12 +359,6 @@ class CommandLine(unittest.TestCase):
         (self.root / "docs" / "nested" / "guide.md").write_text("# Guide\n")
         (self.root / "other" / "notes.md").write_text("[x](absent.md) " + "word " * 40 + "\n")
 
-    def run_main(self, module):
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            status = module.main(self.root)
-        return status, output.getvalue()
-
     def test_documents_scope(self):
         found = [path.relative_to(self.root).as_posix() for path in documents(self.root)]
         self.assertEqual(found, ["README.md", "docs/nested/guide.md"])
@@ -228,14 +366,38 @@ class CommandLine(unittest.TestCase):
     def test_exit_status(self):
         for module in (check_doc_links, check_doc_style):
             with self.subTest(module=module.__name__):
-                self.assertEqual(self.run_main(module)[0], 0)
+                self.assertEqual(run_main(module, self.root)[0], 0)
         (self.root / "docs" / "bad.md").write_text("[x](absent.md)\n\n" + "word " * 31 + "\n")
         for module, finding in ((check_doc_links, "docs/bad.md:1: missing target"),
                                 (check_doc_style, "docs/bad.md:3: 31 words")):
             with self.subTest(module=module.__name__):
-                status, output = self.run_main(module)
+                status, output = run_main(module, self.root)
                 self.assertEqual(status, 1)
                 self.assertIn(finding, output)
+
+    def test_counterexamples_fail_both_gates(self):
+        # One document per hiding form: each gate exits 1, with a finding in every document.
+        cases = {"setext": "`title\n---\n[x](absent.md) `\n" + "word " * 31 + "\n",
+                 "thematic": "a `\n***\n[x](absent.md) `\n\n" + "word " * 31 + "\n",
+                 "split": "`a\n2. b` [x](absent.md) " + "word " * 31 + " `c\n",
+                 "fence": "    ```\n\n[x](absent.md)\n\n" + "word " * 31 + "\n",
+                 "list-fence": "- item\n  ```\n  code\n\n[x](absent.md)\n\n" + "word " * 31 + "\n"}
+        for name, text in cases.items():
+            (self.root / "docs" / f"{name}.md").write_text(text)
+        for module in (check_doc_links, check_doc_style):
+            with self.subTest(module=module.__name__):
+                status, output = run_main(module, self.root)
+                self.assertEqual(status, 1)
+                for name in cases:
+                    self.assertIn(f"docs/{name}.md:", output)
+
+    def test_unreadable_document_fails_both_gates(self):
+        (self.root / "docs" / "binary.md").write_bytes(b"\xff\xfe\n")
+        for module in (check_doc_links, check_doc_style):
+            with self.subTest(module=module.__name__):
+                status, output = run_main(module, self.root)
+                self.assertEqual(status, 1)
+                self.assertIn("docs/binary.md:1: not valid UTF-8", output)
 
 
 if __name__ == "__main__":

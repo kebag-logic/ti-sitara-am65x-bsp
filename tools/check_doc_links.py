@@ -5,92 +5,80 @@
 Requirement: kebag-logic/ti-sitara-am65x-bsp#32 moves the documentation under docs/ and requires every internal
 link to work, checked by a script in tools/ that CI can run. This is that check.
 
+Setup: python3 -m pip install --require-hashes -r tools/requirements.txt
 Usage: python3 tools/check_doc_links.py      (from any directory; the repository root is found from this file)
 
 Exit status: 0 when every checked link resolves, 1 when any finding is printed. Each finding is printed as
 "path:line: reason"; the last line is a summary.
 
-Checked: inline links and images, reference links and definitions, and HTML href/src attributes in root *.md files
-and docs/**/*.md (see doc_common for the accepted syntax). A target must exist inside the repository; a fragment
-on a Markdown target must name one of its headings or explicit id/name anchors.
+Checked, as the CommonMark parser in doc_common reads root *.md files and docs/**/*.md: every rendered link and
+image, every reference definition, used or not, and every href/src attribute in raw HTML. A target must exist
+inside the repository; a fragment on a Markdown target must name one of its headings or HTML id/name anchors.
 
-Also reported: a bracketed label followed by "(" that does not parse as a link ("malformed link"), a setext heading
-written over several lines (its anchor is not computed), and a document that is not valid UTF-8.
+Also reported: rendered bracketed text followed at once by "(" or "[", a link CommonMark did not parse; a setext
+heading written over several lines, whose anchor is not computed; and a document that is not valid UTF-8.
 
-Not checked: external URLs (any scheme or host), plain paths in code spans, fenced code, and HTML comments.
+Not checked: external URLs (any scheme or host), and anything CommonMark does not render as a link, such as text
+in code blocks, code spans and HTML comments.
 """
 
 import re
 import sys
+import unicodedata
 from urllib.parse import unquote, urlsplit
 
-from doc_common import (DEFINITION, ROOT, documents, links, normalize_label, read_markdown,
-                        visible_lines)
+from doc_common import (NOT_UTF8, PARSER_VERSION, ROOT, documents, html_sites, inline_children, parse,
+                        read_markdown, rendered_text)
 
-# An ATX heading: up to three spaces, 1-6 "#", text, and an optional closing "#" run.
-ATX_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
-# A setext underline; it turns the paragraph above it into a heading.
-SETEXT_UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+)[ \t]*$")
-# A thematic break, which ends a paragraph without making it a heading.
-THEMATIC_BREAK = re.compile(r"^ {0,3}(?:(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}|(?:-[ \t]*){3,})$")
-# Lines that open a list item, table row or quote; the lines after them continue that block, not a paragraph.
-CONTAINER_LINE = re.compile(r"^\s*(?:[-+*]\s|\d{1,9}[.)]\s|\||>)")
-# Explicit anchors: id="..." or name="..." attributes.
-ID_ATTRIBUTE = re.compile(r"\b(?:id|name)=[\"']([^\"']+)[\"']")
-# Finding for a document that cannot be decoded.
-NOT_UTF8 = "not valid UTF-8"
+# Raw HTML attributes that hold a link target, and those that name an anchor.
+LINK_ATTRIBUTES = ("href", "src")
+ANCHOR_ATTRIBUTES = ("id", "name")
+# Rendered bracketed text followed at once by "(" or "[": an inline link, or a full or collapsed reference, that
+# did not parse. NUL marks a link boundary or an escape (see link_sites()), so neither can supply the brackets.
+LINK_SHAPED = re.compile(r"\[[^\0]*?\][(\[]")
+# Finding for link-shaped text, which CommonMark shows as literal text, such as "[x](a b.md)" or "[x][undefined]".
+LINK_SHAPED_TEXT = "text looks like a link but is not rendered as one"
 # Finding for a setext heading written over several lines; its anchor is not computed (see headings()).
 MULTILINE_SETEXT = "setext heading spans several lines; write it on one line so its anchor can be checked"
 
 
 def slug(title):
-    """Return GitHub's anchor for heading text: link labels and tags kept as text, lower case, punctuation dropped."""
-    title = re.sub(r"!?\[([^]]*)\]\([^)]*\)", r"\1", title)
-    title = re.sub(r"<[^>]*>", "", title).strip().lower()
-    return "".join(c for c in title if c.isalnum() or c in " _-").replace(" ", "-")
+    """Return GitHub's anchor for rendered heading text.
 
-
-def headings(text):
-    """Yield (line, title, problem) for every ATX and setext heading in text.
-
-    A setext heading whose text spans several lines yields title None and problem MULTILINE_SETEXT: how a
-    renderer joins those lines into an anchor is not pinned down here, so the gate reports the heading instead of
-    guessing an anchor. A setext underline after a list item, table row or quote, or after their continuation
-    lines, is a thematic break, not a heading.
+    Lower case; every character that is not a letter, mark, number, connector, hyphen or space is dropped; each
+    space becomes a hyphen.
     """
-    paragraph = []  # lines of the open paragraph, which a setext underline would turn into a heading
-    in_container = False  # the open block is a list item, table row or quote, so no setext heading can follow
-    for number, line in visible_lines(text, keep_code=True):
-        heading = ATX_HEADING.match(line)
-        underline = SETEXT_UNDERLINE.match(line)
-        if heading:
-            yield number, heading[1], None
-        elif underline and paragraph and not in_container:
-            if len(paragraph) == 1:
-                yield number, paragraph[0].strip(), None
-            else:
-                yield number, None, MULTILINE_SETEXT
-        elif underline or THEMATIC_BREAK.match(line) or not line.strip():
-            pass  # a break or a blank line ends the open block
-        elif CONTAINER_LINE.match(line):
-            paragraph, in_container = [], True
+    kept = (c for c in title.lower() if c in " -" or unicodedata.category(c)[0] in "LMN"
+            or unicodedata.category(c) == "Pc")
+    return "".join(kept).replace(" ", "-")
+
+
+def headings(tokens):
+    """Yield (line, rendered text, problem) for every heading CommonMark finds.
+
+    A heading over several lines (a setext heading whose text wraps) yields text None and problem
+    MULTILINE_SETEXT: how a renderer joins those lines into an anchor is not pinned down here, so the gate reports
+    the heading instead of guessing an anchor.
+    """
+    for index, token in enumerate(tokens):
+        if token.type != "heading_open":
             continue
-        elif not in_container:
-            paragraph.append(line)
-            continue
+        inline = tokens[index + 1]
+        if any(child.type in ("softbreak", "hardbreak") for child in inline.children or []):
+            yield token.map[0] + 1, None, MULTILINE_SETEXT
         else:
-            continue  # a continuation line of the open list item, table row or quote
-        paragraph, in_container = [], False
+            yield token.map[0] + 1, rendered_text(inline), None
 
 
 def anchors(text):
     """Return every fragment a link may use for this document.
 
-    That is GitHub-style slugs of ATX and one-line setext headings, where a repeated slug gets -1, -2, ..., plus
-    explicit id= and name= attributes.
+    That is GitHub's slug of each one-line heading, where a repeated slug gets -1, -2, ..., plus each id or name
+    attribute in raw HTML.
     """
+    tokens, _ = parse(text)
     slugs = set()
-    for _, title, problem in headings(text):
+    for _, title, problem in headings(tokens):
         if problem:
             continue
         base = slug(title)
@@ -99,32 +87,31 @@ def anchors(text):
             suffix += 1
             candidate = f"{base}-{suffix}"
         slugs.add(candidate)
-    explicit = {anchor for _, line in visible_lines(text, keep_code=True) for anchor in ID_ATTRIBUTE.findall(line)}
+    explicit = {value for _, name, value in html_sites(tokens) if name in ANCHOR_ATTRIBUTES and value}
     return slugs | explicit
 
 
-def link_sites(text):
-    """Yield (line, destination, problem) for every link in text, including each reference definition.
+def link_sites(tokens, references):
+    """Yield (line, destination, problem) for every link in a parsed document, each reference definition included.
 
-    problem is None for a link to check; otherwise destination is None and problem says why the link is unusable.
+    problem is None for a destination to check; otherwise destination is None and problem says what is wrong.
     """
-    lines = list(visible_lines(text))
-    definitions = {}
-    for _, line in lines:
-        match = DEFINITION.match(line)
-        if match:
-            definitions.setdefault(normalize_label(match[1]), match[2].strip("<>"))
-    # Definition lines are checked once below; blank them so the inline scan does not read them as shortcut links.
-    # Newlines stay, so a wrapped link destination still parses and offsets still map to line numbers.
-    # A definition-shaped line inside a paragraph is text to CommonMark; checking it as a definition can only add
-    # findings.
-    body = "\n".join("" if DEFINITION.match(line) else line for _, line in lines)
-    for link in links(body, definitions):
-        yield body.count("\n", 0, link.start) + 1, link.destination, link.problem
-    for number, line in lines:
-        match = DEFINITION.match(line)
-        if match:
-            yield number, match[2].strip("<>"), None
+    for token in tokens:
+        if token.type != "inline":
+            continue
+        for line, child in inline_children(token):
+            if child.type == "link_open":
+                yield line, child.attrGet("href"), None
+            elif child.type == "image":
+                yield line, child.attrGet("src"), None
+        # Escapes become NUL, so an escaped "\[x\](y)" is not link-shaped; real links are NUL-delimited likewise.
+        if LINK_SHAPED.search(rendered_text(token, keep_code=False, escape="\0")):
+            yield token.map[0] + 1, None, LINK_SHAPED_TEXT
+    for definition in references.values():
+        yield definition["map"][0] + 1, definition["href"], None
+    for line, name, value in html_sites(tokens):
+        if name in LINK_ATTRIBUTES:
+            yield line, value, None
 
 
 def local_target(target, source, root):
@@ -149,8 +136,9 @@ def check(path, root=ROOT):
     text = read_markdown(path)
     if text is None:
         return [(1, NOT_UTF8)]
-    failures = [(line, problem) for line, _, problem in headings(text) if problem]
-    for line, target, problem in link_sites(text):
+    tokens, references = parse(text)
+    failures = [(line, problem) for line, _, problem in headings(tokens) if problem]
+    for line, target, problem in link_sites(tokens, references):
         if problem:
             failures.append((line, problem))
             continue
@@ -179,7 +167,8 @@ def main(root=ROOT):
         for line, reason in check(path, root):
             print(f"{path.relative_to(root)}:{line}: {reason}")
             failures += 1
-    print(f"documentation links: {'FAIL' if failures else 'OK'} ({len(paths)} documents, {failures} findings)")
+    print(f"documentation links: {'FAIL' if failures else 'OK'} ({len(paths)} documents, {failures} findings; "
+          f"markdown-it-py {PARSER_VERSION})")
     return 1 if failures else 0
 
 
