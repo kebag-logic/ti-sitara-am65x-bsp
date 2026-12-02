@@ -118,6 +118,17 @@ class StyleChecks(unittest.TestCase):
                      "controller takes only edge triggers, so phylib polls (about 1 s to see a link change).")
         self.assertEqual(analyze(paragraph)[0][1], 31)
 
+    def test_combining_accents_end_a_run(self):
+        # A decomposed "naïve" is "nai", U+0308 and "ve"; the combining accent ends a run, so it is two words.
+        naive = "naïve"
+        self.assertEqual(analyze("word " * 28 + naive), [])
+        self.assertEqual(analyze("word " * 29 + naive)[0][1], 31)
+
+    def test_only_a_single_contraction_counts_once(self):
+        # "rock'n'roll" holds two apostrophes: "rock'n" is one contraction and "roll" is a second word.
+        self.assertEqual(analyze("word " * 28 + "rock'n'roll"), [])
+        self.assertEqual(analyze("word " * 29 + "rock'n'roll")[0][1], 31)
+
     def test_link_labels_join_the_text_around_them(self):
         # A link adds no word boundary: "well-[known](...)" renders as the compound "well-known", one word.
         for word in ("well-[known](https://example.org)", "do[n’t](https://example.org)", "well-known", "don’t"):
