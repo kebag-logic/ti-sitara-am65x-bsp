@@ -54,6 +54,6 @@ Each limit can only add findings; none hides a link from the link check.
 
 ## CI
 
-CI can run the three commands above directly. Each check exits 1 when it prints a finding and 0 otherwise.
+The `docs` workflow runs the three commands above on every pull request and every push to `main`. Each check exits 1 when it prints a finding and 0 otherwise.
 
 None of the commands requires a build, hardware, or network access.
