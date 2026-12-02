@@ -35,3 +35,6 @@
 # TDM8 device trees for the TI SK-AM62B-P1, compiled in-tree from the .dts next
 # to them by build-tdm8-uac2-sk.sh dtb
 /res/tdm8-sk/*.dtb
+
+# prepared guests and smoke reports of tests/virtual/run.py
+/tests/virtual/work/

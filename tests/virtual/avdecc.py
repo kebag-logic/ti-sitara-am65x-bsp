@@ -1,0 +1,202 @@
+# SPDX-License-Identifier: Apache-2.0
+"""AVDECC frames for the virtual smoke set: ADP discovery and AECP AEM commands.
+
+Builds and parses raw Ethernet frames carrying IEEE 1722.1-2021 ADPDUs
+(clause 6.2) and AECP AEM PDUs (clauses 9.2 and 7.4). Every function is pure:
+no sockets, no clock, so the self-tests exercise the same code the smoke set
+puts on the wire.
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass
+
+ETHERTYPE_AVTP = 0x22F0
+ETHERTYPE_VLAN = 0x8100
+ADP_MULTICAST = bytes.fromhex("91e0f0010000")
+ETHERNET_MIN_FRAME = 60  # octets without the FCS, which the frame ports never carry
+
+SUBTYPE_ADP = 0xFA
+SUBTYPE_AECP = 0xFB
+ADP_ENTITY_AVAILABLE = 0
+ADP_ENTITY_DISCOVER = 2
+ADP_CONTROL_DATA_LENGTH = 56  # clause 6.2.1.7: the octets after entity_id
+AECP_AEM_COMMAND = 0
+AECP_AEM_RESPONSE = 1
+AECP_HEADER_AFTER_TARGET = 12  # controller_entity_id, sequence_id, u + command_type
+
+CMD_READ_DESCRIPTOR = 0x0004
+CMD_SET_CONTROL = 0x0018
+CMD_GET_CONTROL = 0x0019
+
+DESCRIPTOR_ENTITY = 0x0000
+DESCRIPTOR_CONFIGURATION = 0x0001
+DESCRIPTOR_CONTROL = 0x001A
+
+CONTROL_TYPE_IDENTIFY = 0x90E0F00000000001  # clause 7.3.4, Table 7-104
+STATUS_SUCCESS = 0
+
+
+@dataclass(frozen=True)
+class Adpdu:
+    """The ADPDU fields the smoke set reads, plus the sender's MAC."""
+
+    source: bytes
+    message_type: int
+    entity_id: int
+    entity_model_id: int
+    entity_capabilities: int
+    available_index: int
+    identify_control_index: int
+
+
+@dataclass(frozen=True)
+class AemResponse:
+    """One AECP AEM response; command_type has the unsolicited bit removed."""
+
+    source: bytes
+    target_entity_id: int
+    controller_entity_id: int
+    sequence_id: int
+    command_type: int
+    unsolicited: bool
+    status: int
+    payload: bytes
+
+
+def entity_id_from_mac(mac: bytes) -> int:
+    """The EUI-64 a MAC maps to by inserting FF-FE, the form controllers use as their ID."""
+    if len(mac) != 6:
+        raise ValueError("a MAC address has 6 octets")
+    return int.from_bytes(mac[:3] + b"\xff\xfe" + mac[3:], "big")
+
+
+def ethernet(destination: bytes, source: bytes, ethertype: int, payload: bytes,
+             vlan: tuple[int, int] | None = None) -> bytes:
+    """One Ethernet frame, padded to the minimum size; vlan=(pcp, vid) adds an 802.1Q tag."""
+    tag = b""
+    if vlan is not None:
+        pcp, vid = vlan
+        tag = struct.pack(">HH", ETHERTYPE_VLAN, (pcp << 13) | vid)
+    frame = destination + source + tag + struct.pack(">H", ethertype) + payload
+    return frame.ljust(ETHERNET_MIN_FRAME, b"\x00")
+
+
+def untagged(frame: bytes) -> tuple[bytes, int | None]:
+    """The frame without its first 802.1Q tag, and that tag's TCI (None when untagged)."""
+    if len(frame) >= 18 and struct.unpack_from(">H", frame, 12)[0] == ETHERTYPE_VLAN:
+        return frame[:12] + frame[16:], struct.unpack_from(">H", frame, 14)[0]
+    return frame, None
+
+
+def avtp_payload(frame: bytes) -> bytes | None:
+    """The AVTPDU of an untagged or tagged AVTP frame; None for any other EtherType."""
+    plain, _ = untagged(frame)
+    if len(plain) < 14 or struct.unpack_from(">H", plain, 12)[0] != ETHERTYPE_AVTP:
+        return None
+    return plain[14:]
+
+
+def adp_discover(source: bytes, entity_id: int = 0, vlan: tuple[int, int] | None = None) -> bytes:
+    """ENTITY_DISCOVER to the ADP multicast; entity_id 0 asks every entity to answer."""
+    adpdu = struct.pack(">BBHQ", SUBTYPE_ADP, ADP_ENTITY_DISCOVER,
+                        ADP_CONTROL_DATA_LENGTH, entity_id) + bytes(ADP_CONTROL_DATA_LENGTH)
+    return ethernet(ADP_MULTICAST, source, ETHERTYPE_AVTP, adpdu, vlan)
+
+
+def parse_adp(frame: bytes) -> Adpdu | None:
+    """The ADPDU in a frame, or None when the frame is not a well-formed ADPDU."""
+    pdu = avtp_payload(frame)
+    if pdu is None or len(pdu) < 12 + ADP_CONTROL_DATA_LENGTH or pdu[0] != SUBTYPE_ADP:
+        return None
+    if struct.unpack_from(">H", pdu, 2)[0] & 0x7FF != ADP_CONTROL_DATA_LENGTH:
+        return None
+    entity_id, model_id, capabilities = struct.unpack_from(">QQI", pdu, 4)
+    available_index = struct.unpack_from(">I", pdu, 36)[0]
+    identify_index = struct.unpack_from(">H", pdu, 52)[0]
+    return Adpdu(frame[6:12], pdu[1] & 0x0F, entity_id, model_id, capabilities,
+                 available_index, identify_index)
+
+
+def aem_command(destination: bytes, source: bytes, target_entity_id: int,
+                controller_entity_id: int, sequence_id: int, command_type: int,
+                payload: bytes = b"") -> bytes:
+    """One AECP AEM_COMMAND frame (status 0) addressed to the entity's MAC."""
+    length = AECP_HEADER_AFTER_TARGET + len(payload)
+    aecpdu = struct.pack(">BBHQQHH", SUBTYPE_AECP, AECP_AEM_COMMAND, length, target_entity_id,
+                         controller_entity_id, sequence_id, command_type) + payload
+    return ethernet(destination, source, ETHERTYPE_AVTP, aecpdu)
+
+
+def parse_aem_response(frame: bytes) -> AemResponse | None:
+    """The AEM_RESPONSE in a frame, or None when the frame is anything else."""
+    pdu = avtp_payload(frame)
+    if pdu is None or len(pdu) < 24 or pdu[0] != SUBTYPE_AECP or pdu[1] & 0x0F != AECP_AEM_RESPONSE:
+        return None
+    status_length = struct.unpack_from(">H", pdu, 2)[0]
+    length = status_length & 0x7FF
+    if length < AECP_HEADER_AFTER_TARGET or len(pdu) < 12 + length:
+        return None
+    target, controller, sequence, command = struct.unpack_from(">QQHH", pdu, 4)
+    return AemResponse(frame[6:12], target, controller, sequence, command & 0x7FFF,
+                       bool(command & 0x8000), status_length >> 11, pdu[24:12 + length])
+
+
+def read_descriptor(descriptor_type: int, descriptor_index: int, configuration: int = 0) -> bytes:
+    """READ_DESCRIPTOR's command payload (clause 7.4.5.1)."""
+    return struct.pack(">HHHH", configuration, 0, descriptor_type, descriptor_index)
+
+
+def descriptor_of(response_payload: bytes) -> bytes:
+    """The descriptor inside a READ_DESCRIPTOR response, after configuration_index and reserved."""
+    if len(response_payload) < 8:
+        raise ValueError("READ_DESCRIPTOR response too short for a descriptor")
+    return response_payload[4:]
+
+
+def _string(raw: bytes) -> str:
+    """A 64-octet AVDECC string: UTF-8, NUL-padded."""
+    return raw.split(b"\x00", 1)[0].decode("utf-8", errors="replace")
+
+
+def parse_entity_descriptor(descriptor: bytes) -> dict:
+    """The ENTITY descriptor fields the smoke report records (clause 7.2.1)."""
+    if len(descriptor) < 312 or struct.unpack_from(">H", descriptor, 0)[0] != DESCRIPTOR_ENTITY:
+        raise ValueError("not an ENTITY descriptor")
+    entity_id, model_id = struct.unpack_from(">QQ", descriptor, 4)
+    configurations, current = struct.unpack_from(">HH", descriptor, 308)
+    return {"entity_id": entity_id, "entity_model_id": model_id,
+            "entity_name": _string(descriptor[48:112]),
+            "firmware_version": _string(descriptor[116:180]),
+            "configurations_count": configurations, "current_configuration": current}
+
+
+def descriptor_counts(descriptor: bytes) -> dict[int, int]:
+    """A CONFIGURATION descriptor's descriptor_counts, as {descriptor_type: count} (clause 7.2.2)."""
+    if len(descriptor) < 74 or struct.unpack_from(">H", descriptor, 0)[0] != DESCRIPTOR_CONFIGURATION:
+        raise ValueError("not a CONFIGURATION descriptor")
+    count, offset = struct.unpack_from(">HH", descriptor, 70)
+    if offset + 4 * count > len(descriptor):
+        raise ValueError("descriptor_counts runs past the descriptor")
+    return dict(struct.unpack_from(">HH", descriptor, offset + 4 * i) for i in range(count))
+
+
+def control_type(descriptor: bytes) -> int:
+    """A CONTROL descriptor's control_type (clause 7.2.22, offset 82)."""
+    if len(descriptor) < 90 or struct.unpack_from(">H", descriptor, 0)[0] != DESCRIPTOR_CONTROL:
+        raise ValueError("not a CONTROL descriptor")
+    return struct.unpack_from(">Q", descriptor, 82)[0]
+
+
+def control_payload(descriptor_index: int, value: bytes | None = None) -> bytes:
+    """GET_CONTROL's payload, or SET_CONTROL's when a value is given (clauses 7.4.25, 7.4.26)."""
+    payload = struct.pack(">HH", DESCRIPTOR_CONTROL, descriptor_index)
+    return payload if value is None else payload + value
+
+
+def identify_value(payload: bytes, descriptor_index: int) -> int:
+    """The IDENTIFY control's single value (0 or 255) from a GET/SET_CONTROL response."""
+    if len(payload) != 5 or payload[:4] != control_payload(descriptor_index):
+        raise ValueError("malformed IDENTIFY control response")
+    return payload[4]
