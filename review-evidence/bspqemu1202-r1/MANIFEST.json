@@ -1,0 +1,25 @@
+{
+ "base": "7791ccc923a98c70d86637df26a0a0ee7677bf16",
+ "branch": "qemu-virtual-testing",
+ "files": {
+  "README.md": "d742392f397c1b2ec35192a14a22d339265b3760ca2031732767b4997fa932cf",
+  "act/artifact-zip.sha256": "21e95078228c029a8b626e3c1844b8a013d3f80617833260406f57f1f4e39280",
+  "act/steps.txt": "cc2d7b2a37c1fc7901dc734aaf6001cd51a287e4680fd9b55715b7b9cc9f0288",
+  "act/virtual-smoke-report/console.log": "7be0689dc111a4b14bda53bedbedbd7f544a8e3820727a6e6044ccc726bdbfe1",
+  "act/virtual-smoke-report/exit-status": "9a271f2a916b0b6ee6cecb2426f0b3206ef074578be55d9bc94f6f3fe3ab86aa",
+  "act/virtual-smoke-report/qemu.log": "73ce6bb2c881458a981fb6744013f05547a83956aecddc7fffbd69b40b85b383",
+  "act/virtual-smoke-report/smoke.json": "6d9a18b3528b4b2073f94c6164ae892af076fd7115394fe2c9d2c0a557e0238b",
+  "act/virtual-smoke-report/smoke.md": "a43205f40dc22292ab3e38e26152ff3929cd42fb41d480f4cca2c7e68cbcf528",
+  "checks.txt": "9a2e79e85b71e38ba44de0254dccacdecb5b22c701b28ccf40fab48f732d07cc",
+  "local-ci/allowed_signers": "4b2a05d33e8008bad44f87e796955c644329b53c8c16055b59624a356a46a24d",
+  "local-ci/manifest.json": "f27076ecd976225649851df91486c5e565822b5007fa0d54aed76c8115286b3e",
+  "local-ci/manifest.json.sig": "cb44809173b0a41056affeb5b005341bd54896b2fcc0a7967041826f9382c399",
+  "selftest.txt": "1f92bf2b9157fcd1062d9983a4dcbc151e6004b28f9994dd9fdc4f46f367ceed"
+ },
+ "head": "3b72340997a6265f18a4d844014de9c1dc646a4b",
+ "lane": "bspqemu1202",
+ "local_ci_manifest_sha256": "f27076ecd976225649851df91486c5e565822b5007fa0d54aed76c8115286b3e",
+ "repository": "kebag-logic/ti-sitara-am65x-bsp",
+ "round": 1,
+ "tree": "02b23ed2a9a15a6c84d8fd8743a426cd01bd0a48"
+}

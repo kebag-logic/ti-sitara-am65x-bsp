@@ -1,0 +1,18 @@
+✅  Success - Set up job
+✅  Success - Main actions/checkout@v4 [481.90765ms]
+✅  Success - Main Host tools (installs only what is missing) [19.388495727s]
+| Ran 33 tests in 0.827s
+| OK
+✅  Success - Main Self-tests (no QEMU) [1.020306641s]
+| | check | verdict | detail |
+| | guest | PASS | 7.1.0-tdm8-pb2 (non-RT), 4 CPUs, eth0 and usb0 |
+| | configfs-gadget | PASS | ecm.usb0 + uac2.0 linked, the kernel refused the absent UDC, torn down |
+| | adp-discovery | SKIP | the image has no AVDECC entity daemon (milan-ctrld) |
+| | aecp-descriptors | SKIP | the image has no AVDECC entity daemon (milan-ctrld) |
+| | identify | SKIP | the image has no AVDECC entity daemon (milan-ctrld) |
+| | relay-untag | SKIP | the image has no USB control relay (control-relay.sh) |
+✅  Success - Main Smoke set on the public release image [38.32243135s]
+✅  Success - Main actions/upload-artifact@v4 [928.114675ms]
+✅  Success - Main Verdict (0 PASS or SKIP only, 1 a check FAILed, 2 no guest) [93.342995ms]
+✅  Success - Complete job
+🏁  Job succeeded

@@ -1,0 +1,23 @@
+# Static checks at head b45eb5cf099600cdc7d89e6262edd9f1e4a14b02
+
+## Privacy check of every added line (7791ccc..head), run bare
+push-privacy-check: 0 private line(s) in 7791ccc923a98c70d86637df26a0a0ee7677bf16..HEAD
+rc=0
+
+## Added lines starting with '++' (invisible to a '+++'-skipping scan)
+0
+
+## Commit messages: one line, no trailers
+b45eb5cf099600cdc7d89e6262edd9f1e4a14b02 tests/virtual: check AEM replies and profile drift exactly, redact cut banners, exit 2 when no guest
+---
+3b72340997a6265f18a4d844014de9c1dc646a4b tests/virtual: boot a built image under QEMU and run the control-plane smoke set
+---
+## PR #32's documentation checkers with this PR's docs/virtual-testing.md added to #32's head d8037dd
+documentation style: OK (24 documents, 0 findings)
+documentation links: OK (24 documents, 0 findings)
+
+## Shell syntax (bash -n; act runs them under dash)
+ok tests/virtual/guest-profile.sh
+ok tests/virtual/host-deps.sh
+ok tests/virtual/public-image.sh
+ok tests/virtual/stage-root.sh

@@ -1,0 +1,18 @@
+# Static checks at head 3b72340997a6265f18a4d844014de9c1dc646a4b
+
+## Privacy check of every added line (7791ccc..head), run bare
+push-privacy-check: 0 private line(s) in 7791ccc923a98c70d86637df26a0a0ee7677bf16..HEAD
+
+## PR #32's documentation checkers, with this PR's docs/virtual-testing.md added to #32's head 67ce884
+documentation style: OK (24 documents, 0 findings)
+documentation links: OK (24 documents, 0 findings)
+
+## Shell syntax (sh -n)
+ok tests/virtual/guest-profile.sh
+ok tests/virtual/host-deps.sh
+ok tests/virtual/public-image.sh
+ok tests/virtual/stage-root.sh
+
+## Commit message: one line, no trailers
+line 1: tests/virtual: boot a built image under QEMU and run the control-plane smoke set
+1 line(s)
