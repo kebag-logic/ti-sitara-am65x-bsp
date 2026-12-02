@@ -98,6 +98,7 @@ Token: `Platform`
 
 - Buildroot options, kernel configuration, device trees and boot scripts do what the change claims, on every board they reach.
 - Pinned versions, paths and file permissions in the image are right.
+- CI workflows run the checks they name, and keep their job ids.
 
 ### Robustness
 
