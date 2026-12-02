@@ -69,7 +69,7 @@ class StyleChecks(unittest.TestCase):
         self.assertEqual(analyze('[a]: https://example.org/x "Title"'), [])
 
     def test_definition_after_a_blank_line_is_not_counted(self):
-        # A definition whose title holds 31 words: counted, the paragraph above it would exceed 30.
+        # A definition after a blank line is not a paragraph: its 31-word title adds no words, so nothing is reported.
         title = " ".join(["word"] * 31)
         self.assertEqual(analyze("word " * 20 + f'\n\n[a]: target.md "{title}"\n'), [])
 
@@ -107,6 +107,26 @@ class StyleChecks(unittest.TestCase):
         self.assertEqual(analyze(THIRTY + " https://example.org/one/two/three"), [])
         self.assertEqual(analyze("word " * 28 + "well-known don't"), [])
         self.assertEqual(analyze("word " * 29 + "well-known don't")[0][1], 31)
+
+    def test_underscores_are_not_letters(self):
+        # An underscore ends a run of letters, so "one_two" is two words: 29 + 2 = 31.
+        self.assertEqual(analyze("word " * 29 + "one_two")[0][1], 31)
+        # A lone "_" holds no letter or digit, so it adds no word.
+        self.assertEqual(analyze(THIRTY + " _"), [])
+        # A guide paragraph that once read as 30 words: "INT/PWDN_N" is "INT", "PWDN" and "N", so it holds 31.
+        paragraph = ("* **No PHY interrupt.** INT/PWDN_N is an open-drain level interrupt, and the DaVinci GPIO "
+                     "controller takes only edge triggers, so phylib polls (about 1 s to see a link change).")
+        self.assertEqual(analyze(paragraph)[0][1], 31)
+
+    def test_link_labels_join_the_text_around_them(self):
+        # A link adds no word boundary: "well-[known](...)" renders as the compound "well-known", one word.
+        for word in ("well-[known](https://example.org)", "do[n’t](https://example.org)", "well-known", "don’t"):
+            with self.subTest(word=word):
+                self.assertEqual(analyze("word " * 29 + word), [])
+        # The same linked compound after 30 words still fails, printed as rendered.
+        found = analyze(THIRTY + " well-[known](https://example.org)")
+        self.assertEqual(found[0][1], 31)
+        self.assertTrue(found[0][2].endswith(" well-known"))
 
     def test_setext_heading_text_is_not_counted(self):
         self.assertEqual(analyze("word " * 31 + "\n=====\n"), [])
@@ -208,7 +228,8 @@ class LinkChecks(LinkFixture):
         self.assertEqual(self.findings("[x](guide.md 'T') [y](guide.md (T))"), [])
 
     def test_nested_labels_and_images(self):
-        # One finding each: the outer link's missing target; then the inner image's missing target.
+        # One finding each: the outer link's missing target, with brackets or an image in its label; then the inner
+        # image's missing target.
         self.assertEqual(len(self.findings("[a [b] c](absent.md)")), 1)
         result = self.findings("[![b](../asset%20(copy).png)](absent.md)")
         self.assertEqual([reason for _, reason in result], ["missing target: absent.md"])
@@ -245,6 +266,30 @@ class LinkChecks(LinkFixture):
                      '<a href="guide.md#nope">x</a>'):
             with self.subTest(text=text):
                 self.assertEqual(len(self.findings(text)), 1)
+
+    def test_raw_html_src_and_html_block_attributes(self):
+        # src is a link attribute, in an HTML block and inline; attributes inside an HTML block are read too.
+        self.assertEqual(self.findings('<p align="center">\n<img src="absent.png">\n</p>\n'),
+                         [(2, "missing target: absent.png")])
+        self.assertEqual(self.findings('Text <img src="absent.png"> text.\n'), [(1, "missing target: absent.png")])
+        self.assertEqual(self.findings('<div>\n<a href="absent.md">x</a>\n</div>\n'),
+                         [(2, "missing target: absent.md")])
+        # A self-closing tag's attributes are read as well.
+        self.assertEqual(self.findings('Text <img src="absent.png"/> text.\n'), [(1, "missing target: absent.png")])
+
+    def test_raw_html_name_and_id_anchors(self):
+        with (self.root / "docs" / "guide.md").open("a") as guide:
+            guide.write('\nText <a name="spot"></a> here.\n\n<div id="block-spot"></div>\n')
+        self.assertEqual(self.findings("[x](guide.md#spot) [y](guide.md#block-spot)\n"), [])
+        self.assertEqual(self.findings("[x](guide.md#nospot)\n"), [(1, "missing heading: guide.md#nospot")])
+
+    def test_link_boundaries_keep_text_from_joining_into_a_link_shape(self):
+        # Rendered as "[", a link, then "](y)": that text around a real link is not a lost link.
+        self.assertEqual(self.findings("[[a](guide.md)](y)\n"), [])
+
+    def test_raw_tag_over_two_lines_advances_the_line(self):
+        self.assertEqual(self.findings('<span\nclass="x">a</span> [x](absent.md)\n'),
+                         [(2, "missing target: absent.md")])
 
     def test_ignore_external_urls_code_and_comments(self):
         self.assertEqual(self.findings(
@@ -286,6 +331,10 @@ class LinkChecks(LinkFixture):
     def test_anchors_and_explicit_ids(self):
         self.assertEqual(anchors('# One\n## One\n## One\n<a id="custom"></a>'),
                          {"one", "one-1", "one-2", "custom"})
+
+    def test_slugs_keep_marks_and_connectors(self):
+        # GitHub keeps "_" (connector punctuation) and a combining accent (a mark), here written decomposed.
+        self.assertEqual(anchors("## snake_case\n## Cafe\u0301\n"), {"snake_case", "cafe\u0301"})
 
     def test_setext_thematic_and_trailing_space_headings(self):
         self.assertEqual(anchors("Title\n=====\n\nSub title\n---\n\n## Spaced  \n"),

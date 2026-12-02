@@ -12,8 +12,9 @@ Exit status: 0 when every checked link resolves, 1 when any finding is printed. 
 "path:line: reason"; the last line is a summary.
 
 Checked, as the CommonMark parser in doc_common reads root *.md files and docs/**/*.md: every rendered link and
-image, every reference definition, used or not, and every href/src attribute in raw HTML. A target must exist
-inside the repository; a fragment on a Markdown target must name one of its headings or HTML id/name anchors.
+image, every reference definition CommonMark keeps (the first of a repeated label), used or not, and every
+href/src attribute in raw HTML. A target must exist inside the repository; a fragment on a Markdown target must
+name one of its headings or HTML id/name anchors.
 
 Also reported: rendered bracketed text followed at once by "(" or "[", a link CommonMark did not parse; a setext
 heading written over several lines, whose anchor is not computed; and a document that is not valid UTF-8.
@@ -104,8 +105,9 @@ def link_sites(tokens, references):
                 yield line, child.attrGet("href"), None
             elif child.type == "image":
                 yield line, child.attrGet("src"), None
-        # Escapes become NUL, so an escaped "\[x\](y)" is not link-shaped; real links are NUL-delimited likewise.
-        if LINK_SHAPED.search(rendered_text(token, keep_code=False, escape="\0")):
+        # Escapes become NUL, so an escaped "\[x\](y)" is not link-shaped. Link boundaries become NUL too, so the
+        # text before and after a real link, as in "[[a](b)](c)", cannot join into link-shaped text.
+        if LINK_SHAPED.search(rendered_text(token, keep_code=False, escape="\0", boundary="\0")):
             yield token.map[0] + 1, None, LINK_SHAPED_TEXT
     for definition in references.values():
         yield definition["map"][0] + 1, definition["href"], None
