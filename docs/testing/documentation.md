@@ -36,7 +36,7 @@ Out of scope, therefore:
 - Check every rendered inline link, image, and reference link, wherever CommonMark finds it: in lists, quotes, tables, and headings.
 - Every CommonMark link form counts: quoted or parenthesised titles, `<angle>` destinations, nested label brackets, and an image inside a link label, whose two targets are both checked.
 - Reference labels match case-insensitively, with internal whitespace collapsed.
-- Check every reference definition, used or not, including definitions inside lists and quotes.
+- Check every reference definition CommonMark keeps, used or not, including definitions inside lists and quotes; a repeated label keeps only its first.
 - Check `href` and `src` attributes in raw HTML, read with Python's HTML parser.
 - Resolve relative links from the containing document; resolve leading slashes from the repository root.
 - Check fragments on Markdown targets against heading anchors and HTML `id` or `name` attributes.
@@ -51,7 +51,8 @@ Out of scope, therefore:
 
 - Keep paragraphs within 30 words: prose, list item, and block quote paragraphs alike.
 - Split long explanations into short paragraphs or related bullets.
-- A word is a run of letters or digits, in any script. A hyphenated compound or a contraction counts once; a lone `+`, `|` or `===` is no word.
+- A word is a run of letters or digits, in any script; an underscore or a combining accent ends a run.
+- A hyphenated compound or a single contraction counts once, also when part of it is a link label. A lone `+`, `|`, `_` or `===` is no word.
 - Count link labels and literal text. Do not count code spans, images, raw HTML tags, link destinations, or bare URLs.
 - Prose next to an image counts; the image adds no words.
 
@@ -66,10 +67,12 @@ Paragraph boundaries are CommonMark's. For example:
 
 ## Tests
 
-`tools/test_doc_checks.py` holds a regression test for each behaviour above. It also covers each Markdown form that a review found hiding a link or words, each with its exit status.
+`tools/test_doc_checks.py` holds a regression test for each behaviour above.
+
+It also covers each Markdown form that a review found hiding a link or words; five of them also run through both checks' exit status.
 
 ## CI
 
-CI installs `tools/requirements.txt` with `--require-hashes`, then runs the three commands above. Each check exits 1 when it prints a finding and 0 otherwise.
+CI must install `tools/requirements.txt` with `--require-hashes`, then run the three check commands above. Each check exits 1 when it prints a finding and 0 otherwise.
 
 Without markdown-it-py, each check prints the install command and exits 1.

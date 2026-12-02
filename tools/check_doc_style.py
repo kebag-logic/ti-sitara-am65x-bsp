@@ -14,8 +14,9 @@ Exit status: 0 when no paragraph exceeds the limit, 1 when any finding is printe
 A paragraph is what the CommonMark parser in doc_common renders as one: prose, list item and block quote
 paragraphs alike. Its words are the rendered text, link labels included. Not counted: code spans, images, raw
 HTML tags, link destinations and bare URLs. Headings, tables, code blocks, HTML blocks and reference definitions
-are not paragraphs. A word is a run of letters or digits in any script; a hyphenated compound or a contraction
-counts once. A file that is not valid UTF-8 is a finding.
+are not paragraphs. A word is a run of letters or digits in any script; an underscore or a combining accent ends a
+run. A hyphenated compound or a single contraction counts once, also when part of it is a link label. A file that is
+not valid UTF-8 is a finding.
 """
 
 import sys
@@ -39,7 +40,7 @@ def analyze(text):
     for line, paragraph in paragraphs(text):
         count = words(paragraph)
         if count > MAX_WORDS:
-            found.append((line, count, " ".join(paragraph.replace("\0", " ").split())))
+            found.append((line, count, " ".join(paragraph.split())))
     return found
 
 

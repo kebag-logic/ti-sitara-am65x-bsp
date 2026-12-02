@@ -36,8 +36,10 @@ NOT_UTF8 = "not valid UTF-8"
 # token: "\[x\](y)" is then known to be escaped text, not a broken link (see rendered_text()).
 PARSER = MarkdownIt("commonmark", {"html": True}).enable("table").disable("text_join")
 
-# A word is a run of letters or digits in any script; a contraction or a hyphenated compound counts once.
-WORD = re.compile(r"\w+(?:['’]\w+)?(?:-\w+)*")
+# A word is a run of letters or digits in any script; an underscore or a combining accent ends a run. A hyphenated
+# compound or a single contraction counts once. [^\W_] is \w without the underscore: letters and digits only.
+LETTERS = r"[^\W_]+"
+WORD = re.compile(rf"{LETTERS}(?:['’]{LETTERS})?(?:-{LETTERS})*")
 # A bare URL, which is an address to follow rather than prose, so its parts are not words.
 URL = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://\S*")
 
@@ -68,7 +70,11 @@ def parse(text):
 
 
 def inline_children(inline):
-    """Yield (line number, child) for each child of an inline token, counting soft and hard breaks for the line."""
+    """Yield (line number, child) for each child of an inline token.
+
+    The line counts soft and hard breaks and newlines inside raw tags; a code span or link destination wrapped over
+    lines has no break, so a later child may report an earlier line of the same paragraph.
+    """
     line = inline.map[0] + 1 if inline.map else 1
     for child in inline.children or []:
         yield line, child
@@ -78,11 +84,13 @@ def inline_children(inline):
             line += child.content.count("\n")  # a raw tag may span lines without a break token
 
 
-def rendered_text(inline, keep_code=True, escape=None):
+def rendered_text(inline, keep_code=True, escape=None, boundary=""):
     """Return the text an inline token renders, without markup, images or raw HTML tags.
 
     Breaks become spaces. keep_code=False leaves code spans out. A backslash escape renders its character unless
     escape is given, which replaces it, so the caller can keep an escaped bracket from looking like link syntax.
+    boundary is written at each link start and end. The default "" keeps a link label joined to the text around
+    it, as rendered, so "well-[known](x)" stays one word; the link check passes a sentinel instead.
     """
     parts = []
     for _, child in inline_children(inline):
@@ -95,7 +103,7 @@ def rendered_text(inline, keep_code=True, escape=None):
         elif child.type in ("softbreak", "hardbreak"):
             parts.append(" ")
         elif child.type in ("link_open", "link_close"):
-            parts.append("\0")  # keeps the text before and after a link from joining into link-shaped text
+            parts.append(boundary)
     return "".join(parts)
 
 
@@ -114,8 +122,6 @@ class _HtmlAttributes(HTMLParser):
     def handle_starttag(self, tag, attrs):
         line = self.getpos()[0] - 1
         self.found.extend((line, name.lower(), value or "") for name, value in attrs)
-
-    handle_startendtag = handle_starttag
 
 
 def html_attributes(html):

@@ -156,9 +156,9 @@ installs and registers all three. The delta, and why:
 * **`reset-gpios` = GPIO1_14 (P1.08)**, assert 100 µs (≥ 1 µs needed), release then wait 1 ms (195 µs needed before the first MDIO access, SNLS484J).
 
   The straps latch on that edge, and by then the RGMII pads are already no-pull inputs. phylib also holds the PHY in reset while `eth0` is down.
-* **No PHY interrupt.** INT/PWDN_N is an open-drain level interrupt, and the DaVinci GPIO controller takes only edge triggers, so phylib polls (about 1 s to see a link change).
+* **No PHY interrupt.** INT/PWDN_N is an open-drain level interrupt, and the DaVinci GPIO controller takes only edge triggers.
 
-  E19 is a plain input, readable with `gpioget`.
+  So phylib polls, taking about 1 s to see a link change. E19 is a plain input, readable with `gpioget`.
 * **`enet-phy-lane-swap`.** Rev B routes the MDI pairs mirrored (A↔D, B↔C) and turns on DP83867 port mirroring with the LED_0 strap.
 
   The driver writes the same bit again, so a marginal strap read cannot leave the swapped routing without the swap.
