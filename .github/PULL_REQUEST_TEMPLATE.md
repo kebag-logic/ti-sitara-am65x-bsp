@@ -70,7 +70,7 @@ Expected result / pass criteria:
 
 ## CI evidence
 
-<!-- For each required check: the runner (act and its image, or the signed local runner), the exact head and base, the result, and where the uploaded report is. -->
+<!-- For each required check: the runner (act and its image, or another local runner and its version), the exact head and base, the result, and where the uploaded report is. -->
 
 | check | runner | head | result |
 |---|---|---|---|

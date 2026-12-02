@@ -3,8 +3,8 @@
 # every tracked shell and Python file, then the unit tests of tools/
 # (tools/run_host_tests.sh). No board, root or network is involved.
 #
-# Runs as it is under act and under the signed local runner: no `if:`, no
-# cache, and only checkout as an action.
+# Runs as it is under act: no `if:`, no cache, and only checkout as an action
+# (CONTRIBUTING.md section 2). Requirements WF-2 and WF-8 of pull request #34.
 name: host-tests
 on:
   pull_request:

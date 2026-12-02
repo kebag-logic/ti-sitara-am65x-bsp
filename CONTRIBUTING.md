@@ -27,6 +27,8 @@ Every change of substance follows these steps, in this order.
 5. **Review.** Two positive reviews with cleared context, one of them external to the lane. Fix the findings, then ask for a re-review of the new head.
 6. **Merge.** A maintainer validates the candidate merge result, merges, and deletes the branch. Then check that the merged `main` still passes.
 
+A change that needs another open pull request may branch from that pull request's branch. Its base moves to `main` once the other merges.
+
 Prefix every pull request body and comment with the session's role: `[A<n>]` when authoring, `[R<n>]` when reviewing. [AGENTS.md](AGENTS.md) details both procedures.
 
 ## 2. Required checks
@@ -38,7 +40,7 @@ Each workflow runs one job, and the job id is the check's name. Keep job ids sta
 | `.github/workflows/build.yml` | `buildroot-defconfigs` | every `br2-external/configs/*_defconfig` resolves against the Buildroot release `fetch.sh` pins, with no line dropped by Kconfig | `tools/check_defconfigs.sh /tmp/defconfigs` |
 | `.github/workflows/host-tests.yml` | `host-tests` | every tracked shell and Python file parses; the unit tests of `tools/` pass | `tools/run_host_tests.sh` |
 | `.github/workflows/docs.yml` | `docs` | local links resolve; prose paragraphs stay within 30 words | the three commands in [documentation checks](docs/testing/documentation.md) |
-| `.github/workflows/privacy.yml` | `public-text` | the lines, files and commits a pull request adds carry no private shapes | `python3 -I tools/check_public_text.py origin/main` |
+| `.github/workflows/privacy.yml` | `public-text` | the lines, file names and commit messages a pull request adds carry no private shapes | `python3 -I tools/check_public_text.py origin/main` |
 | `.github/workflows/virtual-smoke.yml` | `virtual-smoke` | a built image boots under QEMU and passes the control-plane smoke set | `docs/virtual-testing.md`, added with the QEMU virtual testing change |
 
 Run the workflows locally with `act` before review, instead of waiting for hosted runners. Hosted runs still happen; nothing should wait for them.
@@ -48,6 +50,10 @@ act pull_request -P ubuntu-24.04=catthehacker/ubuntu:full-latest -e event.json
 ```
 
 The `public-text` job reads the base from the event. Under `act`, `event.json` names it: `{"pull_request": {"base": {"sha": "<full base sha>"}}}`.
+
+Workflows keep to what `act` and other local runners reproduce: no `if:`, no cache, and no action beyond checkout and upload-artifact.
+
+Their only expressions are the pull request's base SHA and `runner.temp`. A workflow outside this subset cannot be run locally before review.
 
 A pull request's CI evidence section names the head it ran, the runner, and each job's result. Attach what the job uploaded, never a raw log carrying host paths.
 
@@ -76,7 +82,7 @@ A pull request's CI evidence section names the head it ran, the runner, and each
 ## 6. Documentation
 
 - Keep prose paragraphs and list items within 30 words. The `docs` check enforces it.
-- Add every new document to the [documentation index](docs/README.md).
+- Add every new document under `docs/` to the [documentation index](docs/README.md); root documents are linked from `README.md`.
 - Name equipment by role: the board under test, the reference peer, the switch. Never by a site's nickname for it.
 - Cite IEEE and Milan clauses for protocol behavior, not documents of an external test programme.
 
@@ -93,9 +99,13 @@ Nothing below may appear in a file, a commit, a pull request or a CI artifact:
 
 Release kernels are built with neutral `KBUILD_BUILD_USER` and `KBUILD_BUILD_HOST`. Otherwise the boot banner names the builder and their host in every console log.
 
-The `public-text` check knows generic shapes only: home paths, private-network addresses, real MACs, serial-number device paths, bytecode and multi-line commit messages. Reading the change remains the real check.
+The `public-text` check scans added lines, file names and commit messages for home paths, private-network addresses, real MACs and by-id device paths. It also refuses bytecode and multi-line commit messages.
+
+It does not see a MAC written without separators or in dotted triples, nor any name. Reading the change remains the real check.
 
 A default address a board ships with needs a maintainer's decision. It is then listed with its reason in `tools/public-text-allow.txt`, which starts empty.
+
+Twelve lines in eleven tracked files already hold private-range addresses. A change to one of those lines fails `public-text` until a maintainer decides on its network.
 
 ## 8. Review
 
@@ -116,6 +126,8 @@ A pull request merges when all of these hold at its head:
 A maintainer merges. An agent merges only with a maintainer's explicit authorization for that pull request. Delete the branch at the merge: `gh pr merge <number> --merge --delete-branch`.
 
 The branch ruleset for `main` is proposed in `.github/rulesets/integration-merge-bar.json`. It requires a pull request and the five checks, and forbids deletion and force pushes, with no bypass.
+
+It requires no approving review on GitHub, because verdicts are posted as comments. So maintainers keep the two-review bar; the ruleset does not enforce it.
 
 A maintainer applies it once all five workflows are on `main`. Before that, a required check without a workflow would block every pull request:
 

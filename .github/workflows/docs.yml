@@ -4,9 +4,9 @@
 # paragraphs of at most 30 words, and the checkers' own tests. They read the
 # root Markdown files and docs/, need no network, and change nothing.
 #
-# Runs as it is under act and under the signed local runner: no `if:`, no
-# cache, and only checkout as an action. The checkers import their shared
-# module from tools/, so they run without python3 -I.
+# Runs as it is under act: no `if:`, no cache, and only checkout as an action
+# (CONTRIBUTING.md section 2). The checkers import their shared module from
+# tools/, so they run without python3 -I. Requirement WF-7 of pull request #34.
 name: docs
 on:
   pull_request:

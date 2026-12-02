@@ -3,7 +3,10 @@
 """Tests for check_public_text.py: each refused shape, each shape that passes, and the git range handling.
 
 Run from the repository root: python3 -m unittest discover -s tools -p 'test_*.py'
+Needs git 2.28 or later (for init -b) and python3.
 The private shapes below are assembled from pieces, so this file's own lines pass the check it tests.
+
+Requirements WF-9 and WF-10 of pull request #34, the scope record of the check.
 """
 
 import contextlib
@@ -15,6 +18,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_public_text as cpt  # noqa: E402
@@ -40,13 +44,19 @@ class Lines(unittest.TestCase):
     def test_home_paths(self):
         self.assertTrue(self.found(f"cd {HOME}alice/src"))
         self.assertTrue(self.found("open /Us" + "ers/bob/notes.txt"))
-        for line in (f"{HOME}<user>/bsp", f"{HOME}user/bsp", f"{HOME}runner/work", f"/srv{HOME}x", "~/bsp"):
+        for line in (f"HOME={HOME}alice", f"cd {HOME}alice", f"ls '{HOME}alice'"):  # no trailing slash
+            self.assertEqual(self.found(line), [f"home directory path {HOME}alice"], line)
+        for line in (f"{HOME}<user>/bsp", f"{HOME}user/bsp", f"{HOME}runner/work", f"/srv{HOME}x",
+                     f"/srv{HOME}alice/x", f"https://example.org{HOME}alice/page", "~/bsp"):
             self.assertEqual(self.found(line), [], line)
 
     def test_private_addresses(self):
         for octets in ((10, 1, 2, 3), (172, 16, 0, 9), (172, 31, 255, 1), (192, 168, 1, 20), (169, 254, 3, 4)):
             self.assertTrue(self.found(f"address {address(*octets)}"), octets)
         self.assertTrue(self.found(f"ip addr add {address(10, 0, 0, 2)}/24 dev eth0"))
+        # A leading zero hides nothing: ipaddress alone would refuse to parse these.
+        for octets in ((192, 168, "001", "020"), ("010", 0, 0, 1)):
+            self.assertTrue(self.found(f"address {address(*octets)}"), octets)
 
     def test_addresses_that_pass(self):
         for text in (address(127, 0, 0, 1), address(255, 255, 255, 0), address(0, 0, 0, 0), address(8, 8, 8, 8),
@@ -75,10 +85,23 @@ class Lines(unittest.TestCase):
             self.assertEqual(self.found(f"mac {mac(*octets)}"), [], octets)
         self.assertEqual(self.found("time 12:34:56"), [])
         self.assertEqual(self.found("fe80::" + mac(0x00, 0x1b, 0x21, 0x3a, 0x4b, 0x5c)[3:]), [])
+        # Six pairs inside a longer run are an IPv6 address or a hash, not a device's MAC.
+        real = mac(0x00, 0x1b, 0x21, 0x3a, 0x4b, 0x5c)
+        for text in ("fe80::" + real, "a" + real, real + ":ff", "1-" + real.replace(":", "-")):
+            self.assertEqual(self.found(f"value {text}"), [], text)
 
     def test_serial_paths(self):
         self.assertTrue(self.found("/dev/serial/by-id/" + "usb-FTDI_FT232R_A1B2C3-if00-port0"))
+        self.assertTrue(self.found("root=/dev/disk/by-id/" + "mmc-SD32G_0x1a2b3c4d-part2"))
         self.assertEqual(self.found("/dev/serial/by-id/ADAPTER*-if00"), [])
+        self.assertEqual(self.found("/dev/disk/by-id/<disk>"), [])
+
+    def test_malformed_allow_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            allow = Path(tmp, "allow.txt")
+            allow.write_text(f"# comment\n{address(192, 168, 7, 1)}/24  # host bits set\n", encoding="utf-8")
+            with self.assertRaisesRegex(cpt.InputError, r"^allow\.txt:2: .* is not an IPv4 network"):
+                cpt.allowed_networks(allow)
 
 
 class Range(unittest.TestCase):
@@ -156,6 +179,66 @@ class Range(unittest.TestCase):
         code, out = self.run_main("f" * 40)
         self.assertEqual(code, 2)
         self.assertIn("git failed", out)
+
+    def test_tool_errors_exit_2(self):
+        allow = self.repo / "allow.txt"
+        allow.write_text("not-a-network  # a typo\n", encoding="utf-8")
+        with mock.patch.object(cpt, "ALLOW_FILE", allow):
+            code, out = self.run_main(self.base)
+        self.assertEqual(code, 2, out)
+        self.assertTrue(out.startswith("public text: allow.txt:1: not-a-network is not an IPv4 network: "), out)
+        self.assertEqual(out.count("\n"), 1, out)
+        with mock.patch.dict(os.environ, {"PATH": str(self.repo)}):
+            self.assertEqual(self.run_main(self.base), (2, "public text: git is not installed\n"))
+
+    def test_added_line_that_looks_like_a_header(self):
+        # With --unified=0, an added line whose text starts with "++ " reads "+++ " in the diff.
+        # A form feed inside a line must not split it: the text after it is still part of an added line.
+        self.commit("notes.txt", f"++ ip {address(10, 1, 1, 1)}\n+++ b/elsewhere\n{HOME}alice\n"
+                                 f"page\fgateway {address(10, 5, 5, 5)}\n", "Add notes")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"notes.txt: private-network address {address(10, 1, 1, 1)}", out)
+        self.assertIn(f"notes.txt: home directory path {HOME}alice", out)
+        self.assertIn(f"notes.txt: private-network address {address(10, 5, 5, 5)}", out)
+
+    def test_quoted_and_unusual_file_names(self):
+        for name in ("a\tb.pyc", "c\nd.pyc", "\u00e9t\u00e9.pyc", "e.pyo", "pkg/__pycache__/f.txt"):
+            self.commit(name, "x\n", "Add a generated file")
+        self.commit("tab\tname.txt", f"address {address(10, 2, 2, 2)}\n", "Add a tabbed name")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1, out)
+        for shown in ("'a\\tb.pyc'", "'c\\nd.pyc'", "\u00e9t\u00e9.pyc", "e.pyo", "pkg/__pycache__/f.txt"):
+            self.assertIn(f"{shown}: generated bytecode", out)
+        self.assertIn(f"'tab\\tname.txt': private-network address {address(10, 2, 2, 2)}", out)
+
+    def test_file_names_and_commit_messages_are_scanned(self):
+        self.commit(f"hosts/{address(10, 3, 3, 3)}.txt", "x\n", f"Add the notes of {HOME}alice")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"file name hosts/{address(10, 3, 3, 3)}.txt: private-network address", out)
+        self.assertRegex(out, f"commit [0-9a-f]{{12}}: home directory path {HOME}alice")
+
+    def test_merge_message_is_scanned(self):
+        self.git("checkout", "-q", "-b", "topic")
+        self.commit("t", "t\n", "Topic change")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "topic", "-m", f"Merge {HOME}alice/topic")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1, out)
+        self.assertIn("home directory path", out)
+
+    def test_base_that_moved_after_the_fork(self):
+        # The fork point already holds a private line, which the base then removes. Only BASE...HEAD
+        # (from the fork point) leaves it out; BASE..HEAD would show it as added by this change.
+        self.commit("old", f"address {address(10, 4, 4, 4)}\n", "Add old")
+        self.git("checkout", "-q", "-b", "topic")
+        self.commit("t", "t\n", "Topic change")
+        self.git("checkout", "-q", "main")
+        self.commit("old", "", "Drop the address")
+        base = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "topic")
+        self.assertEqual(self.run_main(base)[0], 0)
 
 
 if __name__ == "__main__":
