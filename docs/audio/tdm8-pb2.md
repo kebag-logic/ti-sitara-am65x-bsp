@@ -946,16 +946,19 @@ capture with healthy framing means FSYNC polarity
 
 ## 7. Tunables
 
-`/etc/tdm8/tdm8.env` is the MYIR table ([MYIR TDM8 and UAC2, section 8](tdm8-uac2.md#8-tunables)); PocketBeagle 2
-ships `TDM8_ENABLE=yes` and differs in four entries:
+PocketBeagle 2 ships `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/tdm8/tdm8.env` as `/etc/tdm8/tdm8.env`. It sets the
+variables of the MYIR table ([MYIR TDM8 and UAC2, section 8](tdm8-uac2.md#8-tunables)).
 
-| Variable | PB2 default | Notes |
+Only the three address entries differ from the MYIR file. The first three rows repeat MYIR values, with what they mean on this board:
+
+| Variable | PB2 value | Notes |
 |---|---|---|
-| `TDM8_ENABLE` | `yes` | `S99usb_gadgets` builds the TDM8 gadget + bridge at boot |
-| `TDM8_DIRECTION` | `duplex` | both trees are full duplex; there is no capture-only fallback on this board |
-| `TDM8_ECM` | `yes` | **not optional here** — no Ethernet, so `usb0` is the only network path |
-| `TDM8_USB0_IP` | board-specific `/24`; see `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/tdm8/tdm8.env` | the MYIR, SK and PB2 files ship distinct addresses, so all three boards can share one host |
-| `TDM8_ECM_DEV_ADDR` | board-specific; see the same file | ditto, distinct from the other two gadgets |
+| `TDM8_ENABLE` | `yes` (as MYIR) | `S99usb_gadgets` builds the TDM8 gadget + bridge at boot |
+| `TDM8_DIRECTION` | `duplex` (as MYIR) | both trees are full duplex; there is no capture-only fallback on this board |
+| `TDM8_ECM` | `yes` (as MYIR) | **not optional here** — no Ethernet, so `usb0` is the only network path |
+| `TDM8_USB0_IP` | board-specific `/24`; see the tracked file | the MYIR, SK and PB2 files ship distinct addresses, so all three boards can share one host |
+| `TDM8_ECM_DEV_ADDR` | board-specific; see the tracked file | ditto, distinct from the other two gadgets |
+| `TDM8_ECM_HOST_ADDR` | board-specific; see the tracked file | ditto, distinct from the other two gadgets |
 
 ---
 

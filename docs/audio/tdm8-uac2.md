@@ -651,11 +651,14 @@ for `XRUN` in `/usr/sbin/tdm8-uac2.sh status`.
 
 ## 8. Tunables
 
-All of `/etc/tdm8/tdm8.env`:
+The MYIR board ships `br2-external/board/myir-am62x/rootfs-overlay/etc/tdm8/tdm8.env` as `/etc/tdm8/tdm8.env`. The table lists every variable that file sets.
 
-| Variable | Default | Notes |
+The "MYIR value" column is the value in that tracked file. A script fallback is named in the notes when it differs.
+
+| Variable | MYIR value | Notes |
 |---|---|---|
-| `TDM8_ENABLE` | `no` | `yes` makes `S99usb_gadgets` build the TDM8 gadget + bridge |
+| `TDM8_ENABLE` | `yes` | `yes` makes `S99usb_gadgets` build the TDM8 gadget + bridge at boot. Without the file, `S99usb_gadgets` falls back to `no` |
+| `TDM8_DIRECTION` | `duplex` | `duplex` \| `capture` \| `playback`. McASP1 on J11 carries both directions; the other values exist for boards missing a McASP clock ([TI SK-AM62B TDM8](tdm8-sk-am62b.md)) |
 | `TDM8_RATE` | `48000` | must match the FPGA's FSYNC |
 | `TDM8_CHANNELS` | `8` | sets the UAC2 channel mask (`0xff`) |
 | `TDM8_FORMAT` | `S32_LE` | `S32_LE`/`S24_3LE`/`S16_LE`; drives `p_ssize`/`c_ssize` (4/3/2) |
@@ -667,8 +670,10 @@ All of `/etc/tdm8/tdm8.env`:
 | `TDM8_REQ_NUMBER` | `4` | pre-allocated USB requests; 8 ch needs more than f_uac2's default 2 |
 | `TDM8_FB_MAX` | `5` | max extra bandwidth for the async feedback endpoint |
 | `TDM8_ECM` | `yes` | keep `usb0` (ssh/rauc) in the same composite gadget |
-| `TDM8_USB0_IP` | board-specific `/24`; see `br2-external/board/myir-am62x/rootfs-overlay/etc/tdm8/tdm8.env` | unchanged from the existing setup |
-| `TDM8_UDC` | *(auto)* | first entry in `/sys/class/udc` |
+| `TDM8_USB0_IP` | board-specific `/24`; see the tracked file | unchanged from the existing setup |
+| `TDM8_ECM_DEV_ADDR` | board-specific; see the tracked file | MAC address of the gadget's `usb0` (ECM `dev_addr`) |
+| `TDM8_ECM_HOST_ADDR` | board-specific; see the tracked file | MAC address of the host-side network interface (ECM `host_addr`) |
+| `TDM8_UDC` | *(empty: auto)* | first entry in `/sys/class/udc` |
 
 `tdm8-uac2.sh` sub-commands: `up`, `down`, `status`, `gadget-up`, `gadget-down`,
 `bridge-up`, `bridge-down`.

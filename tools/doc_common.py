@@ -8,7 +8,10 @@ parsing both gates need, so the link gate and the style gate read the same const
 Scope: root *.md files plus every *.md file under docs/ (documents()).
 
 Recognised constructs (a CommonMark/GitHub subset):
-- fenced code blocks (``` or ~~~) and HTML comments are hidden from both gates;
+- fenced code blocks (``` or ~~~), inline code spans and HTML comments are hidden from both gates. A fence closes
+  only on a bare run of its character; a backtick fence with a backtick in its info string is inline code. Code
+  spans and inline comments never cross a blank line or a block start (heading, table row, list item, quote), and
+  are found left to right, so "<!--" inside code is code. Unmatched backticks or "<!--" stay visible text;
 - inline links and images, with nested brackets in the label, one level of balanced parentheses in the destination,
   <angle> destinations, and titles in "double", 'single' or (parenthesised) form;
 - full [text][label], collapsed [label][] and shortcut [label] references, with labels compared after case folding
@@ -16,8 +19,12 @@ Recognised constructs (a CommonMark/GitHub subset):
 - reference definitions [label]: destination, with an optional title;
 - backslash-escaped brackets, which are literal text, not links.
 
-Known limits: indented code blocks (four leading spaces) are read as prose, so a link-like example there is checked
-and reported; write examples in fenced blocks instead. Raw HTML blocks are read as prose.
+Known limits, each of which can only add findings, never hide a link:
+- indented code blocks (four leading spaces) are read as prose, so a link-like example there is checked and
+  reported; write examples in fenced blocks instead;
+- raw HTML blocks are read as prose, and text after "-->" on a comment's closing line stays visible;
+- a block start that CommonMark would read as paragraph text (such as "2." inside a paragraph) still ends a code
+  span, so the code text stays visible.
 """
 
 from pathlib import Path
@@ -36,6 +43,23 @@ DEFINITION = re.compile(
 # An HTML start tag, and the href/src attributes inside one, quoted or unquoted.
 HTML_TAG = re.compile(r"<[A-Za-z][A-Za-z0-9-]*\b[^<>]*>")
 HTML_URL = re.compile(r"""\b(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""", re.IGNORECASE)
+# Any HTML start or end tag; markup is not prose, so it adds no words.
+HTML_MARKUP = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*\b[^<>]*>")
+
+# A fence opener: three or more backticks or tildes, then an optional info string.
+FENCE_OPEN = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
+# A fence closer holds nothing but the fence run; a run followed by an info string does not close.
+FENCE_CLOSE = re.compile(r"^\s*(`{3,}|~{3,})[ \t]*$")
+# An HTML comment that starts a line begins a block, which may span blank lines until "-->".
+COMMENT_BLOCK = re.compile(r"^ {0,3}<!--")
+# Lines that start a new block and so end the paragraph before them: ATX heading, table row, list item, quote.
+BLOCK_START = re.compile(r"^\s*(?:#{1,6}(?:\s|$)|\||(?:[-+*]|\d{1,9}[.)])(?:\s|$)|>)")
+# Blocks that are exactly one line long: ATX headings and table rows.
+SINGLE_LINE_BLOCK = re.compile(r"^\s*(?:#{1,6}(?:\s|$)|\|)")
+
+# Link.problem values.
+UNDEFINED = "undefined reference"
+MALFORMED = "malformed link"
 
 
 class Link(NamedTuple):
@@ -44,7 +68,7 @@ class Link(NamedTuple):
     start, end: offsets of the whole construct in the scanned text.
     label: the bracketed label text (empty for HTML links).
     destination: the link target, or None when problem is set.
-    problem: None for a usable link, else why no destination exists (undefined reference, malformed link).
+    problem: None for a usable link, else why no destination exists (UNDEFINED or MALFORMED).
     image: True for ![...](...) images.
     """
     start: int
@@ -60,45 +84,127 @@ def documents(root=ROOT):
     return sorted(set(root.glob("*.md")) | set((root / "docs").rglob("*.md")))
 
 
-def visible_lines(text):
-    """Yield (line number, text) for every line; fenced code and HTML comments come back blank.
+def read_markdown(path):
+    """Return the text of path, or None when it is not valid UTF-8; each gate reports None as a finding."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return None
 
-    Blank placeholders keep line numbers stable, so findings point at the source line.
+
+def block_lines(text):
+    """Return the lines of text with fenced code and HTML comment blocks blanked; other lines come back unchanged.
+
+    Block structure (list markers, quotes, headings, blank lines) is read from these lines, before inline code
+    and comments are hidden, as CommonMark parses blocks before inlines. visible_lines() keeps the same lengths.
+
+    A fence opens on three or more backticks or tildes. A backtick fence whose info string holds a backtick is
+    inline code, not a fence (CommonMark 4.5). A fence closes only on a line holding nothing but a run of the
+    same character at least as long. A line starting with "<!--" opens a comment block that ends at "-->";
+    unclosed, it hides the rest of the file, as a renderer does.
     """
+    shown = []
     fence = None
     comment = False
-    for number, line in enumerate(text.splitlines(), 1):
-        marker = re.match(r"^\s*(`{3,}|~{3,})", line)
-        if marker:
-            run = marker[1]
-            if fence is None:
-                fence = run
-            elif run[0] == fence[0] and len(run) >= len(fence):
-                fence = None
-            yield number, ""
-            continue
+    for line in text.splitlines():
         if fence:
-            yield number, ""
+            closing = FENCE_CLOSE.match(line)
+            if closing and closing[1][0] == fence[0] and len(closing[1]) >= len(fence):
+                fence = None
+            shown.append("")
             continue
-        if comment:
-            if "-->" not in line:
-                yield number, ""
+        if comment or COMMENT_BLOCK.match(line):
+            # Search for "-->" from the line start inside a comment, else after the opening "<!--".
+            close = line.find("-->", 0 if comment else line.index("<!--") + 4)
+            comment = close < 0
+            # Text after "-->" on the closing line stays visible; that can only add findings.
+            shown.append("" if comment else " " * (close + 3) + line[close + 3:])
+            continue
+        opening = FENCE_OPEN.match(line)
+        if opening and not (opening[1][0] == "`" and "`" in opening[2]):
+            fence = opening[1]
+            shown.append("")
+            continue
+        shown.append(line)
+    return shown
+
+
+def _segments(lines):
+    """Yield (first index, last index + 1) for each run of lines that one code span or inline comment may cross.
+
+    A run ends at a blank line and before any line that starts a new block (heading, table row, list item, quote);
+    a heading or table row is a run of its own. Cutting a run too early only leaves more text visible to the gates.
+    """
+    start = None
+    for index, line in enumerate(lines):
+        if not line.strip() or BLOCK_START.match(line):
+            if start is not None:
+                yield start, index
+            start = None
+        if not line.strip():
+            continue
+        if start is None:
+            start = index
+        if SINGLE_LINE_BLOCK.match(line):
+            yield start, index + 1
+            start = None
+    if start is not None:
+        yield start, len(lines)
+
+
+def _hide_inline(segment, keep_code):
+    """Blank inline HTML comments, and code spans unless keep_code, in one segment; newlines and lengths stay.
+
+    Scanning left to right gives code spans and comments CommonMark's precedence: "<!--" inside a code span is
+    code, and a backtick inside a comment is comment. A backtick run with no closing run of the same length in the
+    segment is literal text, as is "<!--" with no "-->" in the segment.
+    """
+    shown = list(segment)
+
+    def blank(start, end):
+        for index in range(start, end):
+            if shown[index] != "\n":
+                shown[index] = " "
+
+    index = 0
+    while index < len(segment):
+        if segment[index] == "\\":
+            index += 2
+            continue
+        if segment[index] == "`":
+            run = len(re.match(r"`+", segment[index:])[0])
+            closing = next((match for match in re.finditer(r"`+", segment[index + run:]) if len(match[0]) == run), None)
+            if closing is None:
+                index += run
                 continue
-            line = line.split("-->", 1)[1]
-            comment = False
-        while "<!--" in line:
-            before, after = line.split("<!--", 1)
-            if "-->" in after:
-                line = before + after.split("-->", 1)[1]
-            else:
-                line = before
-                comment = True
-        yield number, line
+            end = index + run + closing.end()
+            if not keep_code:
+                blank(index, end)
+            index = end
+            continue
+        if segment.startswith("<!--", index):
+            close = segment.find("-->", index + 4)
+            if close < 0:
+                index += 4
+                continue
+            blank(index, close + 3)
+            index = close + 3
+            continue
+        index += 1
+    return "".join(shown)
 
 
-def hide_code_spans(text):
-    """Replace inline code spans with spaces of equal length, so offsets and line numbers stay valid."""
-    return re.sub(r"(`+)(?:(?!\1).)+?\1", lambda m: re.sub(r"[^\n]", " ", m[0]), text, flags=re.DOTALL)
+def visible_lines(text, keep_code=False):
+    """Yield (line number, text) for every line, with what a reader does not see as prose blanked.
+
+    Fenced code and HTML comments always come back blank; inline code spans too, unless keep_code (heading anchors
+    keep their code text). Hidden text becomes spaces, so each line keeps the length of its block_lines() line,
+    and blank placeholders keep line numbers stable, so findings point at the source line.
+    """
+    lines = block_lines(text)
+    for start, end in _segments(lines):
+        lines[start:end] = _hide_inline("\n".join(lines[start:end]), keep_code).split("\n")
+    yield from enumerate(lines, 1)
 
 
 def normalize_label(label):
@@ -211,11 +317,12 @@ def _inline_tail(text, index):
 def links(text, definitions):
     """Yield a Link for every inline link, image, reference link and HTML href/src in text.
 
-    text must already have fenced code, comments, code spans and definition lines hidden.
+    text must come from visible_lines(), with definition lines blanked.
     definitions maps normalize_label(label) to destination; a full or collapsed reference to an unknown label
-    yields a Link with problem "undefined reference". A shortcut [label] with no definition is literal text.
+    yields a Link with problem UNDEFINED. A shortcut [label] with no definition is literal text.
     Every "[" is tried, so an image inside a link label and the link around it are both reported.
-    A "](" that does not parse as a link yields problem "malformed link" instead of passing silently.
+    A bracketed label followed by "(" that does not parse as a link yields problem MALFORMED instead of passing
+    silently.
     """
     for start, char in enumerate(text):
         if char != "[" or escaped(text, start):
@@ -229,7 +336,7 @@ def links(text, definitions):
         if text.startswith("(", close + 1):
             parsed = _inline_tail(text, close + 1)
             if parsed is None:
-                yield Link(origin, close + 2, label, None, "malformed link", image)
+                yield Link(origin, close + 2, label, None, MALFORMED, image)
             else:
                 yield Link(origin, parsed[1], label, parsed[0].strip(), None, image)
             continue
@@ -240,9 +347,11 @@ def links(text, definitions):
                 if key in definitions:
                     yield Link(origin, second + 1, label, definitions[key], None, image)
                 else:
-                    yield Link(origin, second + 1, label, None, "undefined reference", image)
+                    yield Link(origin, second + 1, label, None, UNDEFINED, image)
                 continue
         key = normalize_label(label)
+        # A link label cannot hold unescaped brackets (CommonMark 4.7), so "[a [b] c]" is no shortcut reference;
+        # its inner "[b]" is tried on its own.
         if key in definitions and "[" not in label:
             yield Link(origin, close + 1, label, definitions[key], None, image)
     for tag in HTML_TAG.finditer(text):
@@ -262,12 +371,15 @@ def outermost(found):
 
 
 def plain_text(text, definitions=None):
-    """Return the words a reader sees: link labels stay, images, destinations, code spans and URLs go."""
-    text = hide_code_spans(text)
+    """Return the words a reader sees: link labels stay; images, destinations, URLs and HTML tags go.
+
+    text must come from visible_lines(), so code spans and comments are already blank.
+    """
     parts = []
     position = 0
     for link in outermost(links(text, definitions or {})):
-        if link.problem == "malformed link":
+        if link.problem == MALFORMED:
+            # A malformed link renders as its raw text, so its words stay in the count.
             continue
         parts.append(text[position:link.start])
         if not link.image and link.label:
@@ -276,7 +388,7 @@ def plain_text(text, definitions=None):
     parts.append(text[position:])
     text = "".join(parts)
     text = re.sub(r"<https?://[^>]*>|https?://\S+", "", text)
-    text = HTML_TAG.sub(" ", text)
+    text = HTML_MARKUP.sub(" ", text)
     return re.sub(r"[*_~\\]", "", text)
 
 
