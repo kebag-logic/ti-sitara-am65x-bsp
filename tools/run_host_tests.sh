@@ -4,15 +4,36 @@
 #
 # usage: tools/run_host_tests.sh
 #
-# A tracked file is a shell script when its first line is a bash or sh shebang. Bash scripts are parsed with
-# bash -n; sh scripts with sh -n (dash on Debian and Ubuntu) and bash --posix -n, since a board's /bin/sh is
-# BusyBox ash, which neither matches exactly. Python files (*.py or a python shebang) must parse with this
-# python3. Nothing runs on a board, needs root, or touches the network. Test suites with their own
-# workflow, such as tests/virtual/, run there instead.
+# A tracked file is a shell script when its shebang names bash, sh, dash or ash, by any absolute path, through
+# env (with its options), or through busybox. Bash scripts are parsed with bash -n; the others with sh -n (dash
+# on Debian and Ubuntu) and bash --posix -n, since a board's /bin/sh is BusyBox ash, which neither matches
+# exactly. A shebang naming another shell (ksh, mksh, zsh, csh, tcsh, fish) fails: nothing here parses it.
+# Python files (*.py or a python shebang) must parse with this python3. Test suites with their own workflow,
+# such as tests/virtual/ (added with the QEMU virtual testing change, pull request #33), run there instead.
+#
+# Needs git, bash, sh and python3, and make for the tests of tools/check_defconfigs.sh. Nothing runs on a board,
+# needs root, or touches the network. Exits 0 when every check passes and 1 otherwise.
+#
+# Requirements WF-2 and WF-8 of pull request #34, this check's scope record.
 set -euo pipefail
 
 cd "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 export PYTHONDONTWRITEBYTECODE=1
+
+# The program a shebang line runs: the last path component of its first word, skipping env and busybox, which
+# only start the next word, and env's options and NAME=value settings.
+interpreter() {
+    local word words
+    read -r -a words <<<"${1#\#!}"
+    for word in "${words[@]}"; do
+        word=${word##*/}
+        case $word in
+            env | busybox | -* | *=*) continue ;;
+        esac
+        printf '%s\n' "$word"
+        return
+    done
+}
 
 failed=0
 bash_scripts=()
@@ -21,10 +42,16 @@ python_files=()
 while IFS= read -r -d '' path; do
     [ -f "$path" ] || continue # a submodule or a deleted file
     first=$(head -n 1 -- "$path" | tr -d '\r\0')
-    case $first in
-        '#!/bin/bash'* | '#!/usr/bin/env bash'*) bash_scripts+=("$path") ;;
-        '#!/bin/sh'* | '#!/usr/bin/env sh'*) sh_scripts+=("$path") ;;
-        '#!'*python*) python_files+=("$path") ;;
+    program=
+    [[ $first == '#!'* ]] && program=$(interpreter "$first")
+    case $program in
+        bash) bash_scripts+=("$path") ;;
+        sh | dash | ash) sh_scripts+=("$path") ;;
+        ksh | mksh | zsh | csh | tcsh | fish)
+            echo "shell syntax: $path (no parser here for $program)"
+            failed=$((failed + 1))
+            ;;
+        python*) python_files+=("$path") ;;
         *) [[ $path == *.py ]] && python_files+=("$path") ;;
     esac
 done < <(git ls-files -z)
