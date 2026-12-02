@@ -1,0 +1,84 @@
+# Static checks at head 9b25c1a82d85ad80a77decb40cc8e0d8a6e1e097
+
+## Privacy check of every added line (d8037dd382acbc554f96a6c2a1b7899d93d9416f..head), run bare
+push-privacy-check: 0 private line(s) in d8037dd382acbc554f96a6c2a1b7899d93d9416f..HEAD
+
+## Added lines whose own text starts with '++' (a '+++'-skipping scan would miss them)
+0
+
+## tools/check_public_text.py against the base
+public text: OK (d8037dd382ac..HEAD, 0 findings)
+
+## Documentation checkers of PR #32 at this head
+documentation style: OK (25 documents, 0 findings)
+documentation links: OK (25 documents, 0 findings)
+
+## tools/run_host_tests.sh (this host: sh is bash; the act run used dash)
+shell syntax: 21 bash and 19 sh scripts (sh is /usr/bin/bash)
+python syntax: 9 files, python 3.14.10
+Ran 63 tests in 1.324s
+OK
+host tests: OK (0 failed)
+
+## The ruleset proposal: valid JSON, and each required context is a job id
+json: OK
+required contexts: buildroot-defconfigs, host-tests, docs, public-text, virtual-smoke
+job ids here: build.yml buildroot-defconfigs, docs.yml docs, host-tests.yml host-tests, privacy.yml public-text
+virtual-smoke: the job id of .github/workflows/virtual-smoke.yml in PR #33, not on this branch
+
+## Commit messages: one line, no trailers, at most 72 characters
+9b25c1a82d85ad80a77decb40cc8e0d8a6e1e097 (69 characters, 1 line): Tighten the defconfig, shell syntax and public text checks; test them
+893baf520a2b6cb04c6a94f775ba42aa458b3960 (72 characters, 1 line): Add the contribution workflow, CI checks and a ruleset proposal for main
+
+## tools/check_defconfigs.sh against Buildroot 2026.05 (BUILDROOT set to a clone of the pinned release)
+bb_pocketbeagle2_avb_defconfig: OK (41 lines resolved)
+myir_am62x_avb_defconfig: OK (37 lines resolved)
+ti_sk_am62b_avb_defconfig: OK (37 lines resolved)
+defconfigs: OK (3 defconfigs, 0 failed)
+exit 0
+
+# Failing-first and probe runs
+
+## The round 1 findings' probes, on a disposable copy of ti_sk_am62b_avb_defconfig with four unset lines added
+## (an unknown symbol, a renamed option kept in Config.in.legacy, BR2_SKIP_LEGACY, a known option)
+bb_pocketbeagle2_avb_defconfig: OK (41 lines resolved)
+myir_am62x_avb_defconfig: OK (37 lines resolved)
+ti_sk_am62b_avb_defconfig: FAIL (2 of 41 lines are not in the resolved .config)
+  dropped: # BR2_R2_UNKNOWN_SYMBOL is not set (BR2_R2_UNKNOWN_SYMBOL is not a current Kconfig option)
+  dropped: # BR2_PACKAGE_PTPD2 is not set (BR2_PACKAGE_PTPD2 is not a current Kconfig option)
+defconfigs: FAIL (3 defconfigs, 1 failed)
+exit 1
+
+## An empty br2-external/configs: the dedicated failure, before any clone or make
+defconfigs: FAIL (no br2-external/configs/*_defconfig)
+exit 1
+
+## The new tests of this round against round 1's three scripts (ebd7f92): each fails for its finding
+ERROR: test_malformed_allow_entry
+FAIL: test_home_paths
+FAIL: test_private_addresses
+FAIL: test_serial_paths
+FAIL: test_added_line_that_looks_like_a_header
+FAIL: test_file_names_and_commit_messages_are_scanned
+FAIL: test_merge_message_is_scanned
+FAIL: test_quoted_and_unusual_file_names
+FAIL: test_tool_errors_exit_2
+FAIL: test_dropped_value
+FAIL: test_no_defconfigs
+FAIL: test_unset_legacy
+FAIL: test_unset_overridden
+FAIL: test_unset_unknown
+FAIL: test_usage_errors
+FAIL: test_every_shebang_form_fails_on_bad_syntax (shebang='#!/usr/bin/bash')
+FAIL: test_every_shebang_form_fails_on_bad_syntax (shebang='#!/usr/bin/env -S bash -e')
+FAIL: test_every_shebang_form_fails_on_bad_syntax (shebang='#!/usr/bin/sh')
+FAIL: test_every_shebang_form_fails_on_bad_syntax (shebang='#! /bin/sh')
+FAIL: test_every_shebang_form_fails_on_bad_syntax (shebang='#!/bin/busybox sh')
+FAIL: test_every_shebang_form_fails_on_bad_syntax (shebang='#!/usr/bin/dash')
+FAIL: test_every_shebang_form_fails_on_bad_syntax (shebang='#!/bin/ash')
+FAIL: test_every_shebang_form_is_parsed
+FAIL: test_unparsed_shell_fails
+Ran 34 tests in 1.094s
+FAILED (failures=23, errors=1)
+(test_dropped_value and test_unset_overridden fail there only because round 2 adds the reason to each
+dropped line: round 1 already caught both defects)
