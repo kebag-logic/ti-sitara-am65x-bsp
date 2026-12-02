@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for check_public_text.py: each refused shape, each shape that passes, and the git range handling.
+
+Run from the repository root: python3 -m unittest discover -s tools -p 'test_*.py'
+The private shapes below are assembled from pieces, so this file's own lines pass the check it tests.
+"""
+
+import contextlib
+import io
+import ipaddress
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_public_text as cpt  # noqa: E402
+
+HOME = "/ho" + "me/"
+
+
+def address(*octets):
+    return ".".join(str(o) for o in octets)
+
+
+USB_LINK = ipaddress.IPv4Network(address(192, 168, 7, 0) + "/24")
+
+
+def mac(*octets):
+    return ":".join(f"{o:02x}" for o in octets)
+
+
+class Lines(unittest.TestCase):
+    def found(self, line):
+        return cpt.line_findings(line, [USB_LINK])
+
+    def test_home_paths(self):
+        self.assertTrue(self.found(f"cd {HOME}alice/src"))
+        self.assertTrue(self.found("open /Us" + "ers/bob/notes.txt"))
+        for line in (f"{HOME}<user>/bsp", f"{HOME}user/bsp", f"{HOME}runner/work", f"/srv{HOME}x", "~/bsp"):
+            self.assertEqual(self.found(line), [], line)
+
+    def test_private_addresses(self):
+        for octets in ((10, 1, 2, 3), (172, 16, 0, 9), (172, 31, 255, 1), (192, 168, 1, 20), (169, 254, 3, 4)):
+            self.assertTrue(self.found(f"address {address(*octets)}"), octets)
+        self.assertTrue(self.found(f"ip addr add {address(10, 0, 0, 2)}/24 dev eth0"))
+
+    def test_addresses_that_pass(self):
+        for text in (address(127, 0, 0, 1), address(255, 255, 255, 0), address(0, 0, 0, 0), address(8, 8, 8, 8),
+                     address(192, 0, 2, 7), address(172, 32, 0, 1), address(192, 168, 7, 12) + "/24",
+                     "version 10.2.3.4.5", "v10.1.2.3x", "999.168.1.1"):
+            self.assertEqual(self.found(f"value {text}"), [], text)
+
+    def test_allow_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            allow = Path(tmp, "allow.txt")
+            allow.write_text(f"# comment\n\n{USB_LINK}  # usb0 default\n", encoding="utf-8")
+            self.assertEqual(cpt.allowed_networks(allow), [USB_LINK])
+            self.assertEqual(cpt.allowed_networks(Path(tmp, "missing.txt")), [])
+
+    def test_shipped_allow_file_parses(self):
+        for network in cpt.allowed_networks():
+            self.assertTrue(any(network.subnet_of(p) for p in cpt.PRIVATE_NETWORKS), network)
+
+    def test_macs(self):
+        self.assertTrue(self.found(f"hwaddress {mac(0x00, 0x1b, 0x21, 0x3a, 0x4b, 0x5c)}"))
+        self.assertTrue(self.found("dev " + mac(0xa8, 0x5e, 0x45, 0x01, 0x02, 0x03).replace(":", "-").upper()))
+        for octets in ((0x6a, 0x65, 0x62, 0x6f, 0x6f, 0x00),  # locally administered
+                       (0x91, 0xe0, 0xf0, 0x01, 0x00, 0x00),  # multicast
+                       (0x00, 0x00, 0x5e, 0x00, 0x53, 0x01),  # documentation
+                       (0, 0, 0, 0, 0, 0)):
+            self.assertEqual(self.found(f"mac {mac(*octets)}"), [], octets)
+        self.assertEqual(self.found("time 12:34:56"), [])
+        self.assertEqual(self.found("fe80::" + mac(0x00, 0x1b, 0x21, 0x3a, 0x4b, 0x5c)[3:]), [])
+
+    def test_serial_paths(self):
+        self.assertTrue(self.found("/dev/serial/by-id/" + "usb-FTDI_FT232R_A1B2C3-if00-port0"))
+        self.assertEqual(self.found("/dev/serial/by-id/ADAPTER*-if00"), [])
+
+
+class Range(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self.tmp.name)
+        self.env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        self.git("init", "-q", "-b", "main")
+        self.commit("README", "base\n", "base")
+        self.base = self.git("rev-parse", "HEAD")
+        self.cwd = os.getcwd()
+        os.chdir(self.repo)
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        self.tmp.cleanup()
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def commit(self, name, text, message):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        self.git("add", name)
+        self.git("commit", "-q", "-m", message)
+
+    def run_main(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cpt.main(list(argv))
+        return code, out.getvalue()
+
+    def test_clean_change(self):
+        self.commit("a.txt", f"gateway {address(192, 0, 2, 1)}\n", "Add a")
+        self.assertEqual(self.run_main(self.base), (0, f"public text: OK ({self.base[:12]}..HEAD, 0 findings)\n"))
+
+    def test_added_line_and_file(self):
+        self.commit("net/interfaces", "keep\n" + f"address {address(10, 9, 8, 7)}\n", "Add an address")
+        self.commit("tools/__pycache__/x.cpython-312.pyc", "\0", "Add bytecode")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1)
+        self.assertIn("net/interfaces: private-network address", out)
+        self.assertIn("tools/__pycache__/x.cpython-312.pyc: generated bytecode", out)
+
+    def test_removed_line_passes(self):
+        self.commit("old", f"address {address(10, 9, 8, 7)}\n", "Add old")
+        base = self.git("rev-parse", "HEAD")
+        self.commit("old", "", "Drop the address")
+        self.assertEqual(self.run_main(base)[0], 0)
+
+    def test_commit_messages(self):
+        self.commit("a", "a\n", "Subject\n\nBody paragraph")
+        self.commit("b", "b\n", "Subject\n\nTrailer-Name: value")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1)
+        self.assertEqual(out.count("one line, no trailers"), 2)
+
+    def test_merge_commit_is_skipped(self):
+        self.git("checkout", "-q", "-b", "topic")
+        self.commit("t", "t\n", "Topic change")
+        self.git("checkout", "-q", "main")
+        self.commit("m", "m\n", "Main change")
+        self.git("merge", "-q", "--no-ff", "topic", "-m", "Merge topic\n\nwith a body")
+        self.assertEqual(self.run_main(self.base)[0], 0)
+
+    def test_no_base(self):
+        for argv in ([], [""], ["0" * 40], ["a", "b", "c"]):
+            self.assertEqual(self.run_main(*argv)[0], 2, argv)
+
+    def test_unknown_base(self):
+        code, out = self.run_main("f" * 40)
+        self.assertEqual(code, 2)
+        self.assertIn("git failed", out)
+
+
+if __name__ == "__main__":
+    unittest.main()
