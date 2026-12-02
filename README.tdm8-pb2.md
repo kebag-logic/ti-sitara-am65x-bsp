@@ -68,7 +68,7 @@ chain on the card alone:
 
 ```sh
 ./build-tdm8-uac2-pb2.sh image
-BOARD=pb2 ./build-tdm8-uac2-pb2.sh deploy
+BOARD=TARGET ./build-tdm8-uac2-pb2.sh deploy
 ```
 
 Three things about that list that are not obvious, each explained where it
@@ -392,7 +392,7 @@ the end before starting another's. The three kernels do *not* collide once built
 
 ```sh
 # one shot: clone v7.1, add the shim + device trees, config, build, deploy
-BOARD=pb2 ./build-tdm8-uac2-pb2.sh all
+BOARD=TARGET ./build-tdm8-uac2-pb2.sh all
 
 # or step by step
 ./build-tdm8-uac2-pb2.sh fetch    # clone linux v7.1 (shared with the other boards)
@@ -850,7 +850,7 @@ Steps 1, 2, 3, 6 and the `dd` in 7 are only needed if you are building a whole
 card. To put a new kernel on a board that already boots, do steps 0 and 4, then:
 
 ```sh
-BOARD=pb2 ./build-tdm8-uac2-pb2.sh deploy
+BOARD=TARGET ./build-tdm8-uac2-pb2.sh deploy
 ```
 
 which replaces `Image`, the DTBs and `extlinux.conf` over ssh and leaves the
@@ -969,8 +969,8 @@ ships `TDM8_ENABLE=yes` and differs in four entries:
 | `TDM8_ENABLE` | `yes` | `S99usb_gadgets` builds the TDM8 gadget + bridge at boot |
 | `TDM8_DIRECTION` | `duplex` | both trees are full duplex; there is no capture-only fallback on this board |
 | `TDM8_ECM` | `yes` | **not optional here** — no Ethernet, so `usb0` is the only network path |
-| `TDM8_USB0_IP` | `192.168.7.12/24` | `.10` is MYIR, `.11` is the SK, so all three can share one host |
-| `TDM8_ECM_DEV_ADDR` | `6a:65:62:6f:6f:20` | ditto, distinct from the other two gadgets |
+| `TDM8_USB0_IP` | `ADDRESS/24` | `.10` is MYIR, `.11` is the SK, so all three can share one host |
+| `TDM8_ECM_DEV_ADDR` | `MAC_ADDRESS` | ditto, distinct from the other two gadgets |
 
 ---
 

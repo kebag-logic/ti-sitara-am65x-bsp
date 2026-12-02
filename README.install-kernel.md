@@ -15,7 +15,7 @@ serial-selectable fallback.
   modules with the *same* gcc as the kernel).
 - `bc` and `dtc` (Arch: `sudo pacman -S bc dtc`). **No pahole** — the board config
   has no `CONFIG_DEBUG_INFO_BTF`.
-- Board reachable as `ssh board` (ProxyJump via jump-host) — see board-facts.
+- Board reachable as `ssh TARGET` (ProxyJump via JUMP_HOST) — see board-facts.
 
 ## 1. Source — mainline, into `linux/`
 The `linux` submodule's `.gitmodules` URL is a placeholder self-ref; clone mainline
@@ -56,7 +56,7 @@ tree. Re-run it freely after a re-clone or a kernel bump. Never edit
 Do not hand-write a defconfig; take the exact config the board is running and let
 the new version adapt it:
 ```sh
-ssh board 'zcat /proc/config.gz' > linux/.config
+ssh TARGET 'zcat /proc/config.gz' > linux/.config
 make -C linux ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
 make -C linux ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -s kernelrelease   # e.g. 7.1.0
 ```
@@ -76,7 +76,7 @@ Mainline has **no MYIR DTS** (only sk/beagleplay/verdin/phyboard). The board boo
 `/ti/k3-am625x-myd-6254.dtb` from the FAT boot partition; **reuse it as-is** (it is
 ABI-stable with a mainline Image). If you must edit it, decompile and recompile:
 ```sh
-ssh board 'mount -o ro /dev/mmcblk1p1 /mnt/bootp; cat /mnt/bootp/ti/k3-am625x-myd-6254.dtb; umount /mnt/bootp' > myd.dtb
+ssh TARGET 'mount -o ro /dev/mmcblk1p1 /mnt/bootp; cat /mnt/bootp/ti/k3-am625x-myd-6254.dtb; umount /mnt/bootp' > myd.dtb
 dtc -I dtb -O dts myd.dtb > res/k3-am625x-myd-6254.dts   # edit, then dtc -I dts -O dtb back
 ```
 Note: setting `port@2 mac-address` in the DT is **futile** — U-Boot overwrites
@@ -90,9 +90,9 @@ original `Image.gz` is untouched.
 ```sh
 REL=7.1.0
 tar -C .kstage/lib/modules -czf /tmp/kmods.tgz $REL
-scp linux/arch/arm64/boot/Image.gz board:/tmp/Image-$REL.gz
-scp /tmp/kmods.tgz board:/tmp/
-ssh board 'gzip -dc /tmp/kmods.tgz | tar -C /lib/modules -xf -
+scp linux/arch/arm64/boot/Image.gz TARGET:/tmp/Image-$REL.gz
+scp /tmp/kmods.tgz TARGET:/tmp/
+ssh TARGET 'gzip -dc /tmp/kmods.tgz | tar -C /lib/modules -xf -
   mount /dev/mmcblk1p1 /mnt/bootp
   cp /tmp/Image-'$REL'.gz /mnt/bootp/Image-'$REL'.gz'   # then add an extlinux entry (below) and umount
 ```
@@ -115,9 +115,9 @@ kernel fails — there is no JTAG to recover otherwise.
 
 ## 6. Reboot + verify (proven 2026-06-15 with v7.1)
 ```sh
-ssh board 'sync; reboot'      # comes back on eth1 (dhcpcd static), ~13 s
-ssh board 'uname -a'          # Linux buildroot 7.1.0 ... SMP PREEMPT aarch64
-ssh board 'for m in sch_cbs sch_taprio sch_etf; do modprobe $m && echo "$m ok"; done'
+ssh TARGET 'sync; reboot'      # comes back on eth1 (dhcpcd static), ~13 s
+ssh TARGET 'uname -a'          # Linux buildroot 7.1.0 ... SMP PREEMPT aarch64
+ssh TARGET 'for m in sch_cbs sch_taprio sch_etf; do modprobe $m && echo "$m ok"; done'
 ```
 AVB then validates green (listener `FRAMES_RX` ~8000/s media-locked). Caveats that
 look like kernel bugs but are not: `/sys/.../statistics/multicast` is **always 0**

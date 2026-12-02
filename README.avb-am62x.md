@@ -1,7 +1,7 @@
 # Getting started — AVB/Milan on the MYIR AM6254
 
 End-to-end build/deploy/bring-up for PipeWire AVB (Milan) on this board. Read
-`README.board-facts.md` first for the hardware, and the milan-tests-avb `ARM`
+`README.board-facts.md` first for the hardware, and the AVB validation procedures `ARM`
 branch for the full porting plan and rationale.
 
 ## 0. Prerequisites (on the agent)
@@ -45,8 +45,8 @@ See `br2-external/README.md`. The Milan PipeWire can be baked in
 - **Network (target path)**: the management/deploy port is **`eth0`** (TFTP/NFS/
   ssh); have U-Boot `tftp` the `Image`+`*.dtb` and keep the SD `uEnv.txt`/
   `extlinux` as fail-over (never overwrite the only good SD boot — no JTAG).
-  **While `eth0` is down (cable)**, reach the board via the jump-host jump:
-  `ssh board` (= `ssh -J jump-host root@192.168.1.10`). See `README.load.md`.
+  **While `eth0` is down (cable)**, reach the board via the JUMP_HOST jump:
+  `ssh TARGET` (= `ssh -J JUMP_HOST root@ADDRESS`). See `README.load.md`.
 - **Recovery**: `snagboot` over USB DFU (`deploy.sh` has the `snagrecover` stub).
 
 ## 5. Bring up AVB
@@ -62,6 +62,6 @@ port is **required** for stream multicast RX (the `multicast` net stat reads 0 e
 when it works — am65-cpsw never implements it; check `rx_packets`).
 
 ## 6. Validate
-Use the milan-tests-avb methodology (the `milan-avb-validate` skill): AVB
-counters, AAF wire-payload extraction, and consume-path THD+N, against the DS20
-and jump-host, captured with the ProfiTap on capture-host.
+Use the AVB validation procedures methodology (the `AVB validation` skill): AVB
+counters, AAF wire-payload extraction, and consume-path THD+N, against the <peer-product-name>
+and JUMP_HOST, captured with the <tap-product> on CAPTURE_HOST.

@@ -61,14 +61,14 @@ A board that already boots a card from this BSP needs only the kernel side:
 
 ```sh
 PB2_DEFAULT_LABEL=ethcap ./build-tdm8-uac2-pb2.sh image
-BOARD=pb2 PB2_DEFAULT_LABEL=ethcap ./build-tdm8-uac2-pb2.sh deploy
+BOARD=TARGET PB2_DEFAULT_LABEL=ethcap ./build-tdm8-uac2-pb2.sh deploy
 ```
 
 Then log in:
 
 ```sh
-ssh root@192.168.1.12          # over the cap; password "root" (BR2_TARGET_GENERIC_ROOT_PASSWD)
-ssh root@192.168.7.12          # over USB-C (ECM), still there
+ssh root@ADDRESS          # over the cap; password "root" (BR2_TARGET_GENERIC_ROOT_PASSWD)
+ssh root@ADDRESS          # over USB-C (ECM), still there
 ```
 
 ---
@@ -206,7 +206,7 @@ dmesg | grep -iE 'cpsw|mdio|dp83867|eth0'
 #   davinci_mdio 8000f00.mdio: phy[0]: device 8000f00.mdio:00, driver TI DP83867
 #   am65-cpsw-nuss 8000000.ethernet eth0: PHY [8000f00.mdio:00] driver [TI DP83867]
 #   ... eth0: Link is Up - 1Gbps/Full
-ip -br addr show eth0                    # 192.168.1.12/24, UP
+ip -br addr show eth0                    # ADDRESS/24, UP
 ethtool eth0 | grep -E 'Speed|Duplex|Link detected'
 ethtool -T eth0                          # PTP Hardware Clock: 0, hardware-transmit/receive
 ```
@@ -216,7 +216,7 @@ shared header pins:
 
 ```sh
 iperf3 -s                                # on the board
-iperf3 -c 192.168.1.12 -t 30             # on the host, then add -R for the other way
+iperf3 -c ADDRESS -t 30             # on the host, then add -R for the other way
 ethtool -S eth0 | grep -iE 'err|crc|align|drop'   # must stay at 0
 ```
 
@@ -246,7 +246,7 @@ ptp4l -i eth0 -2 -m --tx_timestamp_timeout=20   # gPTP needs an AVB switch or pe
 | `res/kl-pb2-am62.config` | CPSW, DaVinci MDIO, GMII_SEL, DP83867 built in; CPTS, CPSW_QOS, VLAN, mqprio/cbs/etf/taprio |
 | `build-tdm8-uac2-pb2.sh` | fourth DTB, `ethcap` label in `stage`/`deploy`, `PB2_DEFAULT_LABEL`, card named after the default label, config check for the Ethernet stack |
 | `br2-external/configs/bb_pocketbeagle2_avb_defconfig` | `ethtool`, `iperf3` (`linuxptp` was already there) |
-| `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/network/interfaces` | `eth0` static `192.168.1.12/24`, the bench AVB subnet (`.10` MYIR, `.11` SK) |
+| `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/network/interfaces` | `eth0` static `ADDRESS/24`, the bench AVB subnet (`.10` MYIR, `.11` SK) |
 | `br2-external/board/bb-pocketbeagle2/post-build.sh` | sshd: `PermitRootLogin yes`, `PasswordAuthentication yes` |
 
 **SSH password login.** root logs in with the password `root`

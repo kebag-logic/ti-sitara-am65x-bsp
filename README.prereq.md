@@ -210,14 +210,14 @@ It also needs a signing key and certificate at `res/rauc/rauc-dev.{key,cert}.pem
 
 ### 3.7 Board access
 
-Most deploy paths assume `ssh board` works. With `eth0` down the board is reached
+Most deploy paths assume `ssh TARGET` works. With `eth0` down the board is reached
 through the jump host, so `~/.ssh/config` wants something like:
 
 ```
-Host board
-    HostName 192.168.1.10
+Host TARGET
+    HostName ADDRESS
     User root
-    ProxyJump jump-host
+    ProxyJump JUMP_HOST
 ```
 
 Override the alias with `BOARD=<alias>` on any of the build scripts.

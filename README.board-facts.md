@@ -17,8 +17,8 @@ MYC-YM6254-8E2D (quad Cortex-A53 @ 1.4 GHz, 2 GB DDR4, 8 GB eMMC).
   efuse MAC — so the AVB entity_id churns), **`eth0` = management/deploy net**
   (`XX:XX:XX:XX:XX:XX`, stable efuse MAC). Bind AVB to `eth1`; ssh/TFTP/NFS over `eth0`.
   `eth0` is currently **down (cable not seated)**, so the board is reached via the
-  jump-host jump: `ssh -J jump-host root@192.168.1.10` (eth1 carries a temporary
-  `192.168.1.10/24`, dhcpcd static). The physical RJ45→ethN mapping is not in
+  JUMP_HOST jump: `ssh -J JUMP_HOST root@ADDRESS` (eth1 carries a temporary
+  `ADDRESS/24`, dhcpcd static). The physical RJ45→ethN mapping is not in
   the docs — verify with `ip -o addr`/`ethtool -P` on the board if needed.
 
 ## USB (UAC2 audio endpoint)

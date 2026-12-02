@@ -166,7 +166,7 @@ carry the transmit clock), MAIN_UART1 (J3-39/J3-12, the TIFS trace UART - scope
 J3-39 first), EHRPWM1 (J3-33), and the on-board 3.5 mm codec (`&codec_audio`,
 since McASP1 is ours). It registers TWO ALSA cards, TDM8TX and TDM8RX.
 
-To run it: build with `BOARD=sk ./build-tdm8-uac2-sk.sh all`, select the
+To run it: build with `BOARD=TARGET ./build-tdm8-uac2-sk.sh all`, select the
 `tdm8-split` label at the boot menu (or set `TDM8_DEFAULT_LABEL=tdm8-split`), and
 in `/etc/tdm8/tdm8.env` set `TDM8_DIRECTION=duplex` and uncomment
 `TDM8_CARD_ID_TX=TDM8TX` and `TDM8_CARD_ID_RX=TDM8RX`. The bridge then pumps the
@@ -377,7 +377,7 @@ apart.
 
 ```sh
 # one shot: clone v7.1, add the shim + device trees, config, build, deploy
-BOARD=sk ./build-tdm8-uac2-sk.sh all
+BOARD=TARGET ./build-tdm8-uac2-sk.sh all
 
 # or step by step
 ./build-tdm8-uac2-sk.sh shim     # kl-tdm8-dummy.c into linux/ + Kconfig/Makefile,
@@ -671,8 +671,8 @@ and the SK ships `TDM8_ENABLE=yes`:
 |---|---|---|
 | `TDM8_ENABLE` | `yes` | `S99usb_gadgets` builds the TDM8 gadget + bridge at boot |
 | `TDM8_DIRECTION` | `duplex` | `duplex` \| `capture` \| `playback`. `capture` = the J3 device tree: UAC2 becomes 8-in / 0-out and only the `to-host` alsaloop leg runs |
-| `TDM8_USB0_IP` | `192.168.7.11/24` | `.10` is the MYIR board, so the two can share a host |
-| `TDM8_ECM_DEV_ADDR` | `6a:65:62:6f:6f:10` | ditto, distinct from the MYIR gadget |
+| `TDM8_USB0_IP` | `ADDRESS/24` | `.10` is the MYIR board, so the two can share a host |
+| `TDM8_ECM_DEV_ADDR` | `MAC_ADDRESS` | ditto, distinct from the MYIR gadget |
 
 ---
 

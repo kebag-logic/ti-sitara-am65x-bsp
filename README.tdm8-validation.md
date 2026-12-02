@@ -89,7 +89,7 @@ NOT YET VALIDATED (data path FPGA -> board):
 
 ## Notes
 
-- Key-based SSH over the ECM leg (192.168.7.10) needs the overlay
+- Key-based SSH over the ECM leg (ADDRESS) needs the overlay
   `root/.ssh/authorized_keys` populated; it currently ships the REPLACE placeholder.
 - The ECM/UAC2 composite re-enumerates on the host when `tdm8-uac2.sh` rebinds the
   gadget; the host cdc_ether interface changes name and needs its address re-added.

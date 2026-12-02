@@ -56,7 +56,7 @@ net recovers) before it is trusted; nothing risky touches the golden SD first.
   bare `run distro_bootcmd` lands at the extlinux menu without auto-selecting and strands
   the board; `bootcount_env` only saves when `upgrade_available!=0` (RAUC trial gate).
 - **P1 (SPL net) — DONE 2026-06-15, validated:** USB-C DFU recovery via `snagboot` on
-  serial-host. `./dfu-recover.sh {build|host-setup|recover}` builds DFU-capable bootloaders
+  CONSOLE_HOST. `./dfu-recover.sh {build|host-setup|recover}` builds DFU-capable bootloaders
   (R5+A53 `am62x_*_usbdfu.config`), installs+patches snagboot, and pushes
   `tiboot3→tispl→u-boot` over USB-C. Validated: with the board in **USB-DFU boot mode
   (primary boot-switch B4 ON = bootmode `0x0A`)**, `snagrecover -s am625` recovered a
@@ -126,10 +126,10 @@ net recovers) before it is trusted; nothing risky touches the golden SD first.
 
 ## Recovery cheat-sheet (until P1 lands)
 No DFU yet → a bad bootloader/env recovers via the **serial console** or an SD reader.
-The board's U-Boot console is on **serial-host `/dev/ttyACM0`** (CH342 `1a86:55d2` if0,
+The board's U-Boot console is on **CONSOLE_HOST `/dev/ttyACM0`** (CH342 `1a86:55d2` if0,
 115200 8N1; `alex` is in `dialout`). Drive it headless, e.g.:
 ```sh
-ssh serial-host 'stty -F /dev/ttyACM0 115200 cs8 -parenb raw -echo
+ssh CONSOLE_HOST 'stty -F /dev/ttyACM0 115200 cs8 -parenb raw -echo
   timeout 20 cat /dev/ttyACM0 & sleep .5
   printf "\003\r" >/dev/ttyACM0; sleep 1                 # Ctrl-C: abort a stuck extlinux menu -> => prompt
   printf "setenv upgrade_available 0\r" >/dev/ttyACM0
@@ -141,5 +141,5 @@ v2026.04 that boots regardless).
 
 **USB-DFU recovery (P1, no media swap):** if the on-media bootloader is dead, set the
 board to USB-DFU boot (primary boot-switch **B4 ON**), power-cycle, then on the dev host
-`./dfu-recover.sh recover` (or `watch`) — snagboot on serial-host reflashes the whole chain
+`./dfu-recover.sh recover` (or `watch`) — snagboot on CONSOLE_HOST reflashes the whole chain
 over USB-C and the board boots. Flip B4 OFF afterwards for normal SD boot.

@@ -23,27 +23,27 @@ it did end up on slot B):
   `BR2_PACKAGE_BUSYBOX_SHOW_OTHERS`, so the `#!/bin/bash` gadget scripts failed at boot. Fixed:
   enabled bash + switched the boot scripts to `#!/bin/sh`.
 - **No serial console login** — getty ran on `ttyS7`, but the console is `ttyS2`. Fixed
-  (`BR2_TARGET_GENERIC_GETTY_PORT=ttyS2`) → you now get a root login on serial-host's serial.
+  (`BR2_TARGET_GENERIC_GETTY_PORT=ttyS2`) → you now get a root login on CONSOLE_HOST's serial.
 - **Bootchooser drained a good slot** — `boot.cmd` decrements `BOOT_x_LEFT` every boot but only
   `rauc status mark-good` resets it, and nothing ran it (and `S99bootgood` checked the wrong
   `fw_setenv` path). Fixed: `S99bootgood` runs `rauc status mark-good` on every healthy boot.
 - **Reboot looked "hung"/unreachable** — it actually rebooted, but eth1's MAC randomizes each
   boot (no MAC in the DT) so the jump host's ARP went stale. Fixed: `validate-ab.sh` flushes
-  `jump-host`'s ARP each retry. Cleaner follow-up: pin a stable MAC in the U-Boot env.
+  `JUMP_HOST`'s ARP each retry. Cleaner follow-up: pin a stable MAC in the U-Boot env.
 
 **If the board ever gets stuck (unreachable + flooding the console):** it must be **fully**
 powered down to reset — the USB-C/debug cables back-feed the SoC, so a partial power pull does
 nothing. Pull main power **and** USB, watch the **heartbeat LED go dark**, wait ~5 s, repower.
 The board's CH342 serial re-enumerates to a new `/dev/ttyACM*` each cycle — use the stable path
-`/dev/serial/by-id/usb-1a86_USB_Dual_Serial_*-if00`. With the getty fix you also get a serial
+`/dev/serial/by-id/<adapter>*-if00`. With the getty fix you also get a serial
 root login (ttyS2) to debug without the network.
 
 ---
 
 ## 1. Finish P2b — RAUC A↔B failover  (≈10 min, then fully validated)
-The rauc rootfs reproduces the board's reachability: `eth1` is static `192.168.1.10` — the
-`ssh board` path (`ssh -J jump-host root@192.168.1.10`) — with your `user@host` +
-`user@host` keys in `/root/.ssh/authorized_keys`. It also brings up `usb0 = 192.168.7.10`
+The rauc rootfs reproduces the board's reachability: `eth1` is static `ADDRESS` — the
+`ssh TARGET` path (`ssh -J JUMP_HOST root@ADDRESS`) — with your `user@host` +
+`user@host` keys in `/root/.ssh/authorized_keys`. It also brings up `usb0 = ADDRESS`
 (composite UAC2+ECM USB gadget) as a second link. A bare Buildroot rootfs boots unreachable
 without these, so they were added to the overlay.
 
@@ -55,7 +55,7 @@ without these, so they were added to the overlay.
    slot A (`mmcblk1p2`). Give it ~30 s for `usb0` to come up.
 3. **Sanity check** (dev host):
    ```sh
-   ssh board 'rauc status; rauc --version; pipewire --version; uname -r'
+   ssh TARGET 'rauc status; rauc --version; pipewire --version; uname -r'
    ```
 4. **Validate failover** (dev host):
    ```sh
@@ -71,7 +71,7 @@ without these, so they were added to the overlay.
 ## 2. P3 — FWU firmware A/B  (built, NOT flashed — brick risk)
 The FWU U-Boot is built at `u-boot-official/out_fwu/a53/` (separate from the validated
 `out_myir`). Flashing `tiboot3`/`tispl` can brick the board, so:
-1. **Arm DFU recovery first:** board USB-C → serial-host, then on the dev host `./dfu-recover.sh host-setup`.
+1. **Arm DFU recovery first:** board USB-C → CONSOLE_HOST, then on the dev host `./dfu-recover.sh host-setup`.
 2. The bank layout + `dfu_string` offsets in `board/myir/myc_am62x/som.c` are a starting point —
    validate on the **spare** card, never the only good one. eMMC `boot0`/`boot1` (raw) are the
    intended A/B firmware home (no SD-FAT gotcha).
@@ -91,7 +91,7 @@ layout, not booted).
 ---
 
 ## Recovery (always available)
-- **Serial console:** serial-host `/dev/ttyACM0`, 115200 8N1.
+- **Serial console:** CONSOLE_HOST `/dev/ttyACM0`, 115200 8N1.
 - **USB-DFU brick recovery:** B4 ON + `./dfu-recover.sh recover`.
 - **A/B safety net:** the bootchooser (`bootcount`/`BOOT_ORDER`) auto-reverts a failed slot to
   the previous good one, so a bad rootfs/kernel update never strands the board.

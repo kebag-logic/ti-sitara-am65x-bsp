@@ -287,7 +287,7 @@ Env: `KVER` (default `v7.1`), `BOARD` (ssh alias, default `board`), `JOBS`,
 **gitignored** - on a fresh clone, pull the blob the board actually boots first:
 
 ```sh
-ssh board 'mount -o ro /dev/mmcblk1p1 /mnt/bootp; \
+ssh TARGET 'mount -o ro /dev/mmcblk1p1 /mnt/bootp; \
   cat /mnt/bootp/ti/k3-am625x-myd-6254.dtb; umount /mnt/bootp' > /tmp/base.dtb
 BASE_DTB=/tmp/base.dtb ./build-tdm8-uac2.sh dtb
 ```
@@ -533,8 +533,8 @@ MODDIR=.kstage-tdm8/lib/modules \
 VERSION=tdm8-1 \
   ./build-rauc-bundle.sh res/rauc/myir-am62x-tdm8.raucb
 
-scp res/rauc/myir-am62x-tdm8.raucb board:/tmp/
-ssh board 'rauc install /tmp/myir-am62x-tdm8.raucb && reboot'
+scp res/rauc/myir-am62x-tdm8.raucb TARGET:/tmp/
+ssh TARGET 'rauc install /tmp/myir-am62x-tdm8.raucb && reboot'
 ```
 
 The bundle carries a whole slot (rootfs + `/boot/Image` + DTB + modules), so the
@@ -579,7 +579,7 @@ sudo dd if=$IMG of=/dev/sdX bs=4M conv=fsync status=progress
 ## 6. Bring-up
 
 ```sh
-ssh board
+ssh TARGET
 uname -r                                   # 7.1.0-tdm8
 sed -i 's/^TDM8_ENABLE=no/TDM8_ENABLE=yes/' /etc/tdm8/tdm8.env
 
@@ -675,7 +675,7 @@ All of `/etc/tdm8/tdm8.env`:
 | `TDM8_REQ_NUMBER` | `4` | pre-allocated USB requests; 8 ch needs more than f_uac2's default 2 |
 | `TDM8_FB_MAX` | `5` | max extra bandwidth for the async feedback endpoint |
 | `TDM8_ECM` | `yes` | keep `usb0` (ssh/rauc) in the same composite gadget |
-| `TDM8_USB0_IP` | `192.168.7.10/24` | unchanged from the existing setup |
+| `TDM8_USB0_IP` | `ADDRESS/24` | unchanged from the existing setup |
 | `TDM8_UDC` | *(auto)* | first entry in `/sys/class/udc` |
 
 `tdm8-uac2.sh` sub-commands: `up`, `down`, `status`, `gadget-up`, `gadget-down`,
