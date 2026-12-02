@@ -1,0 +1,4 @@
+# Private-network ranges that tools/check_public_text.py accepts in added lines.
+# One network per line: the CIDR, then a comment saying why it is a default a
+# board ships with rather than a site's address. The list starts empty: an entry
+# needs a maintainer's decision, and is reviewed like code.

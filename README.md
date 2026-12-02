@@ -26,6 +26,10 @@ python3 -m unittest discover -s tools -p 'test_doc_checks.py'
 - [Validation records](docs/README.md#testing)
 - [Resources and license details](docs/reference/overview.md)
 
+## Contributing
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request: the workflow, the five required checks and how to run them locally, and the privacy rules. Agents also follow [AGENTS.md](AGENTS.md).
+
 ## License
 
 See [LICENSE](LICENSE), [NOTICE](NOTICE), and [third-party licensing](docs/reference/overview.md#license).
