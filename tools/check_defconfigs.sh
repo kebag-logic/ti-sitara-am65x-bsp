@@ -6,8 +6,14 @@
 #   BUILDROOT=DIR  resolve against this Buildroot tree instead of cloning the pinned release into WORK_DIR
 #
 # `make <name>_defconfig` exits 0 even when a symbol is unknown, renamed, or has unmet dependencies: Kconfig
-# drops the line and writes a .config without it. This script resolves each defconfig in its own output
-# directory under WORK_DIR and lists every line the resolved .config lost, with the reason.
+# drops the line and writes a .config without it. This script resolves each defconfig with Buildroot's own
+# Kconfig, in its own output directory under WORK_DIR, and requires each of its lines, "# X is not set" lines
+# included, verbatim in the resolved .config. It lists every line that is not, with the reason. Kconfig is the
+# only parser: nothing here reads a Kconfig file.
+#
+# Buildroot keeps each removed or renamed option in its legacy menu, where Kconfig still writes it, and each
+# one selects BR2_LEGACY. So the resolved .config must not set BR2_LEGACY, and each unset line is probed: with
+# its option set, `make olddefconfig` must not set BR2_LEGACY either.
 #
 # Needs bash, make, a host C compiler (it builds Kconfig only, never an image), and git with network access
 # for the clone. Exits 0 when every defconfig resolves, 1 when one does not or none exists, and 2 on a usage
@@ -55,19 +61,8 @@ if [ ! -f "$BUILDROOT/Makefile" ] || [ ! -f "$BUILDROOT/Config.in" ]; then
     echo "defconfigs: $BUILDROOT is not a Buildroot tree (no Makefile and Config.in)" >&2
     exit 2
 fi
-tree=$(git -C "$BUILDROOT" describe --tags --always 2>/dev/null || echo "without git metadata")
-echo "defconfigs: Buildroot $tree; fetch.sh pins ${version:-no readable release}"
-
-# Every symbol a Kconfig file defines, except the options in Config.in.legacy's "Legacy config options" menu.
-# Those are renamed or removed options, kept only so that enabling one stops the build, so an unset line naming
-# one disables nothing. The two real options before that menu still count.
-symbols=$work/kconfig-symbols
-{
-    grep -rhoE '^[[:space:]]*(menu)?config[[:space:]]+[A-Za-z0-9_]+' --include='Config*.in*' \
-        --exclude='Config.in.legacy' "$BUILDROOT" "$external" || true
-    awk '/^menu "Legacy config options"/ { exit } $1 == "config" || $1 == "menuconfig"' \
-        "$BUILDROOT/Config.in.legacy" 2>/dev/null || true
-} | awk '{ print $2 }' | sort -u >"$symbols"
+release=$(git -C "$BUILDROOT" describe --tags --always 2>/dev/null || echo "without git metadata")
+echo "defconfigs: Buildroot $release; fetch.sh pins ${version:-no readable release}"
 
 failed=0
 for defconfig in "${defconfigs[@]}"; do
@@ -80,36 +75,52 @@ for defconfig in "${defconfigs[@]}"; do
         failed=$((failed + 1))
         continue
     fi
-    dropped=()
+    resolved=$work/out/$name.config
+    cp "$out/.config" "$resolved"
+    findings=()
+    unset_options=()
     lines=0
     while IFS= read -r line || [ -n "$line" ]; do
         case $line in
             '' | '#') continue ;;
             '# '*' is not set')
-                # Kconfig writes no line at all for a symbol an unmet dependency hides, so an unset request
-                # is met when the symbol has no value in .config, and only if Kconfig knows the name.
                 symbol=${line#\# }
                 symbol=${symbol%% *}
-                if grep -q "^$symbol=" "$out/.config"; then
-                    dropped+=("$line ($symbol is set: a select or a default overrides it)")
-                elif ! grep -qxF -- "$symbol" "$symbols"; then
-                    dropped+=("$line ($symbol is not a current Kconfig option)")
+                # Kconfig writes "# X is not set" for every option it knows and shows that has no value. It writes
+                # nothing for an unknown option, one an unmet dependency hides, or one without a prompt (such as
+                # Buildroot's BR2_SKIP_LEGACY, set from the environment), and "X=y" for one a select forces.
+                if grep -qxF -- "$line" "$resolved"; then
+                    unset_options+=("$symbol")
+                elif grep -q "^$symbol=" "$resolved"; then
+                    findings+=("dropped: $line ($symbol is set: a select or a default overrides it)")
+                else
+                    findings+=("dropped: $line (no line for $symbol: unknown, hidden by a dependency, or no prompt)")
                 fi
                 ;;
             '#'*) continue ;;
             *)
-                # Kconfig writes a value it keeps exactly as a defconfig states it, so a value line is met
-                # only by the same line in .config.
-                grep -qxF -- "$line" "$out/.config" || dropped+=("$line (not in the resolved .config)")
+                grep -qxF -- "$line" "$resolved" || findings+=("dropped: $line (not in the resolved .config)")
                 ;;
         esac
         lines=$((lines + 1))
     done <"$defconfig"
-    if [ "${#dropped[@]}" -eq 0 ]; then
+    if grep -qx 'BR2_LEGACY=y' "$resolved"; then
+        findings+=("legacy: the resolved .config sets BR2_LEGACY: a line enables a removed or renamed option")
+    fi
+    for symbol in "${unset_options[@]}"; do
+        { cat "$resolved"; echo "$symbol=y"; } >"$out/.config"
+        if ! make -s -C "$BUILDROOT" O="$out" BR2_EXTERNAL="$external" olddefconfig >>"$log" 2>&1; then
+            findings+=("probe: make olddefconfig failed with $symbol=y; see $log")
+        elif grep -qx 'BR2_LEGACY=y' "$out/.config"; then
+            findings+=("legacy: # $symbol is not set ($symbol is a removed or renamed option: it selects BR2_LEGACY)")
+        fi
+    done
+    cp "$resolved" "$out/.config"
+    if [ "${#findings[@]}" -eq 0 ]; then
         echo "$name: OK ($lines lines resolved)"
     else
-        echo "$name: FAIL (${#dropped[@]} of $lines lines are not in the resolved .config)"
-        printf '  dropped: %s\n' "${dropped[@]}"
+        echo "$name: FAIL (${#findings[@]} findings in $lines lines)"
+        printf '  %s\n' "${findings[@]}"
         failed=$((failed + 1))
     fi
 done

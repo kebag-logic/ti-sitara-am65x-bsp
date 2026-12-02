@@ -46,7 +46,9 @@ The reviewer assigns each finding's lens. An executor who disagrees says so in t
 
 ## 4. Executor procedure
 
-Before the first edit, confirm the scope has no open decision, cut the branch from `main`, and post a takeover comment:
+Before the first edit, confirm the scope has no open decision, and cut the branch from `main`, or from the branch of the pull request it depends on (CONTRIBUTING section 1).
+
+Then post a takeover comment:
 
 ```text
 [A<n>] TAKEN

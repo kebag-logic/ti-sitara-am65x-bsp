@@ -52,7 +52,7 @@ External reviewer: `[R<n>]`
 
 ## Authoritative references
 
-- 
+-
 
 ## How to get into the same state
 
@@ -70,7 +70,7 @@ Expected result / pass criteria:
 
 ## CI evidence
 
-<!-- For each required check: the runner (act and its image, or another local runner and its version), the exact head and base, the result, and where the uploaded report is. -->
+<!-- For each required check: the runner (act and its image, or another local runner and its version), the exact head and base, the result, and where its log and any uploaded report are. -->
 
 | check | runner | head | result |
 |---|---|---|---|
@@ -84,7 +84,7 @@ Tests: <!-- the self-checking tests added or changed, and the failing-first run 
 
 ## Known limitations / out of scope
 
-- 
+-
 
 ## Definition of Done
 

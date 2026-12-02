@@ -37,8 +37,8 @@ Each workflow runs one job, and the job id is the check's name. Keep job ids sta
 
 | workflow | check | what it proves | local command |
 |---|---|---|---|
-| `.github/workflows/build.yml` | `buildroot-defconfigs` | every `br2-external/configs/*_defconfig` resolves against the Buildroot release `fetch.sh` pins, with no line dropped by Kconfig | `tools/check_defconfigs.sh /tmp/defconfigs` |
-| `.github/workflows/host-tests.yml` | `host-tests` | every tracked shell and Python file parses; the unit tests of `tools/` pass, except the documentation checkers', which `docs` runs | `tools/run_host_tests.sh` |
+| `.github/workflows/build.yml` | `buildroot-defconfigs` | every `br2-external/configs/*_defconfig` resolves against the Buildroot release `fetch.sh` pins: Kconfig keeps every line, and no line names a removed or renamed option | `tools/check_defconfigs.sh /tmp/defconfigs` |
+| `.github/workflows/host-tests.yml` | `host-tests` | every tracked shell and Python file parses, found by shebang, `file(1)` and name, and a shell with no parser here fails; the unit tests of `tools/` pass, except the documentation checkers', which `docs` runs | `tools/run_host_tests.sh` |
 | `.github/workflows/docs.yml` | `docs` | local links resolve; prose paragraphs stay within 30 words | the commands in [documentation checks](docs/testing/documentation.md) |
 | `.github/workflows/privacy.yml` | `public-text` | the lines, file names and commit messages a pull request adds carry no private shapes | `python3 -I tools/check_public_text.py origin/main` |
 | `.github/workflows/virtual-smoke.yml` | `virtual-smoke` | a built image boots under QEMU and passes the control-plane smoke set | `docs/virtual-testing.md`, added with the QEMU virtual testing change |
@@ -55,7 +55,9 @@ Workflows keep to what `act` and other local runners reproduce: no `if:`, no cac
 
 Their only expression is the pull request's base SHA; paths come from runner variables such as `$RUNNER_TEMP`. A workflow outside this subset cannot be run locally before review.
 
-A pull request's CI evidence section names the head it ran, the runner, and each job's result. Attach what the job uploaded, never a raw log carrying host paths.
+A pull request's CI evidence section names the head it ran, the runner, and each job's result.
+
+The evidence is each job's log, plus the report a job uploads, such as `virtual-smoke`'s. Publish a local run's logs with host paths removed, never raw.
 
 ## 3. Verification bar
 
@@ -101,11 +103,17 @@ Release kernels are built with neutral `KBUILD_BUILD_USER` and `KBUILD_BUILD_HOS
 
 The `public-text` check scans added lines, file names and commit messages for home paths, private-network addresses, real MACs and by-id device paths. It also refuses bytecode and multi-line commit messages.
 
-It does not see a MAC written without separators or in dotted triples, nor any name. Reading the change remains the real check.
+It takes file names and added lines from git, never from patch text, so a renamed file counts as added in full.
+
+It reads every added file as text, also one git calls binary, such as a log with a stray NUL byte.
+
+It does not see a MAC written without separators or in dotted triples, nor one right after a hex word and a separator, as in `fe80:`.
+
+Nor does it see any name: reading the change remains the real check.
 
 A default address a board ships with needs a maintainer's decision. It is then listed with its reason in `tools/public-text-allow.txt`, which starts empty.
 
-Twelve lines in eleven tracked files already hold private-range addresses. A change to one of those lines fails `public-text` until a maintainer decides on its network.
+Twelve lines in eleven tracked files already hold private-range addresses. Changing one of those lines, or renaming its file, fails `public-text` until a maintainer decides on its network.
 
 ## 8. Review
 
