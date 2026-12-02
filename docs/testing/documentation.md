@@ -1,31 +1,47 @@
 # Documentation checks
 
-Run these checks from the repository root with Python 3.10 or later. They require no third-party packages or network access.
+Run these checks from the repository root with Python 3.10 or later. They need no build, hardware, or network access once the parser is installed.
 
 ```sh
+python3 -m pip install --require-hashes -r tools/requirements.txt
 python3 tools/check_doc_links.py
 python3 tools/check_doc_style.py
 python3 -m unittest discover -s tools -p 'test_doc_checks.py'
 ```
 
-## Scope
+## Parser
 
-- Both checks read root Markdown documents and every Markdown file under `docs/`.
-- Fenced code blocks, inline code spans, and HTML comments are hidden from both checks.
-- A fence closes only on a line holding nothing but its fence run. A backtick fence whose info string holds a backtick is inline code.
-- Code spans and inline comments never cross a blank line or the start of a heading, table row, list item, or quote.
-- An unmatched backtick, or an inline `<!--` without `-->`, stays visible text.
-- The shared parser is `tools/doc_common.py`. Its header lists the accepted Markdown syntax.
+- The checks parse Markdown with [markdown-it-py](https://github.com/executablebooks/markdown-it-py), a CommonMark parser, plus GitHub's table extension.
+- `tools/requirements.txt` pins its version and that of its one dependency, with hashes. Each check prints the parser version in its summary line.
+- The shared code is `tools/doc_common.py`. Both checks read the parser's token stream; neither scans Markdown text itself.
+
+## Contract
+
+Both checks read root Markdown documents and every Markdown file under `docs/`. They measure what CommonMark renders.
+
+- A link is a rendered link or image, a reference definition, or an `href` or `src` attribute in raw HTML.
+- A paragraph is the text CommonMark renders as one paragraph.
+- Code blocks, code spans, HTML comments, headings, and tables are what CommonMark makes of them.
+- Anything CommonMark does not render as a link or a paragraph is out of scope.
+
+Out of scope, therefore:
+
+- Text inside indented or fenced code blocks, code spans, and HTML comments, even when it looks like a link.
+- Markdown inside a raw HTML block, which CommonMark does not parse. Attributes of its tags are still checked.
+- A shortcut reference such as `[label]` with no definition, which renders as plain text.
+- Words in HTML blocks, headings, and table cells, which are not paragraphs.
 
 ## Links
 
-- Validate local inline links and images, reference links and definitions, and HTML `href` or `src` attributes.
-- Accept double-quoted, single-quoted, and parenthesised link titles, `<angle>` destinations, and nested brackets in labels.
-- Check both targets of an image placed inside a link label.
-- Match reference labels case-insensitively, with internal whitespace collapsed.
-- Report a reference to an undefined label, and a bracketed label followed by `(` that does not parse as a link.
+- Check every rendered inline link, image, and reference link, wherever CommonMark finds it: in lists, quotes, tables, and headings.
+- Every CommonMark link form counts: quoted or parenthesised titles, `<angle>` destinations, nested label brackets, and an image inside a link label, whose two targets are both checked.
+- Reference labels match case-insensitively, with internal whitespace collapsed.
+- Check every reference definition, used or not, including definitions inside lists and quotes.
+- Check `href` and `src` attributes in raw HTML, read with Python's HTML parser.
 - Resolve relative links from the containing document; resolve leading slashes from the repository root.
-- Check fragments on Markdown targets against ATX headings, one-line setext headings, and explicit `id` or `name` anchors.
+- Check fragments on Markdown targets against heading anchors and HTML `id` or `name` attributes.
+- A heading's anchor is GitHub's slug of its rendered text. Repeated slugs get `-1`, `-2`, and so on.
+- Report rendered bracketed text followed at once by `(` or `[`. CommonMark shows such text literally, so an intended link was lost.
 - Report a setext heading written over several lines; its anchor is not computed. Write such a heading on one line.
 - Report a Markdown document that is not valid UTF-8.
 - Ignore external URLs. External availability needs separate verification.
@@ -33,27 +49,27 @@ python3 -m unittest discover -s tools -p 'test_doc_checks.py'
 
 ## Style
 
-- Keep prose paragraphs and list paragraphs within 30 words.
-- Count wrapped continuation lines together. Split long explanations into short paragraphs or related bullets.
-- Count prose next to an image; the image itself adds no words.
+- Keep paragraphs within 30 words: prose, list item, and block quote paragraphs alike.
+- Split long explanations into short paragraphs or related bullets.
+- A word is a run of letters or digits, in any script. A hyphenated compound or a contraction counts once; a lone `+`, `|` or `===` is no word.
+- Count link labels and literal text. Do not count code spans, images, raw HTML tags, link destinations, or bare URLs.
+- Prose next to an image counts; the image adds no words.
+
+Paragraph boundaries are CommonMark's. For example:
+
+- Wrapped continuation lines of a paragraph or list item count together.
 - A quote line holding only `>` separates two quote paragraphs.
 - Only a bullet or an ordered marker numbered 1 interrupts a paragraph, so a wrapped line starting `2026.` continues it. Inside a list, any marker starts a new item.
 - A reference definition after a blank line is not counted. Inside a paragraph, a definition-shaped line is prose and counts.
-- Exclude headings, tables, reference definitions, fenced code, inline code, link destinations, images, URLs, HTML start and end tags, and comments from word counts.
 - Use one level-one title per document and subordinate section headings.
 - Preserve historical results and limitations. Flag uncertain or stale claims instead of treating them as current evidence.
 
-## Known limits
+## Tests
 
-Each limit can only add findings; none hides a link from the link check.
-
-- Indented code blocks are read as prose. A link-like example there is checked and reported, so put examples in fenced blocks.
-- Raw HTML blocks are read as prose and their words are counted. Text after `-->` on a comment's closing line stays visible.
-- A definition-shaped line inside a paragraph is still checked as a definition by the link check.
-- Any line starting with `|` is read as a table row, and an ordered marker inside a paragraph still ends a code span.
+`tools/test_doc_checks.py` holds a regression test for each behaviour above. It also covers each Markdown form that a review found hiding a link or words, each with its exit status.
 
 ## CI
 
-CI can run the three commands above directly. Each check exits 1 when it prints a finding and 0 otherwise.
+CI installs `tools/requirements.txt` with `--require-hashes`, then runs the three commands above. Each check exits 1 when it prints a finding and 0 otherwise.
 
-None of the commands requires a build, hardware, or network access.
+Without markdown-it-py, each check prints the install command and exits 1.

@@ -8,9 +8,10 @@ Build scripts, kernel patches, device trees, and Buildroot configuration support
 2. Select the [PocketBeagle 2](docs/audio/tdm8-pb2.md), [MYIR](docs/audio/tdm8-uac2.md), or [TI SK](docs/audio/tdm8-sk-am62b.md) build guide.
 3. Follow its source, bootloader, kernel, root filesystem, and image steps from this repository's root.
 
-Check the documentation locally with Python 3.10 or later:
+Check the documentation locally with Python 3.10 or later. The checks use the pinned [markdown-it-py](https://github.com/executablebooks/markdown-it-py) CommonMark parser; the [documentation checks](docs/testing/documentation.md) page explains them.
 
 ```sh
+python3 -m pip install --require-hashes -r tools/requirements.txt
 python3 tools/check_doc_links.py
 python3 tools/check_doc_style.py
 python3 -m unittest discover -s tools -p 'test_doc_checks.py'

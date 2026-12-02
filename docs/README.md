@@ -51,7 +51,7 @@ Historical guides retain prior measurements, limitations, and procedures. They d
 - Version and release claims are retained as historical records. This documentation change does not rebuild images or revalidate hardware results.
 - Connection identifiers use `TARGET`, `JUMP_HOST`, `CONSOLE_HOST`, `ADDRESS`, and similar placeholders. Configure them locally before using any example.
 - Distinct endpoints in one example get distinct labels, such as `CAP_ADDRESS`, `ETH1_ADDRESS`, and `USB0_ADDRESS`.
-- Tables of shipped defaults name the tracked file that holds each board's value instead of repeating it.
+- Tunables tables give each board's shipped value from its tracked `tdm8.env`; address rows name that file instead of repeating the address.
 
 The SRAM illustration shows the AM64 SDK 08.00 R5 SPL SRAM layout, with an SDK 08.01 note on the TF-A relocation.
 
