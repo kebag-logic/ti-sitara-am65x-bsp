@@ -70,6 +70,6 @@ Paragraph boundaries are CommonMark's. For example:
 
 ## CI
 
-CI installs `tools/requirements.txt` with `--require-hashes`, then runs the three commands above. Each check exits 1 when it prints a finding and 0 otherwise.
+The `docs` workflow installs `tools/requirements.txt` with `--require-hashes`, then runs the three commands above. Each check exits 1 when it prints a finding and 0 otherwise.
 
 Without markdown-it-py, each check prints the install command and exits 1.

@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Every br2-external defconfig resolved against the Buildroot release fetch.sh
+# pins, on every pull request and every push to main. Kconfig silently drops a
+# line whose symbol is unknown or whose dependencies are unmet; this job fails
+# instead (tools/check_defconfigs.sh). It builds Kconfig only, never an image:
+# a full image build stays with the release process in docs/build/buildroot.md.
+#
+# Runs as it is under act and under the signed local runner: no `if:`, no
+# cache, and only checkout as an action.
+name: build
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  buildroot-defconfigs:  # the job id is the required check's name: keep it stable
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Resolve each defconfig against the pinned Buildroot release
+        run: tools/check_defconfigs.sh "$RUNNER_TEMP/defconfigs"
