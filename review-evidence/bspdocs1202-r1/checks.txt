@@ -1,7 +1,7 @@
-Source head: 04ae310052beccb8b4f01e763503a8ebf2f350a5
-Tree: b319f635e0f10dbf76d10a8d31889b874a6915ff
+Source head: 06de6d6738c45329ac37208e006464b1df76a0ce
+Tree: 71e33b938036f4420cafa2535786587bf64818c7
 Base: 7791ccc923a98c70d86637df26a0a0ee7677bf16 (main)
-Previous reviewed head: d8037dd382acbc554f96a6c2a1b7899d93d9416f
+Previous reviewed head: 04ae310052beccb8b4f01e763503a8ebf2f350a5
 Python: Python 3.14.10
 
 $ python3 -m venv <venv> && <venv>/bin/python -m pip install --require-hashes -r tools/requirements.txt
@@ -27,13 +27,18 @@ test_every_title_form_is_checked (test_doc_checks.LinkChecks.test_every_title_fo
 test_fence_closes_only_on_a_bare_run_of_its_character (test_doc_checks.LinkChecks.test_fence_closes_only_on_a_bare_run_of_its_character) ... ok
 test_html_attribute_forms (test_doc_checks.LinkChecks.test_html_attribute_forms) ... ok
 test_ignore_external_urls_code_and_comments (test_doc_checks.LinkChecks.test_ignore_external_urls_code_and_comments) ... ok
+test_link_boundaries_keep_text_from_joining_into_a_link_shape (test_doc_checks.LinkChecks.test_link_boundaries_keep_text_from_joining_into_a_link_shape) ... ok
 test_link_shaped_text_is_reported (test_doc_checks.LinkChecks.test_link_shaped_text_is_reported) ... ok
 test_missing_paths_anchors_and_escaping (test_doc_checks.LinkChecks.test_missing_paths_anchors_and_escaping) ... ok
 test_multiline_setext_heading_is_reported (test_doc_checks.LinkChecks.test_multiline_setext_heading_is_reported) ... ok
 test_nested_labels_and_images (test_doc_checks.LinkChecks.test_nested_labels_and_images) ... ok
+test_raw_html_name_and_id_anchors (test_doc_checks.LinkChecks.test_raw_html_name_and_id_anchors) ... ok
+test_raw_html_src_and_html_block_attributes (test_doc_checks.LinkChecks.test_raw_html_src_and_html_block_attributes) ... ok
+test_raw_tag_over_two_lines_advances_the_line (test_doc_checks.LinkChecks.test_raw_tag_over_two_lines_advances_the_line) ... ok
 test_references_and_html (test_doc_checks.LinkChecks.test_references_and_html) ... ok
 test_relative_root_encoded_and_fragment_links (test_doc_checks.LinkChecks.test_relative_root_encoded_and_fragment_links) ... ok
 test_setext_thematic_and_trailing_space_headings (test_doc_checks.LinkChecks.test_setext_thematic_and_trailing_space_headings) ... ok
+test_slugs_keep_marks_and_connectors (test_doc_checks.LinkChecks.test_slugs_keep_marks_and_connectors) ... ok
 test_unreadable_documents_are_findings (test_doc_checks.LinkChecks.test_unreadable_documents_are_findings) ... ok
 test_backticks_inside_destinations_and_attributes (test_doc_checks.LinkCounterexamples.test_backticks_inside_destinations_and_attributes) ... ok
 test_code_spans_end_where_commonmark_ends_them (test_doc_checks.LinkCounterexamples.test_code_spans_end_where_commonmark_ends_them) ... ok
@@ -48,6 +53,7 @@ test_definition_like_prose_counts (test_doc_checks.StyleChecks.test_definition_l
 test_definition_line_inside_a_paragraph_is_prose (test_doc_checks.StyleChecks.test_definition_line_inside_a_paragraph_is_prose) ... ok
 test_html_tags_add_no_words (test_doc_checks.StyleChecks.test_html_tags_add_no_words) ... ok
 test_limit_and_wrapped_lists (test_doc_checks.StyleChecks.test_limit_and_wrapped_lists) ... ok
+test_link_labels_join_the_text_around_them (test_doc_checks.StyleChecks.test_link_labels_join_the_text_around_them) ... ok
 test_list_closes_after_a_blank_line (test_doc_checks.StyleChecks.test_list_closes_after_a_blank_line) ... ok
 test_malformed_link_text_counts (test_doc_checks.StyleChecks.test_malformed_link_text_counts) ... ok
 test_only_bullets_and_1_interrupt_a_paragraph (test_doc_checks.StyleChecks.test_only_bullets_and_1_interrupt_a_paragraph) ... ok
@@ -55,6 +61,7 @@ test_prose_after_a_leading_image_counts (test_doc_checks.StyleChecks.test_prose_
 test_quotes_are_prose (test_doc_checks.StyleChecks.test_quotes_are_prose) ... ok
 test_setext_heading_text_is_not_counted (test_doc_checks.StyleChecks.test_setext_heading_text_is_not_counted) ... ok
 test_structure_is_read_before_code_is_hidden (test_doc_checks.StyleChecks.test_structure_is_read_before_code_is_hidden) ... ok
+test_underscores_are_not_letters (test_doc_checks.StyleChecks.test_underscores_are_not_letters) ... ok
 test_visible_link_labels_count (test_doc_checks.StyleChecks.test_visible_link_labels_count) ... ok
 test_word_rule (test_doc_checks.StyleChecks.test_word_rule) ... ok
 test_an_indented_fence_line_is_code_and_hides_nothing_after_it (test_doc_checks.StyleCounterexamples.test_an_indented_fence_line_is_code_and_hides_nothing_after_it) ... ok
@@ -68,12 +75,9 @@ test_tag_shaped_text_that_is_not_html_counts (test_doc_checks.StyleCounterexampl
 test_words_in_any_script_count (test_doc_checks.StyleCounterexamples.test_words_in_any_script_count) ... ok
 
 ----------------------------------------------------------------------
-Ran 50 tests in 0.039s
+Ran 57 tests in 0.032s
 
 OK
-exit: 0
-
-$ git diff --check 7791ccc923a98c70d86637df26a0a0ee7677bf16 HEAD
 exit: 0
 
 $ (cd /tmp && python3 <clone>/tools/check_doc_links.py)
@@ -84,23 +88,45 @@ $ (cd /tmp && python3 <clone>/tools/check_doc_style.py)
 documentation style: OK (23 documents, 0 findings; markdown-it-py 4.0.0)
 exit: 0
 
-$ python3 tools/check_doc_links.py   # an interpreter without markdown-it-py
+$ python3.11 (venv from the same pinned wheels): both gates and the tests
+Python 3.11.15
+documentation links: OK (23 documents, 0 findings; markdown-it-py 4.0.0)
+documentation style: OK (23 documents, 0 findings; markdown-it-py 4.0.0)
+.........................................................
+----------------------------------------------------------------------
+Ran 57 tests in 0.030s
+
+OK
+exit: 0
+
+$ python3 -E -s tools/check_doc_style.py   (system python3, no markdown-it-py)
 markdown-it-py is missing: python3 -m pip install --require-hashes -r tools/requirements.txt
 exit: 1
 
-$ python3 tools/check_doc_style.py   # an interpreter without markdown-it-py
+$ python3 -E -s tools/check_doc_links.py   (system python3, no markdown-it-py)
 markdown-it-py is missing: python3 -m pip install --require-hashes -r tools/requirements.txt
 exit: 1
 
-$ python3 -c "import ast; ast.parse(..., feature_version=(3, 10))" on the four modules
-ok tools/doc_common.py
-ok tools/check_doc_links.py
-ok tools/check_doc_style.py
-ok tools/test_doc_checks.py
+$ Python 3.10 grammar parse of the four modules
+ok
+exit: 0
 
-$ git ls-files -s tools
-100755 tools/check_doc_links.py
-100755 tools/check_doc_style.py
-100644 tools/doc_common.py
-100644 tools/requirements.txt
-100644 tools/test_doc_checks.py
+$ git diff --check 7791ccc923a98c70d86637df26a0a0ee7677bf16 HEAD
+exit: 0
+
+$ python3 <management>/push-privacy-check.py <clone> 7791ccc923a98c70d86637df26a0a0ee7677bf16   (bare)
+push-privacy-check: 1 added/changed binary file(s) byte-scanned: docs/reference/ethernetgadget.pdf
+push-privacy-check: 0 private line(s) in 7791ccc923a98c70d86637df26a0a0ee7677bf16..HEAD
+exit: 0
+
+Banned-token grep and review-label grep:
+added lines 04ae310..HEAD:
+0
+added lines base..HEAD:
+0
+commit messages base..HEAD:
+0
+review/round labels in tools and docs delta:
+0
+diff --check:
+exit: 0

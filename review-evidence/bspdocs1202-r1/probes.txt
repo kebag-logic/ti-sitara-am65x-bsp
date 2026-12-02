@@ -1,160 +1,135 @@
-Probe receipts at source head 04ae310052beccb8b4f01e763503a8ebf2f350a5. Fixtures are synthetic. Gates run with markdown-it-py 4.0.0 from tools/requirements.txt.
+# Round 5 probes
 
-== 1. Internal review probes: probe_r3.py and render.mjs from the round 3 internal packet, unchanged
-Reference renderer: micromark 4.0.2 + micromark-extension-gfm 3.0.0, Node 22.
-At d8037dd the same set gave 16 silent link forms and 10 undercounts.
-[link] reported | definition inside a block quote, used as shortcut | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md'), (3, 'missing target: absent.md')]
-[link] reported | definition inside a list item, used as shortcut | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md'), (3, 'missing target: absent.md')]
-[link] reported | definition with destination on the next line | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md'), (4, 'missing target: absent.md')]
-[link] reported | code-span-shaped destination | renderer local urls=['%60absent.md%60'] broken=['%60absent.md%60'] | gate=[(1, 'missing target: %60absent.md%60')]
-[link] reported | empty comment <!--> opening a line | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(3, 'missing target: absent.md')]
-[link] reported | empty comment <!---> opening a line | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(3, 'missing target: absent.md')]
-[link] reported | inline <!--> before a later --> | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md')]
-[link] reported | 4-space indented ``` (indented code, not a fence) | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(4, 'missing target: absent.md')]
-[link] reported | unclosed fence inside a list item ended by the list | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(6, 'missing target: absent.md')]
-[link] reported | unclosed fence inside a block quote ended by the quote | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(4, 'missing target: absent.md')]
-[link] reported | fake anchor from indented code above a setext underline | renderer local urls=['#title'] broken=['#title'] | gate=[(1, 'missing heading: #title')]
-[link] reported | fake anchor from an HTML block above a setext underline | renderer local urls=['#title'] broken=['#title'] | gate=[(1, 'missing heading: #title')]
-[link] reported | fake id from a code span | renderer local urls=['#custom'] broken=['#custom'] | gate=[(1, 'missing heading: #custom')]
-[link] reported | fake id from prose text | renderer local urls=['#custom'] broken=['#custom'] | gate=[(1, 'missing heading: #custom')]
-[link] reported | anchor of a heading holding a reference link | renderer local urls=['#see-guideg', 'guide.md'] broken=['#see-guideg'] | gate=[(1, 'missing heading: #see-guideg')]
-[link] reported | anchor of a heading holding an entity | renderer local urls=['#a-amp-b'] broken=['#a-amp-b'] | gate=[(1, 'missing heading: #a-amp-b')]
-[link] reported | multi-line setext heading | renderer local urls=['#long-heading'] broken=['#long-heading'] | gate=[(1, 'missing heading: #long-heading'), (3, 'setext heading spans several lines; write it on one line so its anchor can be checked')]
-[link] reported | multi-line setext heading, ordered marker 2 inside | renderer local urls=['#intro-2-title'] broken=['#intro-2-title'] | gate=[(1, 'missing heading: #intro-2-title'), (3, 'setext heading spans several lines; write it on one line so its anchor can be checked')]
-[link] reported | code span with ] inside a label | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md')]
-[link] reported | HTML tag wrapped over two lines | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md')]
-[link] reported | link in a table cell | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(3, 'missing target: absent.md')]
-[link] reported | image reference | renderer local urls=['absent.png'] broken=['absent.png'] | gate=[(1, 'missing target: absent.png'), (3, 'missing target: absent.png')]
-[link] reported | link label holding a comment | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(1, 'missing target: absent.md')]
-[link] reported | pipe-led line inside a paragraph | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(2, 'missing target: absent.md')]
-[link] reported | tab-indented fence opener | renderer local urls=['absent.md'] broken=['absent.md'] | gate=[(4, 'missing target: absent.md')]
-[link] silent passes: 0 of 25 cases
-[style] reported   | block quote paragraph followed by an unquoted --- | renderer paragraph words=31 | gate max=31
-[style] reported   | block quote paragraph followed by an unquoted === | renderer paragraph words=31 | gate max=31
-[style] reported   | pipe-led continuation line (no delimiter row, so no table) | renderer paragraph words=31 | gate max=31
-[style] reported   | 4-space indented # continuation line | renderer paragraph words=31 | gate max=31
-[style] reported   | 4-space indented | continuation line | renderer paragraph words=31 | gate max=31
-[style] reported   | non-ASCII words | renderer paragraph words=31 | gate max=31
-[style] reported   | Cyrillic words | renderer paragraph words=31 | gate max=31
-[style] reported   | literal end-tag-shaped text | renderer paragraph words=31 | gate max=31
-[style] reported   | email autolink | renderer paragraph words=32 | gate max=32
-[style] reported   | literal start-tag-shaped text | renderer paragraph words=32 | gate max=32
-[style] clean      | HTML block line above a setext underline | renderer paragraph words=0 | gate max=0
-[style] reported   | HTML end tags (fixed form) | renderer paragraph words=31 | gate max=31
-[style] undercounts: 0 of 12 cases
+Head 06de6d6738c45329ac37208e006464b1df76a0ce; previous reviewed head 04ae310052beccb8b4f01e763503a8ebf2f350a5; markdown-it-py 4.0.0.
 
-== 2. External review probes: review_probes.py from the round 3 external packet
-Two prior controls asserted round 3 limits that the CommonMark contract replaces; only those two expectations were changed in a scratch copy:
-    57c57
-    <         "indented_code_fail_closed": ("Text\n\n    [x](missing.md)", True),
-    ---
-    >         "indented_code_fail_closed": ("Text\n\n    [x](missing.md)", False),  # r4 contract: indented code is code
-    66c66
-    <         "internal_multiline_definition_unused": ("[unused]:\n  missing.md", False),
-    ---
-    >         "internal_multiline_definition_unused": ("[unused]:\n  missing.md", True),  # r4 contract: every CommonMark definition is checked
-Exit status of the copy: 0 (0 = no gate silently accepted a rendered broken link or an over-limit paragraph).
-    prior_case double_title: findings [[1, 'missing target: missing.md']]
-    prior_case single_title: findings [[1, 'missing target: missing.md']]
-    prior_case parenthesised_title: findings [[1, 'missing target: missing.md']]
-    prior_case angle_destination: findings [[1, 'missing target: missing%20file.md']]
-    prior_case nested_label: findings [[1, 'missing target: missing.md']]
-    prior_case image_inside_link_outer_missing: findings [[1, 'missing target: missing.md']]
-    prior_case image_inside_link_inner_missing: findings [[1, 'missing target: missing.png']]
-    prior_case malformed_title: findings [[1, 'text looks like a link but is not rendered as one']]
-    prior_case reference_space_normalisation: findings []
-    prior_case undefined_reference: findings [[1, 'text looks like a link but is not rendered as one']]
-    prior_case collapsed_reference: findings [[1, 'missing target: missing.md'], [3, 'missing target: missing.md']]
-    prior_case shortcut_reference: findings [[1, 'missing target: missing.md'], [3, 'missing target: missing.md']]
-    prior_case unused_reference: findings [[1, 'missing target: missing.md']]
-    prior_case html_unquoted: findings [[1, 'missing target: missing.md']]
-    prior_case html_single: findings [[1, 'missing target: missing.md']]
-    prior_case html_double: findings [[1, 'missing target: missing.png']]
-    prior_case html_bad_fragment: findings [[1, 'missing heading: good.md#absent']]
-    prior_case escaped_brackets: findings []
-    prior_case fenced_code: findings []
-    prior_case comment: findings []
-    prior_case indented_code_fail_closed: findings []
-    prior_case setext: findings []
-    prior_case trailing_heading_space: findings []
-    prior_case percent_encoded_fragment: findings []
-    prior_case unicode_fragment: findings []
-    prior_case emphasis_and_code_heading: findings []
-    prior_case multiline_setext_whole_heading_fragment: findings [[1, 'missing heading: #long-heading'], [3, 'setext heading spans several lines; write it on one line so its anchor can be checked']]
-    prior_case multiline_setext_invalid_fragment: findings [[1, 'missing heading: #heading'], [3, 'setext heading spans several lines; write it on one line so its anchor can be checked']]
-    prior_case internal_reference_newline: findings [[1, 'missing target: missing.md'], [4, 'missing target: missing.md']]
-    prior_case internal_multiline_definition_unused: findings [[1, 'missing target: missing.md']]
-    prior_case internal_multiline_definition_used: findings [[1, 'missing target: missing.md'], [3, 'missing target: missing.md']]
-    prior_case internal_quoted_definition_used: findings [[1, 'missing target: missing.md'], [3, 'missing target: missing.md']]
-    prior_case internal_fence_info_is_not_closer: findings [[6, 'missing target: missing.md']]
-    prior_case internal_comment_marker_inside_code: findings [[3, 'missing target: missing.md']]
-    prior_case internal_stray_backticks_across_paragraphs: findings [[3, 'missing target: missing.md']]
-    prior_case internal_triple_backtick_inline: findings [[3, 'missing target: missing.md']]
-    prior_case internal_raw_html_block: findings [[3, 'missing target: missing.md']]
-    prior_case internal_unbalanced_brackets: findings []
-    prior_case image_then_31_words: findings [[1, 31]]
-    prior_case image_then_wrapped_31_words: findings [[1, 31]]
-    prior_case quote_separator: findings []
-    prior_case definition_like_prose: findings [[1, 33]]
-    prior_case html_details_31_words: findings [[3, 31]]
-    prior_case table_31_words: findings []
-    prior_case exactly_30_words: findings []
-    prior_case hyphenated_compound: findings []
-    prior_case full_reference_30_visible_words: findings []
-    prior_case reference_image_30_visible_words: findings []
-    prior_case html_closing_tag_30_visible_words: findings []
-    prior_case internal_trailing_image: findings [[1, 31]]
-    prior_case internal_noninterrupting_ordered_marker: findings [[1, 36]]
-    prior_case internal_definition_inside_paragraph: findings [[1, 37]]
-    prior_case multiline_heading_wrong_fragment_cli: expected exit 1, actual 1
-    prior_case closing_html_tag_boundary_cli: expected exit 0, actual 0
-    prior_case non_utf8_links: expected exit 1, actual 1
-    prior_case non_utf8_style: expected exit 1, actual 1
-    new_case F1_setext_boundary: required exit 1, actual 1
-    new_case F1_thematic_boundary: required exit 1, actual 1
-    new_case F1_premature_split_repairing: required exit 1, actual 1
-    new_case F2_indented_fence: required exit 1, actual 1
-    new_case F2_list_fence_scope: required exit 1, actual 1
-    new_case F3_reference_destination: required exit 1, actual 1
-    new_case F3_html_attribute: required exit 1, actual 1
-    new_case F1_premature_split_words: required exit 1, actual 1
-    new_case F2_indented_fence_words: required exit 1, actual 1
-    new_case F4_pipe_prose: required exit 1, actual 1
-    new_case F4_quote_underline: required exit 1, actual 1
-    new_case F4_indented_hash_continuation: required exit 1, actual 1
-    silent_acceptances 0: findings None
+## 1. Mutation probe (internal round 4 script, re-aimed)
 
-== 3. Regression tests: fail on the round 3 gate code (d8037dd tools/), pass on this head
-The head's tools/test_doc_checks.py was run against d8037dd's three gate modules (no markdown-it-py needed there), then against this head.
-CommandLine.test_counterexamples_fail_both_gates: 2 failing before; after: ok
-LinkChecks.test_ignore_external_urls_code_and_comments: 1 failing before; after: ok
-LinkChecks.test_link_shaped_text_is_reported: 4 failing before; after: ok
-LinkChecks.test_multiline_setext_heading_is_reported: 1 failing before; after: ok
-LinkCounterexamples.test_backticks_inside_destinations_and_attributes: 3 failing before; after: ok
-LinkCounterexamples.test_code_spans_end_where_commonmark_ends_them: 3 failing before; after: ok
-LinkCounterexamples.test_definitions_in_containers_and_wrapped: 3 failing before; after: ok
-LinkCounterexamples.test_heading_slugs_use_rendered_text: 2 failing before; after: ok
-LinkCounterexamples.test_indented_and_contained_fences_end_where_commonmark_ends_them: 3 failing before; after: ok
-LinkCounterexamples.test_only_rendered_headings_and_html_attributes_are_anchors: 4 failing before; after: ok
-LinkCounterexamples.test_short_html_comments_hide_nothing_after_them: 3 failing before; after: ok
-StyleChecks.test_code_comments_headings_and_tables_are_not_paragraphs: 1 failing before; after: ok
-StyleCounterexamples.test_an_indented_fence_line_is_code_and_hides_nothing_after_it: 1 failing before; after: ok
-StyleCounterexamples.test_code_spans_end_where_commonmark_ends_them: 1 failing before; after: ok
-StyleCounterexamples.test_email_autolinks_count: 1 failing before; after: ok
-StyleCounterexamples.test_indented_continuation_lines_are_prose: 1 failing before; after: ok
-StyleCounterexamples.test_paragraph_before_a_quoted_thematic_break: 1 failing before; after: ok
-StyleCounterexamples.test_pipe_line_without_a_delimiter_row_is_prose: 3 failing before; after: ok
-StyleCounterexamples.test_quoted_paragraph_before_an_unquoted_underline: 2 failing before; after: ok
-StyleCounterexamples.test_tag_shaped_text_that_is_not_html_counts: 2 failing before; after: ok
-StyleCounterexamples.test_words_in_any_script_count: 2 failing before; after: ok
-total failing (sub)tests before: 44; tests after: 50, all ok: True
-Round 3 tools: FAILED (failures=40, errors=4)
-This head: OK (Ran 50 tests in 0.040s)
+Command: <venv>/bin/python -I scripts/mutate_r5.py <clone>/tools <scratch>
 
-== 4. Coverage: link sites and anchors on this head's guides, round 3 parser against this head's parser (scripts/compare_sites_r4.py)
-old sites: 131; new sites: 134
+mutate_r5.py is the reviewer's mutate_r4.py with three mutants re-aimed at moved code and three added:
+- link-boundary now drops the link check's boundary="\0" argument (the sentinel moved there from rendered_text).
+- contraction now targets the LETTERS form of the contraction group.
+- added: underscore-word (LETTERS back to \w+), link-sentinel-words (default boundary back to NUL), link-boundary-noop.
+- startendtag is NOT-APPLIED: the redundant alias line is deleted, as the reviewer's verification step expects.
+
+```
+--- mutate_r4.py (internal review packet)
++++ scripts/mutate_r5.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-"""Mutation probe for the round 4 documentation gates of PR #32 (markdown-it-py token-stream code).
++"""Mutation probe, re-aimed at the round 5 code, for the round 4 documentation gates of PR #32 (markdown-it-py token-stream code).
+ 
+ Usage: python3 -I mutate_r4.py TOOLS_DIR SCRATCH_DIR
+   TOOLS_DIR: tools/ of the reviewed tree (read only; never edited).
+@@ -28,7 +28,7 @@
+     ("escape-kept", "doc_common.py",
+      'parts.append(escape if escape is not None and child.info == "escape" else child.content)',
+      "parts.append(child.content)", "an escaped bracket is not link-shaped text"),
+-    ("link-boundary", "doc_common.py", 'parts.append("\\0")  # keeps', "pass  # keeps",
++    ("link-boundary", "check_doc_links.py", 'escape="\\0", boundary="\\0")', 'escape="\\0")',
+      "text before and after a link cannot join into link-shaped text"),
+     ("slug-connector", "check_doc_links.py", '\n            or unicodedata.category(c) == "Pc")', ")",
+      "slug keeps connector punctuation such as '_'"),
+@@ -57,7 +57,13 @@
+     ("link-shaped-reference", "check_doc_links.py", r're.compile(r"\[[^\0]*?\][(\[]")',
+      r're.compile(r"\[[^\0]*?\]\(")', "bracketed text followed by '[' is link-shaped"),
+     ("max-words", "check_doc_style.py", "if count > MAX_WORDS:", "if count > MAX_WORDS + 1:", "the 30-word limit"),
+-    ("contraction", "doc_common.py", r"""(?:['’]\w+)?""", "", "a contraction counts once"),
++    ("contraction", "doc_common.py", r"""(?:['’]{LETTERS})?""", "", "a contraction counts once"),
++    ("underscore-word", "doc_common.py", r'LETTERS = r"[^\W_]+"', r'LETTERS = r"\w+"',
++     "an underscore ends a run of letters (R986-4-F1)"),
++    ("link-sentinel-words", "doc_common.py", 'boundary=""):', 'boundary="\\0"):',
++     "a link label joins the words around it when counting (R986-4-F2)"),
++    ("link-boundary-noop", "doc_common.py", "parts.append(boundary)", "pass",
++     "the link check's boundary sentinel is written at link edges"),
+ ]
+ 
+ for name, file, old, new, behaviour in MUTANTS:
+```
+
+```
+KILLED   softbreak-lines: inline_children counts soft and hard breaks for the line number [doc_common.py]
+KILLED   html-inline-lines: a raw tag spanning lines advances the line number [doc_common.py]
+KILLED   escape-kept: an escaped bracket is not link-shaped text [doc_common.py]
+KILLED   link-boundary: text before and after a link cannot join into link-shaped text [check_doc_links.py]
+KILLED   slug-connector: slug keeps connector punctuation such as '_' [check_doc_links.py]
+KILLED   slug-marks: slug keeps combining marks [check_doc_links.py]
+KILLED   html-src: src attributes in raw HTML are checked [check_doc_links.py]
+KILLED   html-name: name attributes in raw HTML are anchors [check_doc_links.py]
+NOT-APPLIED startendtag: edit text found 0 times in doc_common.py
+KILLED   bare-url: bare URLs add no words [doc_common.py]
+KILLED   definitions: every reference definition is checked [check_doc_links.py]
+KILLED   html-block-attrs: attributes of HTML blocks are read [doc_common.py]
+KILLED   html-inline-attrs: attributes of inline HTML are read [doc_common.py]
+KILLED   text-join: escapes stay separate tokens [doc_common.py]
+KILLED   table: GitHub tables are not paragraphs [doc_common.py]
+KILLED   raw-html: raw HTML is parsed [doc_common.py]
+KILLED   heading-code: heading code spans are in the slug [check_doc_links.py]
+KILLED   link-shaped-code: code spans are not link-shaped text [check_doc_links.py]
+KILLED   link-shaped-reference: bracketed text followed by '[' is link-shaped [check_doc_links.py]
+KILLED   max-words: the 30-word limit [check_doc_style.py]
+KILLED   contraction: a contraction counts once [doc_common.py]
+KILLED   underscore-word: an underscore ends a run of letters (R986-4-F1) [doc_common.py]
+KILLED   link-sentinel-words: a link label joins the words around it when counting (R986-4-F2) [doc_common.py]
+KILLED   link-boundary-noop: the link check's boundary sentinel is written at link edges [doc_common.py]
+```
+
+## 2. External round 4 probes at this head
+
+Command: <venv>/bin/python -B <review packet>/review_probes.py <clone> <scratch>/probes (the script unchanged)
+
+Result: 1 mismatch of 15. The mismatch is published_ethernet_guide: the script reads line 159 of docs/network/pb2-ethcap.md, which after the rewrap holds 20 words and exits 0.
+The reviewer expected this fixture to fail until the wording was corrected. The original 31-word text is pinned by StyleChecks.test_underscores_are_not_letters, which reports 31.
+
+case | expected words | actual words | expected exit | actual exit | mismatch
+published_ethernet_guide | 31 | [20] | 1 | 0 | True
+underscore_separator | 31 | [31] | 1 | 1 | False
+underscore_punctuation | 30 | [30] | 0 | 0 | False
+linked_compound | 30 | [30] | 0 | 0 | False
+linked_contraction | 30 | [30] | 0 | 0 | False
+plain_compound | 30 | [30] | 0 | 0 | False
+plain_contraction | 30 | [30] | 0 | 0 | False
+unicode_control | 31 | [31] | 1 | 1 | False
+url_and_code_control | 30 | [30] | 0 | 0 | False
+indented_code | None | None | 0 | 0 | False
+unused_multiline_definition | None | None | 1 | 1 | False
+rendered_link | None | None | 1 | 1 | False
+link_shaped_text | None | None | 1 | 1 | False
+escaped_link_shape | None | None | 0 | 0 | False
+html_attributes | None | None | 1 | 1 | False
+summary: {'mismatches': 1, 'cases': 15}
+
+## 3. This head's tests against 04ae310's gate code
+
+Command: copy 04ae310's doc_common.py, check_doc_links.py, check_doc_style.py beside this head's test_doc_checks.py; <venv>/bin/python -B -m unittest discover -v
+
+The word-rule tests fail on the old code. The raw HTML, anchor, slug and line tests pass there: that behaviour was already correct and is now pinned, as the mutation probe shows.
+
+```
+  test_link_labels_join_the_text_around_them (test_doc_checks.StyleChecks.test_link_labels_join_the_text_around_them) (word='well-[known](https://example.org)') ... FAIL
+  test_link_labels_join_the_text_around_them (test_doc_checks.StyleChecks.test_link_labels_join_the_text_around_them) (word='do[n’t](https://example.org)') ... FAIL
+test_link_labels_join_the_text_around_them (test_doc_checks.StyleChecks.test_link_labels_join_the_text_around_them) ... FAIL
+test_underscores_are_not_letters (test_doc_checks.StyleChecks.test_underscores_are_not_letters) ... ERROR
+ERROR: test_underscores_are_not_letters (test_doc_checks.StyleChecks.test_underscores_are_not_letters)
+IndexError: list index out of range
+FAIL: test_link_labels_join_the_text_around_them (test_doc_checks.StyleChecks.test_link_labels_join_the_text_around_them) (word='well-[known](https://example.org)')
+AssertionError: Lists differ: [(1, 31, 'word word word word word word wo[122 chars]wn')] != []
+FAIL: test_link_labels_join_the_text_around_them (test_doc_checks.StyleChecks.test_link_labels_join_the_text_around_them) (word='do[n’t](https://example.org)')
+AssertionError: Lists differ: [(1, 31, 'word word word word word word wo[117 chars]’t')] != []
+FAIL: test_link_labels_join_the_text_around_them (test_doc_checks.StyleChecks.test_link_labels_join_the_text_around_them)
+AssertionError: 32 != 31
+Ran 57 tests in 0.033s
+FAILED (failures=3, errors=1)
+```
+
+## 4. Link sites and anchors, 04ae310 gate code against this head, on this head's documents
+
+Command: <venv>/bin/python -B scripts/compare_sites_r5.py <old tools> <clone>/tools <clone>
+
+```
+old sites: 134; new sites: 134
 only old: []
-only new: [(('docs/build/sd-card.md', 'https://bootlin.com/blog/workaround-for-creating-bootable-fat-partition-for-beagle-bone-am335x-on-recent-distros/'), 1), (('docs/build/sd-card.md', 'https://github.com/dosfstools/dosfstools/issues/165'), 1), (('docs/reference/overview.md', 'mailto:<redacted>'), 1)]
-anchor differences (only old, only new): {'docs/testing/tdm8-validation.md': (['tdm8-link-bring-up-and-validation-log-ax7101-j11--am62x-mcasp1'], ['tdm8-link-bring-up-and-validation-log-ax7101-j11---am62x-mcasp1'])}
-The three extra sites are autolinks, which are external and so not checked; the mailto target is redacted here.
-The one anchor difference is the tdm8-validation.md title, which holds the text '<->'. CommonMark renders it as text, so GitHub's slug keeps its hyphen; the round 3 parser removed it as if it were a tag. No document links to that anchor.
+only new: []
+anchor differences: {}
+```
