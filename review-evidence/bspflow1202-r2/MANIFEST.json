@@ -1,0 +1,23 @@
+{
+ "base": "04ae310052beccb8b4f01e763503a8ebf2f350a5",
+ "branch": "bsp-workflow",
+ "files": {
+  "README.md": "83f26210b5410e26ebb25fbe43efa41675c57b7520a34e4ca53d05d1e9147d5f",
+  "act/steps.txt": "01d7c597c3cb1ee73346d68dbdaf275a67195a45c3e61f4ee3b80e4ab071a278",
+  "checks.txt": "ddad0b1c0e1ad71c9abb40e62132cbc14600bae4530d86a11291d551b1502538",
+  "findings-response.md": "ff94aa14f168f348935b3c62beca465b5b333cfe4e721234379946e29d5ddd7e",
+  "local-ci/allowed_signers": "4b2a05d33e8008bad44f87e796955c644329b53c8c16055b59624a356a46a24d",
+  "local-ci/manifest.json": "8efbbb15eb86fc1eb6a6b129d9542b21a3acf082e92c29ef0668b4f08c65f314",
+  "local-ci/manifest.json.sig": "cfdae8262cafb065e0a845f5940ac86acabdbf42d8aafd541c702138936d7c49",
+  "mutants.py": "034428ef2655720f79e6470576b0ed338f92ada43005e7c8e8624e62fba5a5c0",
+  "mutants.txt": "a6a65192506afbd43264a37760f73ccd80775936441b59ed55763df9454f6118",
+  "selftest.txt": "6ff5d5dc6b6ea191163d6509a78078f07c2852447ee942e3ce3bb6fdbf091ec2"
+ },
+ "head": "a873c4d50daf31d2694e62bbdb4444197bcc6f65",
+ "lane": "bspflow1202",
+ "local_ci_manifest_sha256": "8efbbb15eb86fc1eb6a6b129d9542b21a3acf082e92c29ef0668b4f08c65f314",
+ "previous_round_head": "ebd7f92af06a7245abe6d4e2c0f5682c09fe8cbb",
+ "repository": "kebag-logic/ti-sitara-am65x-bsp",
+ "round": 2,
+ "tree": "f8f02ae4773e412e6ed669cef1c4f5dcd13a131a"
+}
