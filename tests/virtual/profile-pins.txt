@@ -1,7 +1,8 @@
 # The Milan bridge service script versions guest-profile.sh edits, one per line:
 # the script's name, the sha256 of the whole file, and the first and last line of
 # its start(): its "start() {" line, and the first line after it that is exactly
-# "}" (docs/virtual-testing.md, How the profile checks a script). Each line
+# "}" (docs/virtual-testing.md, How the profile checks a script). Four fields;
+# line numbers in decimal, from 1, with no leading zero. Each line
 # records a maintainer's reading of that exact file: those lines are its one
 # top-level definition of start(), its dispatch runs start() alone for "start",
 # and nothing at the top level redefines, unsets, aliases or bypasses it. Any

@@ -100,17 +100,27 @@ Each pin names the script, the sha256 of the whole file, and the first and last 
 
 A maintainer adds a pin after reading that exact file. Those lines are its one top-level `start()`, and its dispatch runs `start()` alone for `start`.
 
+Nothing at the top level of that file redefines, unsets, aliases or bypasses `start()`.
+
 The profile replaces exactly those lines with its own `start()`. Every other byte and the file's mode stay as the image has them. The report records the version's sha256.
 
 Any other version is refused, with one line naming the script and its sha256. So a changed script is read again before the profile edits it.
 
-Before any change, the profile checks the pin itself. It must hold two line numbers of at least 1.
+Before any change, the profile checks the pin itself. It must have four fields, and its two line numbers must be decimal, at least 1, with no leading zero.
 
 The first line must be `start() {`. The second must be the first line after it that is exactly `}`.
 
 That check refuses a pin ending on another function's closing brace. It is not a parser, so a `start()` holding a line that is exactly `}` cannot be pinned.
 
-A path the profile edits, or a directory on its way, may not be a symbolic link. The host would resolve it outside the image, so the profile refuses it.
+Every path the profile reads or writes, and every directory on its way, is checked first. A symbolic link there is refused: the host would resolve it outside the image.
+
+A FIFO or device where the profile reads or writes a file, or a file where it needs a directory, is refused. Each refusal is one line naming the path.
+
+The profile writes below the root only through that check. It builds new files in a private directory of its own, then writes them in place.
+
+Names an input chooses for the host to open are checked the same way, for example a bundle's rootfs file or `/boot/Image`.
+
+Such a name is refused if it holds a NUL or `..`, is absolute, or leads out of the input through a link.
 
 To add a pin for a new version:
 

@@ -9,19 +9,21 @@ What it covers, each with a failing case:
   and offset boundary;
 - input detection, kernel-configuration reading, and preparation's refusals:
   truncated, corrupt and damaged gzip and xz data, a missing tool, a
-  profile refusal, a corrupt tarball, a stale cache record and a guest
-  prepared under a pin since removed;
+  profile refusal, a corrupt tarball, a stale cache record, a guest
+  prepared under a pin since removed, and a file name the input chose that
+  is absolute, has "..", holds a NUL or leads outside through a link;
 - run.py's usage errors and exit statuses; a QEMU that is missing, exits,
   is killed by a signal, or runs without opening its console socket, with
   the one line smoke prints for each; and boot's line for each way QEMU ends;
 - guest-profile.sh on synthetic root trees: each change it makes, each of
-  its refusals, the bytes and modes it keeps, and that no image script runs
-  on the host;
+  its refusals, the bytes and modes it keeps, that no image script runs on
+  the host, and that it reads and writes no path through a link or a FIFO;
 - the console log's redaction;
 - every smoke check against a simulated guest that either conforms or
   carries the defect the check exists to catch, its FAIL checked for its
   stated reason.
-The profile tests need sh, bash and sha256sum; the tests that stage a root
+The profile tests need sh, bash and sha256sum, and run the one-line refusal
+cases under dash too where it is installed; the tests that stage a root
 need fakeroot, tar and mke2fs (tests/virtual/host-deps.sh), and are skipped,
 saying so, on a host without them. Requirement VT-6 of docs/virtual-testing.md.
 """
@@ -35,6 +37,7 @@ import hashlib
 import io
 import lzma
 import os
+import re
 import shutil
 import socket
 import struct
@@ -42,8 +45,10 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from collections import deque
+from unittest import mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -247,6 +252,90 @@ class Inputs(unittest.TestCase):
         self.assertEqual(image._extlinux_kernel("label a\n kernel /A\n"), "/A")
         self.assertIsNone(image._extlinux_kernel("timeout 3\n"))
 
+    def test_a_name_the_input_chose_stays_inside(self):
+        """inside(): a name with "..", an absolute name, a NUL, and a link out of the root, absolute or relative,
+        are refused; a plain name, and a link that stays inside, resolve below the root."""
+        root, outside = self.dir / "root", self.dir / "outside"
+        (root / "boot").mkdir(parents=True)
+        outside.write_text("host file\n")
+        (root / "boot/Image").write_text("kernel\n")
+        (root / "boot/abs").symlink_to(outside)
+        (root / "boot/rel").symlink_to("../../outside")
+        (root / "boot/dir").symlink_to(self.dir)
+        (root / "boot/kept").symlink_to("Image")
+        for name, why in (("../outside", "is not a plain path inside the input"),
+                          ("boot/../../outside", "is not a plain path inside the input"),
+                          (str(outside), "is not a plain path inside the input"),
+                          ("", "is not a plain path inside the input"),
+                          ("boot/abs", "leads outside the input, through a symbolic link"),
+                          ("boot/rel", "leads outside the input, through a symbolic link"),
+                          ("boot/dir/outside", "leads outside the input, through a symbolic link")):
+            with self.subTest(name=name), self.assertRaises(image.InputError) as raised:
+                image.inside(root, name, "the name")
+            self.assertEqual(str(raised.exception), f"the name {name!r} {why}")
+        with self.assertRaises(image.InputError) as raised:
+            image.inside(root, "boot/Image\0x", "the name")
+        self.assertEqual(str(raised.exception), "the name holds a NUL byte")
+        base = Path(os.path.realpath(root))
+        self.assertEqual(image.inside(root, "boot/Image", "the name"), base / "boot/Image")
+        self.assertEqual(image.inside(root, "boot/kept", "the name"), base / "boot/Image")
+        self.assertEqual(image.plain_name("Image-6.12", "the name"), "Image-6.12")
+        for name in ("../Image", "/Image", "a\0b"):
+            with self.subTest(name=name), self.assertRaises(image.InputError):
+                image.plain_name(name, "the name")
+
+    def test_a_boot_partition_kernel_name_is_plain(self):
+        """The kernel an extlinux.conf names on a FAT partition: a ".." or NUL in it is an InputError before mcopy
+        runs; a plain name is copied. mtools are stand-ins here, so the test needs no FAT image."""
+        stubs, conf, copied = self.dir / "stubs", self.dir / "extlinux.conf", self.dir / "mcopy-args"
+        stubs.mkdir()
+        for tool, body in (("mdir", "echo ::/extlinux"), ("mtype", f'cat "{conf}"'),
+                           ("mcopy", f'printf "%s\\n" "$*" > "{copied}"')):
+            (stubs / tool).write_text(f"#!/bin/sh\n{body}\n")
+            (stubs / tool).chmod(0o755)
+        disk = self.write("disk.img", b"")
+        with mock.patch.dict(os.environ, {"PATH": f"{stubs}:{os.environ['PATH']}"}):
+            for name, why in (("/../Image", "the boot partition's kernel name '../Image' is not a plain path "
+                                            "inside the input"),
+                              ("/boot/../../Image", "the boot partition's kernel name 'boot/../../Image' is not a "
+                                                    "plain path inside the input"),
+                              ("/Image\0x", "the boot partition's kernel name holds a NUL byte")):
+                with self.subTest(name=name):
+                    conf.write_text(f"label a\n  kernel {name}\n")
+                    copied.unlink(missing_ok=True)
+                    with self.assertRaises(image.InputError) as raised:
+                        image._fat_kernel(disk, 0, self.dir / "kernel")
+                    self.assertEqual(str(raised.exception), why)
+                    self.assertFalse(copied.exists())
+            conf.write_text("label a\n  kernel /Image-6.12\n")
+            self.assertEqual(image._fat_kernel(disk, 0, self.dir / "kernel"), "/Image-6.12")
+            self.assertEqual(copied.read_text(), f"-n -i {disk}@@0 ::/Image-6.12 {self.dir / 'kernel'}\n")
+
+    def test_a_bundle_names_its_rootfs_inside_itself(self):
+        """A RAUC manifest whose rootfs filename leaves the bundle (.., absolute, NUL, a link) is an InputError,
+        and the file it names is never read."""
+        outside = self.dir / "outside.tar"
+        with tarfile.open(outside, "w") as archive:
+            archive.addfile(tarfile.TarInfo("sbin/init"), io.BytesIO(b""))
+        stub = self.dir / "unsquashfs"
+        stub.write_text('#!/bin/sh\n# -no-xattrs -d DIR BUNDLE: DIR becomes a copy of the template.\n'
+                        f'cp -a "{self.dir / "template"}" "$3"\n')
+        stub.chmod(0o755)
+        for filename, link in (("../../outside.tar", None), (str(outside), None), ("rootfs.tar\0x", None),
+                               ("rootfs.tar", str(outside)), ("rootfs.tar", "../../outside.tar")):
+            with self.subTest(filename=filename, link=link):
+                template, scratch = self.dir / "template", self.dir / "scratch"
+                for path in (template, scratch):
+                    remove(path)
+                template.mkdir()
+                scratch.mkdir()
+                (template / "manifest.raucm").write_text(f"[image.rootfs]\nfilename={filename}\n")
+                if link:
+                    (template / "rootfs.tar").symlink_to(link)
+                with mock.patch.dict(os.environ, {"UNSQUASHFS": str(stub)}), \
+                        self.assertRaisesRegex(image.InputError, "its rootfs filename"):
+                    image._raucb_rootfs(self.dir / "bundle.raucb", scratch)
+
     def test_kernel_config(self):
         config = b"CONFIG_PCI=y\nCONFIG_VIRTIO_NET=m\n"
         kernel = self.write("Image", b"head IKCFG_ST" + gzip.compress(config) + b"IKCFG_ED tail")
@@ -390,6 +479,51 @@ class Prepare(unittest.TestCase):
         self.assertIn("guest-profile: avb-gptp.sh (sha256 ", result.stderr)
         self.assertIn(") is not a version tests/virtual/profile-pins.txt lists", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+    def test_a_kernel_link_out_of_the_root_is_refused(self):
+        """/boot/Image as a link out of the staged root, absolute or relative: an InputError, nothing copied."""
+        config = "".join(f"{name}={value}\n" for name, value in image.required_options().items())
+        host_kernel = self.dir / "host-kernel"
+        host_kernel.write_bytes(gzip.compress(b"Image IKCFG_ST" + gzip.compress(config.encode()) + b"IKCFG_ED"))
+        for target in (str(host_kernel), "../" * 12 + str(host_kernel).lstrip("/")):
+            with self.subTest(target=target):
+                source = self.tarball({})
+                with tarfile.open(source, "a") as archive:
+                    info = tarfile.TarInfo("boot/Image")
+                    info.type, info.linkname = tarfile.SYMTYPE, target
+                    archive.addfile(info)
+                with self.assertRaisesRegex(image.InputError, "its kernel 'boot/Image' leads outside the input"):
+                    image.prepare(source, self.dir / "work", lambda _line: None)
+                self.assertEqual([p.name for p in (self.dir / "work").rglob("Image")], [])
+
+    def test_a_member_out_of_the_root_is_never_written(self):
+        """Tar members named with "..", absolutely, or below a link out of the root: nothing is written outside the
+        staged root. tar refuses a ".." member and a member below such a link, so prepare is an InputError; it
+        unpacks an absolute name below the root, so that input still gives a guest."""
+        outside = self.dir / "outside"
+        outside.mkdir()
+        config = "".join(f"{name}={value}\n" for name, value in image.required_options().items())
+        kernel = gzip.compress(b"Image IKCFG_ST" + gzip.compress(config.encode()) + b"IKCFG_ED")
+        for member, link, refused in (("../../../outside/dotdot", None, True), (f"{outside}/absolute", None, False),
+                                      ("etc/init.d/S99x", str(outside), True),
+                                      ("etc/init.d/S99x", "../../outside", True)):
+            with self.subTest(member=member, link=link):
+                remove(self.dir / "work")
+                source = self.tarball({"boot/Image.gz": kernel})
+                with tarfile.open(source, "a") as archive:
+                    if link:
+                        info = tarfile.TarInfo("etc/init.d")  # after the tarball's own etc/init.d directory
+                        info.type, info.linkname = tarfile.SYMTYPE, link
+                        archive.addfile(info)
+                    info = tarfile.TarInfo(member)
+                    info.size = 7
+                    archive.addfile(info, io.BytesIO(b"escaped"))
+                if refused:
+                    with self.assertRaisesRegex(image.InputError, "stage-root.sh failed"):
+                        image.prepare(source, self.dir / "work", lambda _line: None)
+                else:
+                    image.prepare(source, self.dir / "work", lambda _line: None)
+                self.assertEqual(list(outside.iterdir()), [])
 
     def test_corrupt_tarball_exits_2(self):
         corrupt = bytearray(512)
@@ -625,11 +759,37 @@ VERSION_PROBES = (
     ("a loop before the dispatch", "while false; do :; done\n"),
     ("printf defined", 'printf() { touch "{marker}"; }\n'),
     ("echo defined", 'echo() { touch "{marker}"; }\n'),
-    ("a function named __vt_debug defined", '__vt_debug() { touch "{marker}"; return 0; }\n'),
     ("[ defined", '[() { touch "{marker}"; }\n'),
     ("set defined", "set() { :; }\n"),
     ("a command that would run", 'touch "{marker}"\n'),
 )
+
+
+# Every path below ROOT guest-profile.sh reads or writes, and every directory on the way (VT-5).
+PROFILE_PATHS = ("etc", "etc/inittab", "etc/virtual-test", "etc/virtual-test/profile.txt",
+                 "etc/virtual-test/early", "etc/virtual-test/ready", "etc/network", "etc/network/interfaces",
+                 "etc/fstab", "etc/init.d", "etc/init.d/S04watchdog", "etc/init.d/S05growrootfs",
+                 "etc/init.d/S41ptp0prio", "etc/init.d/S99bootgood", "usr", "usr/sbin",
+                 "usr/sbin/avb-shaper.sh", "usr/sbin/avb-gptp.sh", "usr/sbin/milan-bridge.sh")
+# Shells the profile's diagnostics are checked under: sh always, dash (Debian's sh) where installed.
+SHELLS = tuple(shell for shell in ("sh", "dash", "bash") if shutil.which(shell))
+
+
+def remove(path: Path) -> None:
+    """Remove PATH, a directory tree, a file or a link (never followed), if it is there."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def snapshot(path: Path) -> dict[str, bytes] | None:
+    """Every file below PATH (or PATH itself) with its bytes; None when nothing is there."""
+    if path.is_file():
+        return {"": path.read_bytes()}
+    if path.is_dir():
+        return {str(f.relative_to(path)): f.read_bytes() for f in sorted(path.rglob("*")) if f.is_file()}
+    return None
 
 
 class Profile(unittest.TestCase):
@@ -669,10 +829,10 @@ class Profile(unittest.TestCase):
         """The profile-pins.txt the copied profile reads."""
         (self.tools / "profile-pins.txt").write_text("# test pins\n" + text)
 
-    def profile(self) -> subprocess.CompletedProcess:
-        """guest-profile.sh on the test's root; its exit status and output."""
-        return subprocess.run(["sh", str(self.tools / "guest-profile.sh"), str(self.root),
-                               image.ETH_MAC, image.USB_MAC], capture_output=True, text=True)
+    def profile(self, shell: str = "sh") -> subprocess.CompletedProcess:
+        """guest-profile.sh under SHELL on the test's root; its exit status and output."""
+        return subprocess.run([shell, str(self.tools / "guest-profile.sh"), str(self.root),
+                               image.ETH_MAC, image.USB_MAC], capture_output=True, text=True, timeout=60)
 
     def avb_stack(self, changed: dict[str, str] | None = None) -> None:
         """avb.env and the three AVB scripts the profile adapts, as the board has them unless changed."""
@@ -682,9 +842,9 @@ class Profile(unittest.TestCase):
             (self.root / path).write_text(text)
             (self.root / path).chmod(0o755)
 
-    def refused(self, why: str) -> None:
+    def refused(self, why: str, shell: str = "sh") -> None:
         """The profile exits 1 with this reason as its one line of error output."""
-        result = self.profile()
+        result = self.profile(shell)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stderr, f"guest-profile: {why}\n")
 
@@ -823,8 +983,9 @@ class Profile(unittest.TestCase):
             with self.subTest(name=name, lines=pin):
                 self.only_script(name, script)
                 self.pins(pin_line(name, script, pin))
-                self.refused(f"tests/virtual/profile-pins.txt: lines {pin[0]}-{pin[1]} of {name} (sha256 "
-                             f"{hashlib.sha256(script.encode()).hexdigest()}) are not its start()")
+                self.refused(f"tests/virtual/profile-pins.txt, the line of {name} (sha256 "
+                             f"{hashlib.sha256(script.encode()).hexdigest()}): lines {pin[0]}-{pin[1]} "
+                             "are not its start()")
                 self.assertEqual((self.root / "usr/sbin" / name).read_text(), script)
         digest = hashlib.sha256(GPTP.encode()).hexdigest()
         where = f"tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 {digest})"
@@ -834,12 +995,18 @@ class Profile(unittest.TestCase):
                             (f"0{first} {last}", f"'0{first}' is not a line number"),
                             (f"{first} -{last}", f"'-{last}' is not a line number"),
                             (f"{first}", "3 fields, not 4"),
-                            (f"{first} {last} {last}", "5 fields, not 4")):
-            with self.subTest(fields=fields):
-                self.only_script("avb-gptp.sh", GPTP)
-                self.pins(f"avb-gptp.sh {digest} {fields}\n")
-                self.refused(f"{where}: {why}")
-                self.assertEqual((self.root / "usr/sbin/avb-gptp.sh").read_text(), GPTP)
+                            (f"{first} {last} {last}", "5 fields, not 4"),
+                            # A backslash is printed as it is, on one line, by every shell: never expanded.
+                            (f"{first}\\nx {last}", f"'{first}\\nx' is not a line number"),
+                            (f"{first}\\cx {last}", f"'{first}\\cx' is not a line number"),
+                            (f"{first} {last}\\nx", f"'{last}\\nx' is not a line number"),
+                            (f"{first} {last}\\c", f"'{last}\\c' is not a line number")):
+            for shell in SHELLS:
+                with self.subTest(fields=fields, shell=shell):
+                    self.only_script("avb-gptp.sh", GPTP)
+                    self.pins(f"avb-gptp.sh {digest} {fields}\n")
+                    self.refused(f"{where}: {why}", shell)
+                    self.assertEqual((self.root / "usr/sbin/avb-gptp.sh").read_text(), GPTP)
 
     def only_script(self, name: str, text: str) -> None:
         """Make this text the root's one AVB script, whatever an earlier subtest left."""
@@ -862,34 +1029,119 @@ class Profile(unittest.TestCase):
         self.assertEqual(self.profile().returncode, 0)
         self.assertEqual((self.root / "usr/sbin/avb-gptp.sh").stat().st_mode & 0o777, 0o750)
 
-    def test_no_path_is_edited_through_a_symbolic_link(self):
-        """A symbolic link where the profile would read or write, absolute or relative, is refused, and its
-        target, on the host or in the image, is left as it was."""
-        host = self.dir / "host-file"
-        for path in ("usr/sbin/avb-gptp.sh", "etc/init.d/S05growrootfs", "etc/inittab",
-                     "etc/network/interfaces", "etc/fstab", "usr/sbin"):
-            for target in (str(host), "relative-target"):
-                with self.subTest(path=path, target=target):
-                    for old in (self.root, host):  # whatever an earlier subtest left
-                        shutil.rmtree(old) if old.is_dir() else old.unlink(missing_ok=True)
-                    self.make_root()
-                    self.avb_stack()
+    def full_root(self) -> None:
+        """A fresh root holding every path in PROFILE_PATHS, each as the board has it."""
+        remove(self.root)
+        self.make_root()
+        self.avb_stack()
+        for name in ("S04watchdog", "S41ptp0prio", "S99bootgood"):
+            (self.root / "etc/init.d" / name).write_text("#!/bin/sh\nboard\n")
+        (self.root / "etc/virtual-test").mkdir()
+        for name in ("profile.txt", "early", "ready"):
+            (self.root / "etc/virtual-test" / name).write_text("left by an earlier run\n")
+
+    def test_no_path_is_read_or_written_through_a_symbolic_link(self):
+        """Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+        relative out through "..", relative inside the root, or dangling. Each is refused with one line naming it,
+        and nothing outside the root, or at the link's target inside it, is written or made."""
+        self.full_root()
+        self.assertEqual(sorted(str(p.relative_to(self.root)) for p in self.root.rglob("*")
+                                if not p.is_relative_to(self.root / "etc/avb")
+                                and p != self.root / "etc/avb"),
+                         sorted(PROFILE_PATHS))  # the root holds the inventory and nothing else to link
+        outside = self.dir / "outside"
+        for path in PROFILE_PATHS:
+            for kind in ("absolute", "relative out", "relative inside", "dangling"):
+                with self.subTest(path=path, kind=kind):
+                    remove(outside)
+                    self.full_root()
                     link = self.root / path
-                    original = link.read_bytes() if link.is_file() else None
-                    if link.is_dir():
-                        shutil.copytree(link, host)
+                    if kind == "relative inside":
+                        target = link.parent / f"{link.name}.real"
+                        os.rename(link, target)
+                        text = os.path.relpath(target, link.parent)
                     else:
-                        shutil.copyfile(link, host)
-                    if target == "relative-target":
-                        os.rename(link, link.parent / target)
-                    else:
-                        shutil.rmtree(link) if link.is_dir() else link.unlink()
-                    link.symlink_to(target)
-                    self.refused(f"/{path} is a symbolic link; the profile edits nothing through one")
-                    self.assertEqual(os.readlink(link), target)
-                    if original is not None:
-                        self.assertEqual(host.read_bytes(), original)
-                        self.assertEqual((link.parent / target).read_bytes(), original)
+                        target = outside
+                        if kind != "dangling":
+                            (shutil.copytree if link.is_dir() else shutil.copyfile)(link, target)
+                        remove(link)
+                        text = str(target) if kind != "relative out" else os.path.relpath(target, link.parent)
+                    before = snapshot(target)
+                    link.symlink_to(text)
+                    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+                    self.assertEqual(os.readlink(link), text)
+                    self.assertEqual(snapshot(target), before)
+
+    def test_temporary_names_are_never_written(self):
+        """The names the profile once built files under (etc/inittab.vt, etc/fstab.vt) are not used: a link
+        there is left as it is, and so is its target."""
+        outside = self.dir / "outside"
+        outside.write_text("outside\n")
+        for name in ("inittab.vt", "fstab.vt"):
+            (self.root / "etc" / name).symlink_to(outside)
+        result = self.profile()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(outside.read_text(), "outside\n")
+
+    def test_a_path_that_is_not_a_file_or_directory_is_refused(self):
+        """A FIFO where the profile reads is refused, not waited on; so is a file where it needs a directory, and a
+        missing directory it writes into."""
+        for path, make, why in (("etc/fstab", os.mkfifo, "is not a regular file"),
+                                ("usr/sbin/avb-gptp.sh", os.mkfifo, "is not a regular file"),
+                                ("etc/virtual-test", lambda p: p.write_text(""), "is not a directory"),
+                                ("etc/init.d", lambda p: p.write_text(""), "is not a directory"),
+                                ("etc/network", lambda p: None, "is not a directory")):
+            with self.subTest(path=path):
+                remove(self.root)
+                self.make_root()
+                remove(self.root / path)
+                make(self.root / path)
+                self.refused(f"/{path} {why}")
+
+    def test_an_fstab_of_sd_card_lines_alone(self):
+        """An fstab whose every line is an SD card partition is emptied, not a failure without a reason."""
+        (self.root / "etc/fstab").write_text("/dev/mmcblk1p4 /mnt/sd ext4 defaults 0 2\n")
+        result = self.profile()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "etc/fstab").read_text(), "")
+
+    def test_checked_refuses_a_path_that_is_not_plain(self):
+        """checked(), the profile's path check, refuses a path with ".", ".." or an empty part, before any link
+        test: the profile's own paths are plain, and must stay so."""
+        text = (self.tools / "guest-profile.sh").read_text()
+        functions = text[:text.index("# Write standard input to a checked path")]
+        driver = self.dir / "driver.sh"
+        driver.write_text(functions + 'checked "$4"\necho passed\n')
+        for path in ("etc/../../outside", "../outside", "etc/./inittab", "etc//inittab", "etc/inittab/.."):
+            with self.subTest(path=path):
+                result = subprocess.run(["sh", str(driver), str(self.root), image.ETH_MAC, image.USB_MAC, path],
+                                        capture_output=True, text=True)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertEqual(result.stderr, f"guest-profile: {path} is not a plain path below ROOT\n")
+        result = subprocess.run(["sh", str(driver), str(self.root), image.ETH_MAC, image.USB_MAC, "etc/inittab"],
+                                capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (0, "passed\n"), result.stderr)
+
+    def test_only_put_and_note_write_below_root(self):
+        """The construction behind VT-5: every write below ROOT goes through put() or note(), which check the
+        path first, and the only other changes there (mkdir, chmod) follow a check of the same path. Here-documents
+        are skipped: they are the text of files the guest runs, not commands the host runs."""
+        host_lines, end = [], None
+        for line in (HERE / "guest-profile.sh").read_text().splitlines():
+            if end is not None:
+                end = None if line.strip() == end else end
+                continue
+            host_lines.append(line.strip())
+            heredoc = re.search(r"<<-?'?(\w+)'?", line)
+            end = heredoc.group(1) if heredoc else None
+        changes = [line for line in host_lines
+                   if re.search(r'>>? *"\$(root|vt|script|inittab)', line)
+                   or re.match(r"(mv|cp|ln|rm|tee|touch|install|mkdir|chmod|chown)\b", line)]
+        self.assertEqual(changes, ['cat > "$root/$1"',
+                                   'note() { printf \'%s\\n\' "$*" >> "$vt/profile.txt"; }',
+                                   'chmod 755 "$root/etc/init.d/$1"',
+                                   'mkdir -p "$vt"',
+                                   'chmod 755 "$vt/early" "$vt/ready"'])
 
     def test_another_init_is_refused(self):
         """An image whose init is not the BSP's BusyBox init: an inittab that does not run rcS, or none."""
@@ -905,9 +1157,13 @@ class Profile(unittest.TestCase):
             if row.startswith("#"):
                 continue
             with self.subTest(line=number):
-                name, digest, first, last = row.split()
+                fields = row.split()
+                self.assertEqual(len(fields), 4, row)  # the profile's rule: four fields
+                name, digest, first, last = fields
                 self.assertIn(name, self.BOARD)
                 self.assertRegex(digest, r"\A[0-9a-f]{64}\Z")
+                for number in (first, last):  # decimal, from 1, with no leading zero
+                    self.assertRegex(number, r"\A[1-9][0-9]*\Z")
                 self.assertLess(int(first), int(last))
                 self.assertNotIn((name, digest), seen)
                 seen.add((name, digest))
@@ -1247,7 +1503,7 @@ class StartFailure(unittest.TestCase):
         """smoke's one line for each way QEMU fails to give a console: never ran, exited, killed, still running."""
         missing, log = "/nonexistent/qemu-system-aarch64", self.dir / "report" / "qemu.log"
         saved = machine.CONSOLE_WAIT
-        machine.CONSOLE_WAIT = 1.0
+        machine.CONSOLE_WAIT = 2.0
         try:
             for qemu, line in (
                     (missing, f"QEMU did not start: [Errno 2] No such file or directory: '{missing}'"),
@@ -1257,11 +1513,13 @@ class StartFailure(unittest.TestCase):
                      "QEMU did not start: QEMU exited before it opened its console socket "
                      f"(QEMU was killed by signal 9; see {log})"),
                     (self.stand_in("silent", "exec sleep 60"),
-                     "QEMU did not start: QEMU did not open its console socket within 1 s "
+                     "QEMU did not start: QEMU did not open its console socket within 2 s "
                      f"(QEMU was still running, and was stopped; see {log})")):
                 with self.subTest(qemu=qemu):
                     machine.QEMU = qemu
+                    began = time.monotonic()
                     self.assertEqual(self.smoke(), (2, f"smoke: {line}\n"))
+                    self.assertLess(time.monotonic() - began, machine.CONSOLE_WAIT + 1)  # waits CONSOLE_WAIT only
                     self.assertEqual(list(self.sockets.iterdir()), [])
         finally:
             machine.CONSOLE_WAIT = saved

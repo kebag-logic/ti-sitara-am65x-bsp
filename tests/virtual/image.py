@@ -16,9 +16,11 @@ partition names. Its embedded configuration must enable every option of
 kernel/virt.config. The image is only read; everything made from it goes to
 the work directory, keyed by the input's sha256 so a second run reuses it.
 Anything that keeps an input from giving a guest is an InputError with one
-line of reason: a failed staging tool (its own reason follows), and damaged
-compressed data. A prepared.json that does not read back is stale, so the
-guest is prepared again. Requirement VT-1 of docs/virtual-testing.md.
+line of reason: a failed staging tool (its own reason follows), damaged
+compressed data, and a file name the input chose that would take the host
+outside the input's own tree (see inside()). A prepared.json that does not
+read back is stale, so the guest is prepared again. Requirement VT-1 of
+docs/virtual-testing.md.
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ import subprocess
 import tempfile
 import zlib
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
 ETH_MAC = "02:56:54:00:00:01"  # locally administered; the guest names this NIC eth0
@@ -60,6 +62,31 @@ class Guest:
     kernel: Path
     kind: str
     kernel_source: str
+
+
+def plain_name(name: str, what: str) -> str:
+    """NAME, a relative path the input chose; InputError when it is empty, holds a NUL, is absolute
+    or has a ".." part. WHAT names it in the refusal."""
+    if "\0" in name:
+        raise InputError(f"{what} holds a NUL byte")
+    if not name or PurePosixPath(name).is_absolute() or ".." in PurePosixPath(name).parts:
+        raise InputError(f"{what} {name!r} is not a plain path inside the input")
+    return name
+
+
+def inside(root: Path, name: str, what: str) -> Path:
+    """ROOT/NAME resolved on the host, for a NAME the input chose; InputError unless it stays below ROOT.
+
+    NAME must pass plain_name(). The path is then resolved through every symbolic link, as the host
+    would open it, and must still be below ROOT resolved: a link the image made, absolute or
+    relative, that leaves ROOT is refused.
+    """
+    plain_name(name, what)
+    base = Path(os.path.realpath(root))
+    resolved = Path(os.path.realpath(base / name))
+    if not resolved.is_relative_to(base):
+        raise InputError(f"{what} {name!r} leads outside the input, through a symbolic link")
+    return resolved
 
 
 def sha256_file(path: Path) -> str:
@@ -162,7 +189,9 @@ def _fat_kernel(disk: Path, offset: int, into: Path) -> str | None:
         name = images[0] if len(images) == 1 else None
     if name is None:
         return None
-    _run("mcopy", "-n", "-i", volume, f"::/{name.lstrip('/')}", str(into))
+    # A path inside the FAT volume, which mtools reads, not the host: only its form is checked.
+    path = plain_name(name.lstrip("/"), "the boot partition's kernel name")
+    _run("mcopy", "-n", "-i", volume, f"::/{path}", str(into))
     return name
 
 
@@ -200,7 +229,7 @@ def _raucb_rootfs(bundle: Path, scratch: Path) -> Path:
         raise InputError(f"{bundle}: its manifest does not parse: {error}") from None
     if not manifest.has_option("image.rootfs", "filename"):
         raise InputError(f"{bundle}: its manifest has no [image.rootfs] filename")
-    tarball = content / manifest.get("image.rootfs", "filename")
+    tarball = inside(content, manifest.get("image.rootfs", "filename"), f"{bundle}: its rootfs filename")
     if not tarball.is_file() or detect(tarball) != "tar":
         raise InputError(f"{bundle}: its rootfs image {tarball.name} is not a tarball")
     return tarball
@@ -310,8 +339,9 @@ def _prepare(source: Path, work: Path, log) -> Guest:
 
         boot_images = sorted(staging.glob("boot/Image*"))
         if boot_images:
-            shutil.copyfile(boot_images[0], kernel_raw)
-            kernel_source = "/" + boot_images[0].relative_to(staging).as_posix()
+            name = boot_images[0].relative_to(staging).as_posix()
+            shutil.copyfile(inside(staging, name, f"{source}: its kernel"), kernel_raw)
+            kernel_source = "/" + name
         elif kind == "img":
             for off in offsets:
                 name = _fat_kernel(disk, off, kernel_raw)

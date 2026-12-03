@@ -49,7 +49,10 @@ CONSOLE_WAIT = 10.0  # seconds QEMU has, once started, to open its console socke
 
 
 def qemu_end(status: int | None) -> str:
-    """How QEMU ended, from Popen's status: None while it still runs, negative for a signal."""
+    """How QEMU ended, from Popen's status: None while it still runs, negative for a signal.
+
+    None comes only from Machine.start(), which stops QEMU right after asking: hence "was stopped".
+    """
     if status is None:
         return "QEMU was still running, and was stopped"
     if status < 0:
@@ -140,7 +143,7 @@ class Console:
                     raise MachineError("QEMU exited before it opened its console socket")
                 if time.monotonic() > deadline:
                     self.sock.close()
-                    raise MachineError(f"QEMU did not open its console socket within {CONSOLE_WAIT:.0f} s")
+                    raise MachineError(f"QEMU did not open its console socket within {CONSOLE_WAIT:g} s")
                 time.sleep(0.1)
         self.buffer = bytearray()
         self.changed = threading.Condition()

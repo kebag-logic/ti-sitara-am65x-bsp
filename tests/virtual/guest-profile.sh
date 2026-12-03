@@ -6,10 +6,12 @@
 # ETH_MAC and USB_MAC are the MACs launch gives the two virtio NICs.
 # Every change is listed in ROOT/etc/virtual-test/profile.txt, which the guest
 # prints when it is ready, and in docs/virtual-testing.md (requirement VT-5).
-# Refuses, with one line on stderr and exit 1, an image without the BSP's
-# BusyBox init, a path it would edit that is or passes through a symbolic link,
-# an AVB service script whose version (its sha256) is not listed in
-# profile-pins.txt, and a malformed pin. Needs sha256sum, awk, head and tail.
+# Refuses, with one line on stderr and exit 1: an image without the BSP's
+# BusyBox init; a path it reads or writes below ROOT that is, or passes
+# through, a symbolic link, or that is not a regular file (a directory on its
+# way: not a directory); an AVB service script whose version (its sha256) is
+# not listed in profile-pins.txt; and a malformed pin.
+# Needs sha256sum, awk, grep, head, tail and mktemp.
 
 set -eu
 
@@ -17,29 +19,55 @@ root=$1
 eth_mac=$2
 usb_mac=$3
 vt=$root/etc/virtual-test
+here=$(cd "$(dirname "$0")" && pwd)
+pins=$here/profile-pins.txt
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 
-die() { echo "guest-profile: $*" >&2; exit 1; }
-note() { echo "$*" >> "$vt/profile.txt"; }
+# printf, not echo: a dash echo would expand a backslash an image or pin holds.
+die() { printf '%s\n' "guest-profile: $*" >&2; exit 1; }
 
-# Refuse a path below ROOT that is, or passes through, a symbolic link. The
-# host would resolve it outside ROOT, where the guest would not, so the profile
-# would read or write the wrong file. The images' own /etc, /etc/init.d,
-# /etc/network and /usr/sbin are directories, and the files it edits regular.
-no_link() { # <path below ROOT, without a leading />
+# Check a path below ROOT before the profile reads or writes it. A symbolic
+# link on the way is refused: the host would resolve it outside ROOT, where the
+# guest would not, so the profile would read or write a host file. With no link
+# on the way and no "." or ".." in it, the path stays below ROOT. A directory
+# on the way must be one, and the path itself a regular file: a FIFO or device
+# would block or misdirect a read. A missing path passes; the caller decides.
+checked() { # <path below ROOT, without a leading /> [dir]
+	case /$1/ in
+	*//* | */./* | */../*) die "$1 is not a plain path below ROOT" ;;
+	esac
 	at=$root
 	rest=$1
 	while [ -n "$rest" ]; do
 		at=$at/${rest%%/*}
 		case $rest in */*) rest=${rest#*/} ;; *) rest= ;; esac
-		[ ! -L "$at" ] || die "/${at#"$root"/} is a symbolic link; the profile edits nothing through one"
+		shown=/${at#"$root"/}
+		[ ! -L "$at" ] || die "$shown is a symbolic link; the profile reads and writes nothing through one"
+		if [ -n "$rest" ] || [ "${2-}" = dir ]; then
+			[ ! -e "$at" ] || [ -d "$at" ] || die "$shown is not a directory"
+		else
+			[ ! -e "$at" ] || [ -f "$at" ] || die "$shown is not a regular file"
+		fi
 	done
 }
 
+# Write standard input to a checked path below ROOT: the one way the profile
+# writes there. An existing file is rewritten in place, so it keeps its mode.
+put() { # <path below ROOT>
+	checked "$1"
+	[ -d "$root/${1%/*}" ] || die "/${1%/*} is not a directory"
+	cat > "$root/$1"
+}
+
+# profile.txt is put, so checked, before the first note, and only appended to after.
+note() { printf '%s\n' "$*" >> "$vt/profile.txt"; }
+
 # Replace a script with one that only says why it does not run here.
 skip_service() { # <init script> <reason>
-	no_link "etc/init.d/$1"
+	checked "etc/init.d/$1"
 	[ -e "$root/etc/init.d/$1" ] || return 0
-	cat > "$root/etc/init.d/$1" <<-EOF
+	put "etc/init.d/$1" <<-EOF
 	#!/bin/sh
 	# Board-only service, replaced by tests/virtual/guest-profile.sh: $2.
 	echo "virtual-test: $1 skipped: $2"
@@ -48,15 +76,13 @@ skip_service() { # <init script> <reason>
 	note "skipped /etc/init.d/$1: $2"
 }
 
-for path in etc/inittab etc/virtual-test etc/network/interfaces etc/fstab; do
-	no_link "$path"
-done
-inittab=$root/etc/inittab
-[ -f "$inittab" ] || die "no /etc/inittab: not a BusyBox init image"
-grep -qx '::sysinit:/etc/init.d/rcS' "$inittab" ||
+checked etc/inittab
+[ -f "$root/etc/inittab" ] || die "no /etc/inittab: not a BusyBox init image"
+grep -qx '::sysinit:/etc/init.d/rcS' "$root/etc/inittab" ||
 	die "/etc/inittab does not run /etc/init.d/rcS: not the BSP's BusyBox init"
+checked etc/virtual-test dir
 mkdir -p "$vt"
-: > "$vt/profile.txt"
+put etc/virtual-test/profile.txt < /dev/null
 
 # The NICs are named before rcS runs, as the board's own ports are named by
 # then: the virtio NIC with ETH_MAC becomes eth0 (the Ethernet port), the one
@@ -65,7 +91,7 @@ mkdir -p "$vt"
 # and the streams are layer 2. usb0 is up as the board's is once a USB host
 # binds the function, because the control relay redirects to it only while it
 # is up. Kernel messages leave the console first: the host types into it.
-cat > "$vt/early" <<EOF
+put etc/virtual-test/early <<EOF
 #!/bin/sh
 # Run by inittab before rcS: quiet the console, name the virtio NICs, raise them.
 dmesg -n 1
@@ -80,7 +106,7 @@ done
 ip link set eth0 up
 ip link set usb0 up
 EOF
-cat > "$vt/ready" <<'EOF'
+put etc/virtual-test/ready <<'EOF'
 #!/bin/sh
 # Run by inittab after rcS: list the profile's changes, then tell the host the
 # board's services have been started.
@@ -92,6 +118,7 @@ note "console: kernel messages kept off the console (dmesg -n 1), which the host
 
 # The board's serial getty has no UART here; QEMU's PL011 (ttyAMA0) carries a
 # root shell instead, which only the host's private console socket reaches.
+# The new inittab is built in the private work directory, then put in place.
 awk '
 	/^tty[^:]*::respawn:/ { print "#virtual-test: " $0; next }
 	$0 == "::sysinit:/etc/init.d/rcS" {
@@ -102,13 +129,13 @@ awk '
 	}
 	{ print }
 	END { print "ttyAMA0::respawn:-/bin/sh" }
-' "$inittab" > "$inittab.vt"
-mv "$inittab.vt" "$inittab"
+' "$root/etc/inittab" > "$work/inittab"
+put etc/inittab < "$work/inittab"
 note "inittab: board serial getty off, root shell on ttyAMA0, NIC names before rcS"
 
 # No address and no DHCP client: the board's own stanzas would wait for a
 # network the host's frame sockets never provide.
-cat > "$root/etc/network/interfaces" <<'EOF'
+put etc/network/interfaces <<'EOF'
 auto lo
 iface lo inet loopback
 
@@ -117,9 +144,11 @@ iface lo inet loopback
 EOF
 note "network: /etc/network/interfaces replaced: loopback only; eth0 and usb0 up with no address"
 
-if grep -q '^/dev/mmc' "$root/etc/fstab" 2>/dev/null; then
-	grep -v '^/dev/mmc' "$root/etc/fstab" > "$root/etc/fstab.vt"
-	mv "$root/etc/fstab.vt" "$root/etc/fstab"
+# awk, not grep -v, which fails on an fstab of SD card lines alone.
+checked etc/fstab
+if [ -f "$root/etc/fstab" ] && grep -q '^/dev/mmc' "$root/etc/fstab"; then
+	awk '!/^\/dev\/mmc/' "$root/etc/fstab" > "$work/fstab"
+	put etc/fstab < "$work/fstab"
 	note "fstab: SD card partitions removed; their mount points stay on the volatile root"
 fi
 
@@ -136,14 +165,10 @@ skip_service S99bootgood "there is no RAUC slot to mark good"
 # lines its start() spans, and any other version is refused. avb.env is never
 # edited, so every setting in it stays as the image has it. An image without
 # these scripts (another AVB stack, or none) keeps its services unchanged.
-here=$(cd "$(dirname "$0")" && pwd)
-pins=$here/profile-pins.txt
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 
 # Replace the start() of SCRIPT, at the lines profile-pins.txt lists for this
 # exact version, with the file VIRTUAL. Every other byte is kept, and so is
-# the script's mode: the file is rewritten in place, not replaced.
+# the script's mode: put rewrites the file in place.
 replace_start() { # <script below ROOT> <virtual start()> <what changes>
 	script=$root/$1
 	virtual=$2
@@ -169,20 +194,19 @@ replace_start() { # <script below ROOT> <virtual start()> <what changes>
 	end=$(awk -v first="$first" '
 		NR == first && $0 != "start() {" { exit }
 		NR > first && $0 == "}" { print NR; exit }' "$script")
-	[ "$end" = "$last" ] ||
-		die "tests/virtual/profile-pins.txt: lines $first-$last of $name (sha256 $sum) are not its start()"
+	[ "$end" = "$last" ] || die "$where: lines $first-$last are not its start()"
 	{
 		head -n "$((first - 1))" "$script"
 		cat "$virtual"
 		tail -n "+$((last + 1))" "$script"
 	} > "$work/new"
-	cat "$work/new" > "$script"
+	put "$1" < "$work/new"
 	note "$name (sha256 $sum): start(), lines $first-$last, replaced: $3"
 }
 
-# Edit one of the three scripts if the image has it: never through a link.
+# Edit one of the three scripts if the image has it, at a checked path.
 adapt() { # <script below ROOT> <virtual start()> <what changes>
-	no_link "$1"
+	checked "$1"
 	[ -e "$root/$1" ] || return 0
 	replace_start "$@"
 }
