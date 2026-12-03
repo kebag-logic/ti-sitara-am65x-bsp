@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: Apache-2.0
+# The virtual smoke set (docs/virtual-testing.md, requirement VT-7) on every
+# pull request and on every push to main: the host-side self-tests, then the
+# public release image booted under QEMU with the control-plane checks.
+#
+# Runs as it is under act and under a plain bash runner, so a local run is the
+# same job: no `if:`, no cache, and only checkout and upload-artifact as
+# actions. The report is uploaded before the verdict step fails the job, so a
+# FAIL always leaves its console log behind. The path is a file glob, which
+# GitHub, act and the local runner all read the same way.
+name: virtual-smoke
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  virtual-smoke:  # the job id is the required check's name: keep it stable
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Host tools (installs only what is missing)
+        run: tests/virtual/host-deps.sh --install
+      - name: Self-tests (no QEMU)
+        run: python3 -I tests/virtual/selftest.py -v
+      - name: Smoke set on the public release image
+        run: |
+          image=$(tests/virtual/public-image.sh "$RUNNER_TEMP/inputs")
+          report=$RUNNER_TEMP/virtual-smoke
+          mkdir -p "$report"
+          rc=0
+          python3 -I tests/virtual/run.py smoke "$image" --work "$RUNNER_TEMP/work" \
+            --report "$report" --require guest,configfs-gadget || rc=$?
+          echo "$rc" > "$report/exit-status"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: virtual-smoke-report
+          path: ${{ runner.temp }}/virtual-smoke/**
+          if-no-files-found: error
+      - name: Verdict (0 PASS or SKIP only, 1 a check FAILed, 2 no guest)
+        run: exit "$(cat "$RUNNER_TEMP/virtual-smoke/exit-status")"
