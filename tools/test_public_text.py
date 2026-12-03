@@ -47,6 +47,8 @@ class Lines(unittest.TestCase):
         self.assertTrue(self.found("open /Us" + "ers/bob/notes.txt"))
         for line in (f"HOME={HOME}alice", f"cd {HOME}alice", f"ls '{HOME}alice'"):  # no trailing slash
             self.assertEqual(self.found(line), [f"home directory path {HOME}alice"], line)
+        # The home root of image-based distributions.
+        self.assertEqual(self.found(f"cd /var{HOME}alice/src"), [f"home directory path /var{HOME}alice"])
         for line in (f"{HOME}<user>/bsp", f"{HOME}user/bsp", f"{HOME}runner/work", f"/srv{HOME}x",
                      f"/srv{HOME}alice/x", f"https://example.org{HOME}alice/page", "~/bsp"):
             self.assertEqual(self.found(line), [], line)
@@ -113,6 +115,13 @@ class Lines(unittest.TestCase):
         self.assertTrue(self.found("root=/dev/disk/by-id/" + "mmc-SD32G_0x1a2b3c4d-part2"))
         self.assertEqual(self.found("/dev/serial/by-id/ADAPTER*-if00"), [])
         self.assertEqual(self.found("/dev/disk/by-id/<disk>"), [])
+
+    def test_allow_file_that_is_not_utf8(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            allow = Path(tmp, "allow.txt")
+            allow.write_bytes(b"# r\xe9seau\n")
+            with self.assertRaisesRegex(cpt.InputError, r"^allow\.txt cannot be read as UTF-8 text: .*0xe9"):
+                cpt.allowed_networks(allow)
 
     def test_malformed_allow_entry(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -184,6 +193,27 @@ class Range(unittest.TestCase):
         self.assertEqual(out.count("the message has 3 lines; one line, no trailers"), 2, out)
         self.assertEqual(out.count("the message has 2 lines; one line, no trailers"), 1, out)
         self.assertEqual(out.count("the message is empty; one line, no trailers"), 1, out)
+
+    def test_every_line_break_ends_a_line(self):
+        """A CR, VT, FF, NEL or LS before a trailer starts a second line, as a newline does."""
+        for number, separator in enumerate(("\r", "\v", "\f", "\x85", "\u2028")):
+            self.commit(f"f{number}", "x\n", f"Add a file{separator}Trailer-Name: value")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.count("the message has 2 lines; one line, no trailers"), 5, out)
+
+    def test_run_from_a_subdirectory(self):
+        """git names files from the top of the clone: a run from any directory in it reads the same lines."""
+        self.commit("tools/notes.txt", f"cd {HOME}alice/src\n", "Add notes")
+        self.commit("top.txt", f"cd {HOME}alice/src\n", "Add top")
+        (self.repo / "docs").mkdir()
+        for where in (self.repo, self.repo / "tools", self.repo / "docs"):
+            with self.subTest(where=where.name):
+                os.chdir(where)
+                code, out = self.run_main(self.base)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(out.splitlines()[:2], [f"tools/notes.txt: home directory path {HOME}alice",
+                                                        f"top.txt: home directory path {HOME}alice"])
 
     def test_merge_commit_is_skipped(self):
         self.git("checkout", "-q", "-b", "topic")
@@ -327,6 +357,7 @@ class Range(unittest.TestCase):
         for name, data in (("utf16le.log", "\ufeff".encode("utf-16-le") + text.encode("utf-16-le")),
                            ("utf16be.log", "\ufeff".encode("utf-16-be") + text.encode("utf-16-be")),
                            ("utf32.log", "\ufeff".encode("utf-32-le") + text.encode("utf-32-le")),
+                           ("utf32be.log", "\ufeff".encode("utf-32-be") + text.encode("utf-32-be")),
                            ("clean16.log", "\ufeffclean\n".encode("utf-16-le"))):
             (self.repo / name).write_bytes(data)
             self.git("add", name)
@@ -334,7 +365,7 @@ class Range(unittest.TestCase):
         code, out = self.run_main(self.base)
         self.assertEqual(code, 1, out)
         for name, encoding in (("utf16le.log", "UTF-16"), ("utf16be.log", "UTF-16"), ("utf32.log", "UTF-32"),
-                               ("clean16.log", "UTF-16")):
+                               ("utf32be.log", "UTF-32"), ("clean16.log", "UTF-16")):
             self.assertIn(f"{name}: {encoding} text (a byte-order mark), which this check cannot read: "
                           "convert it to UTF-8", out.splitlines())
 

@@ -103,7 +103,11 @@ Release kernels are built with neutral `KBUILD_BUILD_USER` and `KBUILD_BUILD_HOS
 
 The `public-text` check scans added lines, file names and commit messages for home paths, private-network addresses, real MACs and by-id device paths. It also refuses bytecode and multi-line commit messages.
 
+In a commit message, a CR or a form feed ends a line, as a newline does.
+
 It takes file names, file types and added lines from git, never from patch text, so a renamed file counts as added in full.
+
+It runs from any directory of the clone.
 
 It reads commit messages from the commit objects, so no `log` setting of your clone, such as `log.showSignature`, changes what it sees.
 
@@ -113,11 +117,11 @@ A file that starts with a UTF-16 or UTF-32 byte-order mark is refused: convert i
 
 Six colon- or hyphen-joined pairs count as a MAC wherever they stand. So a key fingerprint or an IPv6 address written in pairs is refused too: use a placeholder.
 
-It does not see a MAC written without separators or in dotted triples, nor text in another encoding without a byte-order mark.
+It does not see a MAC written without separators, with spaces or dots, or in dotted triples, nor text in another encoding without a byte-order mark.
 
 Nor does it see any name: reading the change remains the real check.
 
-A default address a board ships with needs a maintainer's decision. It is then listed with its reason in `tools/public-text-allow.txt`, which starts empty.
+A default network a board ships with needs a maintainer's decision. It is then listed with its reason in `tools/public-text-allow.txt`, which starts empty.
 
 Twelve lines in eleven tracked files already hold private-range addresses. Changing one of those lines, or renaming its file, fails `public-text` until a maintainer decides on its network.
 

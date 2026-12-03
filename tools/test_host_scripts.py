@@ -17,11 +17,15 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TOOLS))
+import check_syntax  # noqa: E402
+
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
 STUB_MAKEFILE = """\
@@ -142,6 +146,34 @@ class Defconfigs(unittest.TestCase):
         code, out = self.check(defconfig, defconfig)
         self.assertEqual(code, 1, out)
         self.assertIn("probe: make olddefconfig failed with BR2_PROBE_FAILS=y", out)
+
+    def test_failed_inspection(self):
+        """A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+        with one line naming the file, where the old reading passed or gave another finding."""
+        work = Path(self.tmp.name, "work")
+        resolved, probed = work / "out" / "test_defconfig.config", work / "out" / "test_defconfig" / ".config"
+        fake = Path(self.tmp.name, "fault-bin")
+        fake.mkdir()
+        (fake / "grep").write_text('#!/bin/bash\ncase "$*" in *"$FAIL_PATTERN"*)\n'
+                                   '    [ "${@: -1}" != "$FAIL_FILE" ] || { echo "grep: injected" >&2; exit 2; } ;;\n'
+                                   f'esac\nexec {shutil.which("grep")} "$@"\n')
+        (fake / "grep").chmod(0o755)
+        legacy = "BR2_RENAMED_OLD=y\nBR2_LEGACY=y\n"
+        unset = "# BR2_RENAMED_OLD is not set\n"
+        for what, defconfig, canned, pattern, file in (
+                ("a set line", "BR2_KNOWN_ON=y\n", "BR2_KNOWN_ON=y\n", "BR2_KNOWN_ON=y", resolved),
+                ("an unset line", "# BR2_KNOWN_OFF is not set\n", "# BR2_KNOWN_OFF is not set\n", "is not set",
+                 resolved),
+                ("an unset line's value", "# BR2_SELECTED is not set\n", "BR2_SELECTED=y\n", "^BR2_SELECTED=",
+                 resolved),
+                ("BR2_LEGACY", "BR2_RENAMED_OLD=y\n", legacy, "BR2_LEGACY=y", resolved),
+                ("BR2_LEGACY after a probe", unset, unset, "BR2_LEGACY=y", probed)):
+            with self.subTest(what):
+                code, out = self.check(defconfig, canned, PATH=f"{fake}:{os.environ['PATH']}",
+                                       FAIL_PATTERN=pattern, FAIL_FILE=str(file))
+                self.assertEqual(code, 1, out)
+                self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: grep: injected)")
+                self.assertNotIn("test_defconfig:", out)
 
     def clone_source(self, tag: str) -> Path:
         """A local git repository holding the stub Buildroot, tagged as this release."""
@@ -315,12 +347,70 @@ class HostTests(unittest.TestCase):
 
     def test_python_syntax(self):
         self.write("tool", "#!/usr/bin/env python3\ndef broken(:\n")
+        self.write("tool3", "#!/usr/bin/python3\ndef broken(:\n")
         self.write("lib.py", "def broken(:\n")
         self.write("nul.py", "x = 1\0\n")
         code, out = self.host_tests()
         self.assertEqual(code, 1, out)
-        for line in ("syntax: tool:2: python: ", "syntax: lib.py:1: python: ", "syntax: nul.py:"):
+        for line in ("syntax: tool:2: python: ", "syntax: tool3:2: python: ", "syntax: lib.py:1: python: ",
+                     "syntax: nul.py:"):
             self.assertIn(line, out)
+
+    def test_source_too_deep_to_parse(self):
+        """A source nested deeper than Python's parser goes is that file's failure, not a traceback."""
+        self.write("deep.py", "x = " + "-" * 200000 + "1\n")
+        code, out = self.host_tests()
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("Traceback", out)
+        self.assertTrue(any(line.startswith("syntax: deep.py") and "python" in line for line in out.splitlines()),
+                        out)
+
+    def test_names_print_on_one_line(self):
+        """A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+        stays one line, whatever the reason, and the file is still read and parsed by its bytes."""
+        names = [os.fsdecode(name) for name in (b"new\nline-zq", b"carriage\rreturn-zq", b"latin\xe9-zq")]
+        expected = []
+        for name in names:
+            self.write(f"{name}.sh", BAD)
+            expected += [f"syntax: {name + '.sh'!r}: sh -n: ", f"syntax: {name + '.sh'!r}: bash --posix -n: "]
+            self.write(f"{name}.py", "def broken(:\n")
+            expected.append(f"syntax: {name + '.py'!r}:1: python: ")
+            self.write(f"{name}-ksh", "#!/bin/ksh\ntrue\n")
+            expected.append(f"syntax: {name + '-ksh'!r}: its shebang b'#!/bin/ksh' is not in the table")
+            self.write(f"{name}-gone", "#!/bin/sh\ntrue\n")
+        run(["git", "add", "-A"], self.repo)
+        for name in names:
+            (self.repo / f"{name}-gone").unlink()
+            expected.append(f"syntax: {name + '-gone'!r}: tracked, but cannot be read: No such file or directory")
+        code, out = run(["bash", "tools/run_host_tests.sh"], self.repo)
+        self.assertEqual(code, 1, out)
+        lines = [line for line in out.splitlines() if line.startswith("syntax: ")]
+        for start in expected:
+            with self.subTest(start=start):
+                self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+        # The failures above, plus the summary: no line was split. The parsers read the source on stdin, so
+        # their messages never repeat a name: each line names its file once.
+        self.assertEqual(len(lines), len(expected) + 1, out)
+        for line in lines[:-1]:
+            self.assertEqual(line.count("zq"), 1, line)
+        self.assertNotIn("Traceback", out)
+
+    def test_repository_under_a_name_that_is_not_utf8(self):
+        """The repository's own directory name is kept by its bytes too: the check runs, and parses."""
+        self.write("bad.sh", BAD)
+        run(["git", "add", "-A"], self.repo)
+        moved = Path(os.fsdecode(bytes(Path(self.tmp.name)) + b"/r\xe9po"))
+        self.repo.rename(moved)
+        code, out = run(["bash", "tools/run_host_tests.sh"], moved)
+        self.assertEqual(code, 1, out)
+        self.assertIn("syntax: bad.sh: sh -n: ", out)
+        self.assertNotIn("Traceback", out)
+
+    def test_a_parser_message_stays_one_printable_line(self):
+        """Of a parser's error output, its first line is kept, with each control character as its escape."""
+        failed = subprocess.CompletedProcess([], 2, b"", b"bad \x1b[31mname\rmore: oops\nsecond line\n")
+        self.assertEqual(check_syntax.first_message(failed), "bad \\x1b[31mname")
+        self.assertEqual(check_syntax.first_message(subprocess.CompletedProcess([], 3, b"", b"")), "exit status 3")
 
     def test_other_files_are_not_sources(self):
         self.write("notes.txt", "if then\n")
@@ -385,6 +475,17 @@ class HostTests(unittest.TestCase):
             (bin_dir / program).symlink_to(shutil.which(program))
         code, out = run([shutil.which("python3"), "-I", "tools/check_syntax.py"], self.repo, PATH=str(bin_dir))
         self.assertEqual((code, out), (1, "syntax: FAIL (sh cannot run: No such file or directory)\n"))
+
+    def test_no_helper_program_names_the_suites(self):
+        """The shell names the unit test modules itself: a failing helper program, basename say, changes nothing."""
+        bin_dir = Path(self.tmp.name, "bin")
+        bin_dir.mkdir()
+        (bin_dir / "basename").write_text("#!/bin/sh\necho test_ok\necho 'basename: injected' >&2\nexit 97\n")
+        (bin_dir / "basename").chmod(0o755)
+        code, out = self.host_tests(PATH=f"{bin_dir}:{os.environ['PATH']}")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Ran 1 test", out)
+        self.assertNotIn("injected", out)
 
     def test_no_unit_tests(self):
         (self.repo / "tools" / "test_ok.py").unlink()

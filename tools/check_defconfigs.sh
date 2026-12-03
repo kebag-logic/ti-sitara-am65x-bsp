@@ -17,9 +17,10 @@
 #
 # Needs bash, make, a host C compiler (it builds Kconfig only, never an image), and git with network access
 # for the clone. A clone already in WORK_DIR is reused only when it is at the pinned release's tag. Exits 0
-# when every defconfig resolves, 1 when one does not or none exists, and 2, with one line saying why, on a
-# usage error, a repository git cannot find, an unreadable pin in fetch.sh, a failed clone, a reused clone at
-# another release, or a BUILDROOT that is not a Buildroot tree.
+# when every defconfig resolves; 1 when one does not, none exists, or a grep that reads a resolved .config
+# fails (one line, naming the file); and 2, with one line saying why, on a usage error, a repository git
+# cannot find, an unreadable pin in fetch.sh, a failed clone, a reused clone at another release, or a
+# BUILDROOT that is not a Buildroot tree.
 #
 # Requirements WF-2 and WF-8 of pull request #34, this check's scope record.
 set -euo pipefail
@@ -77,6 +78,19 @@ fi
 release=$(git -C "$BUILDROOT" describe --tags --always 2>/dev/null || echo "without git metadata")
 echo "defconfigs: Buildroot $release; fetch.sh pins ${version:-no readable release}"
 
+# Whether a resolved .config holds a line: grep -q's status 0 is yes and 1 is no. Any other status is a grep
+# that could not read the file, which must not read as "no": the run stops there, failing, with one line.
+has() { # <grep arguments, the file last>
+    local status=0 error
+    error=$(grep -q "$@" 2>&1) || status=$?
+    if [ "$status" -gt 1 ]; then
+        error=${error%%$'\n'*}
+        echo "defconfigs: FAIL (cannot inspect ${*: -1}: ${error:-grep exit status $status})"
+        exit 1
+    fi
+    return "$status"
+}
+
 failed=0
 for defconfig in "${defconfigs[@]}"; do
     name=$(basename "$defconfig")
@@ -102,9 +116,9 @@ for defconfig in "${defconfigs[@]}"; do
                 # Kconfig writes "# X is not set" for every option it knows and shows that has no value. It writes
                 # nothing for an unknown option, one an unmet dependency hides, or one without a prompt (such as
                 # Buildroot's BR2_SKIP_LEGACY, set from the environment), and "X=y" for one a select forces.
-                if grep -qxF -- "$line" "$resolved"; then
+                if has -xF -- "$line" "$resolved"; then
                     unset_options+=("$symbol")
-                elif grep -q "^$symbol=" "$resolved"; then
+                elif has "^$symbol=" "$resolved"; then
                     findings+=("dropped: $line ($symbol is set: a select or a default overrides it)")
                 else
                     findings+=("dropped: $line (no line for $symbol: unknown, hidden by a dependency, or no prompt)")
@@ -112,19 +126,19 @@ for defconfig in "${defconfigs[@]}"; do
                 ;;
             '#'*) continue ;;
             *)
-                grep -qxF -- "$line" "$resolved" || findings+=("dropped: $line (not in the resolved .config)")
+                has -xF -- "$line" "$resolved" || findings+=("dropped: $line (not in the resolved .config)")
                 ;;
         esac
         lines=$((lines + 1))
     done <"$defconfig"
-    if grep -qx 'BR2_LEGACY=y' "$resolved"; then
+    if has -x 'BR2_LEGACY=y' "$resolved"; then
         findings+=("legacy: the resolved .config sets BR2_LEGACY: a line enables a removed or renamed option")
     fi
     for symbol in "${unset_options[@]}"; do
         { cat "$resolved"; echo "$symbol=y"; } >"$out/.config"
         if ! make -s -C "$BUILDROOT" O="$out" BR2_EXTERNAL="$external" olddefconfig >>"$log" 2>&1; then
             findings+=("probe: make olddefconfig failed with $symbol=y; see $log")
-        elif grep -qx 'BR2_LEGACY=y' "$out/.config"; then
+        elif has -x 'BR2_LEGACY=y' "$out/.config"; then
             findings+=("legacy: # $symbol is not set ($symbol is a removed or renamed option: it selects BR2_LEGACY)")
         fi
     done

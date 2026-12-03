@@ -20,7 +20,9 @@ submodule) and a symbolic link are skipped by their mode in git's index; a link'
 is tracked.
 
 Needs git, sh, bash and python3. Exits 0 when every source parses and 1 otherwise, with one line per failure.
-A git or a parser that fails or cannot run is a failure, with one line saying so.
+A git or a parser that fails or cannot run is a failure, with one line saying so; so is a Python source too
+deeply nested for the parser. A name that holds a control character, or bytes that are not UTF-8, is printed
+as a Python literal, so each failure stays on one line and names keep their bytes.
 
 Requirements WF-2 and WF-8 of pull request #34, this check's scope record.
 """
@@ -53,18 +55,26 @@ class Failure(Exception):
     """A command that failed or could not run: the check stops with this one line."""
 
 
-def run(*argv: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
-    """Run a program with its output captured; Failure when it cannot run at all."""
+def run(*argv: str, cwd: Path | None = None, stdin: bytes = b"") -> subprocess.CompletedProcess:
+    """Run a program with this input and its output captured; Failure when it cannot run at all."""
     try:
-        return subprocess.run(argv, cwd=cwd, capture_output=True)
+        return subprocess.run(argv, cwd=cwd, input=stdin, capture_output=True)
     except OSError as error:  # missing, not executable, or not a program
         raise Failure(f"{argv[0]} cannot run: {error.strerror}") from None
 
 
 def first_message(result: subprocess.CompletedProcess) -> str:
-    """The first line a failed program printed on stderr, or its exit status when it printed none."""
+    """The first line a failed program printed on stderr, or its exit status when it printed none; a control
+    character in it is printed as its escape, so the line stays one line."""
     lines = result.stderr.decode(errors="replace").strip().splitlines()
-    return lines[0] if lines else f"exit status {result.returncode}"
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in lines[0]) if lines else \
+        f"exit status {result.returncode}"
+
+
+def shown(name: str) -> str:
+    """A file name as a failure line prints it: as it is, or as a Python literal when it holds a control
+    character or a byte that is not UTF-8 (a surrogate escape), so it stays on one line and prints anywhere."""
+    return name if name.isprintable() else repr(name)
 
 
 def git_lines(root: Path, *args: str) -> bytes:
@@ -109,29 +119,35 @@ def check(root: Path) -> tuple[list[str], dict[str, int]]:
         try:
             data = (root / path).read_bytes()
         except OSError as error:
-            failures.append(f"{path}: tracked, but cannot be read: {error.strerror}")
+            failures.append(f"{shown(path)}: tracked, but cannot be read: {error.strerror}")
             continue
         named, why = language(path, data.split(b"\n", 1)[0])
         if why:
-            failures.append(f"{path}: {why}")
+            failures.append(f"{shown(path)}: {why}")
         elif named == "python":
             parsed["python"] += 1
             try:
                 ast.parse(data, path)
             except (SyntaxError, ValueError) as error:  # ValueError: a NUL byte in the source
-                failures.append(f"{path}:{getattr(error, 'lineno', '?')}: python: {getattr(error, 'msg', error)}")
+                failures.append(f"{shown(path)}:{getattr(error, 'lineno', '?')}: python: "
+                                f"{getattr(error, 'msg', error)}")
+            except (MemoryError, RecursionError) as error:  # nesting deeper than the parser's stack
+                failures.append(f"{shown(path)}: python: cannot parse: {type(error).__name__}: {error}")
         elif named:
             parsed[named] += 1
             for parser in SHELL_PARSERS[named]:
-                result = run(*parser, f"./{path}", cwd=root)  # ./ keeps a name that starts with - a name
+                # The source goes in on stdin: the parser never sees the name, so its message cannot hold it.
+                result = run(*parser, cwd=root, stdin=data)
                 if result.returncode:
-                    failures.append(f"{path}: {' '.join(parser)}: {first_message(result)}")
+                    failures.append(f"{shown(path)}: {' '.join(parser)}: {first_message(result)}")
     return failures, parsed
 
 
 def main() -> int:
     try:
-        root = Path(git_lines(Path(__file__).resolve().parent, "rev-parse", "--show-toplevel").decode().strip())
+        # fsdecode, as for the names: a directory name need not be UTF-8.
+        root = Path(os.fsdecode(git_lines(Path(__file__).resolve().parent, "rev-parse", "--show-toplevel")
+                                .rstrip(b"\n")))
         failures, parsed = check(root)
     except Failure as error:
         print(f"syntax: FAIL ({error})")
