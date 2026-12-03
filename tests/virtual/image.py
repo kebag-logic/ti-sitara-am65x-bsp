@@ -244,7 +244,7 @@ def _stamp(input_sha256: str) -> str:
     """What decides whether a prepared guest is still current: the input, and the code
     and options that stage, profile and vet it."""
     tools = b"".join((HERE / name).read_bytes()
-                     for name in ("guest-profile.sh", "shell-functions.sh", "stage-root.sh", "image.py",
+                     for name in ("guest-profile.sh", "profile-pins.txt", "stage-root.sh", "image.py",
                                   "kernel/virt.config"))
     return f"{input_sha256} {hashlib.sha256(tools).hexdigest()} {ETH_MAC} {USB_MAC}"
 
@@ -253,7 +253,7 @@ def _recorded(stamp_file: Path) -> dict | None:
     """What an earlier prepare() recorded, or None when it does not read back whole."""
     try:
         recorded = json.loads(stamp_file.read_text())
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (OSError, ValueError):  # ValueError covers a UnicodeDecodeError too
         return None
     if not isinstance(recorded, dict) or not all(isinstance(recorded.get(key), str)
                                                  for key in ("stamp", "kind", "kernel_source")):
@@ -266,8 +266,10 @@ def prepare(source: Path, work: Path, log=print) -> Guest:
     try:
         return _prepare(source.resolve(), work, log)
     except DECOMPRESSION_ERRORS as error:
-        raise InputError(f"{source}: its compressed data is damaged "
-                         f"({type(error).__name__}: {error})") from None
+        kind = type(error)
+        module = kind.__module__.lstrip("_")  # lzma's errors come from _lzma
+        name = kind.__qualname__ if module == "builtins" else f"{module}.{kind.__qualname__}"
+        raise InputError(f"{source}: its compressed data is damaged ({name}: {error})") from None
 
 
 def _prepare(source: Path, work: Path, log) -> Guest:

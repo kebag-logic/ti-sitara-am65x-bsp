@@ -1,0 +1,11 @@
+# The Milan bridge service script versions guest-profile.sh edits, one per line:
+# the script's name, the sha256 of the whole file, and the first and last line of
+# its start(). Each line records a maintainer's reading of that exact file: those
+# lines are its one top-level definition of start(), its dispatch runs start()
+# alone for "start", and nothing at the top level redefines, unsets, aliases or
+# bypasses it. Any version not listed here is refused, so a changed script is
+# read again before the profile edits it. Requirement VT-5 of docs/virtual-testing.md.
+avb-shaper.sh    8414973c0cbc1c5cdbed2f18198e4e7bbe07260c2868f33235b804737bcbf346 222 246
+avb-gptp.sh      031df42fc2eb112dff486cc1f75a4259edc93a6160a403cfb672cd0424181a9f 39 62
+milan-bridge.sh  58bd8fa62fb9726665136c76cde31b2f862901d3624602ae9428bf369bafb9be 100 162
+milan-bridge.sh  ff22e55b35ba725bd47cba1f1d30ad953aa0711a8f3017654a79e6b24d1ce767 117 179

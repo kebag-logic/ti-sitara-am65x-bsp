@@ -261,9 +261,14 @@ class Machine:
                                                 stdout=qemu_log, stderr=subprocess.STDOUT)
             self.console = Console(self.sockets / "console", self.out / "console.log", self.alive)
         except (OSError, MachineError) as error:
-            exited = "" if self.process is None else f" (QEMU exit status {self.process.poll()})"
+            # QEMU's own messages exist only once it ran; a program that cannot start has none.
+            ran = "" if self.process is None else f" (QEMU exit status {self.process.poll()}; {self.qemu_output()})"
             self.stop()
-            raise MachineError(f"QEMU did not start: {error}{exited}; see {self.out / 'qemu.log'}") from None
+            raise MachineError(f"QEMU did not start: {error}{ran}") from None
+
+    def qemu_output(self) -> str:
+        """Where QEMU's own messages are: the terminal in interactive mode, qemu.log otherwise."""
+        return "QEMU's reason is above" if self.interactive else f"see {self.out / 'qemu.log'}"
 
     def wait_ready(self, seconds: float) -> str:
         """Wait for the end of the guest's rcS; the kernel release it reports."""

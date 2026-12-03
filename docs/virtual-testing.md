@@ -36,7 +36,9 @@ A RAUC bundle needs `unsquashfs`. Set `UNSQUASHFS` to Buildroot's `output/host/b
 
 `smoke` exits 0 when no check fails, 1 when one does, and 2 when the input or QEMU gives no guest. `prepare` exits 2 the same way.
 
-`boot` exits 0 when QEMU ends normally: Ctrl-A X, or the guest powers off. It exits 2 when QEMU cannot start or ends with an error status.
+`boot` exits 0 when QEMU ends normally: Ctrl-A X, or the guest powers off.
+
+It exits 2 when QEMU cannot start, ends with an error status, or is killed by a signal.
 
 Exit 2 always comes with a one-line reason. A failed staging tool, a profile refusal included, passes on the end of its own error output.
 
@@ -80,7 +82,7 @@ The kernel's embedded configuration must enable every option in `tests/virtual/k
 - SD card mounts are removed from `/etc/fstab`.
 - The watchdog, root resizing, the PHC timestamp worker (`S41ptp0prio`) and RAUC's mark-good are skipped.
 
-With the Milan bridge's AVB services present, three scripts change. Each change replaces one whole function, `start()`:
+With the Milan bridge's AVB services present, three scripts change. Each change replaces the lines of one function, `start()`:
 
 - `avb-shaper.sh`: `start()` keeps the board's `vlan_up` and its qdisc and class A file cleanup. It drops the TX channel, PHY, mqprio and CBS setup virtio lacks.
 - `avb-gptp.sh`: flexptpd takes software timestamps (`-s`), as virtio has no PHC.
@@ -92,19 +94,17 @@ An image without these scripts keeps its services unchanged. Another AVB stack, 
 
 ### How the profile checks a script
 
-`tests/virtual/shell-functions.sh` reads each script with bash's own parser. It never runs the script's commands, so a comment, a string or a here-document defines nothing.
+The profile never parses or runs an image's scripts. It edits a script only in a version that `tests/virtual/profile-pins.txt` lists by sha256.
 
-The profile refuses the image, with one line of reason, unless all of these hold:
+Each pin names the script, the sha256 of the whole file, and the first and last line of its `start()`.
 
-- the script parses under `sh -n` and `bash -n`;
-- its parsed `start()` equals the board's one the profile carries, so comments and layout may differ, but no command or word;
-- `start()` is a whole top-level command, defined once;
-- its dispatch, `case "${1:-status}" in`, runs `start()` alone for `start`;
-- the shaper defines `vlan_up()`, which the replacement calls.
+A maintainer adds a pin after reading that exact file. Those lines are its one top-level `start()`, and its dispatch runs `start()` alone for `start`.
 
-After the replacement, the script must still parse, define the profile's `start()`, keep every other function, and run the same top-level commands.
+The profile replaces exactly those lines with its own `start()`. Every other byte stays as the image has it, and the report records the version's sha256.
 
-The contract is what bash parses. A function made by `eval` or by sourcing another file is outside it.
+Any other version is refused, with one line naming the script and its sha256. So a changed script is read again before the profile edits it.
+
+Of the pin itself, the profile checks only that its lines open with `start() {` and close with `}`. That catches a mistyped pin; it is not a parser.
 
 ## The checks
 

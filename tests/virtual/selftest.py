@@ -4,18 +4,23 @@
 
 usage: python3 -I tests/virtual/selftest.py [-v]
 
-Covers the AVDECC frame codec (against hand-written wire vectors and each
-length and offset boundary), input detection, preparation's failures
-(damaged compressed data and a stale cache record included) and
-kernel-configuration reading, run.py's usage errors and exit statuses,
-guest-profile.sh and shell-functions.sh on synthetic root trees (every
-refusal, and that the reader runs no command), the console log's redaction,
-QEMU start failures, and every smoke check against a simulated guest that
-either conforms or carries the defect the check exists to catch; each
-defect's FAIL is checked for its stated reason. The profile tests need bash,
-sh and timeout; the tests that stage a root need fakeroot, tar and mke2fs
-(tests/virtual/host-deps.sh), and are skipped, saying so, on a host without
-them. Requirement VT-6 of docs/virtual-testing.md.
+What it pins, each with a failing case:
+- the AVDECC frame codec, against hand-written wire vectors and each length
+  and offset boundary;
+- input detection, kernel-configuration reading, and preparation's refusals:
+  truncated, corrupt and damaged gzip and xz data, a missing tool, a
+  profile refusal, a corrupt tarball and a stale cache record;
+- run.py's usage errors and exit statuses, QEMU failing to start or killed
+  by a signal, and the one-line reason each mode prints;
+- guest-profile.sh on synthetic root trees: each change it makes, each of
+  its refusals, the bytes it keeps, and that no image script runs on the host;
+- the console log's redaction;
+- every smoke check against a simulated guest that either conforms or
+  carries the defect the check exists to catch, its FAIL checked for its
+  stated reason.
+The profile tests need sh, bash and sha256sum; the tests that stage a root
+need fakeroot, tar and mke2fs (tests/virtual/host-deps.sh), and are skipped,
+saying so, on a host without them. Requirement VT-6 of docs/virtual-testing.md.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import gzip
+import hashlib
 import io
 import lzma
 import os
@@ -256,10 +262,19 @@ class Inputs(unittest.TestCase):
         image_gz = gzip.compress(mbr + os.urandom(1 << 16))
         image_xz = bytearray(lzma.compress(mbr))
         image_xz[len(image_xz) // 2] ^= 0xFF
-        for name, data in (("truncated.img.gz", image_gz[:20]),  # cut inside the first block
-                           ("corrupt.img.xz", bytes(image_xz)),
-                           ("half.img.gz", image_gz[:len(image_gz) // 2])):  # detect() passes, decompression fails
-            with self.subTest(name), self.assertRaisesRegex(image.InputError, "compressed data is damaged"):
+        zeros_gz = gzip.compress(mbr + bytes(1 << 16))
+        bad_crc = bytearray(zeros_gz)
+        bad_crc[-8] ^= 0xFF  # the trailer's CRC-32
+        bad_block = bytearray(zeros_gz)
+        bad_block[10] |= 0b110  # the first deflate block's type, after the 10-octet header: 3 is reserved
+        for name, data, error in (("truncated.img.gz", image_gz[:20], "EOFError"),  # cut inside the first block
+                                  ("corrupt.img.xz", bytes(image_xz), "lzma.LZMAError"),
+                                  # detect() passes, decompression fails
+                                  ("half.img.gz", image_gz[:len(image_gz) // 2], "EOFError"),
+                                  ("crc.img.gz", bytes(bad_crc), "gzip.BadGzipFile"),
+                                  ("block.img.gz", bytes(bad_block), "zlib.error")):
+            with self.subTest(name), self.assertRaisesRegex(image.InputError,
+                                                            rf"compressed data is damaged \({error}: "):
                 image.prepare(self.write(name, data), self.dir / "work", lambda _line: None)
         result = run_py("prepare", str(self.dir / "truncated.img.gz"), "--work", str(self.dir / "work"))
         self.assertEqual(result.returncode, 2, result.stderr)
@@ -342,8 +357,8 @@ class Prepare(unittest.TestCase):
         result = run_py("prepare", str(source), "--work", str(self.dir / "work"))
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("stage-root.sh failed (exit status 1)", result.stderr)
-        self.assertIn("guest-profile: avb-gptp.sh's start() is not the board's one this profile replaces",
-                      result.stderr)
+        self.assertIn("guest-profile: avb-gptp.sh (sha256 ", result.stderr)
+        self.assertIn(") is not a version tests/virtual/profile-pins.txt lists", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
 
     def test_corrupt_tarball_exits_2(self):
@@ -362,9 +377,9 @@ BUSYBOX_INITTAB = """::sysinit:/bin/mount -t proc proc /proc
 ttyS3::respawn:/sbin/getty -L  ttyS3 115200 vt100 # GENERIC_SERIAL
 ::shutdown:/etc/init.d/rcK
 """
-# The board's avb-gptp.sh and milan-bridge.sh in the shape the profile reads:
-# settings and helpers as stubs, then start() verbatim with the board's own
-# comments and blank lines, which bash's parser drops, then the dispatch.
+# Board-shaped avb-gptp.sh and milan-bridge.sh: settings and helpers as stubs,
+# then a start() with the board's commands, comments and blank lines, then the
+# dispatch. The profile tests pin these exact texts as read versions.
 GPTP_START = r'''start() {
 	[ -d "/sys/class/net/$IF" ] || die "no $IF (booted without the ethcap label?)"
 	[ -r "$CONF" ] || die "no $CONF"
@@ -487,8 +502,8 @@ journal-path) printf '%s\n' "$JOURNAL" ;;
 *) echo "usage: $0 {start|stop|status}" >&2; exit 1 ;;
 esac
 '''
-# The parts of the board's avb-shaper.sh the profile reads: its settings, the
-# vlan_up() it keeps and the start() it replaces, verbatim; the rest is stubs.
+# A board-shaped avb-shaper.sh: its settings, the vlan_up() the profiled
+# start() keeps, and the board's start(); the rest is stubs.
 SHAPER_START = r'''start() {
 	[ -d "/sys/class/net/$IF" ] || die "no $IF (booted without the ethcap label?)"
 	l=$(layout)
@@ -552,31 +567,83 @@ esac
 '''
 
 
+def start_lines(text: str) -> tuple[int, int]:
+    """The first and last line of a fixture's start(): its "start() {" line and the first "}" line after it."""
+    lines = text.splitlines()
+    first = lines.index("start() {")
+    return first + 1, lines.index("}", first) + 1
+
+
+def pin_line(name: str, text: str, lines: tuple[int, int] | None = None) -> str:
+    """A profile-pins.txt line listing this exact text of the script NAME."""
+    first, last = lines or start_lines(text)
+    return f"{name} {hashlib.sha256(text.encode()).hexdigest()} {first} {last}\n"
+
+
+# What the reviewers' probes add to a pinned script. Each is a version the pins do not list, so the profile
+# refuses it before changing anything. The marker probes would run code on the host if anything read the
+# script by running a shell on it.
+VERSION_PROBES = (
+    ("start unset after its definition", "unset -f start\n"),
+    ("start aliased away", "alias start=other\n"),
+    ("an alias that runs more than start", "alias start='echo EXTRA; start'\n"),
+    ("start redefined in an else", 'if [ -n "" ]; then :; else start() { echo other; }; fi\n'),
+    ("start redefined after ||", '[ -n "" ] || start() { echo other; }\n'),
+    ("start redefined in an until", 'until [ -n "" ]; do start() { echo other; }; break; done\n'),
+    ("start redefined in a case arm", "case x in x) start() { echo other; } ;; esac\n"),
+    ("exit before the dispatch", "exit 0\n"),
+    ("exec before the dispatch", "exec echo EXEC\n"),
+    ("a loop before the dispatch", "while false; do :; done\n"),
+    ("printf defined", 'printf() { touch "{marker}"; }\n'),
+    ("echo defined", 'echo() { touch "{marker}"; }\n'),
+    ("the old reader's trap name defined", '__vt_debug() { touch "{marker}"; return 0; }\n'),
+    ("[ defined", '[() { touch "{marker}"; }\n'),
+    ("set defined", "set() { :; }\n"),
+    ("a command that would run", 'touch "{marker}"\n'),
+)
+
+
 class Profile(unittest.TestCase):
-    """guest-profile.sh against the shapes of the BSP's files it adapts."""
+    """guest-profile.sh against the shapes of the BSP's files it adapts.
+
+    Each test runs a copy of the profile beside its own profile-pins.txt, which lists the board-shaped fixtures
+    above, so a fixture stands for a version a maintainer has read. The shipped list is tested on its own.
+    """
 
     AVB_ENV = "AVB_INTERFACE=eth0\nAVB_XSK=1,2; AVB_CONTROL_RELAY=yes\n"  # a compound line stays as it is
+    BOARD = {"avb-gptp.sh": GPTP, "milan-bridge.sh": BRIDGE, "avb-shaper.sh": SHAPER}
 
     def setUp(self):
-        self.root = Path(tempfile.mkdtemp(prefix="vt-profile-"))
+        self.dir = Path(tempfile.mkdtemp(prefix="vt-profile-"))
+        self.root = self.dir / "root"
         for sub in ("etc/init.d", "etc/network", "etc/avb", "usr/sbin"):
             (self.root / sub).mkdir(parents=True)
         (self.root / "etc/inittab").write_text(BUSYBOX_INITTAB)
         (self.root / "etc/fstab").write_text("proc /proc proc defaults 0 0\n/dev/mmcblk1p4 /mnt/sd ext4 defaults 0 2\n")
         (self.root / "etc/init.d/S05growrootfs").write_text("#!/bin/sh\nresize\n")
+        self.tools = self.dir / "tools"
+        self.tools.mkdir()
+        for script in HERE.glob("*.sh"):
+            shutil.copy2(script, self.tools)
+        self.pins("".join(pin_line(name, text) for name, text in self.BOARD.items()))
+        self.marker = self.dir / "ran-on-the-host"
 
     def tearDown(self):
-        shutil.rmtree(self.root)
+        shutil.rmtree(self.dir)
+
+    def pins(self, text: str) -> None:
+        """The profile-pins.txt the copied profile reads."""
+        (self.tools / "profile-pins.txt").write_text("# test pins\n" + text)
 
     def profile(self) -> subprocess.CompletedProcess:
         """guest-profile.sh on the test's root; its exit status and output."""
-        return subprocess.run(["sh", str(HERE / "guest-profile.sh"), str(self.root),
+        return subprocess.run(["sh", str(self.tools / "guest-profile.sh"), str(self.root),
                                image.ETH_MAC, image.USB_MAC], capture_output=True, text=True)
 
     def avb_stack(self, changed: dict[str, str] | None = None) -> None:
         """avb.env and the three AVB scripts the profile adapts, as the board has them unless changed."""
-        files = {"etc/avb/avb.env": self.AVB_ENV, "usr/sbin/avb-gptp.sh": GPTP,
-                 "usr/sbin/milan-bridge.sh": BRIDGE, "usr/sbin/avb-shaper.sh": SHAPER}
+        files = {"etc/avb/avb.env": self.AVB_ENV,
+                 **{f"usr/sbin/{name}": text for name, text in self.BOARD.items()}}
         for path, text in {**files, **(changed or {})}.items():
             (self.root / path).write_text(text)
 
@@ -617,18 +684,26 @@ class Profile(unittest.TestCase):
         gptp = (self.root / "usr/sbin/avb-gptp.sh").read_text()
         self.assertIn('\t\t"exec /usr/sbin/flexptpd -s -i $IF -c $CONF', gptp)
         self.assertEqual(gptp.count("flexptpd -s -i"), 1)
-        self.assertIn("# exec /usr/sbin/flexptpd -i $IF in a comment", gptp)  # outside start(), nothing changes
-        self.assertIn("restart) stop; start ;;", gptp)
         bridge = (self.root / "usr/sbin/milan-bridge.sh").read_text()
         self.assertNotIn('"hw:CARD=$CARD,DEV=0"', bridge)
         self.assertNotIn("$xsk", bridge)
         self.assertIn('\t\t-i "$IF" \\\n\t\t-S 0 \\\n\t\t-c "$USBCH" \\\n', bridge)
-        self.assertIn("XSK=${AVB_XSK-1,2}", bridge)
-        self.assertEqual(len(self.avb_notes()), 3, self.avb_notes())
-        for script in ("avb-gptp.sh", "milan-bridge.sh", "avb-shaper.sh"):
-            with self.subTest(script):
-                path = self.root / "usr/sbin" / script
+        notes = self.avb_notes()
+        self.assertEqual(len(notes), 3, notes)
+        for name, board in self.BOARD.items():
+            with self.subTest(name):
+                path = self.root / "usr/sbin" / name
                 self.assertEqual(path.stat().st_mode & 0o777, 0o755)
+                # Every line outside the pinned start() is the board's, byte for byte, in place.
+                first, last = start_lines(board)
+                before, after = board.splitlines(True)[:first - 1], board.splitlines(True)[last:]
+                result = path.read_text().splitlines(True)
+                self.assertEqual(result[:first - 1], before)
+                self.assertEqual(result[len(result) - len(after):], after)
+                self.assertTrue(any(line.startswith(f"{name} (sha256 "
+                                                    f"{hashlib.sha256(board.encode()).hexdigest()}): "
+                                                    f"start(), lines {first}-{last}, replaced: ")
+                                    for line in notes), notes)
                 for shell in ("sh", "bash"):
                     self.assertEqual(subprocess.run([shell, "-n", str(path)]).returncode, 0)
 
@@ -642,25 +717,17 @@ class Profile(unittest.TestCase):
         self.assertEqual((self.root / "etc/avb/avb.env").read_text(), myir)
         self.assertEqual(self.avb_notes(), [])
 
-    def test_board_layout_is_accepted(self):
-        """Comments, blank lines and a "start()" line apart from its "{" are layout, not change."""
-        laid_out = GPTP.replace("start() {\n", "start()\n# the daemon\n{\n\n", 1)
-        self.avb_stack({"usr/sbin/avb-gptp.sh": laid_out})
-        result = self.profile()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("flexptpd -s -i", (self.root / "usr/sbin/avb-gptp.sh").read_text())
-
     def test_profiled_shaper_makes_only_the_vlan(self):
         """The profiled avb-shaper.sh start: the board's vlan_up runs, ethtool and mqprio do not."""
         self.avb_stack()
         self.assertEqual(self.profile().returncode, 0)
-        stubs, calls = self.root / "stubs", self.root / "calls"
+        stubs, calls = self.dir / "stubs", self.dir / "calls"
         stubs.mkdir()
         for tool in ("ip", "tc", "ethtool"):
             (stubs / tool).write_text(f'#!/bin/sh\necho "{tool} $*" >> "{calls}"\n')
             (stubs / tool).chmod(0o755)
         env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "AVB_ENV": "/nonexistent",
-               "AVB_INTERFACE": "lo", "AVB_RUN_DIR": str(self.root / "run")}
+               "AVB_INTERFACE": "lo", "AVB_RUN_DIR": str(self.dir / "run")}
         started = subprocess.run(["sh", str(self.root / "usr/sbin/avb-shaper.sh"), "start"],
                                  capture_output=True, text=True, env=env)
         self.assertEqual(started.returncode, 0, started.stderr)
@@ -669,72 +736,70 @@ class Profile(unittest.TestCase):
                          ["ip link add link lo name lo.2 type vlan id 2 egress-qos-map 3:3 2:2",
                           "ip link set lo.2 up", "tc qdisc del dev lo root"])
 
-    def test_refusals(self):
-        """Each AVB change refuses a script whose parsed, active start() is not the board's one."""
-        not_board = "{}'s start() is not the board's one this profile replaces"
-        renamed = SHAPER_START.replace('"$IF" root', '"$AVB_IF" root')
-        shaper_dispatch = "case \"${1:-status}\" in\nstart)  start ;;\n"
-        cases = (
-            ("renamed shaper variable", {"usr/sbin/avb-shaper.sh": SHAPER.replace(SHAPER_START, renamed)},
-             not_board.format("avb-shaper.sh")),
-            ("a different shaper", {"usr/sbin/avb-shaper.sh": "#!/bin/sh\necho changed\nexit 77\n"},
-             "avb-shaper.sh does not define start()"),
-            ("a shaper with a second start()", {"usr/sbin/avb-shaper.sh": SHAPER + SHAPER_START},
-             "avb-shaper.sh defines start() more than once"),
-            ("a shaper without vlan_up()",
-             {"usr/sbin/avb-shaper.sh": SHAPER.replace("vlan_up() {", "vlan_on() {")},
-             "avb-shaper.sh does not define vlan_up(), which the replacement calls"),
-            ("a shaper without its dispatch", {"usr/sbin/avb-shaper.sh": SHAPER.replace(shaper_dispatch, "case \"$1\" in\nstart)  start ;;\n")},
-             "avb-shaper.sh's dispatch (case \"${1:-status}\" in) does not run start() alone for start"),
-            ("a shaper whose dispatch runs more than start()",
-             {"usr/sbin/avb-shaper.sh": SHAPER.replace("start)  start ;;", "start)  stop; start ;;")},
-             "avb-shaper.sh's dispatch (case \"${1:-status}\" in) does not run start() alone for start"),
-            ("gPTP only in a comment", {"usr/sbin/avb-gptp.sh": GPTP.replace(GPTP_EXEC, "\t\t\"exec /new\"\n"
-                                                                                + "# " + GPTP_EXEC)},
-             not_board.format("avb-gptp.sh")),
-            ("gPTP's start only in a here-document, inactive text",
-             {"usr/sbin/avb-gptp.sh": GPTP.replace(GPTP_START, ": <<'OFF'\n" + GPTP_START + "OFF\n")},
-             "avb-gptp.sh does not define start()"),
-            ("gPTP's exec line inside a quoted, inactive block",
-             {"usr/sbin/avb-gptp.sh": GPTP.replace(GPTP_EXEC, "\t\t\"exec /new\"\n\t: '\n" + GPTP_EXEC + "'\n")},
-             not_board.format("avb-gptp.sh")),
-            ("gPTP's start defined in an if",
-             {"usr/sbin/avb-gptp.sh": GPTP.replace(GPTP_START, "if false; then\n" + GPTP_START + "fi\n")},
-             "avb-gptp.sh's start() is not a whole top-level command (lines 10-33)"),
-            ("gPTP that does not parse", {"usr/sbin/avb-gptp.sh": GPTP + "if then\n"},
-             "avb-gptp.sh does not parse (sh -n and bash -n)"),
-            ("a command on start()'s first line",
-             {"usr/sbin/avb-gptp.sh": GPTP.replace("start() {\n", "IF=eth1; start() {\n", 1)},
-             "avb-gptp.sh: replacing start() would change more than start()"),
-            ("three -D devices", {"usr/sbin/milan-bridge.sh": BRIDGE.replace("-E ", "-D ").replace("-C ", "-D ")},
-             not_board.format("milan-bridge.sh")),
-            ("no -C device", {"usr/sbin/milan-bridge.sh": BRIDGE.replace('\t\t-C "hw:CARD=$CARD" \\\n', "")},
-             not_board.format("milan-bridge.sh")),
-            ("the bridge's devices inside a quoted, inactive block",
-             {"usr/sbin/milan-bridge.sh": BRIDGE.replace(BRIDGE_MEDIAD, '\t: \'\n' + BRIDGE_MEDIAD + "'\n"
-                                                         + '\tdaemon milan-mediad -c "$USBCH" \\\n')},
-             not_board.format("milan-bridge.sh")),
-        )
-        for what, changed, why in cases:
-            with self.subTest(what):
-                self.avb_stack(changed)
-                self.refused(why)
+    def test_unlisted_versions_are_refused_unchanged(self):
+        """A version the pins do not list is refused before any change, with nothing of it run on the host."""
+        dispatch = 'case "${1:-status}" in\n'
+        for name, board in self.BOARD.items():
+            for what, added in VERSION_PROBES:
+                first_line = added[:-1] + "; start() {\n"
+                for where, text in (("before the dispatch", board.replace(dispatch, added + dispatch, 1)),
+                                    ("after the first closing brace", board.replace("\n}\n", "\n}; " + added, 1)),
+                                    ("on start()'s first line", board.replace("start() {\n", first_line, 1))):
+                    text = text.replace("{marker}", str(self.marker))
+                    with self.subTest(script=name, probe=what, where=where):
+                        self.avb_stack({f"usr/sbin/{name}": text})
+                        digest = hashlib.sha256(text.encode()).hexdigest()
+                        self.refused(f"{name} (sha256 {digest}) is not a version tests/virtual/profile-pins.txt "
+                                     "lists; read its start() before listing it")
+                        self.assertEqual((self.root / "usr/sbin" / name).read_text(), text)
+                        self.assertFalse(self.marker.exists())
+        # One byte of layout makes another version too: a comment changed.
+        changed = GPTP.replace("# exec /usr/sbin/flexptpd", "#  exec /usr/sbin/flexptpd")
+        self.avb_stack({"usr/sbin/avb-gptp.sh": changed})
+        self.refused(f"avb-gptp.sh (sha256 {hashlib.sha256(changed.encode()).hexdigest()}) is not a version "
+                     "tests/virtual/profile-pins.txt lists; read its start() before listing it")
+
+    def test_a_listed_version_is_never_run(self):
+        """A listed version is edited by its lines only: commands and functions in it never run on the host."""
+        hostile = GPTP.replace('case "${1:-status}" in\n',
+                               f'touch "{self.marker}"\nprintf() {{ touch "{self.marker}"; }}\n'
+                               'case "${1:-status}" in\n', 1)
+        self.pins(pin_line("avb-gptp.sh", hostile))
+        (self.root / "usr/sbin/avb-gptp.sh").write_text(hostile)
+        result = self.profile()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("flexptpd -s -i", (self.root / "usr/sbin/avb-gptp.sh").read_text())
+        self.assertFalse(self.marker.exists())
+
+    def test_a_pin_must_name_start(self):
+        """A pin whose lines do not open and close start() is refused: a mistyped pin, not a script defect."""
+        first, last = start_lines(GPTP)
+        for lines in ((first + 1, last), (first, last - 1), (first, last + 1)):
+            with self.subTest(lines=lines):
+                self.pins(pin_line("avb-gptp.sh", GPTP, lines))
+                (self.root / "usr/sbin/avb-gptp.sh").write_text(GPTP)
+                self.refused(f"tests/virtual/profile-pins.txt: lines {lines[0]}-{lines[1]} of avb-gptp.sh (sha256 "
+                             f"{hashlib.sha256(GPTP.encode()).hexdigest()}) are not its start()")
+                self.assertEqual((self.root / "usr/sbin/avb-gptp.sh").read_text(), GPTP)
+
+    def test_another_init_is_refused(self):
         (self.root / "etc/inittab").write_text("::sysinit:/sbin/openrc sysinit\n")
         self.refused("/etc/inittab does not run /etc/init.d/rcS: not the BSP's BusyBox init")
 
-    def test_the_reader_runs_no_command(self):
-        """shell-functions.sh reads a script's functions without running any of its commands."""
-        marker = self.root / "ran"
-        script = self.root / "probe.sh"
-        script.write_text(f'touch "{marker}"\nx=$(touch "{marker}")\ncase "${{1:-status}}" in\n'
-                          f'start) touch "{marker}" ;;\nesac\nf() {{ touch "{marker}"; }}\n')
-        shown = subprocess.run(["bash", str(HERE / "shell-functions.sh"), "show", str(script), "f"],
-                               capture_output=True, text=True)
-        self.assertEqual(shown.returncode, 0, shown.stderr)
-        self.assertEqual(shown.stdout, f'f () \n{{ \n    touch "{marker}"\n}}\n')
-        absent = subprocess.run(["bash", str(HERE / "shell-functions.sh"), "show", str(script), "g"])
-        self.assertEqual(absent.returncode, 1)
-        self.assertFalse(marker.exists())
+    def test_shipped_pins(self):
+        """The shipped list: well-formed lines, one per version, naming only the three scripts the profile edits."""
+        seen = set()
+        for number, row in enumerate((HERE / "profile-pins.txt").read_text().splitlines(), 1):
+            if row.startswith("#"):
+                continue
+            with self.subTest(line=number):
+                name, digest, first, last = row.split()
+                self.assertIn(name, self.BOARD)
+                self.assertRegex(digest, r"\A[0-9a-f]{64}\Z")
+                self.assertLess(int(first), int(last))
+                self.assertNotIn((name, digest), seen)
+                seen.add((name, digest))
+        self.assertEqual({name for name, _ in seen}, set(self.BOARD))
 
 
 # -- a simulated guest -----------------------------------------------------------------------
@@ -1051,12 +1116,17 @@ class StartFailure(unittest.TestCase):
         shutil.rmtree(self.dir)
 
     def test_missing_and_failing_qemu(self):
-        for qemu, why in (("/nonexistent/qemu-system-aarch64", "No such file"),
-                          (shutil.which("false") or "/bin/false", "QEMU exited before it opened")):
+        """The whole message: a QEMU that ran and exited names its status and qemu.log; one that never ran, neither."""
+        missing, log = "/nonexistent/qemu-system-aarch64", self.dir / "report" / "qemu.log"
+        for qemu, message in (
+                (missing, f"QEMU did not start: [Errno 2] No such file or directory: '{missing}'"),
+                (shutil.which("false"), "QEMU did not start: QEMU exited before it opened its console socket "
+                                        f"(QEMU exit status 1; see {log})")):
             with self.subTest(qemu=qemu):
                 machine.QEMU = qemu
-                with self.assertRaisesRegex(machine.MachineError, f"QEMU did not start: .*{why}"):
+                with self.assertRaises(machine.MachineError) as raised:
                     machine.Machine(self.guest, self.dir / "report").start()
+                self.assertEqual(str(raised.exception), message)
                 self.assertEqual(list(self.sockets.iterdir()), [])
 
     def smoke(self) -> int:
@@ -1077,15 +1147,23 @@ class StartFailure(unittest.TestCase):
         saved = image.prepare, sys.argv
         image.prepare = lambda _source, _work: self.guest
         try:
-            for qemu, status in (("/nonexistent/qemu-system-aarch64", 2), (shutil.which("false"), 2),
-                                 (shutil.which("true"), 0)):
+            killed = self.dir / "killed-qemu"
+            killed.write_text("#!/bin/sh\nkill -KILL $$\n")
+            killed.chmod(0o755)
+            missing = "/nonexistent/qemu-system-aarch64"
+            # In this mode QEMU writes to the terminal, so no reason names qemu.log, which is never written.
+            for qemu, status, reason in (
+                    (missing, 2, f"boot: QEMU did not start: [Errno 2] No such file or directory: '{missing}'"),
+                    (shutil.which("false"), 2, "boot: QEMU exited with status 1 (QEMU's reason is above)"),
+                    (str(killed), 2, "boot: QEMU was killed by signal 9"),
+                    (shutil.which("true"), 0, "")):
                 with self.subTest(qemu=qemu):
                     machine.QEMU = qemu
                     sys.argv = ["run.py", "boot", str(self.dir / "input"), "--work", str(self.dir / "work")]
                     errors = io.StringIO()
                     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
                         self.assertEqual(run.main(), status)
-                    self.assertEqual(len(errors.getvalue().splitlines()), 1 if status else 0, errors.getvalue())
+                    self.assertEqual(errors.getvalue(), reason + "\n" if reason else "")
                     self.assertEqual(list(self.sockets.iterdir()), [])
         finally:
             image.prepare, sys.argv = saved
@@ -1183,9 +1261,12 @@ class Checks(unittest.TestCase):
         self.assertEqual(guest.set_controls, [63, 63])
         unnamed = SimulatedGuest(adp_index=0, index_valid=False)  # identify_control_index 0, marked invalid
         self.assertEqual(self.results(unnamed)["identify"].verdict, "PASS", self.results(unnamed)["identify"])
-        several = SimulatedGuest(controls=4, identify=(1, 3), adp_index=3)
-        self.assertEqual(self.results(several)["identify"].data, {"control_index": 3})
-        self.assertEqual(several.set_controls, [3, 3])
+        for named in (0, 2, 4):  # the first, an interior and the last of three IDENTIFY controls
+            with self.subTest(named=named):
+                several = SimulatedGuest(controls=5, identify=(0, 2, 4), adp_index=named)
+                result = self.results(several)["identify"]
+                self.assertEqual((result.verdict, result.data), ("PASS", {"control_index": named}), result)
+                self.assertEqual(several.set_controls, [named, named])
         result = self.results(SimulatedGuest(controls=4, identify=(1, 3), index_valid=False))["identify"]
         self.assertEqual((result.verdict, result.detail),
                          ("FAIL", "IDENTIFY controls [1, 3], and ADP marks no identify_control_index valid "

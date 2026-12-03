@@ -302,15 +302,17 @@ class SmokeSet:
                     == av.CONTROL_TYPE_IDENTIFY]
         if not identify:
             return Result(name, "FAIL", f"configuration {self.configuration} has no IDENTIFY control")
-        named = self.entity.identify_control_index
-        index = named if named in identify else identify[0]
-        if (self.entity.entity_capabilities & av.AEM_IDENTIFY_CONTROL_INDEX_VALID
-                and self.entity.identify_control_index != index):
-            return Result(name, "FAIL", f"ADP names IDENTIFY control {self.entity.identify_control_index}, "
-                                        f"the descriptors control {', '.join(map(str, identify))}")
-        if not self.entity.entity_capabilities & av.AEM_IDENTIFY_CONTROL_INDEX_VALID and len(identify) > 1:
+        if self.entity.entity_capabilities & av.AEM_IDENTIFY_CONTROL_INDEX_VALID:
+            # ADP names the control: it must be one of the IDENTIFY controls, and that one is tested.
+            index = self.entity.identify_control_index
+            if index not in identify:
+                return Result(name, "FAIL", f"ADP names IDENTIFY control {index}, "
+                                            f"the descriptors control {', '.join(map(str, identify))}")
+        elif len(identify) > 1:
             return Result(name, "FAIL", f"IDENTIFY controls {identify}, and ADP marks no "
                                         "identify_control_index valid to choose one")
+        else:
+            index = identify[0]
         seen = []
         for command, value in ((av.CMD_SET_CONTROL, 255), (av.CMD_GET_CONTROL, None),
                                (av.CMD_SET_CONTROL, 0), (av.CMD_GET_CONTROL, None)):

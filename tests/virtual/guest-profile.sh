@@ -6,9 +6,9 @@
 # ETH_MAC and USB_MAC are the MACs launch gives the two virtio NICs.
 # Every change is listed in ROOT/etc/virtual-test/profile.txt, which the guest
 # prints when it is ready, and in docs/virtual-testing.md (requirement VT-5).
-# Refuses an image without the BSP's BusyBox init, and an AVB service script
-# whose start(), as bash parses it, is not the board's one it replaces
-# (shell-functions.sh says what it checks). Needs bash on the host.
+# Refuses, with one line on stderr and exit 1, an image without the BSP's
+# BusyBox init, and an AVB service script whose version (its sha256) is not
+# listed in profile-pins.txt. Needs sha256sum, awk, sed, head and tail.
 
 set -eu
 
@@ -109,59 +109,49 @@ skip_service S05growrootfs "the root is a QEMU snapshot drive, not an SD card to
 skip_service S41ptp0prio "virtio has no PHC timestamp worker"
 skip_service S99bootgood "there is no RAUC slot to mark good"
 
-
 # The Milan bridge's AVB services need three changes, because virtio has
 # neither the CPSW's queues and shaper nor a PHC, and QEMU has no USB device
-# controller. Each replaces one whole function, start(), of a service script
-# the image carries, through shell-functions.sh: bash's parser must find the
-# board's start() below, unchanged, defined once at the top level and run by
-# the script's dispatch, or the profile refuses the image. avb.env is never
+# controller. Each replaces the lines of one function, start(), of a service
+# script the image carries. The image's scripts are never parsed or run here:
+# a version is edited only when profile-pins.txt lists its sha256, with the
+# lines its start() spans, and any other version is refused. avb.env is never
 # edited, so every setting in it stays as the image has it. An image without
 # these scripts (another AVB stack, or none) keeps its services unchanged.
 here=$(cd "$(dirname "$0")" && pwd)
+pins=$here/profile-pins.txt
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-replace_start() { # <script> <name of the change> [function the replacement calls...]
+# Replace the start() of SCRIPT, at the lines profile-pins.txt lists for this
+# exact version, with the file VIRTUAL. Every other byte is kept.
+replace_start() { # <script> <virtual start()> <what changes>
 	script=$1
-	change=$2
-	shift 2
-	why=$(bash "$here/shell-functions.sh" replace "$script" start \
-		"$work/$change.board" "$work/$change.virtual" "$@" 2>&1) || die "$why"
+	virtual=$2
+	name=${script##*/}
+	sum=$(sha256sum < "$script")
+	sum=${sum%% *}
+	pin=$(awk -v name="$name" -v sum="$sum" '$1 == name && $2 == sum { print $3, $4; exit }' "$pins")
+	[ -n "$pin" ] ||
+		die "$name (sha256 $sum) is not a version tests/virtual/profile-pins.txt lists; read its start() before listing it"
+	first=${pin% *}
+	last=${pin#* }
+	# A check of the pin line, not of the script: its lines open and close start().
+	[ "$(sed -n "${first}p" "$script")" = "start() {" ] && [ "$(sed -n "${last}p" "$script")" = "}" ] ||
+		die "tests/virtual/profile-pins.txt: lines $first-$last of $name (sha256 $sum) are not its start()"
+	{
+		head -n "$((first - 1))" "$script"
+		cat "$virtual"
+		tail -n "+$((last + 1))" "$script"
+	} > "$work/new"
+	cat "$work/new" > "$script"
 	chmod 755 "$script"
+	note "$name (sha256 $sum): start(), lines $first-$last, replaced: $3"
 }
 
 # 1. avb-shaper.sh: start() keeps the board's vlan_up and its qdisc and class
 # A file cleanup, and drops the TX channel, PHY, mqprio and CBS setup, none of
 # which virtio has.
-cat > "$work/shaper.board" <<'EOF'
-start() {
-	[ -d "/sys/class/net/$IF" ] || die "no $IF (booted without the ethcap label?)"
-	l=$(layout)
-	ntc=${l%%|*}; r=${l#*|}
-	map=${r%%|*}; r=${r#*|}
-	queues=${r%%|*}; r=${r#*|}
-	minr=${r%%|*}; maxr=${r#*|}
-	link_prepare "$ntc"
-	phy_prepare
-	vlan_up
-	tc qdisc del dev "$IF" root 2>/dev/null || true
-	rm -f "$CLASS_A_FILE"
-	if [ "$SHAPER" = cbs ]; then
-		if cbs_start "$ntc" "$map" "$queues"; then
-			echo "avb-shaper: $IF num_tc $ntc, class A cbs at $(cat "$CLASS_A_FILE")," \
-			     "$(class_a_kbps) kbit/s until SRP's idle slope (prio $A_PRIO)," \
-			     "class B $B_MBIT Mbit/s, VLAN $VID on $VIF"
-			return 0
-		fi
-		echo "avb-shaper: $IF refused the cbs offload (a kernel without it?): the rate limiter instead" >&2
-	fi
-	rlimit_start "$ntc" "$map" "$queues" "$minr" "$maxr"
-	echo "avb-shaper: $IF num_tc $ntc, class A $(class_a_mbit) Mbit/s rate limit (prio $A_PRIO)," \
-	     "class B $B_MBIT Mbit/s, VLAN $VID on $VIF"
-}
-EOF
-cat > "$work/shaper.virtual" <<'EOF'
+cat > "$work/shaper" <<'EOF'
 # tests/virtual/guest-profile.sh: virtio has no TX channels, PHY, mqprio or
 # cbs to set, so start() makes only the stream VLAN, with vlan_up as on the board.
 start() {
@@ -174,12 +164,14 @@ start() {
 EOF
 shaper=$root/usr/sbin/avb-shaper.sh
 if [ -e "$shaper" ]; then
-	replace_start "$shaper" shaper vlan_up die
-	note "avb-shaper.sh: start() makes the stream VLAN only (virtio has no TX channels, PHY, mqprio or cbs)"
+	replace_start "$shaper" "$work/shaper" "the stream VLAN only (virtio has no TX channels, PHY, mqprio or cbs)"
 fi
 
-# 2. avb-gptp.sh: flexptpd takes software timestamps (-s), as virtio has no PHC.
-cat > "$work/gptp.board" <<'EOF'
+# 2. avb-gptp.sh: the board's start(), with flexptpd taking software
+# timestamps (-s), as virtio has no PHC.
+cat > "$work/gptp" <<'EOF'
+# tests/virtual/guest-profile.sh: flexptpd -s, software timestamps, as virtio
+# has no PHC; the rest is the board's start().
 start() {
 	[ -d "/sys/class/net/$IF" ] || die "no $IF (booted without the ethcap label?)"
 	[ -r "$CONF" ] || die "no $CONF"
@@ -190,23 +182,25 @@ start() {
 	fi
 	/usr/sbin/avb-cgroup.sh daemons $$ || die "flexptpd would start in a login's cgroup"
 	start-stop-daemon -S -b -m -p "$PIDF" -x /bin/sh -- -c \
-		"exec /usr/sbin/flexptpd -i $IF -c $CONF -P $PRIO -q >> $LOG 2>&1"
+		"exec /usr/sbin/flexptpd -s -i $IF -c $CONF -P $PRIO -q >> $LOG 2>&1"
 	sleep 1
 	running || die "flexptpd exited at once (see $LOG)"
 	echo "avb-gptp: flexptpd pid $(cat "$PIDF") on $IF, SCHED_FIFO $PRIO"
 }
 EOF
-sed 's|exec /usr/sbin/flexptpd -i |exec /usr/sbin/flexptpd -s -i |' "$work/gptp.board" > "$work/gptp.virtual"
 gptp=$root/usr/sbin/avb-gptp.sh
 if [ -e "$gptp" ]; then
-	replace_start "$gptp" gptp
-	note "avb-gptp.sh: flexptpd -s (software timestamps; virtio has no PHC)"
+	replace_start "$gptp" "$work/gptp" "flexptpd -s (software timestamps; virtio has no PHC)"
 fi
 
-# 3. milan-bridge.sh: the media daemon gets -S 0, its simulated USB host at
-# 0 ppm from gPTP, in place of the gadget's three ALSA devices, and no -x, so
-# it uses packet sockets on the single-queue virtio NIC instead of AF_XDP.
-cat > "$work/bridge.board" <<'EOF'
+# 3. milan-bridge.sh: the board's start(), with the media daemon given -S 0,
+# its simulated USB host at 0 ppm from gPTP, in place of the gadget's three
+# ALSA devices, and no -x, so it uses packet sockets on the single-queue
+# virtio NIC instead of AF_XDP.
+cat > "$work/bridge" <<'EOF'
+# tests/virtual/guest-profile.sh: milan-mediad -S 0 in place of the gadget's
+# ALSA devices (QEMU has no UDC), and no -x: packet sockets, not AF_XDP. The
+# rest is the board's start().
 start() {
 	if [ -n "$CGROUP_HELPER" ]; then
 		"$CGROUP_HELPER" daemons $$ || return 1
@@ -235,39 +229,6 @@ start() {
 	pid=$(cat "$(pidf milan-ctrld)")
 	chrt -f -p "$PRIO" "$pid" >/dev/null
 	echo "milan-bridge: milan-ctrld pid $pid on $IF, SCHED_FIFO $PRIO"
-	xsk=
-	if [ -n "$XSK" ]; then
-		xsk="-x $XSK"
-	fi
-	daemon milan-mediad \
-		-i "$IF" \
-		$xsk \
-		-D "hw:CARD=$CARD,DEV=0" \
-		-E "hw:CARD=$CARD,DEV=0" \
-		-C "hw:CARD=$CARD" \
-		-c "$USBCH" \
-		-t "$TCH" \
-		-l "$LCH" \
-		-o "$PTO" \
-		-L "$LEVEL" \
-		-M "$LEVEL_MAX" \
-		-R "$INFLIGHT" \
-		-Q "$QUEUE" \
-		-P "$MPRIO" \
-		-a "$CPU" \
-		-b "$RXCPU" \
-		-A "$PLAYCPU" \
-		-s || return 1
-	pid=$(cat "$(pidf milan-mediad)")
-	echo "milan-bridge: milan-mediad pid $pid on hw:CARD=$CARD ($USBCH channels each way): talkers" \
-	     "($TCH) SCHED_FIFO $MPRIO on CPU $CPU, listeners ($LCH) on CPU $RXCPU, playout on CPU $PLAYCPU"
-}
-EOF
-# The board's start() up to its media daemon, then that daemon profiled.
-sed '/^\txsk=$/,$d' "$work/bridge.board" > "$work/bridge.virtual"
-cat >> "$work/bridge.virtual" <<'EOF'
-	# tests/virtual/guest-profile.sh: -S 0 in place of the gadget's ALSA
-	# devices (QEMU has no UDC), and no -x: packet sockets, not AF_XDP.
 	daemon milan-mediad \
 		-i "$IF" \
 		-S 0 \
@@ -291,6 +252,6 @@ cat >> "$work/bridge.virtual" <<'EOF'
 EOF
 bridge=$root/usr/sbin/milan-bridge.sh
 if [ -e "$bridge" ]; then
-	replace_start "$bridge" bridge
-	note "milan-bridge.sh: milan-mediad -S 0 (simulated USB host; QEMU has no UDC), no -x (packet sockets)"
+	replace_start "$bridge" "$work/bridge" \
+		"milan-mediad -S 0 (simulated USB host; QEMU has no UDC), no -x (packet sockets)"
 fi
