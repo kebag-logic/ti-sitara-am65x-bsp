@@ -1,0 +1,25 @@
+{
+ "wall_seconds": 7.3,
+ "steps": {
+  "pull_request build.yml:buildroot-defconfigs 0": 0.0,
+  "pull_request build.yml:buildroot-defconfigs 1": 6.689,
+  "pull_request docs.yml:docs 0": 0.001,
+  "pull_request docs.yml:docs 1": 3.22,
+  "pull_request docs.yml:docs 2": 0.715,
+  "pull_request docs.yml:docs 3": 0.264,
+  "pull_request docs.yml:docs 4": 0.214,
+  "pull_request host-tests.yml:host-tests 0": 0.0,
+  "pull_request host-tests.yml:host-tests 1": 5.223,
+  "pull_request privacy.yml:public-text 0": 0.0,
+  "pull_request privacy.yml:public-text 1": 0.165,
+  "push build.yml:buildroot-defconfigs 0": 0.0,
+  "push build.yml:buildroot-defconfigs 1": 6.638,
+  "push docs.yml:docs 0": 0.0,
+  "push docs.yml:docs 1": 3.219,
+  "push docs.yml:docs 2": 0.715,
+  "push docs.yml:docs 3": 0.214,
+  "push docs.yml:docs 4": 0.214,
+  "push host-tests.yml:host-tests 0": 0.001,
+  "push host-tests.yml:host-tests 1": 5.273
+ }
+}

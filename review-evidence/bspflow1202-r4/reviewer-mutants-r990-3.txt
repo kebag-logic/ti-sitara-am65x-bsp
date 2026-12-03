@@ -1,0 +1,3 @@
+M1 KILLED: ignore failed olddefconfig legacy probe; exit 1
+M2 KILLED: permit configured textconv filters to replace reviewed text; exit 1
+C1 KILLED: control: accept dropped configuration values; exit 1

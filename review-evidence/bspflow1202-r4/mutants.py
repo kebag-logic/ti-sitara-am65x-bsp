@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Mutation probes of the checks pull request #34 adds, round 4.
+
+Each mutant replaces one exact text, found once, in a disposable copy of tools/; the suites test_public_text and
+test_host_scripts then run there. A mutant whose suites still pass SURVIVED. A mutant whose text is not in the
+file exactly once is INVALID and counts as not killed.
+
+Round 3's list. Rows whose code round 4 rewrote are re-pointed at the code that holds the same behaviour now
+(P3, P11, H1, H2, H5, H7, R1, R4, R5, X1, X2, N2, N3, N7); P3 and X2, a MAC boundary that round 4 removed, are inverted: the mutant adds it back.
+Rows whose behaviour round 4 removed by construction have no row:
+  H4: the shell word list (dash, ash): the table lists exact lines, and any other fails;
+  C2: the same word list;
+  R2: the other-shell word list: a ksh or zsh shebang is not in the table, so it fails;
+  R3: the same word list;
+  R5b: the python word: the table lists #!/usr/bin/python3 and #!/usr/bin/env python3 only (R5 re-pointed);
+  N1: file(1): it is no longer used;
+  N5: the missing file(1) message: file(1) is no longer used;
+  N8: HEX_RUN_END: no context ever excludes six pairs;
+Then R989-3's rows that round 4 rewrote, re-pointed, and the round 4 rows (W: checked statuses, MAC, wide
+text, tree types, names, the defconfig clone). 70 mutants.
+
+usage: python3 -I mutants.py CHECKOUT SCRATCH_DIR [JOBS]
+CHECKOUT is a checkout of the head; SCRATCH_DIR is disposable. Needs git, bash, sh, make and python3.
+Prints one verdict per mutant, then the tally; exits 0 when every mutant is killed and 1 otherwise.
+"""
+import concurrent.futures
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+MUTANTS = [
+    ('P1', 'check_public_text.py', '"--unified=0", f"{base}...{head}", "--", name)', '"--unified=0", f"{base}..{head}", "--", name)', 'the diff runs from the base, not from the fork point'),
+    ('P2', 'check_public_text.py', 'HOME = re.compile(r"(?<![\\w.-])/(?:home|Users)/', 'HOME = re.compile(r"/(?:home|Users)/', 'HOME look-behind removed'),
+    ('P3', 'check_public_text.py', 'MAC = re.compile(r"(?=(', 'MAC = re.compile(r"(?<![0-9A-Fa-f])(?=(', 'inverted: a look-behind added, so a label ending in a hex digit hides a MAC'),
+    ('P4', 'check_public_text.py', '            if row.startswith("@@"):', '            if row.startswith(("@@", "+++")):', "re-pointed: an added line starting with '++ ' is taken for a header"),
+    ('P5', 'check_public_text.py', 'git("diff", "--name-only", "-z", "--diff-filter=d", f"{base}...{head}").split("\\0")', 'git("diff", "--name-only", "--diff-filter=d", f"{base}...{head}").split("\\n")', 'file names read quoted, newline-separated'),
+    ('P7', 'check_public_text.py', 'address = ipaddress.IPv4Address(bytes(octets))', 'address = ipaddress.IPv4Address(match.group(1))', 'leading-zero octets parsed by ipaddress'),
+    ('P8', 'check_public_text.py', '/(?:home|Users)/([A-Za-z_][\\w.-]*)")', '/(?:home|Users)/([A-Za-z_][\\w.-]*)/")', 'a home path needs a trailing slash'),
+    ('P9', 'check_public_text.py', '        findings += [f"file name {shown(name)}: {what}" for what in line_findings(name, allowed)]\n', '', 'file names not scanned'),
+    ('P10', 'check_public_text.py', '        findings += [f"commit {commit[:12]}: {what}" for what in line_findings(message, allowed)]\n', '', 'commit messages not scanned'),
+    ('P11', 'check_public_text.py', '    for commit, parents, message in commits(base, head):\n', '    for commit, parents, message in commits(base, head):\n        if parents > 1:\n            continue\n', 'merge messages not scanned'),
+    ('P12', 'check_public_text.py', '            try:\n                networks.append(ipaddress.IPv4Network(entry[0]))\n            except ValueError as error:\n', '            networks.append(ipaddress.IPv4Network(entry[0]))\n            try:\n                pass\n            except ValueError as error:\n', 'a malformed allow entry escapes as a traceback'),
+    ('P13', 'check_public_text.py', '    except FileNotFoundError:\n        raise InputError("git is not installed") from None\n', '', 'a missing git is reported as a git that cannot run'),
+    ('P14', 'check_public_text.py', 'for row in diff.split("\\n"):', 'for row in diff.splitlines():', 'a form feed splits a line'),
+    ('P15', 'check_public_text.py', '(?:serial|disk)/by-id/', 'serial/by-id/', 'disk by-id paths not refused'),
+    ('P16', 'check_public_text.py', 'if universal_unicast and not all_zero and', 'if universal_unicast and', 'the all-zero MAC refused'),
+    ('P17', 'check_public_text.py', 'if any(address in n for n in PRIVATE_NETWORKS) and not any(address in n for n in allowed):', 'if any(address in n for n in PRIVATE_NETWORKS):', 'the allow list ignored'),
+    ('P18', 'check_public_text.py', 'if not 1 <= len(argv) <= 2 or not argv[0].strip("0"):', 'if not 1 <= len(argv) <= 2:', 'an all-zero base accepted'),
+    ('D1', 'check_defconfigs.sh', '                    findings+=("dropped: $line (no line for $symbol: unknown, hidden by a dependency, or no prompt)")', '                    :', 're-pointed: an unset line for an unknown or hidden symbol passes'),
+    ('D2', 'check_defconfigs.sh', '        elif grep -qx \'BR2_LEGACY=y\' "$out/.config"; then', '        elif false; then', 're-pointed: an unset line naming a legacy option passes'),
+    ('D3', 'check_defconfigs.sh', 'shopt -s nullglob\n', '', 'an empty configs directory reaches make'),
+    ('D4', 'check_defconfigs.sh', '                elif grep -q "^$symbol=" "$resolved"; then', '                elif false; then', 'an unset line overridden by a select is reported as unknown'),
+    ('D5', 'check_defconfigs.sh', 'grep -qxF -- "$line" "$resolved" || findings+=', 'true || findings+=', 'a dropped value line passes'),
+    ('D6', 'check_defconfigs.sh', 'if [ ! -f "$BUILDROOT/Makefile" ] || [ ! -f "$BUILDROOT/Config.in" ]; then', 'if false; then', 'a BUILDROOT that is not a Buildroot tree is used'),
+    ('D7', 'check_defconfigs.sh', 'if [ $# -ne 1 ] || [ -z "$1" ]; then', 'if false; then', 'no usage error for a missing WORK_DIR'),
+    ('D8', 'check_defconfigs.sh', '    if grep -qx \'BR2_LEGACY=y\' "$resolved"; then', '    if false; then', 'a resolved .config that sets BR2_LEGACY passes'),
+    ('D9', 'check_defconfigs.sh', '    cp "$resolved" "$out/.config"\n', '', 'the probes leave the last probed .config behind'),
+    ('H1', 'check_syntax.py', '    b"#!/usr/bin/env bash": "bash",\n', '', 'env bash shebangs not followed'),
+    ('H2', 'check_syntax.py', '    b"#!/usr/bin/env sh": "sh",\n', '', 'env sh shebangs not followed'),
+    ('H5', 'check_syntax.py', '            return None, f"its shebang {first!r} is not in the table of tools/check_syntax.py"', '            return None, None', 'a shebang the table does not list passes unparsed'),
+    ('H7', 'check_syntax.py', '"bash": (("bash", "-n"),)}', '"bash": ()}', 'bash syntax not checked'),
+    ('C1', 'check_public_text.py', '(?<![\\w.-])/(?:home|Users)/', '/(?:home|Users)/', 'control: HOME look-behind removed'),
+    ('R1', 'check_syntax.py', 'SHELL_PARSERS = {"sh": (("sh", "-n"), ("bash", "--posix", "-n")),', 'SHELL_PARSERS = {"sh": (("sh", "-n"),),', 'sh scripts no longer parsed by bash --posix'),
+    ('R4', 'check_syntax.py', '        named = SHEBANGS.get(first)\n', '        named = SHEBANGS.get(first.rstrip(b"\\r"))\n', 'a CRLF shebang taken for its table entry'),
+    ('R5', 'check_syntax.py', '    b"#!/usr/bin/python3": "python",\n', '', '#!/usr/bin/python3 scripts not parsed'),
+    ('R6', 'check_public_text.py', '"--diff-filter=d"', '"--diff-filter=AM"', 'ported: a rename to a bytecode or private name passes'),
+    ('R7', 'check_public_text.py', '        elif len(lines) != 1:', '        elif len(lines) > 2:', 'ported: a two-line message passes'),
+    ('R8', 'check_public_text.py', '        if not message.strip():\n', '        if False:\n', 'ported: an empty message passes'),
+    ('R11', 'check_defconfigs.sh', '    while IFS= read -r line || [ -n "$line" ]; do', '    while IFS= read -r line; do', 'a last line without a newline is not checked'),
+    ('R12', 'check_defconfigs.sh', "            '#'*) continue ;;\n", '', 'comment lines are checked as values'),
+    ('R13', 'check_defconfigs.sh', "            '' | '#') continue ;;", "            '#') continue ;;", 'blank lines are checked as values'),
+    ('R15', 'check_defconfigs.sh', 'elif grep -q "^$symbol=" "$resolved"; then', 'elif grep -q "^$symbol=y" "$resolved"; then', 'an unset line overridden by a string or numeric value is reported as unknown'),
+    ('R16', 'run_host_tests.sh', '    [ "$test" = tools/test_doc_checks.py ] || modules+=', '    modules+=', "the documentation checkers' tests run in host-tests again"),
+    ('X1', 'check_syntax.py', '        named = SHEBANGS.get(first)\n', '        named = next((lang for line, lang in SHEBANGS.items() if first.startswith(line)), None)\n', 'a first line that starts with a table entry (an option or a setting after it) chooses its parser'),
+    ('X2', 'check_public_text.py', '{4}[0-9A-Fa-f]{2}))")', '{4}[0-9A-Fa-f]{2})(?![0-9A-Fa-f:-]))")', 'inverted: a trailing boundary added, so a separator or hex digit after six pairs hides them'),
+    ('X3', 'check_public_text.py', '\\.py[co]\\Z', '\\.pyc\\Z', 'pyo bytecode allowed'),
+    ('N2', 'check_syntax.py', '    return (implied[0] if implied else None), None', '    return None, None', '.sh and .py files without a shebang skipped'),
+    ('N3', 'check_syntax.py', '        if implied and named not in implied[1]:', '        if False:', 'a .sh file naming Python, or a .py file naming a shell, passes'),
+    ('N4', 'run_host_tests.sh', 'shopt -s nullglob\nsuites=', 'suites=', 'no test suite runs unittest on a literal pattern'),
+    ('N6', 'check_public_text.py', '"--no-textconv", "--text",', '"--no-textconv",', 'a file git calls binary is not read'),
+    ('N7', 'check_public_text.py', 'MAC = re.compile(r"(?=(', 'MAC = re.compile(r"((', 'windows no longer overlap: six pairs inside a longer run are read from its start only'),
+    ('N9', 'check_public_text.py', '    except OSError as error:', '    except LookupError as error:', 'a git that cannot start escapes as a traceback'),
+    ('N10', 'check_public_text.py', "{lines[0] if lines else f'exit status {error.returncode}'}", "{'; '.join(lines)}", "git's hint lines printed too"),
+    ('N11', 'check_public_text.py', "lines[0] if lines else f'exit status {error.returncode}'", "lines[0] if lines else ''", 'a failing git without stderr says nothing'),
+    ('R989-3-M1p', 'check_syntax.py', '        if mode in (GITLINK, SYMLINK):\n            continue\n', '', 'a submodule or a symbolic link is read as a file'),
+    ('R989-3-M4p', 'check_public_text.py', 'git("rev-list", "--parents", f"{base}..{head}")', 'git("log", "--format=%H %P", f"{base}..{head}")', 'the commit list read through git log, which log.showSignature adds to'),
+    ('R989-3-M6p', 'check_syntax.py', 'NOT_A_SHEBANG_START = b"\\xef\\xbb\\xbf\\0 \\t\\r\\v\\f"', 'NOT_A_SHEBANG_START = b"\\xef\\xbb\\xbf \\t\\r\\v\\f"', 'a #! after NUL bytes is not reported'),
+    ('R989-3-M7p', 'check_syntax.py', '        named = SHEBANGS.get(first)\n', '        named = next((lang for line, lang in SHEBANGS.items() if line in first), None)\n', 'a table entry anywhere in the first line chooses the parser'),
+    ('R989-3-M13p', 'check_syntax.py', '                failures.append(f"{path}:{getattr(error, \'lineno\', \'?\')}: python: {getattr(error, \'msg\', error)}")', '                pass', 'a Python syntax error is not counted'),
+    ('W2a', 'check_syntax.py', '    if result.returncode:\n        raise Failure(f"git {args[0]} failed', '    if False:\n        raise Failure(f"git {args[0]} failed', 'a git that fails is read as its partial listing'),
+    ('W2b', 'check_syntax.py', '    except OSError as error:  # missing, not executable, or not a program', '    except LookupError as error:', 'a parser that cannot run is a traceback'),
+    ('W2c', 'check_syntax.py', '                if result.returncode:\n                    failures.append(', '                if False:\n                    failures.append(', 'a shell syntax error is not counted'),
+    ('W2d', 'run_host_tests.sh', 'python3 -I tools/check_syntax.py || failed=$((failed + 1))', 'python3 -I tools/check_syntax.py || true', 'host-tests passes when the syntax check fails'),
+    ('W2e', 'check_syntax.py', '            failures.append(f"{path}: tracked, but cannot be read: {error.strerror}")\n', '', 'a tracked file that cannot be read passes'),
+    ('W3a', 'check_public_text.py', ' and text not in macs:', ':', 'one address in a line is reported once per appearance'),
+    ('W4a', 'check_public_text.py', '    for mark, encoding in WIDE_TEXT_MARKS:\n        if head.startswith(mark):', '    for mark, encoding in WIDE_TEXT_MARKS:\n        if False:', 'UTF-16 and UTF-32 text read as UTF-8'),
+    ('W4b', 'check_public_text.py', 'WIDE_TEXT_MARKS = ((b"\\xff\\xfe\\x00\\x00", "UTF-32"), (b"\\x00\\x00\\xfe\\xff", "UTF-32"),', 'WIDE_TEXT_MARKS = (', "UTF-32 text named UTF-16 (its mark starts with UTF-16's)"),
+    ('W5a', 'check_public_text.py', '    if kind != "blob":\n        return []', '    if False:\n        return []', "a submodule's commit is read as a blob"),
+    ('W6a', 'check_public_text.py', 'return git_bytes(*args).decode("utf-8", errors="surrogateescape")', 'return git_bytes(*args).decode("utf-8", errors="replace")', 'a name that is not UTF-8 goes back to git changed'),
+    ('W8a', 'check_defconfigs.sh', '            echo "defconfigs: cannot clone Buildroot $version from $url: $(head -n 1 "$work/clone.log")" >&2\n            exit 2', '            echo "defconfigs: cannot clone Buildroot $version from $url: $(head -n 1 "$work/clone.log")" >&2\n            exit 1', 'a failed clone is exit 1, a finding, not 2'),
+    ('W8b', 'check_defconfigs.sh', '    if [ "$cloned" != "$version" ]; then', '    if false; then', 'a reused clone at another release is used'),
+]
+
+
+def one(mutant, clone: Path, scratch: Path) -> tuple[str, bool]:
+    ident, name, old, new, what = mutant
+    copy = scratch / f"mut-{ident}"
+    shutil.rmtree(copy, ignore_errors=True)
+    shutil.copytree(clone / "tools", copy)
+    path = copy / name
+    text = path.read_text()
+    if text.count(old) != 1:
+        shutil.rmtree(copy)
+        return f"{ident} INVALID ({text.count(old)} matches in {name}): {what}", False
+    path.write_text(text.replace(old, new))
+    result = subprocess.run([sys.executable, "-B", "-m", "unittest", "test_public_text", "test_host_scripts"],
+                            cwd=copy, capture_output=True, text=True, timeout=600)
+    last = result.stderr.strip().splitlines()[-1]
+    shutil.rmtree(copy)
+    killed = not last.startswith("OK")
+    return f"{ident} {'KILLED' if killed else 'SURVIVED'} ({last}): {what}", killed
+
+
+def main() -> int:
+    clone, scratch = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+    jobs = int(sys.argv[3]) if len(sys.argv) > 3 else 8
+    scratch.mkdir(parents=True, exist_ok=True)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        results = list(pool.map(lambda m: one(m, clone, scratch), MUTANTS))
+    for line, _ in results:
+        print(line)
+    killed = sum(k for _, k in results)
+    print(f"{killed}/{len(MUTANTS)} killed")
+    return 0 if killed == len(MUTANTS) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

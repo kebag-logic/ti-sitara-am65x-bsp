@@ -1,0 +1,126 @@
+# The round 4 reviewers' own probe and mutant scripts, run unchanged at the head 0aa7ad6ad23d2ed566e0213d3d0a88980e3aa942
+# R989-4: scripts/probes_r989_4.sh, scripts/mutants_r989_4.py; R990-4: independent_probes.py, additional_mutants.py.
+# Scratch paths are shown as <scratch>; a reviewer's packet directory as <R990-4 packet>.
+# Three results differ from the reviewers' expectations, each by construction (findings-response.md, "The reviewers' scripts"):
+#   R989-4's M06 is STALE: its target line was rewritten; mutants.py row R989-4-M06p re-points it, and it is killed.
+#   R990-4's independent probe "host failed basename": run_host_tests.sh runs no helper there any more, so exit 0.
+#   R990-4's additional_mutants.py stops on P-C1's assertion: its target line was rewritten; mutants.py row R990-4-P-C1p
+#   re-points it, and it is killed.
+
+## R989-4 scripts/probes_r989_4.sh
+--- P1 check_syntax, bad syntax in a file named bad<0xff>.sh
+    syntax: 'bad\udcff.sh': sh -n: sh: line 1: syntax error near unexpected token `then'
+    syntax: 'bad\udcff.sh': bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+    syntax: 0 bash, 1 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (2 failed)
+    [exit 1]
+--- P1b check_syntax, unlisted shebang in a file named k<0xff>
+    syntax: 'k\udcff': its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+    syntax: 0 bash, 0 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (1 failed)
+    [exit 1]
+--- P2 check_syntax, repository under a non-UTF-8 directory
+    syntax: 0 bash, 1 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+    [exit 0]
+--- P3 check_syntax, 200000 nested unary minus in deep.py
+    syntax: deep.py: python: cannot parse: MemoryError: Parser stack overflowed - Python source too complex to parse
+    syntax: 0 bash, 0 sh and 3 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (1 failed)
+    [exit 1]
+--- Q1a from the root
+    tools/notes.txt: home directory path /home/<alice>
+    top.txt: home directory path /home/<alice>
+    public text: FAIL (9e2906104b15..HEAD, 2 findings)
+    [exit 1]
+--- Q1b from tools/
+    tools/notes.txt: home directory path /home/<alice>
+    top.txt: home directory path /home/<alice>
+    public text: FAIL (9e2906104b15..HEAD, 2 findings)
+    [exit 1]
+--- Q1c from docs/ (a directory the change does not touch)
+    top.txt: home directory path /home/<alice>
+    public text: FAIL (37340e235b94..HEAD, 1 findings)
+    [exit 1]
+--- Q2 messages split by CR, VT, FF, NEL, LS (five commits)
+    commit 464becf0919a: the message has 2 lines; one line, no trailers
+    commit ab33ff9d214b: the message has 2 lines; one line, no trailers
+    commit cbebcd0a6df5: the message has 2 lines; one line, no trailers
+    commit 45f0ab833707: the message has 2 lines; one line, no trailers
+    commit 2ec161abc239: the message has 2 lines; one line, no trailers
+    public text: FAIL (37340e235b94..HEAD, 5 findings)
+    [exit 1]
+--- Q3 /var/home/<name> path
+    a.txt: home directory path /var/home/<alice>
+    public text: FAIL (37340e235b94..HEAD, 1 findings)
+    [exit 1]
+--- Q4 allow list with a Latin-1 byte
+    public text: public-text-allow.txt cannot be read as UTF-8 text: 'utf-8' codec can't decode byte 0xe9 in position 3: invalid continuation byte
+    [exit 2]
+--- Q5 a universal MAC written with spaces, then with dots
+    public text: OK (37340e235b94..HEAD, 0 findings)
+    [exit 0]
+## R989-4 scripts/mutants_r989_4.py
+M01 shebang table matched by prefix: killed by FAIL: test_unlisted_shebangs_fail_by_name (test_host_scripts.HostTests.test_unlisted_shebangs_fail_by_name) (shebang='#!/bin/bash\r'); FAIL: test_unlisted_shebangs_fail_by_name (test_host_scripts.HostTests.test_unlisted_shebangs_fail_by_name) (shebang='#!/bin/sh\r'); FAIL: test_unlisted_shebangs_fail_by_name (test_host_scripts.HostTests.test_unlisted_shebangs_fail_by_name) (shebang='#!/bin/sh -e')
+M02 CR line end stripped before lookup: killed by FAIL: test_unlisted_shebangs_fail_by_name (test_host_scripts.HostTests.test_unlisted_shebangs_fail_by_name) (shebang='#!/bin/bash\r'); FAIL: test_unlisted_shebangs_fail_by_name (test_host_scripts.HostTests.test_unlisted_shebangs_fail_by_name) (shebang='#!/bin/sh\r'); FAIL: test_unlisted_shebangs_fail_by_name (test_host_scripts.HostTests.test_unlisted_shebangs_fail_by_name)
+M03 sh parsed by sh -n only: killed by FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': bash --posix -n: "); FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': bash --posix -n: "); FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': bash --posix -n: ")
+M04 name/shebang disagreement ignored: killed by FAIL: test_names_and_shebangs_must_agree (test_host_scripts.HostTests.test_names_and_shebangs_must_agree)
+M05 #! after other bytes ignored: killed by FAIL: test_shebang_after_other_bytes (test_host_scripts.HostTests.test_shebang_after_other_bytes)
+M06 parser exit status ignored: STALE
+M07 git ls-files status ignored: killed by FAIL: test_git_that_fails (test_host_scripts.HostTests.test_git_that_fails)
+M08 MAC windows do not overlap: killed by FAIL: test_mac_wherever_it_stands (test_public_text.Lines.test_mac_wherever_it_stands) (text='pxelinux.cfg/01-00-1b-21-3a-4b-5c'); FAIL: test_mac_wherever_it_stands (test_public_text.Lines.test_mac_wherever_it_stands) (text='MAC:00:1b:21:3a:4b:5c'); FAIL: test_mac_wherever_it_stands (test_public_text.Lines.test_mac_wherever_it_stands) (text='fe80:00:1b:21:3a:4b:5c')
+M09 MAC needs a word boundary: killed by FAIL: test_mac_wherever_it_stands (test_public_text.Lines.test_mac_wherever_it_stands) (text='pxelinux.cfg/01-00-1b-21-3a-4b-5c'); FAIL: test_mac_wherever_it_stands (test_public_text.Lines.test_mac_wherever_it_stands) (text='port A-00-1b-21-3a-4b-5c'); FAIL: test_mac_wherever_it_stands (test_public_text.Lines.test_mac_wherever_it_stands) (text='MAC--00:1b:21:3a:4b:5c')
+M10 UTF-32 BE mark dropped: killed by FAIL: test_wide_text_is_refused (test_public_text.Range.test_wide_text_is_refused)
+M11 UTF-16 LE checked before UTF-32 LE: killed by FAIL: test_wide_text_is_refused (test_public_text.Range.test_wide_text_is_refused)
+M12 type from the name, not the tree: killed by FAIL: test_submodule_is_not_read (test_public_text.Range.test_submodule_is_not_read); FAIL: test_submodule_whose_commit_is_absent (test_public_text.Range.test_submodule_whose_commit_is_absent)
+M13 messages from git log: killed by ERROR: test_local_signature_display_is_not_used (test_public_text.Range.test_local_signature_display_is_not_used)
+M14 batch offset loses the newline: killed by ERROR: test_added_line_and_file (test_public_text.Range.test_added_line_and_file); ERROR: test_commit_messages (test_public_text.Range.test_commit_messages); ERROR: test_every_line_break_ends_a_line (test_public_text.Range.test_every_line_break_ends_a_line)
+M15 merge commits not scanned: killed by FAIL: test_file_names_and_commit_messages_are_scanned (test_public_text.Range.test_file_names_and_commit_messages_are_scanned); FAIL: test_local_signature_display_is_not_used (test_public_text.Range.test_local_signature_display_is_not_used); FAIL: test_merge_message_is_scanned (test_public_text.Range.test_merge_message_is_scanned)
+M16 literal pathspecs dropped: killed by FAIL: test_glob_characters_in_names (test_public_text.Range.test_glob_characters_in_names)
+M17 text conversion allowed: killed by FAIL: test_local_text_conversion_is_not_used (test_public_text.Range.test_local_text_conversion_is_not_used)
+M18 reused clone not checked: killed by FAIL: test_reused_clone_at_another_release (test_host_scripts.Defconfigs.test_reused_clone_at_another_release)
+M19 failed clone exits 1: killed by FAIL: test_clone_failure (test_host_scripts.Defconfigs.test_clone_failure)
+M20 surrogateescape dropped for names: killed by FAIL: test_name_that_is_not_utf8 (test_public_text.Range.test_name_that_is_not_utf8)
+19/20 killed
+## R990-4 independent_probes.py
+host failed basename with partial output: expected=1 actual=0 COUNTEREXAMPLE
+  syntax: 1 bash, 0 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+  Ran 1 test in 0.000s
+  OK
+  host tests: OK (0 failed)
+defconfigs legacy positive control: expected=1 actual=1 PASS
+defconfigs failed legacy inspection: expected=1 actual=1 PASS
+  defconfigs: FAIL (cannot inspect <scratch>/tmp_ea2_ne9/work/out/test_defconfig.config: injected grep failure)
+defconfigs failed unset-legacy probe inspection: expected=1 actual=1 PASS
+  defconfigs: FAIL (cannot inspect <scratch>/tmp_ea2_ne9/work/out/test_defconfig.config: injected grep failure)
+public text configured added-line indicator: expected=1 actual=1 PASS
+  public text: FAIL (468ef2aeb0a6..HEAD, 1 findings)
+MAC octet classes: 512/512 PASS
+UTF-32 big-endian BOM: expected=1 actual=1 PASS
+newline filename refusal: expected=1 actual=1 PASS
+newline filename diagnostic is one line: PASS
+## R990-4 additional_mutants.py
+A1 KILLED: remove UTF-32 big-endian refusal; suite exit 1; independent defect control: 0 findings (expected nonzero)
+A2 KILLED: skip syntax for absolute Python shebang; suite exit 1; independent defect control: 0 findings (expected nonzero)
+C1 KILLED: control: accept CRLF shebang; suite exit 1
+P-M1 KILLED: prior external M1 behavior: ignore failed olddefconfig probe; suite exit 1
+P-M2 KILLED: prior external M2 behavior: allow local text conversion; suite exit 1
+Traceback (most recent call last):
+  File "<R990-4 packet>/additional_mutants.py", line 69, in <module>
+    for row in pool.map(run, cases):
+               ~~~~~~~~^^^^^^^^^^^^
+  File "/usr/lib/python3.14/concurrent/futures/_base.py", line 645, in result_iterator
+    yield _result_or_cancel(fs.pop())
+          ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/usr/lib/python3.14/concurrent/futures/_base.py", line 312, in _result_or_cancel
+    return fut.result(timeout)
+           ~~~~~~~~~~^^^^^^^^^
+  File "/usr/lib/python3.14/concurrent/futures/_base.py", line 447, in result
+    return self.__get_result()
+           ~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.14/concurrent/futures/_base.py", line 396, in __get_result
+    raise self._exception
+  File "/usr/lib/python3.14/concurrent/futures/thread.py", line 86, in run
+    result = ctx.run(self.task)
+  File "/usr/lib/python3.14/concurrent/futures/thread.py", line 73, in run
+    return fn(*args, **kwargs)
+  File "<R990-4 packet>/additional_mutants.py", line 41, in run
+    assert text.count(old) == 1, (ident, text.count(old))
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError: ('P-C1', 0)

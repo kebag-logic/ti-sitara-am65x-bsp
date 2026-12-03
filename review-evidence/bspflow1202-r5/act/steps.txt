@@ -1,0 +1,54 @@
+act 0.2.89 pull_request, catthehacker/ubuntu:full-latest (Ubuntu 24.04, sh is dash), fresh clone at head
+0aa7ad6ad23d2ed566e0213d3d0a88980e3aa942, event file naming base ed7e72b9fe73dc2b30f2003b82fb0f1c9c658f2d; act exit 0 wall 11 s for the four jobs
+
+## build/buildroot-defconfigs
+✅  Success - Set up job
+✅  Success - Main actions/checkout@11d5960a326750d5838078e36cf38b85af677262 [856.747754ms]
+| defconfigs: cloning Buildroot 2026.05
+| defconfigs: Buildroot 2026.05; fetch.sh pins 2026.05
+| bb_pocketbeagle2_avb_defconfig: OK (41 lines resolved)
+| myir_am62x_avb_defconfig: OK (37 lines resolved)
+| ti_sk_am62b_avb_defconfig: OK (37 lines resolved)
+| defconfigs: OK (3 defconfigs, 0 failed)
+✅  Success - Main Resolve each defconfig against the pinned Buildroot release [6.973269622s]
+✅  Success - Complete job
+🏁  Job succeeded
+
+## host-tests/host-tests
+✅  Success - Set up job
+✅  Success - Main actions/checkout@11d5960a326750d5838078e36cf38b85af677262 [896.025446ms]
+| syntax: 21 bash, 20 sh and 10 Python sources (sh is /usr/bin/dash, python 3.12.3): OK (0 failed)
+| ............................................................................
+| ----------------------------------------------------------------------
+| Ran 76 tests in 5.779s
+| 
+| OK
+| host tests: OK (0 failed)
+✅  Success - Main Shell and Python syntax, unit tests of tools/ [6.332328222s]
+✅  Success - Complete job
+🏁  Job succeeded
+
+## docs/docs
+✅  Success - Set up job
+✅  Success - Main actions/checkout@11d5960a326750d5838078e36cf38b85af677262 [879.479091ms]
+✅  Success - Main The checkers' parser, pinned with hashes [4.109989833s]
+| documentation links: OK (25 documents, 0 findings; markdown-it-py 4.0.0)
+✅  Success - Main Links [810.611368ms]
+| documentation style: OK (25 documents, 0 findings; markdown-it-py 4.0.0)
+✅  Success - Main Style [235.280598ms]
+| ...........................................................
+| ----------------------------------------------------------------------
+| Ran 59 tests in 0.061s
+| 
+| OK
+✅  Success - Main The checkers' tests [226.465706ms]
+✅  Success - Complete job
+🏁  Job succeeded
+
+## privacy/public-text
+✅  Success - Set up job
+✅  Success - Main actions/checkout@11d5960a326750d5838078e36cf38b85af677262 [873.29461ms]
+| public text: OK (ed7e72b9fe73..HEAD, 0 findings)
+✅  Success - Main Added lines, added files and commit messages since the base [236.650756ms]
+✅  Success - Complete job
+🏁  Job succeeded
