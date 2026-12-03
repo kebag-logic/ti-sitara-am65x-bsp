@@ -1,0 +1,456 @@
+From c4706d3efc63e31d39c1fb7a8e3e30e3d8394d8a Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Wed, 2 Dec 2026 09:19:46 +0100
+Subject: [PATCH] reference plane latencies per link speed
+
+---
+ src/flexptp/cli_cmds.c                        | 20 +++++-
+ src/flexptp/network_stack_driver.h            | 11 +++
+ .../port/example_netstack_drivers/nsd_linux.c | 53 +++++++++++++--
+ src/flexptp/ptp_core.c                        | 15 +++-
+ src/flexptp/ptp_types.h                       | 19 +++++-
+ src/flexptp/settings_interface.c              | 65 +++++++++++++++++-
+ src/flexptp/settings_interface.h              | 33 ++++++++-
+ tests/conformance/checks.py                   | 68 +++++++++++++++++++
+ 8 files changed, 270 insertions(+), 14 deletions(-)
+
+diff --git a/src/flexptp/cli_cmds.c b/src/flexptp/cli_cmds.c
+index 5fe573a..e18b95b 100644
+--- a/src/flexptp/cli_cmds.c
++++ b/src/flexptp/cli_cmds.c
+@@ -44,13 +44,27 @@ static CMD_FUNCTION(CB_offset) {
+ static CMD_FUNCTION(CB_latency) {
+     if (argc == 2) {
+         ptp_set_latency(atoi(ppArgs[0]), atoi(ppArgs[1]));
++    } else if (argc == 3) {
++        int speed = atoi(ppArgs[2]);
++        if ((speed <= 0) || !ptp_set_speed_latency((uint32_t)speed, atoi(ppArgs[0]), atoi(ppArgs[1]))) {
++            return -1;
++        }
+     } else if (argc != 0) {
+         return -1;
+     }
+ 
++    PtpLinkLatency l;
++    for (uint32_t i = 0; ptp_get_set_latency(i, &l); i++) {
++        if (l.speed_mbps == 0) {
++            MSG("> ingressLatency %" PRId32 " ns, egressLatency %" PRId32 " ns", l.ingress_ns, l.egress_ns);
++        } else {
++            MSG(", at %" PRIu32 " Mb/s %" PRId32 " ns and %" PRId32 " ns", l.speed_mbps, l.ingress_ns, l.egress_ns);
++        }
++    }
++
+     int32_t ingress, egress;
+-    ptp_get_latency(&ingress, &egress);
+-    MSG("> ingressLatency %d ns, egressLatency %d ns\n", ingress, egress);
++    uint32_t speed = ptp_get_latency(&ingress, &egress);
++    MSG("; in use at %" PRIu32 " Mb/s: %" PRId32 " ns and %" PRId32 " ns\n", speed, ingress, egress);
+     return 0;
+ }
+ 
+@@ -518,7 +532,7 @@ void ptp_register_cli_commands() {
+ #ifdef CLI_REG_CMD
+     sCmds[CMD_RESET] = CLI_REG_CMD("ptp reset \t\t\tReset PTP subsystem", 2, 0, CB_reset);
+     sCmds[CMD_OFFSET] = CLI_REG_CMD("ptp servo offset [offset_ns] \t\t\tSet or query clock offset", 3, 0, CB_offset);
+-    sCmds[CMD_LATENCY] = CLI_REG_CMD("ptp latency [<ingress_ns> <egress_ns>] \t\t\tSet or query the timestamps' latencies to the reference plane", 2, 0, CB_latency);
++    sCmds[CMD_LATENCY] = CLI_REG_CMD("ptp latency [<ingress_ns> <egress_ns> [<link_mbps>]] \t\t\tSet or query the timestamps' latencies to the reference plane, at any or at one link speed", 2, 0, CB_latency);
+     sCmds[CMD_LOG] = CLI_REG_CMD("ptp log {def|corr|ts|info|locked|bmca|logid} {on|off} \t\t\tTurn on or off logging", 2, 2, CB_log);
+     sCmds[CMD_TIME] = CLI_REG_CMD("time [ns] \t\t\tPrint time", 1, 0, CB_time);
+     sCmds[CMD_MASTER] = CLI_REG_CMD("ptp master [[un]prefer] [clockid] \t\t\tMaster clock settings", 2, 0, CB_master);
+diff --git a/src/flexptp/network_stack_driver.h b/src/flexptp/network_stack_driver.h
+index fa90bc8..c8b2d55 100644
+--- a/src/flexptp/network_stack_driver.h
++++ b/src/flexptp/network_stack_driver.h
+@@ -67,6 +67,17 @@ void ptp_nsd_igmp_join_leave(bool join);
+  */
+ void ptp_nsd_link_state_changed(bool up);
+ 
++/**
++ * Report a change of the link state, and the speed the link came up at, to
++ * the core: ptp_nsd_link_state_changed() for a driver that can also read the
++ * link's speed. The core then uses that speed's latencies
++ * (ptp_set_speed_latency()). From any thread.
++ *
++ * @param up true if the link is up
++ * @param speed_mbps the link's speed in Mb/s when up, 0 if not known
++ */
++void ptp_nsd_link_changed(bool up, uint32_t speed_mbps);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/flexptp/port/example_netstack_drivers/nsd_linux.c b/src/flexptp/port/example_netstack_drivers/nsd_linux.c
+index e2a536f..0db7d6f 100644
+--- a/src/flexptp/port/example_netstack_drivers/nsd_linux.c
++++ b/src/flexptp/port/example_netstack_drivers/nsd_linux.c
+@@ -221,7 +221,44 @@ int64_t linux_nsd_vclock_error_ns(void) {
+ // ---- link state ----
+ 
+ /**
+- * Hand a link state to the core: always when forced, otherwise only a change.
++ * The link's speed in Mb/s as its driver reports it (ETHTOOL_GLINKSETTINGS), 0 if it reports none.
++ */
++static uint32_t query_link_speed(void) {
++    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
++    if (fd < 0) {
++        return 0;
++    }
++
++    // a first request with no link mode words returns the kernel's number of them, negated; the second asks with it
++    struct {
++        struct ethtool_link_settings base;
++        uint32_t masks[3 * 127];
++    } req;
++    memset(&req, 0, sizeof(req));
++    req.base.cmd = ETHTOOL_GLINKSETTINGS;
++
++    struct ifreq ifr;
++    memset(&ifr, 0, sizeof(ifr));
++    set_ifr_name(&ifr);
++    ifr.ifr_data = (void *)&req;
++
++    uint32_t speed = 0;
++    if ((ioctl(fd, SIOCETHTOOL, &ifr) == 0) && (req.base.link_mode_masks_nwords < 0)) {
++        req.base.cmd = ETHTOOL_GLINKSETTINGS;
++        req.base.link_mode_masks_nwords = (int8_t)-req.base.link_mode_masks_nwords;
++
++        if ((ioctl(fd, SIOCETHTOOL, &ifr) == 0) && (req.base.speed != (uint32_t)SPEED_UNKNOWN)) {
++            speed = req.base.speed;
++        }
++    }
++
++    close(fd);
++
++    return speed;
++}
++
++/**
++ * Hand a link state to the core, with the speed of a link up: always when forced, otherwise only a change.
+  */
+ static void report_link_state(bool up, bool force) {
+     pthread_mutex_lock(&link_lock);
+@@ -232,9 +269,17 @@ static void report_link_state(bool up, bool force) {
+ 
+     pthread_mutex_unlock(&link_lock);
+ 
+-    if (changed) {
+-        MSG("Link on %s is %s\n", if_name, up ? "up" : "down");
+-        ptp_nsd_link_state_changed(up);
++    if (!changed) {
++        return;
++    }
++
++    if (up) {
++        uint32_t speed = query_link_speed();
++        MSG("Link on %s is up, %" PRIu32 " Mb/s\n", if_name, speed);
++        ptp_nsd_link_changed(true, speed);
++    } else {
++        MSG("Link on %s is down\n", if_name);
++        ptp_nsd_link_changed(false, 0);
+     }
+ }
+ 
+diff --git a/src/flexptp/ptp_core.c b/src/flexptp/ptp_core.c
+index 7a37487..aee5105 100644
+--- a/src/flexptp/ptp_core.c
++++ b/src/flexptp/ptp_core.c
+@@ -2,6 +2,7 @@
+ 
+ #include "ptp_core.h"
+ 
++#include <inttypes.h>
+ #include <math.h>
+ #include <stdint.h>
+ #include <string.h>
+@@ -249,6 +250,14 @@ void ptp_process_event(const PtpCoreEvent *event) {
+         ptp_core_reset();
+     } break;
+     case PTP_CEV_LINK_STATE: {
++        // a link up at a known speed takes that speed's latencies, before any message timestamped on it
++        if ((event->w.w != 0) && (event->dw.dw != 0) && (event->dw.dw != S.hwoptions.linkSpeed_mbps)) {
++            S.hwoptions.linkSpeed_mbps = event->dw.dw;
++            ptp_apply_latency();
++            MSG("Link at %" PRIu32 " Mb/s: ingressLatency %" PRId32 " ns, egressLatency %" PRId32 " ns\n",
++                S.hwoptions.linkSpeed_mbps, S.hwoptions.ingressLatency_ns, S.hwoptions.egressLatency_ns);
++        }
++
+         ptp_gptp_link_state(event->w.w != 0);
+     } break;
+     case PTP_CEV_AUX_TIMER: {
+@@ -274,7 +283,11 @@ void ptp_reset() {
+ }
+ 
+ void ptp_nsd_link_state_changed(bool up) {
+-    PtpCoreEvent event = { .code = PTP_CEV_LINK_STATE, .w = { .w = up ? 1 : 0 }, .dw = { .dw = 0 } };
++    ptp_nsd_link_changed(up, 0);
++}
++
++void ptp_nsd_link_changed(bool up, uint32_t speed_mbps) {
++    PtpCoreEvent event = { .code = PTP_CEV_LINK_STATE, .w = { .w = up ? 1 : 0 }, .dw = { .dw = speed_mbps } };
+     ptp_event_enqueue(&event);
+ }
+ 
+diff --git a/src/flexptp/ptp_types.h b/src/flexptp/ptp_types.h
+index bae05ce..99e949c 100644
+--- a/src/flexptp/ptp_types.h
++++ b/src/flexptp/ptp_types.h
+@@ -686,6 +686,18 @@ typedef struct {
+     PtpGptpRsyncState rsync;    ///< reverse sync
+ } PtpGptpState;
+ 
++#define PTP_LINK_SPEED_LATENCIES (4) ///< link speeds that may have latencies of their own
++
++/**
++ * @brief The latencies between the timestamp measurement plane and the reference plane (IEEE 802.1AS-2011 8.4.3),
++ * for one link speed or for any.
++ */
++typedef struct {
++    uint32_t speed_mbps; ///< the link speed in Mb/s they hold at, 0: any
++    int32_t ingress_ns;  ///< reference plane to the ingress timestamp point
++    int32_t egress_ns;   ///< egress timestamp point to the reference plane
++} PtpLinkLatency;
++
+ /**
+  * @brief Giant PTP core state object.
+  */
+@@ -697,8 +709,11 @@ typedef struct {
+ 
+     struct {
+         TimestampI offset;      ///< PPS signal offset
+-        int32_t ingressLatency_ns; ///< reference plane to the ingress timestamp point (IEEE 802.1AS-2011 8.4.3)
+-        int32_t egressLatency_ns;  ///< egress timestamp point to the reference plane (IEEE 802.1AS-2011 8.4.3)
++        int32_t ingressLatency_ns; ///< in use: reference plane to the ingress timestamp point (IEEE 802.1AS-2011 8.4.3)
++        int32_t egressLatency_ns;  ///< in use: egress timestamp point to the reference plane (IEEE 802.1AS-2011 8.4.3)
++        PtpLinkLatency latency;    ///< set for any link speed without its own
++        PtpLinkLatency speedLatency[PTP_LINK_SPEED_LATENCIES]; ///< set for one link speed each; speed_mbps 0: unused
++        uint32_t linkSpeed_mbps;   ///< the link's speed when it last came up, 0: not known
+         uint64_t clockIdentity; ///< clockIdentity calculated from MAC address
+     } hwoptions;                ///< Hardware options
+ 
+diff --git a/src/flexptp/settings_interface.c b/src/flexptp/settings_interface.c
+index 116fee0..15e1501 100644
+--- a/src/flexptp/settings_interface.c
++++ b/src/flexptp/settings_interface.c
+@@ -22,13 +22,72 @@ int32_t ptp_get_clock_offset() {
+ }
+ 
+ void ptp_set_latency(int32_t ingress_ns, int32_t egress_ns) {
+-    S.hwoptions.ingressLatency_ns = ingress_ns;
+-    S.hwoptions.egressLatency_ns = egress_ns;
++    S.hwoptions.latency.ingress_ns = ingress_ns;
++    S.hwoptions.latency.egress_ns = egress_ns;
++    ptp_apply_latency();
+ }
+ 
+-void ptp_get_latency(int32_t *pIngress_ns, int32_t *pEgress_ns) {
++bool ptp_set_speed_latency(uint32_t speed_mbps, int32_t ingress_ns, int32_t egress_ns) {
++    PtpLinkLatency *pFree = NULL;
++
++    for (uint32_t i = 0; (i < PTP_LINK_SPEED_LATENCIES) && (speed_mbps != 0); i++) {
++        PtpLinkLatency *pL = &S.hwoptions.speedLatency[i];
++
++        if (pL->speed_mbps == speed_mbps) {
++            pFree = pL;
++            break;
++        }
++
++        if ((pL->speed_mbps == 0) && (pFree == NULL)) {
++            pFree = pL;
++        }
++    }
++
++    if (pFree == NULL) {
++        return false;
++    }
++
++    pFree->speed_mbps = speed_mbps;
++    pFree->ingress_ns = ingress_ns;
++    pFree->egress_ns = egress_ns;
++    ptp_apply_latency();
++    return true;
++}
++
++uint32_t ptp_get_latency(int32_t *pIngress_ns, int32_t *pEgress_ns) {
+     *pIngress_ns = S.hwoptions.ingressLatency_ns;
+     *pEgress_ns = S.hwoptions.egressLatency_ns;
++    return S.hwoptions.linkSpeed_mbps;
++}
++
++bool ptp_get_set_latency(uint32_t index, PtpLinkLatency *pLatency) {
++    if (index == 0) {
++        *pLatency = S.hwoptions.latency;
++        return true;
++    }
++
++    for (uint32_t i = 0, n = 0; i < PTP_LINK_SPEED_LATENCIES; i++) {
++        if ((S.hwoptions.speedLatency[i].speed_mbps != 0) && (++n == index)) {
++            *pLatency = S.hwoptions.speedLatency[i];
++            return true;
++        }
++    }
++
++    return false;
++}
++
++void ptp_apply_latency(void) {
++    const PtpLinkLatency *pUse = &S.hwoptions.latency;
++
++    for (uint32_t i = 0; (i < PTP_LINK_SPEED_LATENCIES) && (S.hwoptions.linkSpeed_mbps != 0); i++) {
++        if (S.hwoptions.speedLatency[i].speed_mbps == S.hwoptions.linkSpeed_mbps) {
++            pUse = &S.hwoptions.speedLatency[i];
++            break;
++        }
++    }
++
++    S.hwoptions.ingressLatency_ns = pUse->ingress_ns;
++    S.hwoptions.egressLatency_ns = pUse->egress_ns;
+ }
+ 
+ void ptp_prefer_master_clock(uint64_t clockId) {
+diff --git a/src/flexptp/settings_interface.h b/src/flexptp/settings_interface.h
+index 8d8011c..8d0c3cd 100644
+--- a/src/flexptp/settings_interface.h
++++ b/src/flexptp/settings_interface.h
+@@ -38,16 +38,47 @@ int32_t ptp_get_clock_offset();
+  * and the medium (IEEE 802.1AS-2011 8.4.3, its NOTE 2): every egress timestamp is taken egress_ns later, and every
+  * ingress timestamp ingress_ns earlier. 0 and 0 (the default) take the timestamps as the hardware gives them.
+  *
++ * These hold at any link speed that has none of its own (ptp_set_speed_latency()).
++ *
+  * @param ingress_ns ingressLatency in nanoseconds
+  * @param egress_ns egressLatency in nanoseconds
+  */
+ void ptp_set_latency(int32_t ingress_ns, int32_t egress_ns);
+ 
+ /**
++ * Set the latencies at one link speed, as ptp_set_latency() does for any: a PHY's latencies differ from one speed to
++ * another. They hold while the link is up at that speed, as the Network Stack Driver reports it
++ * (ptp_nsd_link_changed()).
++ *
++ * @param speed_mbps the link speed in Mb/s, not 0
++ * @param ingress_ns ingressLatency in nanoseconds
++ * @param egress_ns egressLatency in nanoseconds
++ * @return false if PTP_LINK_SPEED_LATENCIES other speeds already have theirs
++ */
++bool ptp_set_speed_latency(uint32_t speed_mbps, int32_t ingress_ns, int32_t egress_ns);
++
++/**
++ * The latencies in use: the link speed's own, or else those for any speed.
++ *
+  * @param pIngress_ns ingressLatency in nanoseconds
+  * @param pEgress_ns egressLatency in nanoseconds
++ * @return the link speed in Mb/s they were chosen for, 0 if it is not known
++ */
++uint32_t ptp_get_latency(int32_t *pIngress_ns, int32_t *pEgress_ns);
++
++/**
++ * The latencies set (ptp_set_latency(), ptp_set_speed_latency()), those for any speed first.
++ *
++ * @param index 0 for those of any speed, then 1 to PTP_LINK_SPEED_LATENCIES
++ * @param pLatency the latencies and their speed, speed_mbps 0 for any
++ * @return false past the last set
++ */
++bool ptp_get_set_latency(uint32_t index, PtpLinkLatency *pLatency);
++
++/**
++ * Choose the latencies in use for the link speed the core last saw, after a setting or the speed changed.
+  */
+-void ptp_get_latency(int32_t *pIngress_ns, int32_t *pEgress_ns);
++void ptp_apply_latency(void);
+ 
+ /**
+  * Make the PTP engine to expect messages from a particular master.
+diff --git a/tests/conformance/checks.py b/tests/conformance/checks.py
+index 7e354d1..5d68c90 100644
+--- a/tests/conformance/checks.py
++++ b/tests/conformance/checks.py
+@@ -9,7 +9,11 @@ timestamps in a network namespace jitter by tens of microseconds, so the
+ time checks are loose here and tight on the bench (G3.5, G5.4).
+ """
+ 
++import ctypes
++import fcntl
++import socket
+ import statistics
++import struct
+ import subprocess
+ import threading
+ import time
+@@ -399,6 +403,69 @@ def g2_latency(ctx: Context) -> list:
+     return out
+ 
+ 
++SIOCETHTOOL = 0x8946
++ETHTOOL_GSET = 0x00000001
++
++
++def link_speed_mbps(iface: str) -> int:
++    """The link speed in Mb/s an interface's driver reports (ETHTOOL_GSET: speed and speed_hi of struct
++    ethtool_cmd), 0 for none."""
++    cmd = ctypes.create_string_buffer(struct.pack("I", ETHTOOL_GSET), 44)
++    ifr = struct.pack("16sP", iface.encode(), ctypes.addressof(cmd))
++
++    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
++        fcntl.ioctl(s.fileno(), SIOCETHTOOL, ifr)
++
++    speed = struct.unpack_from("H", cmd.raw, 12)[0] | (struct.unpack_from("H", cmd.raw, 28)[0] << 16)
++    return 0 if speed == 0xFFFFFFFF else speed
++
++
++def g2_latency_speed(ctx: Context) -> list:
++    """G2.5c-e the reference-plane latencies of one link speed (IEEE 802.1AS-2011 8.4.3: a PHY's latencies differ
++    from one speed to another), "ptp latency INGRESS EGRESS MBPS", used while the link is up at that speed, as the
++    DUT's driver reports it; against the same DUT without latencies (G2.5):
++    c: ingress 40 us at the link's own speed: meanLinkDelay 20 us less, the clock 20 us ahead, as G2.5a;
++    d: ingress 40 us at another speed: as without;
++    e: ingress 40 us at any speed and 0 at the link's own: as without."""
++    speed = link_speed_mbps(ctx.dut_if)
++    if speed == 0:
++        return [("G2.5c-e", False, "%s reports no link speed" % ctx.dut_if)]
++
++    other = 100 if speed != 100 else 1000
++    ctx.responder()
++    gm = ctx.gm()
++    seen = {}
++
++    for name, config in (("base", []),
++                         ("G2.5c", ["ptp latency 0 0", "ptp latency %d 0 %d" % (LATENCY_NS, speed)]),
++                         ("G2.5d", ["ptp latency %d 0 %d" % (LATENCY_NS, other)]),
++                         ("G2.5e", ["ptp latency %d 0" % LATENCY_NS, "ptp latency 0 0 %d" % speed])):
++        dut = ctx.dut(config, offset_ns=0, drift_ppb=0)
++        seen[name] = _settled(dut, gm.identity)
++        dut.stop()
++
++    if seen["base"] is None:
++        return [("G2.5c-e", False, "never a settled slave without latencies")]
++
++    mld0, err0 = seen["base"]
++    out = []
++
++    for name, what, shift in (("G2.5c", "ingress 40 us at %d Mb/s, the link's" % speed, LATENCY_NS // 2),
++                              ("G2.5d", "ingress 40 us at %d Mb/s, the link at %d" % (other, speed), 0),
++                              ("G2.5e", "ingress 40 us at any speed, 0 at %d Mb/s, the link's" % speed, 0)):
++        if seen[name] is None:
++            out.append((name, False, "%s: never a settled slave" % what))
++            continue
++
++        d_mld = seen[name][0] - mld0
++        d_err = seen[name][1] - err0
++        ok = abs(d_mld + shift) <= LATENCY_TOL_NS and abs(d_err - shift) <= LATENCY_TOL_NS
++        out.append((name, ok, "%s: meanLinkDelay %+d ns (expected %+d), clock error %+d ns (expected %+d), against %d ns and %d ns" % (
++            what, d_mld, -shift, d_err, shift, mld0, err0)))
++
++    return out
++
++
+ def _ascap_cycle(dut: Dut, cause: Callable, cure: Callable, drop_within: float) -> tuple:
+     """(dropped after s, back after s): asCapable goes away with cause(), returns with cure()."""
+     t0 = time.monotonic()
+@@ -1542,6 +1609,7 @@ CHECKS = [
+     ("g2-cadence", g2_cadence),
+     ("g2-rate-delay", g2_rate_delay),
+     ("g2-latency", g2_latency),
++    ("g2-latency-speed", g2_latency_speed),
+     ("g2-ascapable", g2_ascapable),
+     ("g2-cease", g2_cease),
+     ("g2-responder", g2_responder),
