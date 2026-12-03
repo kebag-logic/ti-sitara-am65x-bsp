@@ -41,7 +41,7 @@ CI_OUTPUT_DIR=/path/to/new-ci-results \
 ./build-tdm8-uac2-pb2.sh bundle
 ```
 
-After merging, tag the merge commit using VERSION. Publish its matching validated bundle and image; never replace assets with different contents.
+Write the release body from the [release notes template](release-notes-template.md). After merging, tag the merge commit using VERSION. Publish its matching validated bundle and image; never replace assets with different contents.
 
 ```sh
 git switch main
