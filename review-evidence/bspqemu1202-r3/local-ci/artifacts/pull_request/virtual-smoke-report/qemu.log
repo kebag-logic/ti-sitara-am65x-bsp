@@ -1,0 +1,2 @@
+qemu-system-aarch64: -chardev socket,id=console,path=/tmp/l33/c5043b39/tmp/vt-lo7kmz5f/console,server=on,wait=on: info: QEMU waiting for connection on: disconnected:unix:/tmp/l33/c5043b39/tmp/vt-lo7kmz5f/console,server=on
+qemu-system-aarch64: terminating on signal 15 from pid 4020476 (python3)

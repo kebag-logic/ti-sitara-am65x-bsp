@@ -1,0 +1,514 @@
+# The round 3 self-tests (selftest.py at 015799d4887b0737b50a2a5c6feaf909d3eec438) run against round 2's tests/virtual (b45eb5cf099600cdc7d89e6262edd9f1e4a14b02).
+# Two shims let the suite load; they change no behaviour. avdecc.py gains the offset names round 3 added (COMMON_HEADER, ADP_IDENTIFY_CONTROL_INDEX, AEM_PAYLOAD, ENTITY_NAME,
+# ENTITY_CONFIGURATIONS, CONFIGURATION_COUNTS, CONTROL_TYPE, CONTROL_VALUES_OFFSET), with round 3's values. checks.py gains GADGET_SCRIPT, round 3's name for the guest script
+# round 2 kept inline, byte-identical to it.
+# Result: 13 of the 42 tests fail, in 25 failing and 8 erroring cases. Four of those cases are not findings:
+#   StartFailure.test_smoke_exits_2 and test_unbindable_frame_socket_exits_2 error because run.smoke now takes the parsed set of checks (--require is checked when parsed);
+#   Checks.test_each_defect_fails_its_check_for_its_reason [unsolicited] and [other-command] fail on the reason's new wording only: round 2 refused both responses too.
+# <round 2 copy> stands for the disposable copy's directory.
+
+....FFF................EEEF....F.FEEEFF...FFFFFFFFFFFFFFFFF.EE
+======================================================================
+ERROR: test_damaged_compressed_input_is_an_input_error (__main__.Inputs.test_damaged_compressed_input_is_an_input_error) [truncated.img.gz]
+Truncated or corrupt gzip and xz data: one line of reason, from detect() and from decompression.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 263, in test_damaged_compressed_input_is_an_input_error
+    image.prepare(self.write(name, data), self.dir / "work", lambda _line: None)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<round 2 copy>/tests/virtual/image.py", line 249, in prepare
+    kind = detect(source)
+  File "<round 2 copy>/tests/virtual/image.py", line 91, in detect
+    head = stream.read(SECTOR)
+  File "/usr/lib/python3.14/gzip.py", line 354, in read
+    return self._buffer.read(size)
+           ~~~~~~~~~~~~~~~~~^^^^^^
+  File "/usr/lib/python3.14/compression/_common/_streams.py", line 68, in readinto
+    data = self.read(len(byte_view))
+  File "/usr/lib/python3.14/gzip.py", line 595, in read
+    raise EOFError("Compressed file ended before the "
+                   "end-of-stream marker was reached")
+EOFError: Compressed file ended before the end-of-stream marker was reached
+
+======================================================================
+ERROR: test_damaged_compressed_input_is_an_input_error (__main__.Inputs.test_damaged_compressed_input_is_an_input_error) [corrupt.img.xz]
+Truncated or corrupt gzip and xz data: one line of reason, from detect() and from decompression.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 263, in test_damaged_compressed_input_is_an_input_error
+    image.prepare(self.write(name, data), self.dir / "work", lambda _line: None)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<round 2 copy>/tests/virtual/image.py", line 249, in prepare
+    kind = detect(source)
+  File "<round 2 copy>/tests/virtual/image.py", line 91, in detect
+    head = stream.read(SECTOR)
+  File "/usr/lib/python3.14/lzma.py", line 208, in read
+    return self._buffer.read(size)
+           ~~~~~~~~~~~~~~~~~^^^^^^
+  File "/usr/lib/python3.14/compression/_common/_streams.py", line 68, in readinto
+    data = self.read(len(byte_view))
+  File "/usr/lib/python3.14/compression/_common/_streams.py", line 103, in read
+    data = self._decompressor.decompress(rawblock, size)
+_lzma.LZMAError: Corrupt input data
+
+======================================================================
+ERROR: test_damaged_compressed_input_is_an_input_error (__main__.Inputs.test_damaged_compressed_input_is_an_input_error) [half.img.gz]
+Truncated or corrupt gzip and xz data: one line of reason, from detect() and from decompression.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 263, in test_damaged_compressed_input_is_an_input_error
+    image.prepare(self.write(name, data), self.dir / "work", lambda _line: None)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<round 2 copy>/tests/virtual/image.py", line 268, in prepare
+    disk = _plain_image(source, scratch)
+  File "<round 2 copy>/tests/virtual/image.py", line 125, in _plain_image
+    shutil.copyfileobj(source, target, CHUNK)
+    ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/shutil.py", line 256, in copyfileobj
+    while buf := fsrc_read(length):
+                 ~~~~~~~~~^^^^^^^^
+  File "/usr/lib/python3.14/gzip.py", line 354, in read
+    return self._buffer.read(size)
+           ~~~~~~~~~~~~~~~~~^^^^^^
+  File "/usr/lib/python3.14/compression/_common/_streams.py", line 68, in readinto
+    data = self.read(len(byte_view))
+  File "/usr/lib/python3.14/gzip.py", line 595, in read
+    raise EOFError("Compressed file ended before the "
+                   "end-of-stream marker was reached")
+EOFError: Compressed file ended before the end-of-stream marker was reached
+
+======================================================================
+ERROR: test_tarball_gives_a_guest_and_is_reused (__main__.Prepare.test_tarball_gives_a_guest_and_is_reused) (damaged='{not json')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 336, in test_tarball_gives_a_guest_and_is_reused
+    self.assertEqual(image.prepare(source, self.dir / "work", logged.append), guest)
+                     ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<round 2 copy>/tests/virtual/image.py", line 256, in prepare
+    recorded = json.loads(stamp_file.read_text())
+  File "/usr/lib/python3.14/json/__init__.py", line 352, in loads
+    return _default_decoder.decode(s)
+           ~~~~~~~~~~~~~~~~~~~~~~~^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 345, in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/json/decoder.py", line 361, in raw_decode
+    obj, end = self.scan_once(s, idx)
+               ~~~~~~~~~~~~~~^^^^^^^^
+json.decoder.JSONDecodeError: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+
+======================================================================
+ERROR: test_tarball_gives_a_guest_and_is_reused (__main__.Prepare.test_tarball_gives_a_guest_and_is_reused) (damaged='[]')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 336, in test_tarball_gives_a_guest_and_is_reused
+    self.assertEqual(image.prepare(source, self.dir / "work", logged.append), guest)
+                     ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<round 2 copy>/tests/virtual/image.py", line 257, in prepare
+    if recorded.get("stamp") == stamp and root_disk.is_file() and kernel.is_file():
+       ^^^^^^^^^^^^
+AttributeError: 'list' object has no attribute 'get'
+
+======================================================================
+ERROR: test_tarball_gives_a_guest_and_is_reused (__main__.Prepare.test_tarball_gives_a_guest_and_is_reused) (damaged=b'\xff\xfe')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 336, in test_tarball_gives_a_guest_and_is_reused
+    self.assertEqual(image.prepare(source, self.dir / "work", logged.append), guest)
+                     ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<round 2 copy>/tests/virtual/image.py", line 256, in prepare
+    recorded = json.loads(stamp_file.read_text())
+                          ~~~~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.14/pathlib/__init__.py", line 788, in read_text
+    return f.read()
+           ~~~~~~^^
+  File "<frozen codecs>", line 325, in decode
+UnicodeDecodeError: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte
+
+======================================================================
+ERROR: test_smoke_exits_2 (__main__.StartFailure.test_smoke_exits_2)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 1072, in test_smoke_exits_2
+    self.assertEqual(self.smoke(), 2)
+                     ~~~~~~~~~~^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 1068, in smoke
+    return run.smoke(args, self.guest)
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "<round 2 copy>/tests/virtual/run.py", line 75, in smoke
+    must = required(args.require)
+  File "<round 2 copy>/tests/virtual/run.py", line 62, in required
+    names = set(CHECKS) if spec == "all" else {n for n in spec.split(",") if n}
+                                                          ^^^^^^^^^^
+AttributeError: 'set' object has no attribute 'split'
+
+======================================================================
+ERROR: test_unbindable_frame_socket_exits_2 (__main__.StartFailure.test_unbindable_frame_socket_exits_2)
+A socket directory too deep for a Unix socket path: no machine, exit 2, nothing left.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 1098, in test_unbindable_frame_socket_exits_2
+    self.assertEqual(self.smoke(), 2)
+                     ~~~~~~~~~~^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 1068, in smoke
+    return run.smoke(args, self.guest)
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "<round 2 copy>/tests/virtual/run.py", line 75, in smoke
+    must = required(args.require)
+  File "<round 2 copy>/tests/virtual/run.py", line 62, in required
+    names = set(CHECKS) if spec == "all" else {n for n in spec.split(",") if n}
+                                                          ^^^^^^^^^^
+AttributeError: 'set' object has no attribute 'split'
+
+======================================================================
+FAIL: test_each_defect_fails_its_check_for_its_reason (__main__.Checks.test_each_defect_fails_its_check_for_its_reason) (broken='unsolicited')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 1172, in test_each_defect_fails_its_check_for_its_reason
+    self.assertIn(reason, result.detail)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'rejected: command_type 0x0004 (unsolicited) is not the response to 0x0004' not found in 'TimeoutError: no valid AEM response to command 0x0004; a response was rejected: command_type 0x0004 answers another command'
+
+======================================================================
+FAIL: test_each_defect_fails_its_check_for_its_reason (__main__.Checks.test_each_defect_fails_its_check_for_its_reason) (broken='other-command')
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 1172, in test_each_defect_fails_its_check_for_its_reason
+    self.assertIn(reason, result.detail)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'rejected: command_type 0x0044 is not the response to 0x0004' not found in 'TimeoutError: no valid AEM response to command 0x0004; a response was rejected: command_type 0x0044 answers another command'
+
+======================================================================
+FAIL: test_identify_control_boundaries (__main__.Checks.test_identify_control_boundaries)
+64 controls are scanned; ADP's index counts only when valid, and picks among several.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 1187, in test_identify_control_boundaries
+    self.assertEqual(self.results(several)["identify"].data, {"control_index": 3})
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: {} != {'control_index': 3}
+- {}
++ {'control_index': 3}
+
+======================================================================
+FAIL: test_damaged_compressed_input_is_an_input_error (__main__.Inputs.test_damaged_compressed_input_is_an_input_error)
+Truncated or corrupt gzip and xz data: one line of reason, from detect() and from decompression.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 265, in test_damaged_compressed_input_is_an_input_error
+    self.assertEqual(result.returncode, 2, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 2 : Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/run.py", line 132, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<round 2 copy>/tests/virtual/run.py", line 112, in main
+    guest = image.prepare(Path(args.input), Path(args.work))
+  File "<round 2 copy>/tests/virtual/image.py", line 249, in prepare
+    kind = detect(source)
+  File "<round 2 copy>/tests/virtual/image.py", line 91, in detect
+    head = stream.read(SECTOR)
+  File "/usr/lib/python3.14/gzip.py", line 354, in read
+    return self._buffer.read(size)
+           ~~~~~~~~~~~~~~~~~^^^^^^
+  File "/usr/lib/python3.14/compression/_common/_streams.py", line 68, in readinto
+    data = self.read(len(byte_view))
+  File "/usr/lib/python3.14/gzip.py", line 595, in read
+    raise EOFError("Compressed file ended before the "
+                   "end-of-stream marker was reached")
+EOFError: Compressed file ended before the end-of-stream marker was reached
+
+
+======================================================================
+FAIL: test_unknown_required_check_is_a_usage_error (__main__.Inputs.test_unknown_required_check_is_a_usage_error)
+Exit 2 before preparing anything: the input does not even exist.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 273, in test_unknown_required_check_is_a_usage_error
+    self.assertIn("unknown checks ['configfs-gadet']", result.stderr)
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "unknown checks ['configfs-gadet']" not found in 'smoke: /tmp/vt-selftest-sujoopsu/absent.img: no such file\n'
+
+======================================================================
+FAIL: test_profile_refusal_reaches_the_user (__main__.Prepare.test_profile_refusal_reaches_the_user)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 345, in test_profile_refusal_reaches_the_user
+    self.assertIn("guest-profile: avb-gptp.sh's start() is not the board's one this profile replaces",
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                  result.stderr)
+                  ^^^^^^^^^^^^^^
+AssertionError: "guest-profile: avb-gptp.sh's start() is not the board's one this profile replaces" not found in 'prepare: stage-root.sh failed (exit status 1):\nguest-profile: avb-gptp.sh does not start flexptpd with the line this profile adapts: update this profile\n'
+
+======================================================================
+FAIL: test_another_avb_stack_is_left_alone (__main__.Profile.test_another_avb_stack_is_left_alone)
+An avb.env without the Milan bridge's scripts (the myir board's) changes nothing.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 641, in test_another_avb_stack_is_left_alone
+    self.assertEqual(result.returncode, 0, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : guest-profile: avb.env does not set AVB_XSK exactly once: update this profile
+
+
+======================================================================
+FAIL: test_avb_stack (__main__.Profile.test_avb_stack)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 616, in test_avb_stack
+    self.assertEqual((self.root / "etc/avb/avb.env").read_text(), self.AVB_ENV)  # never edited
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'AVB_INTERFACE=eth0\n# tests/virtual/guest-profile.sh: the vir[97 chars]K=\n' != 'AVB_INTERFACE=eth0\nAVB_XSK=1,2; AVB_CONTROL_RELAY=yes\n'
+  AVB_INTERFACE=eth0
++ AVB_XSK=1,2; AVB_CONTROL_RELAY=yes
+- # tests/virtual/guest-profile.sh: the virtio NIC has one queue pair, so the
+- # media daemon uses packet sockets instead of AF_XDP.
+- AVB_XSK=
+
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [renamed shaper variable]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 587, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "gues[32 chars]() is not the one this profile replaces: update this profile\n" != "gues[32 chars]() is not the board's one this profile replaces\n"
+- guest-profile: avb-shaper.sh's start() is not the one this profile replaces: update this profile
+?                                                                            ---------------------
++ guest-profile: avb-shaper.sh's start() is not the board's one this profile replaces
+?                                                   ++++++++
+
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [a different shaper]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 587, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]art() and vlan_up() once, then dispatch: update this profile\n' != 'gues[43 chars]art()\n'
+- guest-profile: avb-shaper.sh does not define start() and vlan_up() once, then dispatch: update this profile
++ guest-profile: avb-shaper.sh does not define start()
+
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [a shaper with a second start()]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 587, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[21 chars].sh does not define start() and vlan_up() once[34 chars]le\n' != 'gues[21 chars].sh defines start() more than once\n'
+- guest-profile: avb-shaper.sh does not define start() and vlan_up() once, then dispatch: update this profile
++ guest-profile: avb-shaper.sh defines start() more than once
+
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [a shaper without vlan_up()]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 587, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[36 chars]fine start() and vlan_up() once, then dispatch[19 chars]le\n' != 'gues[36 chars]fine vlan_up(), which the replacement calls\n'
+- guest-profile: avb-shaper.sh does not define start() and vlan_up() once, then dispatch: update this profile
++ guest-profile: avb-shaper.sh does not define vlan_up(), which the replacement calls
+
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [a shaper without its dispatch]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 587, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[19 chars]er.sh does not define start() and vlan_up() on[36 chars]le\n' != 'gues[19 chars]er.sh\'s dispatch (case "${1:-status}" in) doe[31 chars]rt\n'
+- guest-profile: avb-shaper.sh does not define start() and vlan_up() once, then dispatch: update this profile
++ guest-profile: avb-shaper.sh's dispatch (case "${1:-status}" in) does not run start() alone for start
+
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [a shaper whose dispatch runs more than start()]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 586, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [gPTP only in a comment]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 587, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'guest-profile: avb-gptp.sh does not star[63 chars]le\n' != "guest-profile: avb-gptp.sh's start() is [39 chars]es\n"
+- guest-profile: avb-gptp.sh does not start flexptpd with the line this profile adapts: update this profile
++ guest-profile: avb-gptp.sh's start() is not the board's one this profile replaces
+
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [gPTP's start only in a here-document, inactive text]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 586, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [gPTP's exec line inside a quoted, inactive block]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 586, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [gPTP's start defined in an if]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 586, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [gPTP that does not parse]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 586, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [a command on start()'s first line]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 586, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [three -D devices]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 587, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "gues[21 chars]ge.sh does not pass the gadget's -D, -E and -C[37 chars]le\n" != "gues[21 chars]ge.sh's start() is not the board's one this profile replaces\n"
+- guest-profile: milan-bridge.sh does not pass the gadget's -D, -E and -C ALSA devices once: update this profile
++ guest-profile: milan-bridge.sh's start() is not the board's one this profile replaces
+
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [no -C device]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 587, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "gues[21 chars]ge.sh does not pass the gadget's -D, -E and -C[37 chars]le\n" != "gues[21 chars]ge.sh's start() is not the board's one this profile replaces\n"
+- guest-profile: milan-bridge.sh does not pass the gadget's -D, -E and -C ALSA devices once: update this profile
++ guest-profile: milan-bridge.sh's start() is not the board's one this profile replaces
+
+
+======================================================================
+FAIL: test_refusals (__main__.Profile.test_refusals) [the bridge's devices inside a quoted, inactive block]
+Each AVB change refuses a script whose parsed, active start() is not the board's one.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 721, in test_refusals
+    self.refused(why)
+    ~~~~~~~~~~~~^^^^^
+  File "<round 2 copy>/tests/virtual/selftest.py", line 586, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_the_reader_runs_no_command (__main__.Profile.test_the_reader_runs_no_command)
+shell-functions.sh reads a script's functions without running any of its commands.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 733, in test_the_reader_runs_no_command
+    self.assertEqual(shown.returncode, 0, shown.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 127 != 0 : bash: <round 2 copy>/tests/virtual/shell-functions.sh: No such file or directory
+
+
+======================================================================
+FAIL: test_boot_exits_2_when_qemu_gives_no_guest (__main__.StartFailure.test_boot_exits_2_when_qemu_gives_no_guest) (qemu='/usr/bin/false')
+The interactive console: QEMU's error status is exit 2 with one line; a normal end is 0.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<round 2 copy>/tests/virtual/selftest.py", line 1087, in test_boot_exits_2_when_qemu_gives_no_guest
+    self.assertEqual(run.main(), status)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 2
+
+----------------------------------------------------------------------
+Ran 42 tests in 1.298s
+
+FAILED (failures=25, errors=8)

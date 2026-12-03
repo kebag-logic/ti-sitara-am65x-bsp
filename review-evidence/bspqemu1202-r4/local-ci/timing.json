@@ -1,0 +1,17 @@
+{
+ "wall_seconds": 24.4,
+ "steps": {
+  "pull_request virtual-smoke.yml:virtual-smoke 0": 0.0,
+  "pull_request virtual-smoke.yml:virtual-smoke 1": 0.064,
+  "pull_request virtual-smoke.yml:virtual-smoke 2": 6.125,
+  "pull_request virtual-smoke.yml:virtual-smoke 3": 18.093,
+  "pull_request virtual-smoke.yml:virtual-smoke 4": 0.001,
+  "pull_request virtual-smoke.yml:virtual-smoke 5": 0.004,
+  "push virtual-smoke.yml:virtual-smoke 0": 0.0,
+  "push virtual-smoke.yml:virtual-smoke 1": 0.064,
+  "push virtual-smoke.yml:virtual-smoke 2": 6.125,
+  "push virtual-smoke.yml:virtual-smoke 3": 17.392,
+  "push virtual-smoke.yml:virtual-smoke 4": 0.001,
+  "push virtual-smoke.yml:virtual-smoke 5": 0.004
+ }
+}

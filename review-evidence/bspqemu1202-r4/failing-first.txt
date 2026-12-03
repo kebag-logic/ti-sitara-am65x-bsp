@@ -1,0 +1,22 @@
+# Failing first, PR #33 round 4: the round 4 tests/virtual/selftest.py (head 7ddcf2efd3ab398d476d261915963b46d8f3444f)
+# run against round 3's tests/virtual (015799d), with no shim: selftest.py at round 4 is the only file replaced.
+# Every Profile probe (16 constructs at three positions in each of the three scripts) is refused by round 4
+# before any change; round 3 accepted 49 of the 144 and ran a probe's command on the host in 27
+# (probes-r3-vs-r4.txt). test_shipped_pins errors because round 3 has no profile-pins.txt.
+# test_another_init_is_refused passes here: round 3 already refused an image without /etc/inittab; round 4's
+# second commit adds the test of that refusal, which mutant R16 shows no other test held.
+# Command: python3 -I tests/virtual/selftest.py -v
+
+## Failing tests: each test, with how many of its cases (subtests) fail; case parameters are left out
+ERROR __main__.Profile.test_shipped_pins (1)
+FAIL __main__.Inputs.test_damaged_compressed_input_is_an_input_error (3)
+FAIL __main__.Prepare.test_profile_refusal_reaches_the_user (1)
+FAIL __main__.Profile.test_a_listed_version_is_never_run (1)
+FAIL __main__.Profile.test_a_pin_must_name_start (3)
+FAIL __main__.Profile.test_avb_stack (3)
+FAIL __main__.Profile.test_unlisted_versions_are_refused_unchanged (145)
+FAIL __main__.StartFailure.test_boot_exits_2_when_qemu_gives_no_guest (3)
+FAIL __main__.StartFailure.test_missing_and_failing_qemu (2)
+
+Ran 44 tests in 139.203s
+FAILED (failures=161, errors=1)

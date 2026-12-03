@@ -1,0 +1,21 @@
+test_conforming_guest_passes (__main__.Checks.test_conforming_guest_passes) ... ok
+test_each_defect_fails_its_check (__main__.Checks.test_each_defect_fails_its_check) ... ok
+test_public_image_skips_what_it_lacks (__main__.Checks.test_public_image_skips_what_it_lacks) ... ok
+test_aem_response (__main__.Codec.test_aem_response) ... ok
+test_descriptors (__main__.Codec.test_descriptors) ... ok
+test_discover_round_trip (__main__.Codec.test_discover_round_trip) ... ok
+test_malformed_adp_is_refused (__main__.Codec.test_malformed_adp_is_refused) ... ok
+test_tag_and_untag (__main__.Codec.test_tag_and_untag) ... ok
+test_banner_split_across_reads_is_redacted (__main__.ConsoleLog.test_banner_split_across_reads_is_redacted) ... ok
+test_other_parentheses_are_kept (__main__.ConsoleLog.test_other_parentheses_are_kept) ... ok
+test_detect (__main__.Inputs.test_detect) ... ok
+test_extlinux_default_label (__main__.Inputs.test_extlinux_default_label) ... ok
+test_kernel_config (__main__.Inputs.test_kernel_config) ... ok
+test_avb_stack (__main__.Profile.test_avb_stack) ... ok
+test_public_image (__main__.Profile.test_public_image) ... ok
+test_refusals (__main__.Profile.test_refusals) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.102s
+
+OK

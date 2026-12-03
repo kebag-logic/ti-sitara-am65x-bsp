@@ -1,0 +1,11 @@
+staging the root file system (img)
+guest: /tmp/l33-r5/a28aaa9b/tmp/work/09b268fbc71c09e9/root.ext4 with kernel boot partition /Image-7.1.0-tdm8-pb2.gz
+| check | verdict | detail |
+|---|---|---|
+| guest | PASS | 7.1.0-tdm8-pb2 (non-RT), 4 CPUs, eth0 and usb0 |
+| configfs-gadget | PASS | ecm.usb0 + uac2.0 linked, the kernel refused the absent UDC, torn down |
+| adp-discovery | SKIP | the image has no AVDECC entity daemon (milan-ctrld) |
+| aecp-descriptors | SKIP | the image has no AVDECC entity daemon (milan-ctrld) |
+| identify | SKIP | the image has no AVDECC entity daemon (milan-ctrld) |
+| relay-untag | SKIP | the image has no USB control relay (control-relay.sh) |
+report: /tmp/l33-r5/a28aaa9b/tmp/virtual-smoke

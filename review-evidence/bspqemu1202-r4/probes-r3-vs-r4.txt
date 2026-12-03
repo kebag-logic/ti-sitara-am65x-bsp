@@ -1,0 +1,146 @@
+script | probe | where | round 3: exit, changed, host ran | round 4: exit, changed, host ran
+avb-gptp.sh | start unset after its definition | before the dispatch | 0, True, False | 1, False, False
+avb-gptp.sh | start unset after its definition | after the first closing brace | 1, False, False | 1, False, False
+avb-gptp.sh | start unset after its definition | on start()'s first line | 1, False, False | 1, False, False
+avb-gptp.sh | start aliased away | before the dispatch | 0, True, False | 1, False, False
+avb-gptp.sh | start aliased away | after the first closing brace | 1, False, False | 1, False, False
+avb-gptp.sh | start aliased away | on start()'s first line | 1, False, False | 1, False, False
+avb-gptp.sh | an alias that runs more than start | before the dispatch | 0, True, False | 1, False, False
+avb-gptp.sh | an alias that runs more than start | after the first closing brace | 1, False, False | 1, False, False
+avb-gptp.sh | an alias that runs more than start | on start()'s first line | 1, False, False | 1, False, False
+avb-gptp.sh | start redefined in an else | before the dispatch | 0, True, False | 1, False, False
+avb-gptp.sh | start redefined in an else | after the first closing brace | 1, False, False | 1, False, False
+avb-gptp.sh | start redefined in an else | on start()'s first line | 1, False, False | 1, False, False
+avb-gptp.sh | start redefined after || | before the dispatch | 0, True, False | 1, False, False
+avb-gptp.sh | start redefined after || | after the first closing brace | 1, False, False | 1, False, False
+avb-gptp.sh | start redefined after || | on start()'s first line | 1, False, False | 1, False, False
+avb-gptp.sh | start redefined in an until | before the dispatch | 0, True, False | 1, False, False
+avb-gptp.sh | start redefined in an until | after the first closing brace | 1, False, False | 1, False, False
+avb-gptp.sh | start redefined in an until | on start()'s first line | 1, False, False | 1, False, False
+avb-gptp.sh | start redefined in a case arm | before the dispatch | 0, True, False | 1, False, False
+avb-gptp.sh | start redefined in a case arm | after the first closing brace | 1, False, False | 1, False, False
+avb-gptp.sh | start redefined in a case arm | on start()'s first line | 1, False, False | 1, False, False
+avb-gptp.sh | exit before the dispatch | before the dispatch | 0, True, False | 1, False, False
+avb-gptp.sh | exit before the dispatch | after the first closing brace | 1, False, False | 1, False, False
+avb-gptp.sh | exit before the dispatch | on start()'s first line | 1, False, False | 1, False, False
+avb-gptp.sh | exec before the dispatch | before the dispatch | 0, True, False | 1, False, False
+avb-gptp.sh | exec before the dispatch | after the first closing brace | 1, False, False | 1, False, False
+avb-gptp.sh | exec before the dispatch | on start()'s first line | 1, False, False | 1, False, False
+avb-gptp.sh | a loop before the dispatch | before the dispatch | 1, False, False | 1, False, False
+avb-gptp.sh | a loop before the dispatch | after the first closing brace | 1, False, False | 1, False, False
+avb-gptp.sh | a loop before the dispatch | on start()'s first line | 1, False, False | 1, False, False
+avb-gptp.sh | printf defined | before the dispatch | 1, False, True | 1, False, False
+avb-gptp.sh | printf defined | after the first closing brace | 1, False, True | 1, False, False
+avb-gptp.sh | printf defined | on start()'s first line | 1, False, True | 1, False, False
+avb-gptp.sh | echo defined | before the dispatch | 0, True, False | 1, False, False
+avb-gptp.sh | echo defined | after the first closing brace | 0, True, False | 1, False, False
+avb-gptp.sh | echo defined | on start()'s first line | 0, True, False | 1, False, False
+avb-gptp.sh | the old reader's trap name defined | before the dispatch | 1, False, True | 1, False, False
+avb-gptp.sh | the old reader's trap name defined | after the first closing brace | 1, False, True | 1, False, False
+avb-gptp.sh | the old reader's trap name defined | on start()'s first line | 1, False, True | 1, False, False
+avb-gptp.sh | [ defined | before the dispatch | 1, False, True | 1, False, False
+avb-gptp.sh | [ defined | after the first closing brace | 1, False, True | 1, False, False
+avb-gptp.sh | [ defined | on start()'s first line | 1, False, True | 1, False, False
+avb-gptp.sh | set defined | before the dispatch | 1, False, False | 1, False, False
+avb-gptp.sh | set defined | after the first closing brace | 1, False, False | 1, False, False
+avb-gptp.sh | set defined | on start()'s first line | 1, False, False | 1, False, False
+avb-gptp.sh | a command that would run | before the dispatch | 0, True, False | 1, False, False
+avb-gptp.sh | a command that would run | after the first closing brace | 1, False, False | 1, False, False
+avb-gptp.sh | a command that would run | on start()'s first line | 1, False, False | 1, False, False
+milan-bridge.sh | start unset after its definition | before the dispatch | 0, True, False | 1, False, False
+milan-bridge.sh | start unset after its definition | after the first closing brace | 1, False, False | 1, False, False
+milan-bridge.sh | start unset after its definition | on start()'s first line | 1, False, False | 1, False, False
+milan-bridge.sh | start aliased away | before the dispatch | 0, True, False | 1, False, False
+milan-bridge.sh | start aliased away | after the first closing brace | 1, False, False | 1, False, False
+milan-bridge.sh | start aliased away | on start()'s first line | 1, False, False | 1, False, False
+milan-bridge.sh | an alias that runs more than start | before the dispatch | 0, True, False | 1, False, False
+milan-bridge.sh | an alias that runs more than start | after the first closing brace | 1, False, False | 1, False, False
+milan-bridge.sh | an alias that runs more than start | on start()'s first line | 1, False, False | 1, False, False
+milan-bridge.sh | start redefined in an else | before the dispatch | 0, True, False | 1, False, False
+milan-bridge.sh | start redefined in an else | after the first closing brace | 1, False, False | 1, False, False
+milan-bridge.sh | start redefined in an else | on start()'s first line | 1, False, False | 1, False, False
+milan-bridge.sh | start redefined after || | before the dispatch | 0, True, False | 1, False, False
+milan-bridge.sh | start redefined after || | after the first closing brace | 1, False, False | 1, False, False
+milan-bridge.sh | start redefined after || | on start()'s first line | 1, False, False | 1, False, False
+milan-bridge.sh | start redefined in an until | before the dispatch | 0, True, False | 1, False, False
+milan-bridge.sh | start redefined in an until | after the first closing brace | 1, False, False | 1, False, False
+milan-bridge.sh | start redefined in an until | on start()'s first line | 1, False, False | 1, False, False
+milan-bridge.sh | start redefined in a case arm | before the dispatch | 0, True, False | 1, False, False
+milan-bridge.sh | start redefined in a case arm | after the first closing brace | 1, False, False | 1, False, False
+milan-bridge.sh | start redefined in a case arm | on start()'s first line | 1, False, False | 1, False, False
+milan-bridge.sh | exit before the dispatch | before the dispatch | 0, True, False | 1, False, False
+milan-bridge.sh | exit before the dispatch | after the first closing brace | 1, False, False | 1, False, False
+milan-bridge.sh | exit before the dispatch | on start()'s first line | 1, False, False | 1, False, False
+milan-bridge.sh | exec before the dispatch | before the dispatch | 0, True, False | 1, False, False
+milan-bridge.sh | exec before the dispatch | after the first closing brace | 1, False, False | 1, False, False
+milan-bridge.sh | exec before the dispatch | on start()'s first line | 1, False, False | 1, False, False
+milan-bridge.sh | a loop before the dispatch | before the dispatch | 1, False, False | 1, False, False
+milan-bridge.sh | a loop before the dispatch | after the first closing brace | 1, False, False | 1, False, False
+milan-bridge.sh | a loop before the dispatch | on start()'s first line | 1, False, False | 1, False, False
+milan-bridge.sh | printf defined | before the dispatch | 1, False, True | 1, False, False
+milan-bridge.sh | printf defined | after the first closing brace | 1, False, True | 1, False, False
+milan-bridge.sh | printf defined | on start()'s first line | 1, False, True | 1, False, False
+milan-bridge.sh | echo defined | before the dispatch | 0, True, False | 1, False, False
+milan-bridge.sh | echo defined | after the first closing brace | 0, True, False | 1, False, False
+milan-bridge.sh | echo defined | on start()'s first line | 0, True, False | 1, False, False
+milan-bridge.sh | the old reader's trap name defined | before the dispatch | 1, False, True | 1, False, False
+milan-bridge.sh | the old reader's trap name defined | after the first closing brace | 1, False, True | 1, False, False
+milan-bridge.sh | the old reader's trap name defined | on start()'s first line | 1, False, True | 1, False, False
+milan-bridge.sh | [ defined | before the dispatch | 1, False, True | 1, False, False
+milan-bridge.sh | [ defined | after the first closing brace | 1, False, True | 1, False, False
+milan-bridge.sh | [ defined | on start()'s first line | 1, False, True | 1, False, False
+milan-bridge.sh | set defined | before the dispatch | 1, False, False | 1, False, False
+milan-bridge.sh | set defined | after the first closing brace | 1, False, False | 1, False, False
+milan-bridge.sh | set defined | on start()'s first line | 1, False, False | 1, False, False
+milan-bridge.sh | a command that would run | before the dispatch | 0, True, False | 1, False, False
+milan-bridge.sh | a command that would run | after the first closing brace | 1, False, False | 1, False, False
+milan-bridge.sh | a command that would run | on start()'s first line | 1, False, False | 1, False, False
+avb-shaper.sh | start unset after its definition | before the dispatch | 0, True, False | 1, False, False
+avb-shaper.sh | start unset after its definition | after the first closing brace | 0, True, False | 1, False, False
+avb-shaper.sh | start unset after its definition | on start()'s first line | 1, False, False | 1, False, False
+avb-shaper.sh | start aliased away | before the dispatch | 0, True, False | 1, False, False
+avb-shaper.sh | start aliased away | after the first closing brace | 0, True, False | 1, False, False
+avb-shaper.sh | start aliased away | on start()'s first line | 1, False, False | 1, False, False
+avb-shaper.sh | an alias that runs more than start | before the dispatch | 0, True, False | 1, False, False
+avb-shaper.sh | an alias that runs more than start | after the first closing brace | 0, True, False | 1, False, False
+avb-shaper.sh | an alias that runs more than start | on start()'s first line | 1, False, False | 1, False, False
+avb-shaper.sh | start redefined in an else | before the dispatch | 0, True, False | 1, False, False
+avb-shaper.sh | start redefined in an else | after the first closing brace | 0, True, False | 1, False, False
+avb-shaper.sh | start redefined in an else | on start()'s first line | 1, False, False | 1, False, False
+avb-shaper.sh | start redefined after || | before the dispatch | 0, True, False | 1, False, False
+avb-shaper.sh | start redefined after || | after the first closing brace | 0, True, False | 1, False, False
+avb-shaper.sh | start redefined after || | on start()'s first line | 1, False, False | 1, False, False
+avb-shaper.sh | start redefined in an until | before the dispatch | 0, True, False | 1, False, False
+avb-shaper.sh | start redefined in an until | after the first closing brace | 0, True, False | 1, False, False
+avb-shaper.sh | start redefined in an until | on start()'s first line | 1, False, False | 1, False, False
+avb-shaper.sh | start redefined in a case arm | before the dispatch | 0, True, False | 1, False, False
+avb-shaper.sh | start redefined in a case arm | after the first closing brace | 0, True, False | 1, False, False
+avb-shaper.sh | start redefined in a case arm | on start()'s first line | 1, False, False | 1, False, False
+avb-shaper.sh | exit before the dispatch | before the dispatch | 0, True, False | 1, False, False
+avb-shaper.sh | exit before the dispatch | after the first closing brace | 0, True, False | 1, False, False
+avb-shaper.sh | exit before the dispatch | on start()'s first line | 1, False, False | 1, False, False
+avb-shaper.sh | exec before the dispatch | before the dispatch | 0, True, False | 1, False, False
+avb-shaper.sh | exec before the dispatch | after the first closing brace | 0, True, False | 1, False, False
+avb-shaper.sh | exec before the dispatch | on start()'s first line | 1, False, False | 1, False, False
+avb-shaper.sh | a loop before the dispatch | before the dispatch | 1, False, False | 1, False, False
+avb-shaper.sh | a loop before the dispatch | after the first closing brace | 1, False, False | 1, False, False
+avb-shaper.sh | a loop before the dispatch | on start()'s first line | 1, False, False | 1, False, False
+avb-shaper.sh | printf defined | before the dispatch | 1, False, True | 1, False, False
+avb-shaper.sh | printf defined | after the first closing brace | 1, False, True | 1, False, False
+avb-shaper.sh | printf defined | on start()'s first line | 1, False, True | 1, False, False
+avb-shaper.sh | echo defined | before the dispatch | 0, True, False | 1, False, False
+avb-shaper.sh | echo defined | after the first closing brace | 0, True, False | 1, False, False
+avb-shaper.sh | echo defined | on start()'s first line | 0, True, False | 1, False, False
+avb-shaper.sh | the old reader's trap name defined | before the dispatch | 1, False, True | 1, False, False
+avb-shaper.sh | the old reader's trap name defined | after the first closing brace | 1, False, True | 1, False, False
+avb-shaper.sh | the old reader's trap name defined | on start()'s first line | 1, False, True | 1, False, False
+avb-shaper.sh | [ defined | before the dispatch | 1, False, True | 1, False, False
+avb-shaper.sh | [ defined | after the first closing brace | 1, False, True | 1, False, False
+avb-shaper.sh | [ defined | on start()'s first line | 1, False, True | 1, False, False
+avb-shaper.sh | set defined | before the dispatch | 1, False, False | 1, False, False
+avb-shaper.sh | set defined | after the first closing brace | 1, False, False | 1, False, False
+avb-shaper.sh | set defined | on start()'s first line | 1, False, False | 1, False, False
+avb-shaper.sh | a command that would run | before the dispatch | 0, True, False | 1, False, False
+avb-shaper.sh | a command that would run | after the first closing brace | 0, True, False | 1, False, False
+avb-shaper.sh | a command that would run | on start()'s first line | 1, False, False | 1, False, False
+summary: r3 accepted 49, r3 host ran 27, r4 accepted 0, r4 host ran 0, rows 144

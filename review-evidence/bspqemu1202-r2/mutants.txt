@@ -1,0 +1,34 @@
+M1 KILLED (FAILED (failures=1)): identify's FAIL path crashes instead of stating its reason
+M2 KILLED (FAILED (failures=1)): error tail cut before redaction
+M3 KILLED (FAILED (failures=3)): avb-gptp.sh guard removed
+M4 KILLED (FAILED (failures=1)): adp-discovery SKIP no longer names the daemon
+M5 KILLED (FAILED (failures=1)): responses to another controller accepted
+M6 KILLED (FAILED (failures=2)): control: ENTITY/ADP entity_id comparison removed
+M7 KILLED (FAILED (failures=2)): a banner cut before its parenthesis is not withheld
+M8 KILLED (FAILED (failures=1)): AEM target_entity_id unchecked
+M9 KILLED (FAILED (failures=1)): AEM source MAC unchecked
+M10 KILLED (FAILED (failures=1)): AEM destination unchecked
+M11 KILLED (FAILED (failures=2)): AEM version bits unchecked
+M12 KILLED (FAILED (failures=1)): ADP version bits unchecked
+M13 KILLED (FAILED (failures=4)): READ_DESCRIPTOR response identity unchecked
+M14 KILLED (FAILED (failures=1)): CONTROL read from configuration 0
+M15 KILLED (FAILED (failures=2)): descriptor_counts may overlap the header
+M16 KILLED (FAILED (failures=1, errors=1)): short CONTROL accepted
+M17 KILLED (FAILED (failures=1)): CONTROL values_offset unchecked
+M18 KILLED (FAILED (failures=1)): current_configuration unchecked
+M19 KILLED (FAILED (failures=1)): ADP identify_control_index not cross-checked
+M20 KILLED (FAILED (failures=1)): ADP reply destination unchecked
+M21 KILLED (FAILED (failures=1)): gadget-up failure not tied to the absent UDC
+M22 KILLED (FAILED (failures=1)): missing gadget status lines unchecked
+M23 KILLED (FAILED (failures=1)): failed teardown status unchecked
+M24 KILLED (FAILED (failures=2)): dependent SKIP no longer names the piece
+M25 KILLED (FAILED (failures=1)): shaper start() text unchecked
+M26 KILLED (FAILED (failures=2)): bridge ALSA block unchecked
+M27 KILLED (FAILED (failures=1)): avb.env AVB_XSK unchecked
+M28 KILLED (FAILED (failures=2, errors=1)): a failed staging tool escapes as a traceback
+M29 KILLED (FAILED (errors=2)): a QEMU start failure escapes run.smoke
+M30 KILLED (FAILED (failures=3)): a failed start leaves its sockets behind
+M31 KILLED (FAILED (failures=1)): an unbindable frame socket leaves its directory behind
+M32 KILLED (FAILED (failures=1)): report details unredacted
+M33 KILLED (FAILED (failures=2)): the tool's reason is dropped
+33/33 killed

@@ -1,0 +1,18 @@
+# Failing first, PR #33 round 5: the round 5 tests/virtual/selftest.py (head 451a8586b6d71aa798ad24b842518175a1990c1e)
+# run against round 4's tests/virtual (7ddcf2e). One name-only shim: round 4's machine.py gains the line
+#   CONSOLE_WAIT = 10.0
+# because the round 5 test of a QEMU that never opens its socket shortens that wait by name. Round 4 waits 10 s in a
+# loop of its own and reads no such constant, so the shim changes no behaviour of round 4.
+# The two tests R988-4 asked for (a pin bound to its script's name, a removed pin) pass here: production was correct,
+# and mutants S3 and S4 show each test holds that behaviour.
+# Command: python3 -I tests/virtual/selftest.py -v
+
+## Failing tests: each test, with how many of its cases (subtests) fail; case parameters are left out
+FAIL __main__.Profile.test_a_pin_must_name_start (8)
+FAIL __main__.Profile.test_no_path_is_edited_through_a_symbolic_link (12)
+FAIL __main__.Profile.test_the_mode_is_kept (1)
+FAIL __main__.StartFailure.test_smoke_exits_2_with_how_qemu_ended (3)
+24 cases in 4 tests
+
+Ran 47 tests in 17.258s
+FAILED (failures=24)

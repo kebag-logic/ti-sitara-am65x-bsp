@@ -1,0 +1,2 @@
+host-deps: no unsquashfs: RAUC bundles need squashfs-tools or UNSQUASHFS=<Buildroot>/output/host/bin/unsquashfs
+host-deps: every tool is present (QEMU emulator version 11.1.3)
