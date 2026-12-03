@@ -150,6 +150,10 @@ PB2_CMDLINE_BOOTVER="${PB2_CMDLINE_BOOTVER:-unknown}"
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 # LOCALVERSION= (set but empty) stops setlocalversion appending "+" for an
 # out-of-tag tree, so the release is exactly 7.1.0-tdm8-pb2 on every rebuild.
+# Stable, generic build metadata never inherits the build machine identity.
+export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=kebag-logic
+export KBUILD_BUILD_TIMESTAMP="$(git -C "$HERE" show -s --format=%cD HEAD)"
+export KBUILD_BUILD_VERSION=1
 M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= "$@"; }
 
 fetch() {

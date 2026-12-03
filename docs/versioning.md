@@ -32,8 +32,12 @@ PY
 
 Commit the completed changes, run the local checks, then build and validate the images. Publish the branch for review before merging.
 
+Use an NCM/UAC2-patched kernel source and a new receipt directory. Root fixtures require root or noninteractive sudo; the checks retain their receipts.
+
 ```sh
-tools/local-ci.sh origin/main
+PATCHED_KERNEL=/path/to/patched/linux \
+CI_OUTPUT_DIR=/path/to/new-ci-results \
+  tools/local-ci.sh origin/main
 ./build-tdm8-uac2-pb2.sh bundle
 ```
 

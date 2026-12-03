@@ -1,15 +1,39 @@
 #!/bin/sh
 # Host checks for a branch before a build or merge.
+# Usage: PATCHED_KERNEL=/path/to/patched/linux tools/local-ci.sh [BASE]
+# CI_OUTPUT_DIR optionally names a new directory for retained test receipts.
+# Root-only fixtures use noninteractive sudo when invoked without root.
 set -eu
 cd "$(dirname "$0")/.."
+PATCHED_KERNEL=${PATCHED_KERNEL:?set PATCHED_KERNEL to the NCM/UAC2-patched kernel source}
+[ -f "$PATCHED_KERNEL/drivers/usb/gadget/u_ms_os_20.h" ] || {
+    echo "missing NCM serializer in PATCHED_KERNEL=$PATCHED_KERNEL" >&2
+    exit 1
+}
+if [ -n "${CI_OUTPUT_DIR:-}" ]; then
+    mkdir "$CI_OUTPUT_DIR"
+else
+    CI_OUTPUT_DIR=$(mktemp -d "${TMPDIR:-/tmp}/bsp-local-ci.XXXXXX")
+fi
+CI_OUTPUT_DIR=$(CDPATH= cd -- "$CI_OUTPUT_DIR" && pwd)
+echo "Local CI receipts: $CI_OUTPUT_DIR"
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    else
+        sudo -n "$@"
+    fi
+}
 python3 tools/version.py check --base "${1:-origin/main}"
 python3 tools/test_version.py
 python3 tools/test_provision.py
-python3 tools/test_growrootfs.py
+python3 tools/test_runtime_cleanup.py
+as_root python3 tools/test_growrootfs.py
 python3 tools/test_doc_checks.py
 python3 tools/check_doc_links.py
 python3 tools/check_doc_style.py
-python3 validation/pb2-tsn/test-linkpol-dt.py
+python3 validation/pb2-tsn/test-linkpol-dt.py "$CI_OUTPUT_DIR/linkpol-dt"
 sh validation/pb2-tsn/selftest.sh
-sh validation/usb-ncm/selftest.sh
-sh validation/control-relay/selftest.sh
+sh validation/usb-ncm/selftest.sh "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/usb-ncm"
+python3 validation/control-relay/test_verifiers.py --output "$CI_OUTPUT_DIR/relay-verifiers"
+as_root unshare -nm python3 validation/control-relay/test_netns.py --output "$CI_OUTPUT_DIR/relay-netns"
