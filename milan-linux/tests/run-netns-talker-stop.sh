@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: Apache-2.0
 # The talker stops at once when its destination is taken (Milan v1.2 4.3.3.1;
-# the qual's es-12.3): milan-ctrld acquires a MAAP range and milan-mediad
+# the talker shutdown check): milan-ctrld acquires a MAAP range and milan-mediad
 # streams to it; then the far end of a veth pair announces that range from a
 # MAC that wins IEEE 1722-2016 B.3.6.4's compare_MAC, ROUNDS times, and
 # maap-yield.py checks that no stream frame went to the lost range more than
