@@ -783,8 +783,11 @@ class Profile(unittest.TestCase):
                 self.assertEqual((self.root / "usr/sbin/avb-gptp.sh").read_text(), GPTP)
 
     def test_another_init_is_refused(self):
+        """An image whose init is not the BSP's BusyBox init: an inittab that does not run rcS, or none."""
         (self.root / "etc/inittab").write_text("::sysinit:/sbin/openrc sysinit\n")
         self.refused("/etc/inittab does not run /etc/init.d/rcS: not the BSP's BusyBox init")
+        (self.root / "etc/inittab").unlink()
+        self.refused("no /etc/inittab: not a BusyBox init image")
 
     def test_shipped_pins(self):
         """The shipped list: well-formed lines, one per version, naming only the three scripts the profile edits."""
