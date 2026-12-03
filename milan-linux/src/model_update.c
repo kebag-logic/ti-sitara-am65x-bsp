@@ -1,0 +1,375 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+// SPDX-License-Identifier: Apache-2.0
+#define _GNU_SOURCE
+#include "model_update.h"
+#include "binding_log.h"
+#include "nvm_klj2.h"
+#include <errno.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <libgen.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+// Frozen ...383 schema, from that model's nvm_shape_gen.h and name runs.
+// Never substitute the new shape here: an erased span has no self-description.
+static const struct { unsigned base, count, plen; } old_groups[] = {
+	{NVM_ID_CFG,1,2}, {NVM_ID_SUID,1,8}, {NVM_ID_RATE,1,4},
+	{NVM_ID_CLKS,1,2}, {NVM_ID_MCR,1,66}, {NVM_ID_BIND,5,20},
+	{NVM_ID_FMTI,5,8}, {NVM_ID_FMTO,5,8}, {NVM_ID_PTOF,5,4},
+	{NVM_ID_MAPI,4,0}, {NVM_ID_MAPO,4,320}, {NVM_ID_NAME,71,64}
+};
+static const unsigned old_mapin[] = {64,64,32,32};
+static const struct aecp_name_run old_names[] = {
+	{0,0,1,0,0}, {0,0,1,1,1}, {1,0,1,2,0}, {2,0,1,3,0},
+	{5,0,5,4,0}, {6,0,5,9,0}, {9,0,1,14,0}, {10,0,6,15,0},
+	{20,0,48,21,0}, {26,0,1,69,0}, {36,0,1,70,0}
+};
+#define OLD_SINKS 5u
+#define OLD_RECORDS 104u
+#define PATH_BYTES 4096u
+
+static void report(const struct model_update_target *t, const char *fmt, ...)
+{
+	char text[512];
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(text, sizeof text, fmt, ap);
+	va_end(ap);
+	t->log(text);
+}
+
+static unsigned be16(const uint8_t *p) { return ((unsigned)p[0] << 8) | p[1]; }
+static uint64_t le64(const uint8_t *p) { return nvm_rd32le(p) | ((uint64_t)nvm_rd32le(p+4) << 32); }
+
+static unsigned old_length(unsigned group, unsigned index)
+{
+	return group == NVM_G_MAPI ? old_mapin[index] : old_groups[group].plen;
+}
+
+// Exact predecessor framing, before any value reaches the target owner.
+// Whole erased spans count as present; an erased header over dirty payload,
+// omitted record, duplicate, foreign ID, bad CRC or wrong layout rejects a slot.
+static bool source_valid(const uint8_t *p, uint64_t source_model)
+{
+	uint32_t len = 0;
+	if (nvm_klj2_check_head(p, &len) != NVM_VD_OK || len > NVM_SLOT_BYTES ||
+	    le64(p+20) != NVM_ENTITY_ID || le64(p+28) != source_model ||
+	    nvm_rd32le(p+36) != NVM3_LAYOUT || nvm_rd32le(p+12) != OLD_RECORDS ||
+	    ~nvm_crc32_update(UINT32_MAX, p, len-4) != nvm_rd32le(p+len-4)) return false;
+	unsigned at = NVM_KLJ_HDR;
+	for (unsigned g=0; g<NVM_G_COUNT; ++g) {
+		for (unsigned k=0; k<old_groups[g].count; ++k) {
+			unsigned n = old_length(g,k), span = NVM_REC_HDR+n;
+			if (at > len-4 || span > len-4-at) return false;
+			const uint8_t *r = p+at;
+			if (!nvm_all_erased(r, span)) {
+				if (be16(r) != NVM_REC_MAGIC || r[2] != NVM3_LAYOUT || r[3] != 0 ||
+				    be16(r+4) != old_groups[g].base+k || be16(r+6) != n) return false;
+				uint16_t crc = nvm_crc16_update(0xffffu, r, 8);
+				if (nvm_crc16_update(crc, r+NVM_REC_HDR, n) != be16(r+8)) return false;
+			}
+			at += span;
+		}
+	}
+	return ((at+3u)&~3u) == len-4;
+}
+
+// A name ordinal can move when descriptors are added or removed. Match the
+// descriptor type/index/name field, never the old ordinal in the new model.
+static int name_index(const struct model_update_target *t, unsigned index)
+{
+	for (size_t i=0; i<sizeof old_names/sizeof old_names[0]; ++i) {
+		const struct aecp_name_run *a = &old_names[i];
+		if (index < a->ordinal || index-a->ordinal >= a->count) continue;
+		unsigned descriptor = a->index+index-a->ordinal;
+		for (size_t j=0; j<t->name_runs; ++j) {
+			const struct aecp_name_run *b = &t->names[j];
+			if (a->type == b->type && a->name == b->name && descriptor >= b->index &&
+			    descriptor-b->index < b->count) return (int)(b->ordinal+descriptor-b->index);
+		}
+	}
+	return -1;
+}
+
+static void carry(const struct model_update_target *t, uint8_t *out, unsigned group,
+		  unsigned index, const uint8_t *p, unsigned len)
+{
+	unsigned id = old_groups[group].base+index;
+	int dest = group == NVM_G_NAME ? name_index(t,index) : (int)index;
+	struct nvm_rec r = nvm_rec_of(group, dest < 0 ? UINT32_MAX : (unsigned)dest);
+	const char *why = "descriptor/index removed";
+	uint8_t payload[NVM_PAYLOAD_MAX];
+	if (!r.ok) goto drop;
+	memset(payload, NVM_ERASED, r.plen);
+	if (group == NVM_G_MAPI || group == NVM_G_MAPO) {
+		// A changed map capacity can retain every used row if they fit.
+		if (len > r.plen && !nvm_all_erased(p+r.plen, len-r.plen)) {
+			why = "map exceeds new capacity";
+			goto drop;
+		}
+	} else if (len != r.plen) {
+		why = "payload length changed";
+		goto drop;
+	}
+	memcpy(payload, p, len < r.plen ? len : r.plen);
+	if (t->state->apply(t->state->ctx, group, r.index, payload, r.plen) != NVM_APPLIED) {
+		why = "value invalid in new model";
+		goto drop;
+	}
+	uint8_t *record = out+NVM_KLJ_HDR+r.off;
+	memcpy(record+NVM_REC_HDR, payload, r.plen);
+	nvm_rec_frame(record,r);
+	return;
+drop:
+	report(t,"saved state: drop record %u group %u index %u: %s",id,group,index,why);
+}
+
+static int read_file(const char *path, uint8_t *p, size_t size)
+{
+	int fd = open(path, O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+	if (fd < 0) return -errno;
+	struct stat st;
+	int rc = fstat(fd,&st) != 0 ? -errno : 0;
+	if (rc == 0 && (!S_ISREG(st.st_mode) || st.st_size != (off_t)size)) rc = -EINVAL;
+	if (rc == 0 && pread(fd,p,size,0) != (ssize_t)size) rc = -EIO;
+	close(fd);
+	return rc;
+}
+
+// The journal and snapshots are published without replacing an existing path.
+// The directory lock serializes importers; a leftover private .import is safe
+// to rebuild after a crash. Data is synced before link, then directory metadata.
+static int publish(const char *path, const uint8_t *p, size_t n, int dir)
+{
+	char part[PATH_BYTES];
+	if (snprintf(part,sizeof part,"%s.import",path) >= (int)sizeof part) return -ENAMETOOLONG;
+	int fd = open(part,O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC|O_NOFOLLOW,0600);
+	if (fd < 0) return -errno;
+	int rc = 0;
+	for (size_t done=0; done<n;) {
+		ssize_t w = write(fd,p+done,n-done);
+		if (w < 0 && errno == EINTR) continue;
+		if (w <= 0) { rc = w < 0 ? -errno : -EIO; break; }
+		done += (size_t)w;
+	}
+	if (rc == 0 && fsync(fd) != 0) rc = -errno;
+	close(fd);
+	if (rc == 0 && link(part,path) != 0) rc = -errno;
+	if (unlink(part) != 0 && rc == 0) rc = -errno;
+	if (fsync(dir) != 0 && rc == 0) rc = -errno;
+	return rc;
+}
+
+static int archive(const char *path, const uint8_t *p, size_t n, int dir)
+{
+	char aside[PATH_BYTES];
+	if (snprintf(aside,sizeof aside,"%s.migrated",path) >= (int)sizeof aside) return -ENAMETOOLONG;
+	int rc = publish(aside,p,n,dir);
+	if (rc == 0) {
+		// Atomically rename the original to .migrated and put the independent
+		// copy at its old path. Both paths exist before and after the exchange,
+		// including a power cut: an unmodified fallback binary has no gap.
+		if (renameat2(AT_FDCWD,path,AT_FDCWD,aside,RENAME_EXCHANGE) != 0) return -errno;
+		return fsync(dir) != 0 ? -errno : 0;
+	}
+	if (rc != -EEXIST) return rc;
+	// A retry after interruption must see the same snapshot. An older archive
+	// from a different migration is never silently replaced.
+	uint8_t *old = malloc(n);
+	if (old == NULL) return -ENOMEM;
+	rc = read_file(aside,old,n);
+	if (rc == 0 && memcmp(old,p,n) != 0) rc = -ESTALE;
+	free(old);
+	return rc;
+}
+
+static int migrate(const char *journal, const char *from, uint64_t source_model, int dir, const struct model_update_target *t)
+{
+	uint8_t *image = malloc(NVM_JOURNAL_SIZE), *out = malloc(NVM_JOURNAL_SIZE);
+	if (image == NULL || out == NULL) { free(image); free(out); return -ENOMEM; }
+	int rc = read_file(from,image,NVM_JOURNAL_SIZE);
+	if (rc == -ENOENT) { rc = 0; goto done; }
+	if (rc != 0) goto done;
+	bool a = source_valid(image,source_model), b = source_valid(image+NVM_SLOT_BYTES,source_model);
+	if (!a && !b) {
+		report(t,"saved state: predecessor %s has no valid container for this entity",from);
+		rc = -EINVAL;
+		goto done;
+	}
+	const uint8_t *chosen = image;
+	if (!a || (b && (int32_t)(nvm_klj2_seq(image+NVM_SLOT_BYTES)-nvm_klj2_seq(image)) > 0))
+		chosen += NVM_SLOT_BYTES;
+
+	char logpath[PATH_BYTES];
+	if (snprintf(logpath,sizeof logpath,"%s.bindings",from) >= (int)sizeof logpath) { rc=-ENAMETOOLONG; goto done; }
+	uint8_t logimage[OLD_SINKS*2*BINDING_LOG_SLOT];
+	int logrc = read_file(logpath,logimage,sizeof logimage);
+	if (logrc != 0 && logrc != -ENOENT) { rc=logrc; goto done; }
+	// Read-only: never call binding_log_open on a predecessor, since its
+	// size repair would destroy a fallback image's differently sized log.
+	struct binding_log log = {.fd=-1,.model_id=source_model,.n_sinks=OLD_SINKS};
+	if (logrc == 0) {
+		log.fd = open(logpath,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+		if (log.fd < 0) { rc=-errno; goto done; }
+	}
+	memset(out,NVM_ERASED,NVM_JOURNAL_SIZE);
+	nvm_klj2_blank(out);
+	unsigned at = NVM_KLJ_HDR;
+	for (unsigned g=0; g<NVM_G_COUNT; ++g) {
+		for (unsigned k=0; k<old_groups[g].count; ++k) {
+			unsigned len = old_length(g,k);
+			const uint8_t *record = chosen+at;
+			uint8_t latest[BINDING_LOG_PAYLOAD];
+			if (g == NVM_G_BIND && binding_log_latest(&log,k,latest)) carry(t,out,g,k,latest,sizeof latest);
+			else if (!nvm_all_erased(record,NVM_REC_HDR+len)) carry(t,out,g,k,record+NVM_REC_HDR,len);
+			at += NVM_REC_HDR+len;
+		}
+	}
+	binding_log_close(&log);
+	// Rejected maps can affect format settlement. Remove any copied scalar
+	// whose effective value changed; never publish a value the owner discarded.
+	if (t->state->settle(t->state->ctx) == NVM_FAULT) rc=-EINVAL;
+	for (struct nvm_rec r=nvm_rec_first(); rc == 0 && r.ok; r=nvm_rec_next(r)) {
+		uint8_t *record = out+NVM_KLJ_HDR+r.off, value[NVM_PAYLOAD_MAX];
+		if (nvm_all_erased(record,NVM_REC_HDR+r.plen)) continue;
+		if (!t->state->latch(t->state->ctx,r.group,r.index,value,r.plen) ||
+		    memcmp(value,record+NVM_REC_HDR,r.plen) != 0) {
+			report(t,"saved state: drop record %u group %u index %u: changed during settlement",r.id,r.group,r.index);
+			memset(record,NVM_ERASED,NVM_REC_HDR+r.plen);
+		}
+	}
+	// Both walks reset even after a validation failure. The regular store
+	// subsequently restores only the newly committed container.
+	int rb = t->state->rollback(t->state->ctx,NVM_W_BIND);
+	int rd = t->state->rollback(t->state->ctx,NVM_W_D3);
+	if (rb != 0 || rd != 0) rc=-EINVAL;
+	if (rc != 0) goto done;
+	nvm_klj2_seal(out);
+	if (nvm_klj2_check(out,NVM_SLOT_BYTES) != NVM_VD_OK) { rc=-EINVAL; goto done; }
+	// Archive the original files with an atomic exchange, keeping independent
+	// rollback copies at their original paths for an unmodified old binary.
+	rc = archive(from,image,NVM_JOURNAL_SIZE,dir);
+	if (rc == 0 && logrc == 0) rc=archive(logpath,logimage,sizeof logimage,dir);
+	if (rc == 0) rc=publish(journal,out,NVM_JOURNAL_SIZE,dir);
+	if (rc == 0) {
+		report(t,"saved state: %s carried from model %016" PRIx64, journal, source_model);
+		rc=1;
+	}
+done:
+	free(out);
+	free(image);
+	return rc;
+}
+
+// An unregistered predecessor cannot be decoded safely: erased spans have no
+// lengths. Refuse rather than create a blank current journal and strand state.
+static int unknown_predecessor(const char *parent, uint64_t model, const struct model_update_target *t)
+{
+	DIR *d = opendir(parent);
+	if (d == NULL) return -errno;
+	int rc = 0;
+	for (;;) {
+		errno = 0;
+		struct dirent *entry = readdir(d);
+		if (entry == NULL) {
+			if (errno != 0) rc = -errno;
+			break;
+		}
+		const char *name = entry->d_name;
+		if (strncmp(name,"journal-",8) != 0) continue;
+		char *end;
+		errno = 0;
+		uint64_t id = strtoull(name+8,&end,16);
+		if (errno != 0 || end == name+8 || strcmp(end,".bin") != 0 || id == model) continue;
+		char path[PATH_BYTES];
+		if (snprintf(path,sizeof path,"%s/%s",parent,name) >= (int)sizeof path) { rc=-ENAMETOOLONG; break; }
+		int fd = open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+		if (fd < 0) { rc=-errno; break; }
+		struct stat st;
+		if (fstat(fd,&st) != 0) rc=-errno;
+		if (rc == 0 && S_ISREG(st.st_mode) && st.st_size >= 2*NVM_KLJ_HDR) {
+			for (unsigned slot=0; slot<2; ++slot) {
+				uint8_t header[NVM_KLJ_HDR];
+				if (pread(fd,header,sizeof header,slot*(st.st_size/2)) != (ssize_t)sizeof header) { rc=-EIO; break; }
+				if (nvm_rd32le(header) == NVM_KLJ3_MAGIC && le64(header+20) == NVM_ENTITY_ID &&
+				    le64(header+28) == id) {
+					report(t,"saved state: predecessor %s requires a registered source schema",path);
+					rc=-ENOTSUP;
+					break;
+				}
+			}
+		}
+		close(fd);
+		if (rc != 0) break;
+	}
+	closedir(d);
+	return rc;
+}
+
+int model_update_import(const char *journal, uint64_t model, const struct model_update_target *t)
+{
+	if (journal == NULL || model == MODEL_UPDATE_FROM) return 0;
+	struct stat st;
+	if (lstat(journal,&st) == 0) return 0;
+	if (errno != ENOENT) return -errno;
+	if (t == NULL || t->state == NULL || t->log == NULL || model != NVM_MODEL_ID) return -EINVAL;
+	// Custom -N paths are supported: the predecessor is still the canonical
+	// model journal beside the requested destination, independent of spelling.
+	char directory[PATH_BYTES], from[PATH_BYTES], logpath[PATH_BYTES];
+	if (strlen(journal) >= sizeof directory) return -ENAMETOOLONG;
+	strcpy(directory,journal);
+	char *parent = dirname(directory);
+if (snprintf(logpath,sizeof logpath,"%s.bindings",journal) >= (int)sizeof logpath) return -ENAMETOOLONG;
+	int dir = open(parent,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+	if (dir < 0) return -errno;
+	int rc = flock(dir,LOCK_EX) != 0 ? -errno : 0;
+	if (rc == 0 && lstat(journal,&st) == 0) goto done;
+	if (rc == 0 && errno != ENOENT) rc=-errno;
+	// An orphan current binding log might contain acknowledged state. Do not
+	// overwrite it or publish a journal that would be overridden by it.
+	if (rc == 0 && lstat(logpath,&st) == 0) rc=-EEXIST;
+	else if (rc == 0 && errno != ENOENT) rc=-errno;
+	// Both shipping models share this frozen layout. This is chronological
+	// order, not a numeric comparison of vendor model hashes. New shapes
+	// must retain their own schemas alongside this one.
+	static const uint64_t predecessors[] = {UINT64_C(0x001BC5BBEE031384), MODEL_UPDATE_FROM};
+	for (size_t i=0; rc == 0 && i<sizeof predecessors/sizeof predecessors[0]; ++i) {
+		if (model == predecessors[i]) continue;
+		if (snprintf(from,sizeof from,"%s/journal-%" PRIX64 ".bin",parent,predecessors[i]) >= (int)sizeof from) {
+			rc=-ENAMETOOLONG;
+			break;
+		}
+		rc=migrate(journal,from,predecessors[i],dir,t);
+	}
+	if (rc == 0) rc=unknown_predecessor(parent,model,t);
+done:
+	close(dir);
+	return rc;
+}
+
+// The entity_name the model's earlier strings gave by default.
+static const char *const former_names[] = { "PocketBeagle 2 bridge" };
+
+bool model_update_former_name(const uint8_t *name, unsigned len)
+{
+	for (size_t k = 0; k < sizeof former_names / sizeof former_names[0]; ++k) {
+		size_t n = strlen(former_names[k]);
+		if (len >= n && memcmp(name, former_names[k], n) == 0) {
+			bool padded = true;
+			for (unsigned i = (unsigned)n; i < len; ++i) {
+				padded = padded && name[i] == 0;
+			}
+			if (padded) {
+				return true;
+			}
+		}
+	}
+	return false;
+}

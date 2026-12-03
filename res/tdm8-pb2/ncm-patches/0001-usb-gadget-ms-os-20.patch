@@ -1,0 +1,337 @@
+From e795ab30f51b6dfcc6858b09f00a2bc6fa232e0c Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Wed, 2 Dec 2026 09:21:50 +0100
+Subject: [PATCH] usb gadget ms os 20
+
+---
+ Documentation/ABI/testing/configfs-usb-gadget |  12 ++
+ drivers/usb/gadget/composite.c                |  33 +++++-
+ drivers/usb/gadget/configfs.c                 |  41 +++++++
+ drivers/usb/gadget/u_ms_os_20.h               | 112 ++++++++++++++++++
+ include/linux/usb/composite.h                 |   2 +
+ 5 files changed, 197 insertions(+), 3 deletions(-)
+ create mode 100644 drivers/usb/gadget/u_ms_os_20.h
+
+diff --git a/Documentation/ABI/testing/configfs-usb-gadget b/Documentation/ABI/testing/configfs-usb-gadget
+index a8bb896..de817e6 100644
+--- a/Documentation/ABI/testing/configfs-usb-gadget
++++ b/Documentation/ABI/testing/configfs-usb-gadget
+@@ -156,3 +156,15 @@ Description:
+ 		bVendorCode	one-byte value used for custom per-device
+ 		landingPage	UTF-8 encoded URL of the device's landing page
+ 		=============	===============================================
++
++What:		/config/usb-gadget/gadget/os_desc/use_ms_os_20
++Date:		December 2026
++Contact:	Linux USB mailing list <linux-usb@vger.kernel.org>
++Description:
++		Opt-in BOS Microsoft OS 2.0 compatible-ID descriptor set.
++		Requires use=1, nonzero b_vendor_code, an os_desc configuration
++		link and at least one function compatible_id. Uses the same
++		compatible_id/sub_compatible_id and assigned interface numbers
++		as OS 1.0. Does not support extended properties: configurations
++		with such properties are rejected when binding the UDC. No
++		alternate enumeration. Writes while bound return EBUSY.
+diff --git a/drivers/usb/gadget/composite.c b/drivers/usb/gadget/composite.c
+index dc36643..e34bfe9 100644
+--- a/drivers/usb/gadget/composite.c
++++ b/drivers/usb/gadget/composite.c
+@@ -22,6 +22,7 @@
+ #include <linux/unaligned.h>
+ 
+ #include "u_os_desc.h"
++#include "u_ms_os_20.h"
+ 
+ /**
+  * struct usb_os_string - represents OS String to be reported by a gadget
+@@ -903,6 +904,16 @@ static int bos_desc(struct usb_composite_dev *cdev)
+ 			webusb_cap_data->iLandingPage = WEBUSB_LANDING_PAGE_NOT_PRESENT;
+ 	}
+ 
++	if (cdev->use_ms_os_20) {
++		int len = ms_os_20_cap(cdev, cdev->req->buf +
++				      le16_to_cpu(bos->wTotalLength));
++
++		if (len < 0)
++			return len;
++		bos->bNumDeviceCaps++;
++		le16_add_cpu(&bos->wTotalLength, len);
++	}
++
+ 	return le16_to_cpu(bos->wTotalLength);
+ }
+ 
+@@ -1815,7 +1826,9 @@ composite_setup(struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
+ 					cdev->desc.bcdUSB = cpu_to_le16(0x0210);
+ 				}
+ 			} else {
+-				if (gadget->lpm_capable || cdev->use_webusb)
++				if (cdev->use_ms_os_20)
++					cdev->desc.bcdUSB = cpu_to_le16(0x0210);
++				else if (gadget->lpm_capable || cdev->use_webusb)
+ 					cdev->desc.bcdUSB = cpu_to_le16(0x0201);
+ 				else
+ 					cdev->desc.bcdUSB = cpu_to_le16(0x0200);
+@@ -1850,9 +1863,11 @@ composite_setup(struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
+ 			break;
+ 		case USB_DT_BOS:
+ 			if (gadget_is_superspeed(gadget) ||
+-			    gadget->lpm_capable || cdev->use_webusb) {
++			    gadget->lpm_capable || cdev->use_webusb ||
++			    cdev->use_ms_os_20) {
+ 				value = bos_desc(cdev);
+-				value = min_t(u16, w_length, value);
++				if (value >= 0)
++					value = min_t(u16, w_length, value);
+ 			}
+ 			break;
+ 		case USB_DT_OTG:
+@@ -2066,6 +2081,18 @@ composite_setup(struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
+ 		break;
+ 	default:
+ unknown:
++		/* OS 2.0 uses the same vendor code, but device-IN wIndex 7 only.
++		 * Invalid OS 2.0 requests stall, including OUT and interface requests.
++		 */
++		if (cdev->use_ms_os_20 &&
++		    (ctrl->bRequestType & USB_TYPE_MASK) == USB_TYPE_VENDOR &&
++		    ctrl->bRequest == cdev->b_vendor_code && w_index == 7) {
++			req = cdev->os_desc_req;
++			req->context = cdev;
++			req->complete = composite_setup_complete;
++			value = ms_os_20_request(cdev, ctrl);
++			goto check_value;
++		}
+ 		/*
+ 		 * OS descriptors handling
+ 		 */
+diff --git a/drivers/usb/gadget/configfs.c b/drivers/usb/gadget/configfs.c
+index 183a25f..9d84f1b 100644
+--- a/drivers/usb/gadget/configfs.c
++++ b/drivers/usb/gadget/configfs.c
+@@ -11,6 +11,8 @@
+ #include <linux/usb/webusb.h>
+ #include "configfs.h"
+ #include "u_os_desc.h"
++#include <linux/unaligned.h>
++#include "u_ms_os_20.h"
+ 
+ static int check_user_usb_string(const char *name,
+ 		struct usb_gadget_strings *stringtab_dev)
+@@ -50,6 +52,7 @@ struct gadget_info {
+ 	struct usb_composite_driver composite;
+ 	struct usb_composite_dev cdev;
+ 	bool use_os_desc;
++	bool use_ms_os_20;
+ 	char b_vendor_code;
+ 	char qw_sign[OS_STRING_QW_SIGN_LEN];
+ 	bool use_webusb;
+@@ -1148,6 +1151,31 @@ static ssize_t os_desc_use_store(struct config_item *item, const char *page,
+ 	return len;
+ }
+ 
++static ssize_t os_desc_use_ms_os_20_show(struct config_item *item, char *page)
++{
++	return sysfs_emit(page, "%d\n",
++			  os_desc_item_to_gadget_info(item)->use_ms_os_20);
++}
++
++static ssize_t os_desc_use_ms_os_20_store(struct config_item *item,
++					const char *page, size_t len)
++{
++	struct gadget_info *gi = os_desc_item_to_gadget_info(item);
++	bool use;
++	int ret = kstrtobool(page, &use);
++
++	if (ret)
++		return ret;
++	mutex_lock(&gi->lock);
++	if (gi->composite.gadget_driver.udc_name) {
++		mutex_unlock(&gi->lock);
++		return -EBUSY;
++	}
++	gi->use_ms_os_20 = use;
++	mutex_unlock(&gi->lock);
++	return len;
++}
++
+ static ssize_t os_desc_b_vendor_code_show(struct config_item *item, char *page)
+ {
+ 	return sprintf(page, "0x%02x\n",
+@@ -1208,11 +1236,13 @@ static ssize_t os_desc_qw_sign_store(struct config_item *item, const char *page,
+ }
+ 
+ CONFIGFS_ATTR(os_desc_, use);
++CONFIGFS_ATTR(os_desc_, use_ms_os_20);
+ CONFIGFS_ATTR(os_desc_, b_vendor_code);
+ CONFIGFS_ATTR(os_desc_, qw_sign);
+ 
+ static struct configfs_attribute *os_desc_attrs[] = {
+ 	&os_desc_attr_use,
++	&os_desc_attr_use_ms_os_20,
+ 	&os_desc_attr_b_vendor_code,
+ 	&os_desc_attr_qw_sign,
+ 	NULL,
+@@ -1745,6 +1775,7 @@ static int configfs_composite_bind(struct usb_gadget *gadget,
+ 		memcpy(cdev->landing_page, gi->landing_page, WEBUSB_URL_RAW_MAX_LENGTH);
+ 	}
+ 
++	cdev->use_ms_os_20 = gi->use_ms_os_20;
+ 	if (gi->use_os_desc) {
+ 		cdev->use_os_string = true;
+ 		cdev->b_vendor_code = gi->b_vendor_code;
+@@ -1811,6 +1842,16 @@ static int configfs_composite_bind(struct usb_gadget *gadget,
+ 
+ 		usb_ep_autoconfig_reset(cdev->gadget);
+ 	}
++	if (cdev->use_ms_os_20) {
++		ret = ms_os_20_desc(cdev, NULL);
++		if (ret < 0)
++			goto err_purge_funcs;
++		if (cdev->use_webusb &&
++		    cdev->b_webusb_vendor_code == cdev->b_vendor_code) {
++			ret = -EINVAL;
++			goto err_purge_funcs;
++		}
++	}
+ 	if (cdev->use_os_string) {
+ 		ret = composite_os_desc_req_prepare(cdev, gadget->ep0);
+ 		if (ret)
+diff --git a/drivers/usb/gadget/u_ms_os_20.h b/drivers/usb/gadget/u_ms_os_20.h
+new file mode 100644
+index 0000000..dbc69e4
+--- /dev/null
++++ b/drivers/usb/gadget/u_ms_os_20.h
+@@ -0,0 +1,112 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __U_MS_OS_20_H
++#define __U_MS_OS_20_H
++
++/* Descriptor lengths and types from Microsoft OS 2.0, July 2018. */
++#define OS20_SET_HEADER_LEN 10       /* Table 10 */
++#define OS20_SUBSET_HEADER_LEN 8     /* Tables 11 and 12 */
++#define OS20_COMPATIBLE_ID_LEN 20    /* Table 13 */
++#define OS20_PREFIX_LEN (OS20_SET_HEADER_LEN + OS20_SUBSET_HEADER_LEN)
++#define OS20_FUNCTION_LEN (OS20_SUBSET_HEADER_LEN + OS20_COMPATIBLE_ID_LEN)
++#define OS20_CAPABILITY_LEN 28      /* Table 5 */
++#define OS20_CONFIG_SUBSET_TYPE 1
++#define OS20_FUNCTION_SUBSET_TYPE 2
++#define OS20_COMPATIBLE_ID_TYPE 3
++
++
++/* Microsoft OS 2.0, July 2018: Tables 5, 6, 10, 11, 12 and 13.
++ * Opt-in compatible-ID-only projection of the selected config's OS table.
++ * No device-level ID: audio and other class functions keep class binding.
++ * Call with NULL to validate/count; no allocations on the ep0 path.
++ */
++static inline int ms_os_20_desc(struct usb_composite_dev *cdev, u8 *buf)
++{
++	struct usb_configuration *c = cdev->os_desc_config;
++	struct usb_function *f;
++	int j, len = OS20_PREFIX_LEN;
++
++	if (!cdev->use_os_string || !c || !cdev->b_vendor_code)
++		return -EINVAL;
++
++	list_for_each_entry(f, &c->functions, list) {
++		for (j = 0; j < f->os_desc_n; j++) {
++			struct usb_os_desc *d = f->os_desc_table[j].os_desc;
++
++			if (!d)
++				continue;
++			/* Never silently drop OS 1.0 properties in the OS 2.0 set. */
++			if (d->ext_prop_count)
++				return -EOPNOTSUPP;
++			if (!d->ext_compat_id || !d->ext_compat_id[0])
++				continue;
++			if (f->os_desc_table[j].if_id < 0 ||
++			    f->os_desc_table[j].if_id >= c->next_interface_id)
++				return -EINVAL;
++			if (len + OS20_FUNCTION_LEN > USB_COMP_EP0_OS_DESC_BUFSIZ)
++				return -EOVERFLOW;
++			/* Table 12 function header followed by Table 13 compatible ID. */
++			if (buf) {
++				memset(buf + len, 0, OS20_FUNCTION_LEN);
++				put_unaligned_le16(OS20_SUBSET_HEADER_LEN, buf + len);
++				put_unaligned_le16(OS20_FUNCTION_SUBSET_TYPE, buf + len + 2);
++				buf[len + 4] = f->os_desc_table[j].if_id;
++				put_unaligned_le16(OS20_FUNCTION_LEN, buf + len + 6);
++				put_unaligned_le16(OS20_COMPATIBLE_ID_LEN, buf + len + 8);
++				put_unaligned_le16(OS20_COMPATIBLE_ID_TYPE, buf + len + 10);
++				memcpy(buf + len + 12, d->ext_compat_id, 16);
++			}
++			len += OS20_FUNCTION_LEN;
++		}
++	}
++	if (len == OS20_PREFIX_LEN)
++		return -EINVAL;
++	/* Tables 10/11: set header followed by configuration subset. */
++	if (buf) {
++		memset(buf, 0, OS20_PREFIX_LEN);
++		put_unaligned_le16(OS20_SET_HEADER_LEN, buf);
++		put_unaligned_le32(0x06030000, buf + 4);
++		put_unaligned_le16(len, buf + 8);
++		put_unaligned_le16(OS20_SUBSET_HEADER_LEN, buf + 10);
++		put_unaligned_le16(OS20_CONFIG_SUBSET_TYPE, buf + 12);
++		buf[14] = c->bConfigurationValue;
++		put_unaligned_le16(len - OS20_SET_HEADER_LEN, buf + 16);
++	}
++	return len;
++}
++
++static inline int ms_os_20_cap(struct usb_composite_dev *cdev, u8 *buf)
++{
++	static const u8 uuid[] = {
++		0xdf, 0x60, 0xdd, 0xd8, 0x89, 0x45, 0xc7, 0x4c,
++		0x9c, 0xd2, 0x65, 0x9d, 0x9e, 0x64, 0x8a, 0x9f,
++	};
++	int len = ms_os_20_desc(cdev, NULL);
++
++	if (len < 0)
++		return len;
++	memset(buf, 0, OS20_CAPABILITY_LEN);
++	buf[0] = OS20_CAPABILITY_LEN;
++	buf[1] = USB_DT_DEVICE_CAPABILITY;
++	buf[2] = USB_PLAT_DEV_CAP_TYPE;
++	memcpy(buf + 4, uuid, sizeof(uuid));
++	put_unaligned_le32(0x06030000, buf + 20);
++	put_unaligned_le16(len, buf + 24);
++	buf[26] = cdev->b_vendor_code;
++	return OS20_CAPABILITY_LEN;
++}
++
++static inline int ms_os_20_request(struct usb_composite_dev *cdev,
++				   const struct usb_ctrlrequest *ctrl)
++{
++	int len;
++
++	if (ctrl->bRequestType != (USB_DIR_IN | USB_TYPE_VENDOR | USB_RECIP_DEVICE) ||
++	    ctrl->bRequest != cdev->b_vendor_code ||
++	    le16_to_cpu(ctrl->wIndex) != 7 || ctrl->wValue)
++		return -EOPNOTSUPP;
++	len = ms_os_20_desc(cdev, cdev->os_desc_req->buf);
++	if (len < 0)
++		return len;
++	return min_t(unsigned int, len, le16_to_cpu(ctrl->wLength));
++}
++#endif
+diff --git a/include/linux/usb/composite.h b/include/linux/usb/composite.h
+index c18041f..d0f81b1 100644
+--- a/include/linux/usb/composite.h
++++ b/include/linux/usb/composite.h
+@@ -444,6 +444,7 @@ static inline struct usb_composite_driver *to_cdriver(
+  * @config: the currently active configuration
+  * @qw_sign: qwSignature part of the OS string
+  * @b_vendor_code: bMS_VendorCode part of the OS string
++ * @use_ms_os_20: advertise compatible IDs in a BOS/MS OS 2.0 set
+  * @use_os_string: false by default, interested gadgets set it
+  * @bcd_webusb_version: 0x0100 by default, WebUSB specification version
+  * @b_webusb_vendor_code: 0x0 by default, vendor code for WebUSB
+@@ -468,6 +469,7 @@ struct usb_composite_dev {
+ 	u8				b_vendor_code;
+ 	struct usb_configuration	*os_desc_config;
+ 	unsigned int			use_os_string:1;
++	unsigned int			use_ms_os_20:1;
+ 
+ 	/* WebUSB */
+ 	u16				bcd_webusb_version;

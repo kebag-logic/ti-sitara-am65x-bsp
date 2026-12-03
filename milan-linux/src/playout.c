@@ -1,0 +1,325 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+// SPDX-License-Identifier: Apache-2.0
+//
+// playout.c - see playout.h.
+
+#define _GNU_SOURCE
+#include "playout.h"
+
+#include <errno.h>
+#include <sched.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "servo.h"
+
+#define FS 48000
+#define TICK_NS 125000                  // the writer wakes every 125 us
+#define SERVO_NS 50000000               // a servo update every 50 ms
+#define RESET_NS 1000000                // a presentation error past 1 ms is placed again
+// after a jump or an underrun, the next placement waits this long: a host that
+// does not take the IN packets (its capture not open) keeps the error growing,
+// and would otherwise have the playout placed afresh every tick
+#define BACKOFF_NS 100000000
+#define CHUNK 64u                       // frames written to the PCM at once
+
+static void live_update(struct playout *p, const struct milan_media_playout *r)
+{
+	shmblk_begin(&p->live);
+	p->live.p = *r;
+	shmblk_end(&p->live);
+}
+
+void playout_report(const struct playout *p, struct milan_media_playout *out)
+{
+	struct playout_live copy;
+	if (shmblk_snapshot(&p->live, &copy, sizeof copy)) {
+		*out = copy.p;
+	}
+}
+
+void playout_want(struct playout *p, int delta)
+{
+	atomic_fetch_add(&p->want, delta);
+}
+
+long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsigned stride, const int32_t *samples,
+		   unsigned frames)
+{
+	if (!atomic_load_explicit(&p->running, memory_order_acquire)) {
+		return -1;
+	}
+	const unsigned ch = p->cfg.channels;
+	int64_t next = atomic_load_explicit(&p->next, memory_order_acquire);
+	long written = 0;
+	for (unsigned j = 0; j < frames; ++j) {
+		int64_t g = f + (int64_t)j;
+		// taken, or about to be; or too far ahead for the ring
+		if (g < next + (int64_t)PLAYOUT_GUARD || g >= next + (int64_t)p->ring_frames) {
+			continue;
+		}
+		memcpy(&p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch + off], &samples[(size_t)j * stride],
+		       sizeof(int32_t) * n);
+		written++;
+	}
+	return written;
+}
+
+long playout_write_routed(struct playout *p, int64_t f, const struct playout_route *routes, unsigned n_routes,
+			  unsigned n, const int32_t *samples, unsigned frames)
+{
+	if (!atomic_load_explicit(&p->running, memory_order_acquire)) {
+		return -1;
+	}
+	const unsigned ch = p->cfg.channels;
+	int64_t next = atomic_load_explicit(&p->next, memory_order_acquire);
+	long written = 0;
+	for (unsigned j = 0; j < frames; ++j) {
+		int64_t g = f + (int64_t)j;
+		if (g < next + (int64_t)PLAYOUT_GUARD || g >= next + (int64_t)p->ring_frames) {
+			continue;
+		}
+		int32_t *cell = &p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch];
+		const int32_t *in = &samples[(size_t)j * n];
+		for (unsigned r = 0; r < n_routes; ++r) {
+			if (routes[r].channel < n && routes[r].out < ch) {
+				cell[routes[r].out] = in[routes[r].channel];
+			}
+		}
+		written++;
+	}
+	return written;
+}
+
+// Take frames [from, to) out of the ring into the PCM, leaving their cells
+// silent for the frames that come round next. False on an underrun.
+static bool take(struct playout *p, int64_t from, int64_t to, struct milan_media_playout *rep)
+{
+	const unsigned ch = p->cfg.channels;
+	struct audio_sink *snk = p->cfg.snk;
+	static int32_t buf[CHUNK * PLAYOUT_MAX_CHANNELS];
+	bool ok = true;
+	while (from < to) {
+		unsigned n = 0;
+		while (n < CHUNK && from + (int64_t)n < to) {
+			int32_t *cell = &p->ring[(size_t)((uint64_t)(from + (int64_t)n) & (p->ring_frames - 1u)) * ch];
+			memcpy(&buf[n * ch], cell, sizeof(int32_t) * ch);
+			memset(cell, 0, sizeof(int32_t) * ch);
+			n++;
+		}
+		from += n;
+		// the writer moves on before the PCM write, so an input never writes a
+		// cell it takes
+		atomic_store_explicit(&p->next, from, memory_order_release);
+		if (snk != NULL && ok) {
+			long w = snk->write(snk, buf, n);
+			if (w == -EPIPE || w == -ESTRPIPE) {
+				ok = false;
+			} else if (w > 0) {
+				rep->frames += (uint64_t)w;
+			}
+		}
+	}
+	return ok;
+}
+
+static void *playout_main(void *arg)
+{
+	struct playout *p = arg;
+	const struct playout_cfg *c = &p->cfg;
+	struct audio_sink *snk = c->snk;
+	struct milan_media_playout rep;
+	memset(&rep, 0, sizeof rep);
+	rep.pitch = 1000000;
+	rep.in_flight_ns = c->in_flight_ns;
+	rep.err_min_ns = INT32_MAX;
+	rep.err_max_ns = INT32_MIN;
+	live_update(p, &rep);
+	(void)pthread_setname_np(pthread_self(), "milan-playout");
+
+	struct servo servo;
+	double lo = snk != NULL ? (double)snk->pitch_min - 1e6 : 0.0;
+	double hi = snk != NULL ? (double)snk->pitch_max - 1e6 : 0.0;
+	servo_init(&servo, 0.0, lo, hi);
+	bool running = false;
+	int64_t w = 0;                  // the next frame to take
+	double err_sum = 0;
+	unsigned err_n = 0;
+	int64_t next_servo = 0;
+	int64_t hold_until = 0;         // no placement before this gPTP time
+
+	struct timespec tick;
+	clock_gettime(CLOCK_MONOTONIC, &tick);
+	struct media_clock clock;       // this thread's view of the board's media clock
+	media_clock_init(&clock);
+	while (!atomic_load(&p->stop)) {
+		if (c->mc != NULL) {
+			media_clock_read(c->mc, &clock);
+		}
+		tick.tv_nsec += TICK_NS;
+		if (tick.tv_nsec >= 1000000000) {
+			tick.tv_nsec -= 1000000000;
+			tick.tv_sec++;
+		}
+		clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &tick, NULL);
+		struct timespec m;
+		clock_gettime(CLOCK_MONOTONIC, &m);
+		if (ts_ns(&m) - ts_ns(&tick) > 10 * (int64_t)TICK_NS) {
+			tick = m;               // held off its core: do not catch up tick by tick
+		}
+
+		int64_t now = gptp_now(c->clk);
+		if (atomic_load(&p->want) <= 0) {
+			if (running) {
+				atomic_store_explicit(&p->running, false, memory_order_release);
+				running = false;
+				if (snk != NULL) {
+					snk->stop(snk);
+					snk->set_pitch(snk, 1000000);
+				}
+				memset(p->ring, 0, sizeof(int32_t) * p->ring_frames * c->channels);
+				rep.active = 0;
+				rep.locked = 0;
+				rep.pitch = 1000000;
+				live_update(p, &rep);
+			}
+			continue;
+		}
+
+		if (!running && now < hold_until) {
+			continue;
+		}
+		if (!running) {
+			// placed: the first frame the gadget can still present on time
+			if (snk != NULL) {
+				snk->stop(snk);
+				snk->set_pitch(snk, 1000000);
+			}
+			servo_init(&servo, 0.0, lo, hi);
+			rep.pitch = 1000000;
+			memset(p->ring, 0, sizeof(int32_t) * p->ring_frames * c->channels);
+			w = media_clock_frame_at(&clock, now + c->in_flight_ns) + 1;
+			atomic_store_explicit(&p->next, w, memory_order_release);
+			int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns);
+			(void)take(p, w, end, &rep);
+			w = end > w ? end : w;
+			if (snk != NULL) {
+				snk->start(snk);
+			}
+			atomic_store_explicit(&p->running, true, memory_order_release);
+			running = true;
+			rep.placements++;
+			rep.active = 1;
+			next_servo = now + SERVO_NS;
+			err_sum = 0;
+			err_n = 0;
+			continue;
+		}
+
+		// when the next frame will reach the host, against its presentation time
+		long d = snk != NULL ? snk->delay(snk) : 0;
+		int64_t err = snk != NULL ? now + (int64_t)d * 1000000000 / FS + c->in_flight_ns - media_clock_time_of(&clock, w) : 0;
+		if (err > RESET_NS || err < -RESET_NS) {
+			rep.jumps++;
+			hold_until = now + BACKOFF_NS;
+			running = false;
+			atomic_store_explicit(&p->running, false, memory_order_release);
+			rep.locked = 0;
+			continue;
+		}
+		err_sum += (double)err;
+		err_n++;
+		rep.err_min_ns = err < rep.err_min_ns ? (int32_t)err : rep.err_min_ns;
+		rep.err_max_ns = err > rep.err_max_ns ? (int32_t)err : rep.err_max_ns;
+		rep.queue_frames = (int32_t)d;
+
+		int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns);
+		if (end > w) {
+			if (!take(p, w, end, &rep)) {
+				rep.underruns++;
+				hold_until = now + BACKOFF_NS;
+				running = false;
+				atomic_store_explicit(&p->running, false, memory_order_release);
+				rep.locked = 0;
+				continue;
+			}
+			w = end;
+		}
+
+		if (now >= next_servo || next_servo - now > SERVO_NS) {
+			next_servo = now + SERVO_NS;
+			if (err_n > 0) {
+				double avg = err_sum / err_n;
+				// late (positive) is too much queued: the gadget must send faster
+				double out = servo_step(&servo, avg * FS / 1e9, SERVO_NS * 1e-9);
+				long pitch = 1000000 - (long)(out >= 0 ? out + 0.5 : out - 0.5);
+				if (snk != NULL && pitch != (long)rep.pitch) {
+					snk->set_pitch(snk, pitch);
+					rep.pitch = (uint32_t)pitch;
+				}
+				rep.err_avg_ns = (int32_t)avg;
+				atomic_store(&p->err_ns, (int)avg);
+			}
+			rep.locked = servo.locked;
+			if (snk != NULL) {
+				rep.underruns = snk->underruns;
+			}
+			live_update(p, &rep);
+			err_sum = 0;
+			err_n = 0;
+			rep.err_min_ns = INT32_MAX;
+			rep.err_max_ns = INT32_MIN;
+		}
+	}
+	if (snk != NULL) {
+		snk->stop(snk);
+	}
+	return NULL;
+}
+
+int playout_start(struct playout *p, const struct playout_cfg *cfg)
+{
+	memset(p, 0, sizeof *p);
+	p->cfg = *cfg;
+	if (cfg->channels == 0 || cfg->channels > PLAYOUT_MAX_CHANNELS) {
+		return EINVAL;
+	}
+	// the frames that may be written ahead of the writer: what may arrive
+	// ahead_ns early, what it keeps queued, the guard, and room
+	int64_t need = (cfg->ahead_ns + cfg->queue_ns + cfg->in_flight_ns) * 48 / 1000000 + 2 * PLAYOUT_GUARD + 64;
+	p->ring_frames = PLAYOUT_MIN_RING;
+	while ((int64_t)p->ring_frames < need && p->ring_frames < (1u << 20)) {
+		p->ring_frames <<= 1;
+	}
+	p->ring = calloc((size_t)p->ring_frames * cfg->channels, sizeof(int32_t));
+	if (p->ring == NULL) {
+		return ENOMEM;
+	}
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	pthread_attr_setstacksize(&attr, 256u * 1024u);
+	if (cfg->rt_priority > 0) {
+		struct sched_param sp = {.sched_priority = cfg->rt_priority};
+		pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
+		pthread_attr_setschedpolicy(&attr, SCHED_FIFO);
+		pthread_attr_setschedparam(&attr, &sp);
+	}
+	if (cfg->cpu >= 0) {
+		cpu_set_t set;
+		CPU_ZERO(&set);
+		CPU_SET(cfg->cpu, &set);
+		pthread_attr_setaffinity_np(&attr, sizeof set, &set);
+	}
+	int rc = pthread_create(&p->thread, &attr, playout_main, p);
+	pthread_attr_destroy(&attr);
+	return rc;
+}
+
+void playout_stop(struct playout *p)
+{
+	atomic_store(&p->stop, true);
+	pthread_join(p->thread, NULL);
+	free(p->ring);
+	p->ring = NULL;
+}

@@ -1,0 +1,140 @@
+Subject: host mailbox model: a host sets its own ingress bucket per channel, and learns when a held record is due
+
+The RTL's token buckets (MBX_CH_*_RATE_*) stay the default. A host control plane that
+answers far faster than the FPGA's service budget sizes its own (mbx_model_set_rate), kept
+across a reset; mbx_model_held_due_ms tells a sleeping host when a held record is committed.
+
+---
+diff -ru a/sw/firmware/ctrl/host/mbx_model.c b/sw/firmware/ctrl/host/mbx_model.c
+--- a/sw/firmware/ctrl/host/mbx_model.c	2026-11-29 14:48:28.270254554 +0100
++++ b/sw/firmware/ctrl/host/mbx_model.c	2026-11-29 14:48:28.276698197 +0100
+@@ -54,6 +54,17 @@
+ static const uint32_t tuple_msg_mask[MBX_N_CH * MBX_MAX_TUPLES] = MBX_TUPLE_MSG_MASK_TBL;
+ static const uint32_t burst[MBX_N_CH] = MBX_CH_RATE_BURST_TBL;
+ static const uint32_t refill_ms[MBX_N_CH] = MBX_CH_RATE_REFILL_MS_TBL;
++
++// a channel's bucket: the host's once it set its own (mbx_model_set_rate), else the RTL's
++static uint32_t burst_of(const struct mbx_model *m, unsigned c)
++{
++	return m->rate_set == MBX_MODEL_RATE_SET ? m->rate_burst[c] : burst[c];
++}
++
++static uint32_t refill_of(const struct mbx_model *m, unsigned c)
++{
++	return m->rate_set == MBX_MODEL_RATE_SET ? m->rate_refill_ms[c] : refill_ms[c];
++}
+ static const uint32_t term_test[MBX_N_CH * MBX_MAX_TERMS] = MBX_TERM_TEST_TBL;
+ static const uint32_t term_offset[MBX_N_CH * MBX_MAX_TERMS] = MBX_TERM_OFFSET_TBL;
+ static const uint32_t term_mask[MBX_N_CH * MBX_MAX_TERMS] = MBX_TERM_MASK_TBL;
+@@ -260,14 +271,14 @@
+ 	m->now_ms++;
+ 	for (unsigned c = 0; c < MBX_N_CH; ++c) {
+ 		struct mbx_model_channel *ch = &m->ch[c];
+-		if ((uint32_t)ch->refill + 1u >= refill_ms[c]) {
++		if ((uint32_t)ch->refill + 1u >= refill_of(m, c)) {
+ 			ch->refill = 0;
+ 			if (ch->rx_held_words != 0u) {
+ 				// the held record takes the refill's token
+ 				ch->rx_head = (uint16_t)(ch->rx_head + ch->rx_held_words);
+ 				ch->rx_held_words = 0;
+ 				ch->rx_pass = (uint16_t)(ch->rx_pass + 1u);
+-			} else if (ch->tokens < burst[c]) {
++			} else if (ch->tokens < burst_of(m, c)) {
+ 				ch->tokens++;
+ 			}
+ 		} else {
+@@ -596,16 +607,59 @@
+ 
+ void mbx_model_reset(struct mbx_model *m)
+ {
+-	// the far side is the harness's, not the fabric's: a reset keeps it
++	// the far side is the harness's, not the fabric's: a reset keeps it, and a host's own rates
+ 	const struct mbx_model_far *far = m->far;
++	bool host_rates = m->rate_set == MBX_MODEL_RATE_SET;
++	uint16_t saved_burst_tokens[MBX_N_CH], saved_refill_ms[MBX_N_CH];
++	memcpy(saved_burst_tokens, m->rate_burst, sizeof saved_burst_tokens);
++	memcpy(saved_refill_ms, m->rate_refill_ms, sizeof saved_refill_ms);
+ 	memset(m, 0, sizeof *m);
+ 	m->far = far;
++	if (host_rates) {
++		memcpy(m->rate_burst, saved_burst_tokens, sizeof saved_burst_tokens);
++		memcpy(m->rate_refill_ms, saved_refill_ms, sizeof saved_refill_ms);
++		m->rate_set = MBX_MODEL_RATE_SET;
++	}
+ 	for (unsigned c = 0; c < MBX_N_CH; ++c) {
+-		m->ch[c].tokens = (uint8_t)burst[c];
++		m->ch[c].tokens = (uint8_t)burst_of(m, c);
+ 	}
+ 	m->tx_last_ch = MBX_N_CH - 1u;
+ }
+ 
++void mbx_model_set_rate(struct mbx_model *m, unsigned ch, unsigned burst_tokens, unsigned refill)
++{
++	if (ch >= MBX_N_CH) {
++		return;
++	}
++	if (m->rate_set != MBX_MODEL_RATE_SET) {
++		for (unsigned c = 0; c < MBX_N_CH; ++c) {
++			m->rate_burst[c] = (uint16_t)burst[c];
++			m->rate_refill_ms[c] = (uint16_t)refill_ms[c];
++		}
++	}
++	m->rate_burst[ch] = (uint16_t)(burst_tokens < 1u ? 1u : burst_tokens > 255u ? 255u : burst_tokens);
++	m->rate_refill_ms[ch] = (uint16_t)(refill < 1u ? 1u : refill > 65535u ? 65535u : refill);
++	m->ch[ch].tokens = (uint8_t)m->rate_burst[ch];
++	m->ch[ch].refill = 0;
++	m->rate_set = MBX_MODEL_RATE_SET;
++}
++
++int32_t mbx_model_held_due_ms(const struct mbx_model *m)
++{
++	int32_t due = -1;
++	for (unsigned c = 0; c < MBX_N_CH; ++c) {
++		const struct mbx_model_channel *ch = &m->ch[c];
++		if (ch->rx_held_words == 0u) {
++			continue;
++		}
++		// one_ms commits it on the call that finds refill + 1 >= the period
++		int32_t remaining_refill_ms = (int32_t)refill_of(m, c) - (int32_t)ch->refill;
++		remaining_refill_ms = remaining_refill_ms < 1 ? 1 : remaining_refill_ms;
++		due = due < 0 || remaining_refill_ms < due ? remaining_refill_ms : due;
++	}
++	return due;
++}
++
+ static uint32_t irq_status(const struct mbx_model *m)
+ {
+ 	uint32_t rx = 0;
+diff -ru a/sw/firmware/ctrl/host/mbx_model.h b/sw/firmware/ctrl/host/mbx_model.h
+--- a/sw/firmware/ctrl/host/mbx_model.h	2026-11-29 14:48:28.270377308 +0100
++++ b/sw/firmware/ctrl/host/mbx_model.h	2026-11-29 14:48:28.276821802 +0100
+@@ -124,6 +124,11 @@
+ struct mbx_model {
+ 	uint32_t window[MBX_WINDOW_BYTES / 4u];        // ring storage at its contract offsets
+ 	struct mbx_model_channel ch[MBX_N_CH];
++	// each channel's ingress token bucket: the contract's (the RTL's) unless a host sets its own
++	// (mbx_model_set_rate); kept across a reset, as the far side is
++	uint32_t rate_set;                              // MBX_MODEL_RATE_SET once a host set them
++	uint16_t rate_burst[MBX_N_CH];                  // tokens a bucket holds, at most 255
++	uint16_t rate_refill_ms[MBX_N_CH];              // ms per refilled token, at least 1
+ 	struct mbx_model_timer timers[MBX_N_TIMERS];
+ 	// host-written registers
+ 	uint32_t irq_enable;
+@@ -178,6 +183,17 @@
+ 
+ void mbx_model_reset(struct mbx_model *m);
+ 
++// A host's own ingress budget for channel ch: a bucket of burst tokens (1..255), one more every
++// refill_ms (>= 1). The RTL's are the contract's MBX_CH_*_RATE_*; a host whose control plane answers
++// far faster than the FPGA's service budget sizes them to its controllers (an AEM controller such
++// as la_avdecc keeps 10 commands in flight, one sent per ms). Refills the bucket.
++#define MBX_MODEL_RATE_SET 0x52415445u
++void mbx_model_set_rate(struct mbx_model *m, unsigned ch, unsigned burst, unsigned refill_ms);
++
++// Milliseconds until a record held for want of a token is committed (the next refill of its
++// channel), or -1 when none is held: a host that sleeps between events wakes for it.
++int32_t mbx_model_held_due_ms(const struct mbx_model *m);
++
+ // The host port: one 32-bit access. A write without all four strobes is
+ // refused and counted in BUS_ERR, as the RTL does.
+ uint32_t mbx_model_read(struct mbx_model *m, uint32_t byte_offset);

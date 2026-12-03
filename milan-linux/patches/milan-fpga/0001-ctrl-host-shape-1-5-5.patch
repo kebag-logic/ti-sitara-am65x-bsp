@@ -1,0 +1,53 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] ctrl: the host platform takes the 4x4 + CRF shape (1, 5, 5)
+
+The PocketBeagle 2 bridge serves one interface with five sources and five
+sinks: four AAF streams and the CRF stream each way. The host platform's
+shape table had (1, 1, 2) alone. (1, 5, 5) takes the 8x8 (1, 9, 9) image's
+figures: a superset budget, not a host measurement, as the (1, 1, 2) row.
+---
+diff -ru a/sw/firmware/ctrl/loop/ctrl_loop.h b/sw/firmware/ctrl/loop/ctrl_loop.h
+--- a/sw/firmware/ctrl/loop/ctrl_loop.h	2026-11-23 13:49:01.000000000 +0100
++++ b/sw/firmware/ctrl/loop/ctrl_loop.h	2026-11-28 09:12:49.837057613 +0100
+@@ -362,7 +362,7 @@
+ // the table below is the FPGA images' alone, as its readers take it
+ // (shape_costs.py). Only a build that defines CTRL_HOST_PLATFORM, which no image
+ // of this repository does, takes it, and only at the host profile's (1, 1, 2).
+-#if defined(CTRL_HOST_PLATFORM) && CTRL_LOOP_SHAPE(1u, 1u, 2u)
++#if defined(CTRL_HOST_PLATFORM) && (CTRL_LOOP_SHAPE(1u, 1u, 2u) || CTRL_LOOP_SHAPE(1u, 5u, 5u))
+ #include "../host/ctrl_loop_host.h"
+ #else
+ #if CTRL_LOOP_SHAPE(1u, 2u, 2u)        // one interface, the 1x1's streams
+diff -ru a/sw/firmware/ctrl/host/ctrl_loop_host.h b/sw/firmware/ctrl/host/ctrl_loop_host.h
+--- a/sw/firmware/ctrl/host/ctrl_loop_host.h	2026-11-23 13:49:01.000000000 +0100
++++ b/sw/firmware/ctrl/host/ctrl_loop_host.h	2026-11-28 09:12:49.837063652 +0100
+@@ -28,10 +28,20 @@
+ 
+ #if !defined(CTRL_HOST_PLATFORM) || !defined(CTRL_LOOP_SHAPE)
+ #error "ctrl_loop_host.h: the host platform's shape is for a CTRL_HOST_PLATFORM build, through ctrl_loop.h"
+-#elif !CTRL_LOOP_SHAPE(1u, 1u, 2u)
+-#error "ctrl_loop_host.h: the host platform's shape is (1, 1, 2) alone"
++#elif !CTRL_LOOP_SHAPE(1u, 1u, 2u) && !CTRL_LOOP_SHAPE(1u, 5u, 5u)
++#error "ctrl_loop_host.h: the host platform's shapes are (1, 1, 2) and (1, 5, 5)"
+ #endif
+ 
++#if CTRL_LOOP_SHAPE(1u, 5u, 5u)
++#define CTRL_LOOP_SLICE_US 1475u
++#define CTRL_LOOP_BUILD_PASS_US 1795u
++#define CTRL_LOOP_BUILD_ONE_PASS_US 1475u
++#define CTRL_LOOP_SRP_UNIT_US 375u
++#define CTRL_LOOP_RETRY_COLD_US 165u
++#define CTRL_LOOP_RETRY_ATTEMPT_US 25u
++#define CTRL_LOOP_QUEUED_MS 130u
++#define CTRL_LOOP_TX_MS 77u
++#else
+ #define CTRL_LOOP_SLICE_US 950u
+ #define CTRL_LOOP_BUILD_PASS_US 1010u
+ #define CTRL_LOOP_BUILD_ONE_PASS_US 735u
+@@ -40,5 +50,6 @@
+ #define CTRL_LOOP_RETRY_ATTEMPT_US 34u
+ #define CTRL_LOOP_QUEUED_MS 130u
+ #define CTRL_LOOP_TX_MS 35u
++#endif
+ 
+ #endif // CTRL_LOOP_HOST_H

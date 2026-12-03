@@ -1,0 +1,50 @@
+From 7a8efde933f17648f2c16889111ecbeb45275243 Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Wed, 2 Dec 2026 09:19:46 +0100
+Subject: [PATCH] cite pathtrace subclause
+
+---
+ src/flexptp/gptp_status.c   | 2 +-
+ src/flexptp/gptp_status.h   | 2 +-
+ tests/conformance/checks.py | 2 +-
+ 3 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/src/flexptp/gptp_status.c b/src/flexptp/gptp_status.c
+index fbcba9d..262034a 100644
+--- a/src/flexptp/gptp_status.c
++++ b/src/flexptp/gptp_status.c
+@@ -33,7 +33,7 @@ static pthread_mutex_t sStatusLock = PTHREAD_MUTEX_INITIALIZER;
+ #endif
+ 
+ /**
+- * The path from the grandmaster to us (IEEE 802.1AS-2020 10.3.8.23): as
++ * The path from the grandmaster to us (IEEE 802.1AS-2020 10.3.9.23): as
+  * SLAVE the selected master's Announce path trace and then us, as the
+  * grandmaster us alone. Nothing while no grandmaster is known, nor as SLAVE
+  * to a master whose Announce carries no path trace: that path is unknown.
+diff --git a/src/flexptp/gptp_status.h b/src/flexptp/gptp_status.h
+index 7a4eab1..b534d0f 100644
+--- a/src/flexptp/gptp_status.h
++++ b/src/flexptp/gptp_status.h
+@@ -89,7 +89,7 @@ typedef struct {
+     uint16_t _r4;
+     uint32_t _r5;
+     /// The clockIdentity of each time-aware system from the grandmaster to
+-    /// us, the grandmaster first and ours last (IEEE 802.1AS-2020 10.3.8.23):
++    /// us, the grandmaster first and ours last (IEEE 802.1AS-2020 10.3.9.23):
+     /// as SLAVE the selected master's Announce path trace, first
+     /// PTP_GPTP_PATH_TRACE_MAX entries, then ours; as grandmaster ours alone.
+     uint64_t pathTrace[PTP_GPTP_STATUS_PATH_MAX];
+diff --git a/tests/conformance/checks.py b/tests/conformance/checks.py
+index f8d6fb0..87efe8e 100644
+--- a/tests/conformance/checks.py
++++ b/tests/conformance/checks.py
+@@ -768,7 +768,7 @@ def _path(st) -> str:
+ 
+ 
+ def g3_path_trace(ctx: Context) -> list:
+-    """G3.6 the status block's path trace (IEEE 802.1AS-2020 10.3.8.23): as
++    """G3.6 the status block's path trace (IEEE 802.1AS-2020 10.3.9.23): as
+     grandmaster the DUT alone; as SLAVE to a grandmaster one bridge away, the
+     bridge's Announce path trace and then the DUT."""
+     ctx.responder()

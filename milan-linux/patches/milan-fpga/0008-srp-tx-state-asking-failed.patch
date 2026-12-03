@@ -1,0 +1,77 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] app, srp: GET_TX_STATE_RESPONSE sets REGISTERING_FAILED while SRP registers a Listener Asking Failed
+
+Milan v1.2 5.5.4.3 and Table 5.47: a talker's GET_TX_STATE_RESPONSE sets
+REGISTERING_FAILED while the Listener registered for its stream asks failed.
+The ACMP core answers it from the platform's acmp_source_state.asking_failed,
+which no port set, so the flag was always clear while the STREAM_OUTPUT's
+GET_STREAM_INFO showed REGISTERING_FAILED.
+
+srp_mbx_asking_failed states the rule once, from SRP's registration of the
+stream's Listener. The SRP composition's source port sets asking_failed by
+it; GET_STREAM_INFO (ctrl_app_aecp.c output) and the notice compare
+(srp_mbx_listeners) use it too.
+---
+diff --git a/sw/firmware/ctrl/app/ctrl_app_aecp.c b/sw/firmware/ctrl/app/ctrl_app_aecp.c
+index d9e4bc3..832a4fd 100644
+--- a/sw/firmware/ctrl/app/ctrl_app_aecp.c
++++ b/sw/firmware/ctrl/app/ctrl_app_aecp.c
+@@ -67,7 +67,7 @@ static bool output(struct ctrl_app_aecp *c, uint16_t index, struct aecp_stream_i
+ 		? &c->app->srp->ifs[a->source_interface[index]] : NULL;
+ 	bool listening = i != NULL && i->listener_present[index];
+ 	v->dest_mac = st.dest_mac_valid ? st.stream.dest_mac : 0u;
+-	v->flags |= listening && !i->registered[index] ? 0x40u : 0u;
++	v->flags |= i != NULL && srp_mbx_asking_failed(i, index) ? 0x40u : 0u;
+ 	v->flags_ex = listening ? 1u : 0u;
+ 	const uint8_t *failure = i != NULL ? i->sources[index].failure_info : NULL;
+ 	if (failure != NULL && failure[FAILURE_CODE_AT] != 0u) {
+diff --git a/sw/firmware/ctrl/app/ctrl_app_srp.c b/sw/firmware/ctrl/app/ctrl_app_srp.c
+index 1818fd0..2d14b2c 100644
+--- a/sw/firmware/ctrl/app/ctrl_app_srp.c
++++ b/sw/firmware/ctrl/app/ctrl_app_srp.c
+@@ -14,10 +14,15 @@ static bool locked(void *ctx, uint64_t *owner)
+     return app->acmp_owner->locked(app->acmp_owner->ctx,owner);
+ }
+ 
++// A source's GET_TX_STATE_RESPONSE sets REGISTERING_FAILED while SRP registers a Listener Asking Failed for its stream
++// (Milan v1.2 5.5.4.3, Table 5.47), as its STREAM_OUTPUT's GET_STREAM_INFO does (ctrl_app_aecp.c output)
+ static void source(void *ctx, unsigned n, struct acmp_source_state *value)
+ {
+     struct ctrl_app *app = ctx;
+     app->acmp_owner->source(app->acmp_owner->ctx,n,value);
++    if (app->srp != NULL && app->srp->loop == &app->loop && n < CTRL_SRP_SOURCES) {
++        value->asking_failed = srp_mbx_asking_failed(&app->srp->ifs[app->acmp.acmp.cfg.source_interface[n]],n);
++    }
+ }
+ 
+ static void persist(void *ctx, unsigned n)
+diff --git a/sw/firmware/ctrl/srp/srp_mbx.c b/sw/firmware/ctrl/srp/srp_mbx.c
+index 08ade63..25abcf4 100644
+--- a/sw/firmware/ctrl/srp/srp_mbx.c
++++ b/sw/firmware/ctrl/srp/srp_mbx.c
+@@ -857,7 +857,7 @@ bool srp_mbx_listeners(struct srp_mbx *m, unsigned interface)
+         uint32_t asking_failed = 0u;
+         for (unsigned n = 0; n < CTRL_SRP_SOURCES; ++n) {
+             registering |= (i->listener_present[n] ? 1u : 0u) << n;
+-            asking_failed |= (i->listener_present[n] && !i->registered[n] ? 1u : 0u) << n;
++            asking_failed |= (srp_mbx_asking_failed(i,n) ? 1u : 0u) << n;
+         }
+         i->noticed |= (registering ^ i->shown_registering) | (asking_failed ^ i->shown_asking_failed);
+         i->shown_registering = registering;
+diff --git a/sw/firmware/ctrl/srp/srp_mbx.h b/sw/firmware/ctrl/srp/srp_mbx.h
+index 1e3567e..31502e3 100644
+--- a/sw/firmware/ctrl/srp/srp_mbx.h
++++ b/sw/firmware/ctrl/srp/srp_mbx.h
+@@ -217,6 +217,12 @@ struct srp_mbx {
+     struct srp_held held[SRP_HELD_STREAMS];
+ };
+ extern const struct ctrl_pool_class srp_pool_classes[SRP_POOL_N_CLASSES];
++// Whether the Listener registered for source n's stream asks failed (IEEE 802.1Q-2018 35.2.2.7.2): its STREAM_OUTPUT's
++// REGISTERING_FAILED (Milan v1.2 Table 5.8) and its GET_TX_STATE_RESPONSE's (Milan v1.2 Table 5.47)
++static inline bool srp_mbx_asking_failed(const struct srp_interface *i, unsigned n)
++{
++    return i->listener_present[n] && !i->registered[n];
++}
+ bool srp_mbx_init(struct srp_mbx *m, const struct srp_mbx_config *config);
+ bool srp_mbx_attach(struct srp_mbx *m, struct ctrl_loop *loop);
+ void srp_mbx_destroy(struct srp_mbx *m);

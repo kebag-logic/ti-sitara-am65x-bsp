@@ -1,0 +1,156 @@
+From dde514d5f4787580e56d1f02d07e60679e76bb5c Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Wed, 2 Dec 2026 14:25:04 +0100
+Subject: [PATCH] usb: gadget: f_ncm: make the control interface string
+ configurable
+
+The NCM control interface always reports "CDC Network Control Model (NCM)"
+as its iInterface string, which hosts show as the network adapter's name.
+
+Add an if_ctrl_name configfs attribute, as f_uac2 has, so a gadget can name
+its network interface. It is writable only while the function is unbound.
+---
+ .../ABI/testing/configfs-usb-gadget-ncm       |  3 ++
+ Documentation/usb/gadget-testing.rst          |  4 ++
+ drivers/usb/gadget/function/f_ncm.c           | 45 ++++++++++++++++++-
+ drivers/usb/gadget/function/u_ncm.h           |  2 +
+ 4 files changed, 53 insertions(+), 1 deletion(-)
+
+diff --git a/Documentation/ABI/testing/configfs-usb-gadget-ncm b/Documentation/ABI/testing/configfs-usb-gadget-ncm
+index 6fe723eff..2e4492067 100644
+--- a/Documentation/ABI/testing/configfs-usb-gadget-ncm
++++ b/Documentation/ABI/testing/configfs-usb-gadget-ncm
+@@ -12,4 +12,7 @@ Description:
+ 				Ethernet over USB link
+ 		dev_addr	- MAC address of device's end of this
+ 				Ethernet over USB link
++		if_ctrl_name	- string of the control interface (its
++				iInterface), "CDC Network Control Model (NCM)"
++				by default
+ 
+diff --git a/Documentation/usb/gadget-testing.rst b/Documentation/usb/gadget-testing.rst
+index a6e8292f3..6b57c144c 100644
+--- a/Documentation/usb/gadget-testing.rst
++++ b/Documentation/usb/gadget-testing.rst
+@@ -467,6 +467,8 @@ The NCM function provides these attributes in its function directory:
+ 				Ethernet over USB link
+ 	max_segment_size	Segment size required for P2P connections. This
+ 				will set MTU to 14 bytes
++	if_ctrl_name		the string of the control interface (its
++				iInterface)
+ 	======================= ==================================================
+ 
+ and after creating the functions/ncm.<instance name> they contain default
+@@ -474,6 +476,8 @@ values: qmult is 5, dev_addr and host_addr are randomly selected.
+ The ifname can be written to if the function is not bound. A write must be an
+ interface pattern such as "usb%d", which will cause the net core to choose the
+ next free usbX interface. By default, it is set to "usb%d".
++The if_ctrl_name can be written to if the function is not bound; it is
++"CDC Network Control Model (NCM)" by default.
+ 
+ Testing the NCM function
+ ------------------------
+diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f_ncm.c
+index c5bf8a448..42acab0fc 100644
+--- a/drivers/usb/gadget/function/f_ncm.c
++++ b/drivers/usb/gadget/function/f_ncm.c
+@@ -406,8 +406,10 @@ static struct usb_descriptor_header *ncm_ss_function[] = {
+ #define STRING_DATA_IDX	2
+ #define STRING_IAD_IDX	3
+ 
++#define NCM_IF_CTRL_NAME	"CDC Network Control Model (NCM)"
++
+ static struct usb_string ncm_string_defs[] = {
+-	[STRING_CTRL_IDX].s = "CDC Network Control Model (NCM)",
++	[STRING_CTRL_IDX].s = NCM_IF_CTRL_NAME,
+ 	[STRING_MAC_IDX].s = "",
+ 	[STRING_DATA_IDX].s = "CDC Network Data",
+ 	[STRING_IAD_IDX].s = "CDC NCM",
+@@ -1467,6 +1469,7 @@ static int ncm_bind(struct usb_configuration *c, struct usb_function *f)
+ 			net = ncm_opts->net;
+ 		}
+ 
++	ncm_string_defs[STRING_CTRL_IDX].s = ncm_opts->if_ctrl_name;
+ 	ncm_string_defs[1].s = ncm->ethaddr;
+ 
+ 	us = usb_gstrings_attach(cdev, ncm_strings,
+@@ -1640,12 +1643,51 @@ static ssize_t ncm_opts_max_segment_size_store(struct config_item *item,
+ 
+ CONFIGFS_ATTR(ncm_opts_, max_segment_size);
+ 
++static ssize_t ncm_opts_if_ctrl_name_show(struct config_item *item, char *page)
++{
++	struct f_ncm_opts *opts = to_f_ncm_opts(item);
++	ssize_t ret;
++
++	mutex_lock(&opts->lock);
++	ret = sysfs_emit(page, "%s\n", opts->if_ctrl_name);
++	mutex_unlock(&opts->lock);
++
++	return ret;
++}
++
++static ssize_t ncm_opts_if_ctrl_name_store(struct config_item *item,
++					   const char *page, size_t len)
++{
++	struct f_ncm_opts *opts = to_f_ncm_opts(item);
++	size_t n = len;
++	ssize_t ret = len;
++
++	if (n && page[n - 1] == '\n')
++		n--;
++	if (!n || n >= sizeof(opts->if_ctrl_name))
++		return -EINVAL;
++
++	mutex_lock(&opts->lock);
++	if (opts->refcnt) {
++		ret = -EBUSY;
++	} else {
++		memcpy(opts->if_ctrl_name, page, n);
++		opts->if_ctrl_name[n] = '\0';
++	}
++	mutex_unlock(&opts->lock);
++
++	return ret;
++}
++
++CONFIGFS_ATTR(ncm_opts_, if_ctrl_name);
++
+ static struct configfs_attribute *ncm_attrs[] = {
+ 	&ncm_opts_attr_dev_addr,
+ 	&ncm_opts_attr_host_addr,
+ 	&ncm_opts_attr_qmult,
+ 	&ncm_opts_attr_ifname,
+ 	&ncm_opts_attr_max_segment_size,
++	&ncm_opts_attr_if_ctrl_name,
+ 	NULL,
+ };
+ 
+@@ -1689,6 +1731,7 @@ static struct usb_function_instance *ncm_alloc_inst(void)
+ 		return ERR_CAST(net);
+ 	}
+ 	opts->max_segment_size = ETH_FRAME_LEN;
++	strscpy(opts->if_ctrl_name, NCM_IF_CTRL_NAME);
+ 	INIT_LIST_HEAD(&opts->ncm_os_desc.ext_prop);
+ 
+ 	descs[0] = &opts->ncm_os_desc;
+diff --git a/drivers/usb/gadget/function/u_ncm.h b/drivers/usb/gadget/function/u_ncm.h
+index ce2f63586..05d413d6e 100644
+--- a/drivers/usb/gadget/function/u_ncm.h
++++ b/drivers/usb/gadget/function/u_ncm.h
+@@ -28,6 +28,7 @@
+  *        and create symlink/remove symlink operations.
+  * @refcnt: Reference counter for the function instance.
+  * @max_segment_size: Maximum segment size.
++ * @if_ctrl_name: String of the control interface (its iInterface).
+  */
+ struct f_ncm_opts {
+ 	struct usb_function_instance	func_inst;
+@@ -42,6 +43,7 @@ struct f_ncm_opts {
+ 	int				refcnt;
+ 
+ 	u16				max_segment_size;
++	char				if_ctrl_name[USB_MAX_STRING_LEN];
+ };
+ 
+ #endif /* U_NCM_H */

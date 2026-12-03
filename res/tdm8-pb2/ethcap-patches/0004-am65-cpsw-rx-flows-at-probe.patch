@@ -1,0 +1,33 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: RX flow count at probe
+
+ti_am65_cpsw_nuss.rx_flows= sets the RX flow count at probe. The classifier's
+default map then puts PCP 3 (SR class A) on a flow of its own from boot, and
+no runtime ethtool -L is needed. A runtime channel change has hung the board.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -160,6 +160,14 @@
+ #define AM65_CPSW_DEFAULT_TX_CHNS	8
+ #define AM65_CPSW_DEFAULT_RX_CHN_FLOWS	1
+ 
++/* RX flows at probe: with 6, the ALE classifier's default map puts PCP 2-3 (class A/B AVB streams) alone on flow 2,
++ * away from the untagged control traffic (flow 1) and from TX queue 1's AF_XDP pool id; set on the kernel command
++ * line, so no runtime channel change (ethtool -L) is needed
++ */
++static unsigned int rx_flows = AM65_CPSW_DEFAULT_RX_CHN_FLOWS;
++module_param(rx_flows, uint, 0444);
++MODULE_PARM_DESC(rx_flows, "RX flows at probe (1-8, default 1)");
++
+ /* CPPI streaming packet interface */
+ #define AM65_CPSW_CPPI_TX_FLOW_ID  0x3FFF
+ #define AM65_CPSW_CPPI_TX_PKT_TYPE 0x7
+@@ -3788,7 +3796,7 @@
+ 	common->rx_flow_id_base = -1;
+ 	init_completion(&common->tdown_complete);
+ 	common->tx_ch_num = AM65_CPSW_DEFAULT_TX_CHNS;
+-	common->rx_ch_num_flows = AM65_CPSW_DEFAULT_RX_CHN_FLOWS;
++	common->rx_ch_num_flows = clamp_t(unsigned int, rx_flows, 1, AM65_CPSW_MAX_QUEUES);
+ 	common->pf_p0_rx_ptype_rrobin = true;
+ 	common->default_vlan = 1;
+ 

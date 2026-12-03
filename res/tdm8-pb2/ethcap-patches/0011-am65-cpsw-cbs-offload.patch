@@ -1,0 +1,205 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: offload the cbs qdisc to the port's priority shaper
+
+A cbs qdisc with offload 1 on a TX queue of an mqprio (hw 1) traffic class
+sets that class's port FIFO priority to its idle slope as the committed rate
+(PN_PRI_CIR, in the register's own unit, not whole Mbit/s) with no excess
+rate, as the older CPSW driver's cbs offload does with its FIFO rate limiter.
+An AVB talker can then shape its SR class with the idle slope SRP's
+reservations give (802.1Q 8.6.8.2, 34.6.1), changed with "tc qdisc change"
+as streams come and go, instead of a fixed mqprio bw_rlimit rate. The slope
+is kept across link down and up. An idle slope of 0, no reservation, leaves
+the class unshaped: the register's smallest rate, a few kbit/s, would hold
+the frames queued before the reservation ended for seconds. It is refused with the mqprio shaper set, with p0-rx-ptype-rrobin on (all host
+traffic then goes to priority 0), or for classes that are not the highest.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-qos.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-qos.c
+@@ -5,6 +5,8 @@
+  * quality of service module includes:
+  * Enhanced Scheduler Traffic (EST - P802.1Qbv/D2.2)
+  * Interspersed Express Traffic (IET - P802.3br/D2.0)
++ * Credit-based shaper offload (CBS - 802.1Q 8.6.8.2), on the port's
++ * per-priority committed rate
+  */
+ 
+ #include <linux/pm_runtime.h>
+@@ -39,6 +41,15 @@ am65_cpsw_qos_tx_rate_calc(u32 rate_mbps, unsigned long bus_freq)
+ 	return ir;
+ }
+ 
++/* The committed rate register in kbit/s: its unit is bus_freq / 32768 bit/s,
++ * as am65_cpsw_qos_tx_rate_calc's, without the rounding to whole Mbit/s.
++ */
++static u32
++am65_cpsw_qos_tx_rate_calc_kbps(u32 rate_kbps, unsigned long bus_freq)
++{
++	return DIV_ROUND_UP_ULL((u64)rate_kbps * 32768 * 1000, bus_freq);
++}
++
+ static void am65_cpsw_tx_pn_shaper_reset(struct am65_cpsw_port *port)
+ {
+ 	int prio;
+@@ -49,6 +60,42 @@ static void am65_cpsw_tx_pn_shaper_reset(struct am65_cpsw_port *port)
+ 	}
+ }
+ 
++/* Each cbs-shaped traffic class gets its idle slope as the committed rate of
++ * its port FIFO priority (the queues of class n have priority n), and no
++ * excess rate. The CPSW runs the credit itself: hiCredit, loCredit and
++ * sendSlope are its own, the qdisc's are not used. A slope of 0, no
++ * reservation, leaves the class unshaped, as the mqprio shaper's rate of 0
++ * does: the register's smallest rate, a few kbit/s, would hold the frames
++ * queued before the reservation ended for seconds. As the mqprio shaper, it
++ * is suspended while the link is down or slower than the classes' sum.
++ */
++static void am65_cpsw_tx_pn_cbs_apply(struct am65_cpsw_port *port)
++{
++	struct am65_cpsw_mqprio *p_mqprio = &port->qos.mqprio;
++	unsigned long bus_freq = port->common->bus_freq;
++	u64 total = 0;
++	u32 cir;
++	int tc;
++
++	if (port->qos.link_speed <= 0)
++		return;
++
++	for (tc = 0; tc < ARRAY_SIZE(p_mqprio->cbs_idleslope); tc++)
++		if (p_mqprio->cbs_tcs & BIT(tc))
++			total += p_mqprio->cbs_idleslope[tc];
++	if (total > (u64)port->qos.link_speed * 1000)
++		return;
++
++	for (tc = 0; tc < ARRAY_SIZE(p_mqprio->cbs_idleslope); tc++) {
++		if (!(p_mqprio->cbs_tcs & BIT(tc)))
++			continue;
++		cir = am65_cpsw_qos_tx_rate_calc_kbps(p_mqprio->cbs_idleslope[tc],
++						      bus_freq);
++		writel(cir, port->port_base + AM65_CPSW_PN_REG_PRI_CIR(tc));
++		writel(0, port->port_base + AM65_CPSW_PN_REG_PRI_EIR(tc));
++	}
++}
++
+ static void am65_cpsw_tx_pn_shaper_apply(struct am65_cpsw_port *port)
+ {
+ 	struct am65_cpsw_mqprio *p_mqprio = &port->qos.mqprio;
+@@ -65,6 +112,11 @@ static void am65_cpsw_tx_pn_shaper_apply(struct am65_cpsw_port *port)
+ 
+ 	am65_cpsw_tx_pn_shaper_reset(port);
+ 
++	if (p_mqprio->cbs_tcs) {
++		am65_cpsw_tx_pn_cbs_apply(port);
++		return;
++	}
++
+ 	enable = p_mqprio->shaper_en && !shaper_susp;
+ 	if (!enable)
+ 		return;
+@@ -190,6 +242,8 @@ static void am65_cpsw_reset_tc_mqprio(struct net_device *ndev)
+ 
+ 	p_mqprio->shaper_en = false;
+ 	p_mqprio->max_rate_total = 0;
++	p_mqprio->cbs_tcs = 0;
++	memset(p_mqprio->cbs_idleslope, 0, sizeof(p_mqprio->cbs_idleslope));
+ 
+ 	am65_cpsw_tx_pn_shaper_reset(port);
+ 	netdev_reset_tc(ndev);
+@@ -1301,6 +1355,75 @@ void am65_cpsw_qos_tx_p0_rate_init(struct am65_cpsw_common *common)
+ 	}
+ }
+ 
++/* A cbs qdisc on a TX queue (802.1Q 8.6.8.2, offload 1) shapes the queue's
++ * traffic class: a class's queues share one port FIFO priority, so a class of
++ * several queues has one shaper, the last cbs set on any of them. It needs
++ * mqprio in hardware first (the class of the queue, its priority), the host
++ * port's TX channels served by priority (p0-rx-ptype-rrobin off: in round
++ * robin all host traffic goes to FIFO priority 0) and not the mqprio shaper
++ * as well. The CPSW shapes the highest priorities only, so the classes shaped
++ * run from the highest down, as min_rate's do. Removing one never fails.
++ */
++static int am65_cpsw_qos_setup_cbs(struct net_device *ndev,
++				   struct tc_cbs_qopt_offload *cbs)
++{
++	struct am65_cpsw_port *port = am65_ndev_to_port(ndev);
++	struct am65_cpsw_mqprio *p_mqprio = &port->qos.mqprio;
++	struct am65_cpsw_common *common = port->common;
++	int num_tc = netdev_get_num_tc(ndev);
++	int tc, ret;
++	u8 tcs;
++
++	if (cbs->queue < 0 || cbs->queue >= ndev->real_num_tx_queues)
++		return -EINVAL;
++
++	tc = num_tc ? netdev_txq_to_tc(ndev, cbs->queue) : -1;
++	if (tc < 0 || tc >= ARRAY_SIZE(p_mqprio->cbs_idleslope)) {
++		if (!cbs->enable)
++			return 0;
++		netdev_err(ndev, "cbs offload: queue %d is in no traffic class (mqprio hw 1 first)\n",
++			   cbs->queue);
++		return -EOPNOTSUPP;
++	}
++
++	if (cbs->enable) {
++		if (p_mqprio->shaper_en) {
++			netdev_err(ndev, "cbs offload: the mqprio shaper is set\n");
++			return -EBUSY;
++		}
++		if (common->pf_p0_rx_ptype_rrobin) {
++			netdev_err(ndev, "cbs offload: p0-rx-ptype-rrobin is on, no class is shaped\n");
++			return -EINVAL;
++		}
++		if (cbs->idleslope < 0) {
++			netdev_err(ndev, "cbs offload: idle slope %d kbit/s\n", cbs->idleslope);
++			return -EINVAL;
++		}
++		tcs = p_mqprio->cbs_tcs | BIT(tc);
++		if (tcs != GENMASK(num_tc - 1, __ffs(tcs))) {
++			netdev_err(ndev, "cbs offload: shaped classes 0x%x, not the highest ones\n",
++				   tcs);
++			return -EINVAL;
++		}
++	} else {
++		tcs = p_mqprio->cbs_tcs & ~BIT(tc);
++	}
++
++	ret = pm_runtime_resume_and_get(common->dev);
++	if (ret < 0)
++		return ret;
++
++	p_mqprio->cbs_idleslope[tc] = cbs->enable ? cbs->idleslope : 0;
++	p_mqprio->cbs_tcs = tcs;
++	am65_cpsw_tx_pn_shaper_apply(port);
++
++	pm_runtime_put(common->dev);
++
++	netdev_dbg(ndev, "cbs offload: tc%d (queue %d) %s, %d kbit/s\n", tc,
++		   cbs->queue, cbs->enable ? "shaped" : "unshaped", cbs->idleslope);
++	return 0;
++}
++
+ int am65_cpsw_qos_ndo_setup_tc(struct net_device *ndev, enum tc_setup_type type,
+ 			       void *type_data)
+ {
+@@ -1311,6 +1434,8 @@ int am65_cpsw_qos_ndo_setup_tc(struct net_device *ndev, enum tc_setup_type type,
+ 		return am65_cpsw_setup_taprio(ndev, type_data);
+ 	case TC_SETUP_QDISC_MQPRIO:
+ 		return am65_cpsw_setup_mqprio(ndev, type_data);
++	case TC_SETUP_QDISC_CBS:
++		return am65_cpsw_qos_setup_cbs(ndev, type_data);
+ 	case TC_SETUP_BLOCK:
+ 		return am65_cpsw_qos_setup_tc_block(ndev, type_data);
+ 	default:
+--- a/drivers/net/ethernet/ti/am65-cpsw-qos.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-qos.h
+@@ -21,6 +21,11 @@ struct am65_cpsw_mqprio {
+ 	struct tc_mqprio_qopt_offload mqprio_hw;
+ 	u64 max_rate_total;
+ 	bool shaper_en;
++	/* cbs offload: the idle slope (kbit/s) of each traffic class a cbs
++	 * qdisc shapes, one a port FIFO priority, and which classes those are
++	 */
++	u32 cbs_idleslope[8];
++	u8 cbs_tcs;
+ };
+ 
+ struct am65_cpsw_iet {

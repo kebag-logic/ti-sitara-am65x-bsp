@@ -1,4 +1,9 @@
 #!/bin/bash
+# TDM8_SERIAL comes from private provisioning; reject missing identity first.
+: "${TDM8_SERIAL:?set the private device serial}"
+# Create the legacy HID mouse gadget for host input testing.
+# Usage: TDM8_SERIAL=PRIVATE_SERIAL setup_gadgets_mouse.sh (root required).
+# Inputs: provisioned serial, configfs and a USB controller. Output: bound HID gadget.
 
 mount -t configfs none /sys/kernel/config/
 
@@ -13,7 +18,7 @@ echo 0x02 > /sys/kernel/config/usb_gadget/g/bDeviceSubClass # USB 2.0
 echo 0x01 > /sys/kernel/config/usb_gadget/g/bDeviceProtocol # USB 2.0
 
 mkdir -p  /sys/kernel/config/usb_gadget/g/strings/0x409
-echo "00.00.01" > /sys/kernel/config/usb_gadget/g/strings/0x409/serialnumber
+echo "$TDM8_SERIAL" > /sys/kernel/config/usb_gadget/g/strings/0x409/serialnumber
 echo "" > /sys/kernel/config/usb_gadget/g/strings/0x409/manufacturer
 echo "Bosphorus" > /sys/kernel/config/usb_gadget/g/strings/0x409/product
 

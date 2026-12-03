@@ -1,0 +1,159 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] tsn-c-stack acmp: a BIND_RX's or UNBIND_RX's changed binding is persisted before its response is offered
+
+Milan v1.2 5.5.3.5.3 and 5.5.3.5.5 save the binding in non-volatile memory,
+then send the response. The core sent the response from the command's
+handler and persisted the binding at the entry's completion, after it.
+
+Before each new frame, as it publishes, the core now persists each sink the
+entry marked whose saved binding moved; completion still persists what an
+entry that sends no frame changed. A platform whose env->persist writes the
+record durably before it returns then answers only bindings a power cut keeps
+(milan-ctrld env_persist).
+
+This is tsn-c-stack's ACMP-14 (pocket-beagle branch), applied to the pinned
+ebaac61 until the pin moves past it; then this patch is dropped.
+---
+diff --git a/third_party/tsn-c-stack/src/acmp.c b/third_party/tsn-c-stack/src/acmp.c
+index 10a813d..3525f65 100644
+--- a/third_party/tsn-c-stack/src/acmp.c
++++ b/third_party/tsn-c-stack/src/acmp.c
+@@ -237,6 +237,72 @@ static void publish(struct acmp *a)
+ 	}
+ }
+ 
++// Milan v1.2 5.5.3.5.8
++
++static void record_of(const struct acmp_sink *s, uint8_t payload[ACMP_BINDING_BYTES])
++{
++	memset(payload, 0, ACMP_BINDING_BYTES);
++	if (s->bound) {
++		payload[0] = (uint8_t)(BIND_VALID | (s->started ? BIND_STARTED : 0u) |
++				       (s->binding.streaming_wait ? BIND_STREAMING_WAIT : 0u));
++		wire_put_be(payload + 2, s->binding.talker_unique_id, 2);
++		wire_put_be(payload + 4, s->binding.talker_entity_id, 8);
++		wire_put_be(payload + 12, s->binding.controller_entity_id, 8);
++	}
++}
++
++
++
++// REQ: ACMP-13
++static bool record_moved(const struct acmp_sink *s)
++{
++	const uint8_t *p = s->saved;
++	bool b = s->bound;
++	uint8_t flags = (uint8_t)(b ? (BIND_VALID | (s->started ? BIND_STARTED : 0u) |
++				       (s->binding.streaming_wait ? BIND_STREAMING_WAIT : 0u)) : 0u);
++	uint16_t unique = b ? s->binding.talker_unique_id : 0u;
++	uint64_t talker = b ? s->binding.talker_entity_id : 0u;
++	uint64_t controller = b ? s->binding.controller_entity_id : 0u;
++	uint32_t th = (uint32_t)(talker >> 32);
++	uint32_t tl = (uint32_t)talker;
++	uint32_t ch = (uint32_t)(controller >> 32);
++	uint32_t cl = (uint32_t)controller;
++	uint32_t diff = (uint32_t)(p[0] ^ flags) | p[1] | (uint32_t)(p[2] ^ (unique >> 8)) |
++			(uint32_t)(p[3] ^ (unique & 0xFFu)) |
++			(p[4] ^ (th >> 24)) | (p[5] ^ ((th >> 16) & 0xFFu)) | (p[6] ^ ((th >> 8) & 0xFFu)) | (p[7] ^ (th & 0xFFu)) |
++			(p[8] ^ (tl >> 24)) | (p[9] ^ ((tl >> 16) & 0xFFu)) | (p[10] ^ ((tl >> 8) & 0xFFu)) | (p[11] ^ (tl & 0xFFu)) |
++			(p[12] ^ (ch >> 24)) | (p[13] ^ ((ch >> 16) & 0xFFu)) | (p[14] ^ ((ch >> 8) & 0xFFu)) | (p[15] ^ (ch & 0xFFu)) |
++			(p[16] ^ (cl >> 24)) | (p[17] ^ ((cl >> 16) & 0xFFu)) | (p[18] ^ ((cl >> 8) & 0xFFu)) | (p[19] ^ (cl & 0xFFu));
++	return diff != 0u;
++}
++
++
++// REQ: ACMP-13
++static void save(struct acmp *a, unsigned k)
++{
++	struct acmp_sink *s = &a->sinks[k];
++	if (record_moved(s)) {
++		record_of(s, s->saved);
++		p_persist(a, k);
++	}
++}
++
++// REQ: ACMP-13, ACMP-14
++// Milan v1.2 5.5.3.5.3 and 5.5.3.5.5
++static void persist(struct acmp *a)
++{
++	uint32_t bits = 0u;
++	for (unsigned k = 0; k < a->cfg.n_sinks; ++k, bits >>= 1) {
++		if (k % 32u == 0u) {
++			bits = a->dirty[k / 32u];
++		}
++		if ((bits & 1u) != 0u) {
++			save(a, k);
++		}
++	}
++}
++
++
+ 
+ 
+ static void decode(const uint8_t *frame, struct pdu *p)
+@@ -312,6 +378,7 @@ static enum sent transmit(struct acmp *a, unsigned interface, const uint8_t *fra
+ 			  unsigned probe_of)
+ {
+ 	publish(a);
++	persist(a);
+ 	if (a->owed_count == 0u && p_send(a, interface, frame)) {
+ 		return SENT;
+ 	}
+@@ -489,44 +556,6 @@ static bool view_moved(const struct acmp_sink *s, const struct acmp_sink_view *y
+ 	return diff != 0u;
+ }
+ 
+-// Milan v1.2 5.5.3.5.8
+-
+-static void record_of(const struct acmp_sink *s, uint8_t payload[ACMP_BINDING_BYTES])
+-{
+-	memset(payload, 0, ACMP_BINDING_BYTES);
+-	if (s->bound) {
+-		payload[0] = (uint8_t)(BIND_VALID | (s->started ? BIND_STARTED : 0u) |
+-				       (s->binding.streaming_wait ? BIND_STREAMING_WAIT : 0u));
+-		wire_put_be(payload + 2, s->binding.talker_unique_id, 2);
+-		wire_put_be(payload + 4, s->binding.talker_entity_id, 8);
+-		wire_put_be(payload + 12, s->binding.controller_entity_id, 8);
+-	}
+-}
+-
+-
+-
+-// REQ: ACMP-13
+-static bool record_moved(const struct acmp_sink *s)
+-{
+-	const uint8_t *p = s->saved;
+-	bool b = s->bound;
+-	uint8_t flags = (uint8_t)(b ? (BIND_VALID | (s->started ? BIND_STARTED : 0u) |
+-				       (s->binding.streaming_wait ? BIND_STREAMING_WAIT : 0u)) : 0u);
+-	uint16_t unique = b ? s->binding.talker_unique_id : 0u;
+-	uint64_t talker = b ? s->binding.talker_entity_id : 0u;
+-	uint64_t controller = b ? s->binding.controller_entity_id : 0u;
+-	uint32_t th = (uint32_t)(talker >> 32);
+-	uint32_t tl = (uint32_t)talker;
+-	uint32_t ch = (uint32_t)(controller >> 32);
+-	uint32_t cl = (uint32_t)controller;
+-	uint32_t diff = (uint32_t)(p[0] ^ flags) | p[1] | (uint32_t)(p[2] ^ (unique >> 8)) |
+-			(uint32_t)(p[3] ^ (unique & 0xFFu)) |
+-			(p[4] ^ (th >> 24)) | (p[5] ^ ((th >> 16) & 0xFFu)) | (p[6] ^ ((th >> 8) & 0xFFu)) | (p[7] ^ (th & 0xFFu)) |
+-			(p[8] ^ (tl >> 24)) | (p[9] ^ ((tl >> 16) & 0xFFu)) | (p[10] ^ ((tl >> 8) & 0xFFu)) | (p[11] ^ (tl & 0xFFu)) |
+-			(p[12] ^ (ch >> 24)) | (p[13] ^ ((ch >> 16) & 0xFFu)) | (p[14] ^ ((ch >> 8) & 0xFFu)) | (p[15] ^ (ch & 0xFFu)) |
+-			(p[16] ^ (cl >> 24)) | (p[17] ^ ((cl >> 16) & 0xFFu)) | (p[18] ^ ((cl >> 8) & 0xFFu)) | (p[19] ^ (cl & 0xFFu));
+-	return diff != 0u;
+-}
+ 
+ // Milan v1.2 5.6.4.1
+ 
+@@ -568,11 +597,8 @@ static void finish(struct acmp *a)
+ 		if ((bits & 1u) == 0u) {
+ 			continue;
+ 		}
++		save(a, k);
+ 		struct acmp_sink *s = &a->sinks[k];
+-		if (record_moved(s)) {
+-			record_of(s, s->saved);
+-			p_persist(a, k);
+-		}
+ 		if (s->change_owed == 0u && view_moved(s, &s->reported)) {
+ 			view_of(s, &s->reported);
+ 			p_changed(a, k);

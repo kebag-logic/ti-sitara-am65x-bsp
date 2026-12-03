@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# Python packages the documentation gates need (docs/testing/documentation.md).
+# Install with: python3 -m pip install --require-hashes -r tools/requirements.txt
+# The gates parse Markdown with markdown-it-py, a CommonMark parser; mdurl is its only dependency.
+# Each version is pinned, and each hash covers that version's wheel and source archive on PyPI.
+markdown-it-py==4.0.0 \
+    --hash=sha256:87327c59b172c5011896038353a81343b6754500a08cd7a4973bb48c6d578147 \
+    --hash=sha256:cb0a2b4aa34f932c007117b194e945bd74e0ec24133ceb5bac59009cda1cb9f3
+mdurl==0.1.2 \
+    --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8 \
+    --hash=sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba

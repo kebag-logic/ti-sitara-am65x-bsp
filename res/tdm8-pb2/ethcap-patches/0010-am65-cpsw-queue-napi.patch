@@ -1,0 +1,80 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: name each queue's NAPI
+
+Each RX flow and TX channel's queue is associated with its NAPI
+(netif_queue_set_napi) when the flow or channel starts, and the association
+cleared before it stops. The netdev netlink family then reports which NAPI
+serves which queue, and with threaded NAPI which kernel thread: a real-time
+layout can pin the class A TX channel's and the AVTP RX flow's threads by
+name instead of by measurement.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -789,6 +789,27 @@
+ static void am65_cpsw_nuss_tx_cleanup(void *data, dma_addr_t desc_dma);
+ static void am65_cpsw_xsk_rx_refill(struct am65_cpsw_rx_flow *flow);
+ 
++/* Each port's queue id names the flow or channel's NAPI, so the netdev
++ * netlink family reports which NAPI (and, threaded, which kernel thread)
++ * serves it.
++ */
++static void am65_cpsw_queue_napi(struct am65_cpsw_common *common, int id,
++				 enum netdev_queue_type type,
++				 struct napi_struct *napi)
++{
++	int port;
++
++	for (port = 0; port < common->port_num; port++) {
++		struct net_device *ndev = common->ports[port].ndev;
++
++		if (!ndev || id >= (type == NETDEV_QUEUE_TYPE_RX ?
++				    ndev->real_num_rx_queues :
++				    ndev->real_num_tx_queues))
++			continue;
++		netif_queue_set_napi(ndev, id, type, napi);
++	}
++}
++
+ /* retain_page_pool (as TI's AF_XDP series, v2 2/7): an RX restart for an AF_XDP pool keeps the flow's page pool, so
+  * a runtime restart needs no new allocation
+  */
+@@ -802,6 +823,7 @@
+ 	int port, i;
+ 
+ 	flow = &rx_chn->flows[id];
++	am65_cpsw_queue_napi(common, id, NETDEV_QUEUE_TYPE_RX, NULL);
+ 	napi_disable(&flow->napi_rx);
+ 	hrtimer_cancel(&flow->rx_hrtimer);
+ 
+@@ -934,6 +956,7 @@
+ 		flow->xsk_posted = 0;
+ 		am65_cpsw_xsk_rx_refill(flow);
+ 		napi_enable(&flow->napi_rx);
++		am65_cpsw_queue_napi(common, id, NETDEV_QUEUE_TYPE_RX, &flow->napi_rx);
+ 		return 0;
+ 	}
+ 
+@@ -957,6 +980,7 @@
+ 	}
+ 
+ 	napi_enable(&flow->napi_rx);
++	am65_cpsw_queue_napi(common, id, NETDEV_QUEUE_TYPE_RX, &flow->napi_rx);
+ 	return 0;
+ 
+ err:
+@@ -998,6 +1022,7 @@
+ {
+ 	struct am65_cpsw_tx_chn *tx_chn = &common->tx_chns[id];
+ 
++	am65_cpsw_queue_napi(common, id, NETDEV_QUEUE_TYPE_TX, NULL);
+ 	napi_disable(&tx_chn->napi_tx);
+ 	hrtimer_cancel(&tx_chn->tx_hrtimer);
+ 	k3_udma_glue_reset_tx_chn(tx_chn->tx_chn, tx_chn,
+@@ -1038,6 +1063,7 @@
+ 		return ret;
+ 
+ 	napi_enable(&tx_chn->napi_tx);
++	am65_cpsw_queue_napi(common, id, NETDEV_QUEUE_TYPE_TX, &tx_chn->napi_tx);
+ 
+ 	return 0;
+ }

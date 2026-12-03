@@ -1,0 +1,120 @@
+Q8: preserve wire PCP, select FIFOs by classified TX DMA channel.
+
+--- a/drivers/net/ethernet/ti/am65-cpsw-qos.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-qos.c
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <linux/pm_runtime.h>
++#include <linux/moduleparam.h>
+ #include <linux/math.h>
+ #include <linux/math64.h>
+ #include <linux/time.h>
+@@ -22,6 +23,37 @@
+ #include "cpsw_ale.h"
+ 
+ #define TO_MBPS(x)	DIV_ROUND_UP((x), BYTES_PER_MBIT)
++
++/* Q8 is opt-in. Clear P0 RX_REMAP_VLAN so DMA channel, not VLAN PCP,
++ * selects the destination FIFO. Preserve P0_RX_PRI_MAP identity for wire
++ * PCP 3. TRM SPRUIV7D 12.3.1.4.6.3 explicitly requires RX_REMAP_VLAN=0
++ * for non-identity PN_TX_PRI_MAP. This also keeps relayed PCP7 bulk low.
++ */
++static bool q8_layout;
++module_param(q8_layout, bool, 0444);
++MODULE_PARM_DESC(q8_layout, "Q8 eight-queue layout using TX DMA priority (default off)");
++
++bool am65_cpsw_q8_layout(void)
++{
++	return q8_layout;
++}
++
++static bool am65_cpsw_q8_valid(const struct tc_mqprio_qopt *qopt)
++{
++	static const u16 offset[8] = { 0, 1, 2, 4, 5, 6, 3, 7 };
++	static const u8 map[16] = { 0, 1, 0, 7, 4, 0, 3, 5 };
++	int i;
++
++	if (qopt->num_tc != 8)
++		return false;
++	for (i = 0; i < 8; i++)
++		if (qopt->offset[i] != offset[i] || qopt->count[i] != 1)
++			return false;
++	for (i = 0; i < 16; i++)
++		if (qopt->prio_tc_map[i] != map[i])
++			return false;
++	return true;
++}
+ 
+ enum timer_act {
+ 	TACT_PROG,		/* need program timer */
+@@ -283,13 +315,21 @@
+ 	if (ret)
+ 		goto exit_put;
+ 
++	if (q8_layout && !am65_cpsw_q8_valid(qopt)) {
++		netdev_err(ndev, "Q8 requires its reserved-channel mqprio layout\n");
++		ret = -EINVAL;
++		goto exit_put;
++	}
++
+ 	netdev_set_num_tc(ndev, num_tc);
+ 
+ 	/* Multiple Linux priorities can map to a Traffic Class
+ 	 * A Traffic Class can have multiple contiguous Queues,
+ 	 * Queues get mapped to Channels (thread_id),
+ 	 *	if not VLAN tagged, thread_id is used as packet_priority
+-	 *	if VLAN tagged. VLAN priority is used as packet_priority
++	 *	if VLAN tagged, VLAN priority is used unless Q8 clears RX_REMAP_VLAN.
++	 * Q8 uses thread_id for FIFO selection for both tagged and untagged;
++	 * the following maps DMA channel -> FIFO, independently of wire PCP.
+ 	 * packet_priority gets mapped to header_priority in p0_rx_pri_map,
+ 	 * header_priority gets mapped to switch_priority in pn_tx_pri_map.
+ 	 * As p0_rx_pri_map is left at defaults (0x76543210), we can
+@@ -1387,6 +1427,8 @@
+ 	}
+ 
+ 	if (cbs->enable) {
++		if (q8_layout && tc != 7)
++			return -EOPNOTSUPP;
+ 		if (p_mqprio->shaper_en) {
+ 			netdev_err(ndev, "cbs offload: the mqprio shaper is set\n");
+ 			return -EBUSY;
+--- a/drivers/net/ethernet/ti/am65-cpsw-qos.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-qos.h
+@@ -99,6 +99,7 @@
+ #define AM65_CPSW_PN_FIFO_PRIO_NUM		8
+ 
+ #if IS_ENABLED(CONFIG_TI_AM65_CPSW_QOS)
++bool am65_cpsw_q8_layout(void);
+ int am65_cpsw_qos_ndo_setup_tc(struct net_device *ndev, enum tc_setup_type type,
+ 			       void *type_data);
+ void am65_cpsw_qos_link_up(struct net_device *ndev, int link_speed);
+@@ -108,6 +109,9 @@
+ void am65_cpsw_iet_commit_preemptible_tcs(struct am65_cpsw_port *port);
+ void am65_cpsw_iet_common_enable(struct am65_cpsw_common *common);
+ #else
++static inline bool am65_cpsw_q8_layout(void)
++{ return false; }
++
+ static inline int am65_cpsw_qos_ndo_setup_tc(struct net_device *ndev,
+ 					     enum tc_setup_type type,
+ 					     void *type_data)
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -1415,8 +1415,13 @@
+ 	/* set base flow_id */
+ 	writel(common->rx_flow_id_base,
+ 	       host_p->port_base + AM65_CPSW_PORT0_REG_FLOW_ID_OFFSET);
+-	writel(AM65_CPSW_P0_REG_CTL_RX_CHECKSUM_EN | AM65_CPSW_P0_REG_CTL_RX_REMAP_VLAN,
+-	       host_p->port_base + AM65_CPSW_P0_REG_CTL);
++	/* Q8 uses the classified DMA thread for tagged TX too. The VLAN PCP
++	 * remains the header priority; RX_REMAP_VLAN changes FIFO selection.
++	 */
++	val = AM65_CPSW_P0_REG_CTL_RX_CHECKSUM_EN;
++	if (!am65_cpsw_q8_layout())
++		val |= AM65_CPSW_P0_REG_CTL_RX_REMAP_VLAN;
++	writel(val, host_p->port_base + AM65_CPSW_P0_REG_CTL);
+ 
+ 	am65_cpsw_nuss_set_p0_ptype(common);
+ 

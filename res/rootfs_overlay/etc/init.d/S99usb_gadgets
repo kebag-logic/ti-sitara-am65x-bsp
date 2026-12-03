@@ -1,4 +1,7 @@
 #!/bin/bash
+# Start or stop the legacy USB gadget for the host connection.
+# Usage: S99usb_gadgets {start|stop} (root required).
+# Inputs: installed setup/remove helpers and configfs. Output: gadget state.
 
 case "$1" in
 start) 

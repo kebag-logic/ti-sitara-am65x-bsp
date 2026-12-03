@@ -1,0 +1,44 @@
+From 3bc90adb9af398169b0f34f6e12446833f617c94 Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Wed, 2 Dec 2026 09:19:46 +0100
+Subject: [PATCH] conformance rsync follow up grace
+
+---
+ tests/conformance/checks.py | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/tests/conformance/checks.py b/tests/conformance/checks.py
+index 9b0c730..47af933 100644
+--- a/tests/conformance/checks.py
++++ b/tests/conformance/checks.py
+@@ -46,6 +46,7 @@ ANNOUNCE_TIMEOUT_S = (2.5, 5.0)  # 3 announce intervals of 1 s
+ SYNC_TIMEOUT_S = (0.25, 1.2)     # 3 sync intervals of 125 ms
+ 
+ RSYNC_DEFAULT_S = 0.9 * 0.125    # 90 % of the incoming Sync interval
++RSYNC_FU_GRACE_S = 0.3           # a Follow_Up follows its Sync within this, on a loaded host too
+ IDLE_CPU_MAX = 0.02              # flexptpd idle CPU share (G1.3)
+ TERM_WITHIN_S = 1.0
+ 
+@@ -1157,8 +1158,8 @@ def g4_signaling(ctx: Context) -> list:
+ 
+ # ---- G5: reverse sync -------------------------------------------------------------
+ 
+-def _rsync_frames(ctx: Context, dut_id: bytes, since: int) -> list:
+-    return [c for c in ctx.dut_frames(dut_id, types=gptp.SYNC, since=since) if c.domain != 0]
++def _rsync_frames(ctx: Context, dut_id: bytes, since: int, until: Optional[int] = None) -> list:
++    return [c for c in ctx.dut_frames(dut_id, types=gptp.SYNC, since=since, until=until) if c.domain != 0]
+ 
+ 
+ def g5_rsync_messages(ctx: Context) -> list:
+@@ -1201,7 +1202,10 @@ def g5_rsync_messages(ctx: Context) -> list:
+         t0 = now_ns()
+         time.sleep(5.0)
+ 
+-        rs = _rsync_frames(ctx, dut_id, t0)
++        # the window's Syncs, and their Follow_Ups a moment later: one sent at the window's end is still paired
++        t1 = now_ns()
++        time.sleep(RSYNC_FU_GRACE_S)
++        rs = _rsync_frames(ctx, dut_id, t0, t1)
+         fus = {c.msg.hdr.seq: c for c in ctx.dut_frames(dut_id, types=gptp.FOLLOW_UP, since=t0) if c.domain == 1}
+         dom0 = ctx.dut_frames(dut_id, types=(gptp.SYNC, gptp.FOLLOW_UP), since=t0, domain=0)
+ 

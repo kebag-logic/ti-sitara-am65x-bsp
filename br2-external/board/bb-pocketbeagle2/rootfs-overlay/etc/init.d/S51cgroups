@@ -1,0 +1,23 @@
+#!/bin/sh
+
+# Usage: S51cgroups {start|stop|restart|status}.
+# Requires root and a kernel with cgroup2 (cpuset, cpu, memory, pids).
+# Confines logins and the system daemons to CPU 0 (avb-cgroup.sh setup).
+
+# After S50sshd, whose listener it moves into the "sessions" cgroup, and before
+# S95avb, whose daemons stay in the root cgroup. inittab starts the serial
+# console's getty in sessions (post-build.sh), once rcS is done.
+
+case "$1" in
+start | restart)
+	/usr/sbin/avb-cgroup.sh setup
+	;;
+stop) ;;
+status)
+	/usr/sbin/avb-cgroup.sh status
+	;;
+*)
+	echo "Usage: $0 {start|stop|restart|status}"
+	exit 1
+	;;
+esac

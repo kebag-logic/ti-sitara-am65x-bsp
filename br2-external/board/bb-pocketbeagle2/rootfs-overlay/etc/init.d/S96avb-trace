@@ -1,0 +1,19 @@
+#!/bin/sh
+
+# SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+# SPDX-License-Identifier: Apache-2.0
+
+# Usage: S96avb-trace {start|stop|restart|status}.
+# The AVB daemons' record on the microSD (avb-trace.sh), from after S95avb
+# started them; AVB_TRACE=no in /etc/avb/avb.env turns it off. Stopped first
+# at shutdown, it writes what it holds before the daemons go.
+
+case "$1" in
+start | stop | restart | status)
+	exec /usr/sbin/avb-trace.sh "$1"
+	;;
+*)
+	echo "usage: $0 {start|stop|restart|status}" >&2
+	exit 1
+	;;
+esac

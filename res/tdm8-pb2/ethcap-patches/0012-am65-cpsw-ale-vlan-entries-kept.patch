@@ -1,0 +1,135 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: an ALE entry read twice alike, and the VLAN entries kept
+
+Under traffic, an ALE table read sometimes returned another entry's words.
+Twice the default VLAN's entry (VID 0) read as free, and the rx-mode update's
+first re-added multicast address was written over it: with no VLAN 0 entry the
+ALE dropped every untagged frame at the port's VLAN check (ND, AECP, ACMP,
+MSRP, gPTP) while the host's own directed sends still left, and only opening
+the port again ended it. A free entry also once read as VLAN 0, and
+cpsw_ale_set_allmulti() wrote VLAN 0 there. 2000 multicast joins and leaves
+under traffic reproduce the loss.
+
+An entry now counts as read when two reads in a row agree (at most 8 tries).
+After each rx-mode update the default VLAN and the stack's VLANs are added
+again if an update lost them, with a ratelimited warning.
+---
+--- a/drivers/net/ethernet/ti/cpsw_ale.c
++++ b/drivers/net/ethernet/ti/cpsw_ale.c
+@@ -339,17 +339,35 @@
+ 		cpsw_ale_set_field(ale_entry, 40 - 8*i, 8, addr[i]);
+ }
+ 
+-static int cpsw_ale_read(struct cpsw_ale *ale, int idx, u32 *ale_entry)
++static void cpsw_ale_read_once(struct cpsw_ale *ale, int idx, u32 *ale_entry)
+ {
+ 	int i;
+ 
+-	WARN_ON(idx > ale->params.ale_entries);
+-
+ 	writel_relaxed(idx, ale->params.ale_regs + ALE_TABLE_CONTROL);
+ 
+ 	for (i = 0; i < ALE_ENTRY_WORDS; i++)
+ 		ale_entry[i] = readl_relaxed(ale->params.ale_regs +
+ 					     ALE_TABLE + 4 * i);
++}
++
++/* An entry read under traffic sometimes returned another entry's words: the default VLAN's entry read as free,
++ * and a free entry as the default VLAN, which cpsw_ale_set_allmulti() then wrote there. An entry is taken as read
++ * when two reads in a row agree (at most 8 tries; the last one read is kept otherwise).
++ */
++static int cpsw_ale_read(struct cpsw_ale *ale, int idx, u32 *ale_entry)
++{
++	u32 again[ALE_ENTRY_WORDS];
++	int tries;
++
++	WARN_ON(idx > ale->params.ale_entries);
++
++	cpsw_ale_read_once(ale, idx, ale_entry);
++	for (tries = 0; tries < 8; tries++) {
++		cpsw_ale_read_once(ale, idx, again);
++		if (!memcmp(again, ale_entry, sizeof(again)))
++			break;
++		memcpy(ale_entry, again, sizeof(again));
++	}
+ 
+ 	return idx;
+ }
+@@ -421,6 +439,13 @@
+ 	return -ENOENT;
+ }
+ 
++/* the index of VLAN vid's entry, or -ENOENT */
++int cpsw_ale_vlan_present(struct cpsw_ale *ale, u16 vid)
++{
++	return cpsw_ale_match_vlan(ale, vid);
++}
++EXPORT_SYMBOL_GPL(cpsw_ale_vlan_present);
++
+ static int cpsw_ale_find_ageable(struct cpsw_ale *ale)
+ {
+ 	u32 ale_entry[ALE_ENTRY_WORDS];
+--- a/drivers/net/ethernet/ti/cpsw_ale.h
++++ b/drivers/net/ethernet/ti/cpsw_ale.h
+@@ -173,6 +173,7 @@
+ 		       int flags, u16 vid, int mcast_state);
+ int cpsw_ale_del_mcast(struct cpsw_ale *ale, const u8 *addr, int port_mask,
+ 		       int flags, u16 vid);
++int cpsw_ale_vlan_present(struct cpsw_ale *ale, u16 vid);
+ int cpsw_ale_add_vlan(struct cpsw_ale *ale, u16 vid, int port, int untag,
+ 			int reg_mcast, int unreg_mcast);
+ int cpsw_ale_del_vlan(struct cpsw_ale *ale, u16 vid, int port);
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -651,6 +651,42 @@
+ 	}
+ }
+ 
++/* A VLAN of the stack's, kept in the ALE: added again, with ndo_vlan_rx_add_vid's masks, if its entry is gone */
++static int am65_cpsw_vlan_keep(struct net_device *vdev, int vid, void *arg)
++{
++	struct am65_cpsw_port *port = arg;
++	struct am65_cpsw_common *common = port->common;
++	u32 port_mask = BIT(port->port_id) | ALE_PORT_HOST;
++
++	if (!vid || cpsw_ale_vlan_present(common->ale, vid) >= 0)
++		return 0;
++	if (net_ratelimit())
++		netdev_warn(port->ndev, "ALE: the entry of VLAN %d was lost in an rx-mode update; added again\n", vid);
++	cpsw_ale_vlan_add_modify(common->ale, vid, port_mask, 0, port_mask, 0);
++	return 0;
++}
++
++/* The rx-mode update below rewrites every multicast entry of the ALE. Once, under traffic, its first re-added
++ * address took the slot of the default VLAN's entry (cpsw_ale_match_free now confirms a free slot); with no VLAN 0
++ * the ALE dropped every untagged frame at the port's VLAN check, a receive stop only opening the port again ended.
++ * After each update, the default VLAN and the stack's VLANs are put back if an update lost them, and it is said.
++ */
++static void am65_cpsw_vlans_keep(struct am65_cpsw_common *common, struct am65_cpsw_port *port)
++{
++	if (cpsw_ale_vlan_present(common->ale, 0) < 0) {
++		u32 mask = GENMASK(common->port_num, 0) & ~common->disabled_ports_mask;
++
++		if (net_ratelimit())
++			netdev_warn(port->ndev, "ALE: the default VLAN's entry was lost in an rx-mode update; added again\n");
++		cpsw_ale_add_vlan(common->ale, 0, mask, mask, mask, mask & ~ALE_PORT_HOST);
++	}
++	if (common->is_emac_mode) {
++		rcu_read_lock();
++		vlan_for_each(port->ndev, am65_cpsw_vlan_keep, port);
++		rcu_read_unlock();
++	}
++}
++
+ static void am65_cpsw_nuss_ndo_slave_set_rx_mode(struct net_device *ndev)
+ {
+ 	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
+@@ -686,6 +722,8 @@
+ 
+ 	/* the flush above freed the multicast entries the steering rules name */
+ 	am65_cpsw_steer_sync(common);
++
++	am65_cpsw_vlans_keep(common, port);
+ }
+ 
+ static void am65_cpsw_nuss_ndo_host_tx_timeout(struct net_device *ndev,

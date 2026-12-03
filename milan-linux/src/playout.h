@@ -1,0 +1,101 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+// SPDX-License-Identifier: Apache-2.0
+//
+// playout.h - the listeners' way to the USB host: every AAF input writes its
+// frames into one ring, at the media clock frame its presentation time names,
+// and one thread writes the ring to the gadget's playback PCM on that clock.
+//
+// The media clock is the board's (media_clock.h), the talker's too: frame f is
+// presented at gPTP time time_of(f), on INTERNAL f x 1e9 / 48 000 ns, and
+// following a media clock input that input's sample f. An input's PDU stamped
+// T carries frames from f = frame_at(T) on, into its own run of the USB
+// channels. The writer and each listener map them on their own view of it. A
+// stream on the same media clock lands exactly 6 frames after its previous
+// PDU; one that lands within a frame of it is held there, so jitter of its
+// timestamps cannot move a sample. Farther off, it is placed afresh (a jump).
+//
+// The writer keeps queue_ns of frames queued in the gadget beyond its USB IN
+// requests (in_flight_ns), and writes frame f when f's presentation time is
+// that far ahead. The gadget sends at 48 000 x pitch / 1e6 frames/s of USB
+// time; the servo moves the pitch until each frame reaches the host at its
+// presentation time. An error past 1 ms is not steered: the playout is placed
+// again. A frame no input wrote is silence. A frame that arrives after the
+// writer took it is not played (the input counts it late).
+
+#ifndef MILAN_PLAYOUT_H
+#define MILAN_PLAYOUT_H
+
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "audio_src.h"
+#include "gptp_time.h"
+#include "media.h"
+#include "media_clock.h"
+#include "shmblk.h"
+
+#define PLAYOUT_MIN_RING 1024u          // frames: 21 ms, more than 4 x a 2 ms PTO ahead
+#define PLAYOUT_MAX_CHANNELS 64u
+// frames ahead of the writer an input may still write: it must finish its
+// write before the writer takes the first of them
+#define PLAYOUT_GUARD 12u
+
+struct playout_cfg {
+	unsigned channels;              // the gadget's playback channels
+	int64_t in_flight_ns;           // the USB IN requests already filled
+	int64_t queue_ns;               // frames kept queued in the gadget beyond them
+	int64_t ahead_ns;               // how far ahead of its presentation a frame may arrive (4 x PTO)
+	int rt_priority;
+	int cpu;
+	struct audio_sink *snk;         // NULL: nothing is written anywhere (the ring still runs)
+	struct gptp_time *clk;
+	const struct media_clock *mc;   // the board's media clock; NULL for INTERNAL's
+};
+
+struct playout_live {
+	struct shmblk_hdr hdr;
+	struct milan_media_playout p;
+};
+
+struct playout {
+	struct playout_cfg cfg;
+	pthread_t thread;
+	atomic_bool stop;
+	atomic_int want;                // inputs that listen: the writer runs while any does
+	atomic_bool running;            // the writer is placed on the media clock
+	atomic_llong next;              // the next frame the writer takes
+	atomic_int err_ns;              // its presentation error at the last servo update
+	int32_t *ring;                  // ring frames x channels
+	unsigned ring_frames;           // a power of two: ahead_ns and the queue, and room
+	struct playout_live live;
+};
+
+int playout_start(struct playout *p, const struct playout_cfg *cfg);
+void playout_stop(struct playout *p);
+void playout_report(const struct playout *p, struct milan_media_playout *out);
+
+// An input listens (+1) or no longer does (-1).
+void playout_want(struct playout *p, int delta);
+
+// Write `frames` frames from frame f on: of each frame of `stride` samples,
+// the first n into channels off..off+n-1. Returns the frames written: those the writer has taken, or
+// will take within PLAYOUT_GUARD frames, are not, nor any past the ring
+// (ahead_ns and more); -1
+// while the writer is not placed.
+long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsigned stride, const int32_t *samples,
+		   unsigned frames);
+// One stream channel played into one of the ring's channels: a row of an
+// input's dynamic map. A stream channel may have several (Milan v1.2 5.3.10.1).
+struct playout_route {
+	uint8_t channel;                // of the stream
+	uint8_t out;                    // of the ring, the USB host's capture channel
+};
+// The same, routed: of each frame of n samples, sample routes[r].channel into
+// channel routes[r].out, for each of n_routes routes; channels no route names
+// stay silent.
+long playout_write_routed(struct playout *p, int64_t f, const struct playout_route *routes, unsigned n_routes,
+			  unsigned n, const int32_t *samples, unsigned frames);
+
+#endif // MILAN_PLAYOUT_H

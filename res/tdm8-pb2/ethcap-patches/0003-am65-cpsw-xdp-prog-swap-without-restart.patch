@@ -1,0 +1,30 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: swap the XDP program without a port restart
+
+RX buffers always carry the XDP headroom, the page_pool memory model is
+registered either way, and the RX path reads the program per packet. So
+attaching or detaching an XDP program no longer stops the port, and the link
+does not drop.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -2053,19 +2053,12 @@
+ 				    struct bpf_prog *prog)
+ {
+ 	struct am65_cpsw_port *port = am65_ndev_to_port(ndev);
+-	bool running = netif_running(ndev);
+ 	struct bpf_prog *old_prog;
+ 
+-	if (running)
+-		am65_cpsw_nuss_ndo_slave_stop(ndev);
+-
+ 	old_prog = xchg(&port->xdp_prog, prog);
+ 	if (old_prog)
+ 		bpf_prog_put(old_prog);
+ 
+-	if (running)
+-		return am65_cpsw_nuss_ndo_slave_open(ndev);
+-
+ 	return 0;
+ }
+ 

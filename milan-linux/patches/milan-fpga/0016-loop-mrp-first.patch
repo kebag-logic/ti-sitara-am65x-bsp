@@ -1,0 +1,235 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] ctrl loop: a host build's traffic order, MRP before ATDECC (CTRL_LOOP_MRP_FIRST)
+
+The PocketBeagle 2 bridge serves its traffic in one order at every
+scheduling point: class A streams, then MRP (MSRP, MVRP) and gPTP, then
+ATDECC (ADP, AECP, ACMP) and MAAP, then best effort. THE TIERS serve
+AECP's ring and the other tier-1 channels first and SRP's as the drain
+slice after them, which puts ATDECC above MRP inside the loop.
+
+A host build that defines CTRL_LOOP_MRP_FIRST (with CTRL_HOST_PLATFORM;
+an FPGA image cannot, the #error says so) takes the bridge's order:
+
+- every ordinary pass serves THE DRAIN's channel (SRP's) first, in the
+  slice THE TIERS give it (CTRL_LOOP_SLICE_US from the pass's start,
+  each record only while the slice holds CTRL_LOOP_SRP_UNIT_US, at most
+  CTRL_LOOP_DRAIN_RECORDS), so an MRP flood cannot starve ATDECC; tier 1
+  follows as THE TIERS take it;
+- THE TRANSMIT's build is given whole after every ordinary pass that
+  leaves one owed, whatever tier 1 holds;
+- MRP's polls (srp_mbx's, and the SRP app's ACMP delivery) are called
+  ahead of every other poll (ctrl_loop_add_poll_mrp).
+
+What it costs tier 1, stated in ctrl_loop.h: a record waits for two
+slices at most, not one. Not measured on the RV32. Without the define
+the loop does what it did: THE TIERS.
+
+--- a/sw/firmware/ctrl/loop/ctrl_loop.h
++++ b/sw/firmware/ctrl/loop/ctrl_loop.h
+@@ -217,6 +217,21 @@
+ // rule's figure for its row at the slice rule's 950 us, the owner's decision
+ // of 2026-11-20 on #665, ruling item 4, under the owner's 140 ms).
+ //
++// MRP FIRST (THE HOST PLATFORM only: a build that defines CTRL_HOST_PLATFORM and CTRL_LOOP_MRP_FIRST, which no
++// image of this repository does; the PocketBeagle 2 bridge's traffic order, its owner's of 2026-12-03: class A
++// streams, then MRP and gPTP, then ATDECC and MAAP, then best effort). In every ordinary pass THE DRAIN's channel
++// (SRP's MSRP and MVRP records) is served before tier 1, in the slice THE TIERS give it: from the pass's start, a
++// record started only while the slice holds CTRL_LOOP_SRP_UNIT_US, at most CTRL_LOOP_DRAIN_RECORDS, so ATDECC is
++// never starved by an MRP flood. Tier 1 follows as THE TIERS take it: AECP's channel first, past its cap while the
++// pass has spent at most CTRL_LOOP_DRAIN_US, then every other channel its due. THE TRANSMIT's build is given whole
++// after every ordinary pass that leaves one owed, whatever tier 1 holds, and after another pass given whole only as
++// THE TIERS let it. MRP's polls are called ahead of every other (ctrl_loop_add_poll_mrp), so an MRPDU owed for want
++// of room leaves before ATDECC's owed output of the same pass. THE RETRY's round and THE STEP stand as THE TIERS
++// place them. What it costs tier 1: a record waits for two slices at most, not one (the build given whole before
++// the pass that takes it, and THE DRAIN's slice at that pass's start), and a pass that takes records may hold
++// THE DRAIN's whole slice before tier 1's cap. Neither is measured on the RV32; the host's figures are a stated
++// profile (host/ctrl_loop_host.h), and the bridge's host tests measure the order and the answers on the host.
++//
+ // THE TICK. A TICK event carries the centiseconds the fabric counted since
+ // the previous one; the loop calls every registered centisecond consumer
+ // that many times, in registration order, at most CTRL_LOOP_TICKS_PER_PASS
+@@ -553,6 +568,9 @@
+ struct ctrl_loop_poll {
+ 	ctrl_poll_fn fn;
+ 	void *ctx;
++#ifdef CTRL_LOOP_MRP_FIRST
++	bool mrp;               // MRP's: called ahead of every other poll (MRP FIRST)
++#endif
+ };
+ 
+ struct ctrl_loop_stats {
+@@ -616,6 +634,13 @@
+ bool ctrl_loop_add_sink(struct ctrl_loop *l, ctrl_event_fn fn, void *ctx);
+ bool ctrl_loop_add_tick(struct ctrl_loop *l, ctrl_tick_fn fn);
+ bool ctrl_loop_add_poll(struct ctrl_loop *l, ctrl_poll_fn fn, void *ctx);
++#ifdef CTRL_LOOP_MRP_FIRST
++// MRP FIRST: an MRP module's poll, called ahead of every other poll, the MRP polls in their binding order.
++bool ctrl_loop_add_poll_mrp(struct ctrl_loop *l, ctrl_poll_fn fn, void *ctx);
++#define CTRL_LOOP_ADD_MRP_POLL ctrl_loop_add_poll_mrp
++#else
++#define CTRL_LOOP_ADD_MRP_POLL ctrl_loop_add_poll
++#endif
+ // Bind THE STEP's client and the clock its deadline is read from. False when
+ // either function is missing or a step is already bound.
+ bool ctrl_loop_set_step(struct ctrl_loop *l, ctrl_step_fn fn, void *ctx, ctrl_clock_fn clock, void *clock_ctx);
+--- a/sw/firmware/ctrl/loop/ctrl_loop.c
++++ b/sw/firmware/ctrl/loop/ctrl_loop.c
+@@ -59,10 +59,39 @@
+ 	}
+ 	l->polls[l->n_polls].fn = fn;
+ 	l->polls[l->n_polls].ctx = ctx;
++#ifdef CTRL_LOOP_MRP_FIRST
++	l->polls[l->n_polls].mrp = false;
++#endif
+ 	l->n_polls++;
+ 	return true;
+ }
+ 
++#ifdef CTRL_LOOP_MRP_FIRST
++bool ctrl_loop_add_poll_mrp(struct ctrl_loop *l, ctrl_poll_fn fn, void *ctx)
++{
++	if (!ctrl_loop_add_poll(l, fn, ctx)) {
++		return false;
++	}
++	l->polls[l->n_polls - 1u].mrp = true;
++	return true;
++}
++
++// The polls, MRP's first (ctrl_loop.h, THE HOST PLATFORM's order), each set in its binding order: true while one
++// still owes output.
++static bool service_polls(struct ctrl_loop *l)
++{
++	bool owed = false;
++	for (unsigned mrp = 2u; mrp-- != 0u;) {
++		for (unsigned i = 0; i < l->n_polls; ++i) {
++			if (l->polls[i].mrp == (mrp != 0u)) {
++				owed = l->polls[i].fn(l->polls[i].ctx) || owed;
++			}
++		}
++	}
++	return owed;
++}
++#endif
++
+ bool ctrl_loop_set_step(struct ctrl_loop *l, ctrl_step_fn fn, void *ctx, ctrl_clock_fn clock, void *clock_ctx)
+ {
+ 	if (l->step != NULL || fn == NULL || clock == NULL) {
+@@ -202,6 +231,9 @@
+ 	       "a slice must hold one of each tier-2 unit, or it never starts one");
+ _Static_assert(!CTRL_LOOP_SHAPE(1u, 2u, 2u) || CTRL_LOOP_TX_MS <= CTRL_LOOP_TX_BOUND_MS,
+ 	       "an MRPDU a timer owes must keep the MRP timer budget");
++#if defined(CTRL_LOOP_MRP_FIRST) && !defined(CTRL_HOST_PLATFORM)
++#error "CTRL_LOOP_MRP_FIRST is the host platform's traffic order: the FPGA images' rows are THE TIERS' (ctrl_loop.h)"
++#endif
+ 
+ // Whether channel ch holds a record its module would take now: one waits, and its module is ready (THE TIERS).
+ static bool holds(const struct ctrl_loop *l, unsigned ch)
+@@ -264,7 +296,14 @@
+ 		const bool stepping = l->step != NULL && l->step_age > CTRL_LOOP_STEP_AGE;
+ 		uint32_t end = deadline - CTRL_LOOP_SHARE_US + CTRL_LOOP_SLICE_US;
+ 		bool given = true;
+-		if (tier2 && l->transmit != NULL && l->transmit_aged(l->transmit_ctx)) {
++#ifdef CTRL_LOOP_MRP_FIRST
++		// MRP first (ctrl_loop.h, THE HOST PLATFORM's order): the build follows every ordinary pass whatever tier 1
++		// holds, and another pass given whole only as THE TIERS let it, so tier 1 waits for one build at most
++		const bool build = l->run != 0u || tier2;
++#else
++		const bool build = tier2;
++#endif
++		if (build && l->transmit != NULL && l->transmit_aged(l->transmit_ctx)) {
+ 			l->transmit(l->transmit_ctx, CTRL_LOOP_BUILD_MOST);
+ 			l->stats.transmit_passes++;
+ 		} else if (stepping) {
+@@ -288,10 +327,28 @@
+ 	const uint32_t ticks = l->stats.ticks;
+ 	unsigned work = service_events(l);
+ 	l->backlog = false;
+-	// THE TIERS, tier 1: its first channel's records (AECP's), past CTRL_LOOP_RX_PER_PASS to CTRL_LOOP_DRAIN_RECORDS
+-	// while the pass has spent at most CTRL_LOOP_DRAIN_US
+ 	const uint32_t start = deadline - CTRL_LOOP_SHARE_US;
+ 	l->rx_left = 0u;
++#ifdef CTRL_LOOP_MRP_FIRST
++	// MRP first (ctrl_loop.h, THE HOST PLATFORM's order): THE DRAIN's channel (SRP's) before tier 1, in the slice
++	// THE TIERS give it, ending CTRL_LOOP_SLICE_US after the pass started, each record started only while the slice
++	// holds its stated cost, at most CTRL_LOOP_DRAIN_RECORDS; with no clock bound, the pass's cap. What it left is
++	// kept apart from tier 1's
++	bool mrp_left = false, mrp_backlog = false;
++	if (l->drain_ch != 0u) {
++		const uint32_t cap = l->rx_cap;
++		l->rx_cap = l->clock != NULL ? 0u : cap;
++		work += service_rx(l, l->drain_ch - 1u, CTRL_LOOP_DRAIN_RECORDS,
++				   start + CTRL_LOOP_SLICE_US - CTRL_LOOP_SRP_UNIT_US);
++		l->rx_cap = cap;
++		mrp_left = l->rx_left != 0u;
++		mrp_backlog = l->backlog;
++		l->rx_left = 0u;
++		l->backlog = false;
++	}
++#endif
++	// THE TIERS, tier 1: its first channel's records (AECP's), past CTRL_LOOP_RX_PER_PASS to CTRL_LOOP_DRAIN_RECORDS
++	// while the pass has spent at most CTRL_LOOP_DRAIN_US
+ 	work += l->first_ch != 0u ? service_rx(l, l->first_ch - 1u, CTRL_LOOP_DRAIN_RECORDS, start + CTRL_LOOP_DRAIN_US) : 0u;
+ 	// Then, once the first channel's take left no record it would take, every other tier-1 channel's: each its due, then
+ 	// what the pass has left, a record of each channel in turn: passes given whole may stand between two, and a pass that
+@@ -316,16 +373,27 @@
+ 	// no clock bound, its cap. What each tier left decides the pass given whole that may follow: a record posted after
+ 	// its channel's take found the ring empty waits for that one slice
+ 	l->tier1_done = l->rx_left == 0u;
++#ifdef CTRL_LOOP_MRP_FIRST
++	// THE DRAIN's channel was served first; the round waits for both tiers to leave nothing, as under THE TIERS, and a
++	// record either took past its cap holds the passes given whole back, as THE DRAIN's take after tier 1 did
++	l->drained = l->tier1_done && !mrp_left;
++	l->backlog = l->backlog || mrp_backlog;
++#else
+ 	if (l->drain_ch != 0u && l->tier1_done) {
+ 		l->rx_cap = l->clock != NULL ? 0u : l->rx_cap;
+ 		work += service_rx(l, l->drain_ch - 1u, CTRL_LOOP_DRAIN_RECORDS,
+ 				   start + CTRL_LOOP_SLICE_US - CTRL_LOOP_SRP_UNIT_US);
+ 	}
+ 	l->drained = l->tier1_done && l->rx_left == 0u;
++#endif
+ 	bool owed = l->ticks_owed != 0u;
++#ifdef CTRL_LOOP_MRP_FIRST
++	owed = service_polls(l) || owed;
++#else
+ 	for (unsigned i = 0; i < l->n_polls; ++i) {
+ 		owed = l->polls[i].fn(l->polls[i].ctx) || owed;
+ 	}
++#endif
+ 	// THE RETRY, only in a pass that took no input and dispatched no centisecond, before THE STEP, whose
+ 	// deadline counts its time: a slice of its own, from its start (THE TIERS)
+ 	if (l->retry != NULL && work == 0u && l->stats.ticks == ticks) {
+--- a/sw/firmware/ctrl/srp/srp_mbx.c
++++ b/sw/firmware/ctrl/srp/srp_mbx.c
+@@ -1525,7 +1525,7 @@
+         (void)ctrl_loop_bind_rx(loop,MBX_CH_SRP,receive,m);
+         (void)ctrl_loop_add_sink(loop,on_event,m);
+         (void)ctrl_loop_add_tick(loop,tick);
+-        (void)ctrl_loop_add_poll(loop,poll,m);
++        (void)CTRL_LOOP_ADD_MRP_POLL(loop,poll,m);
+         (void)ctrl_loop_set_transmit(loop,transmit,transmit_aged,m);
+         ctrl_loop_set_rx_ready(loop,MBX_CH_SRP,rx_ready);
+         loop->drain_ch = MBX_CH_SRP + 1u;
+--- a/sw/firmware/ctrl/app/ctrl_app_srp.c
++++ b/sw/firmware/ctrl/app/ctrl_app_srp.c
+@@ -155,7 +155,7 @@
+         app->acmp_owner = app->acmp.acmp.env;
+         app->acmp_delivery = (struct acmp_env){app,locked,source,request,persist,changed};
+         app->acmp.acmp.env = &app->acmp_delivery;
+-        (void)ctrl_loop_add_poll(&app->loop,deliver,app);
++        (void)CTRL_LOOP_ADD_MRP_POLL(&app->loop,deliver,app);
+     }
+     mbx_irq_enable(mbx_place(channels,MBX_IRQ_ENABLE_RX_LSB,MBX_IRQ_ENABLE_RX_WIDTH) |
+                    mbx_place(1u,MBX_IRQ_ENABLE_EVT_LSB,MBX_IRQ_ENABLE_EVT_WIDTH));
+--- a/sw/firmware/ctrl/host/ctrl_loop_host.h
++++ b/sw/firmware/ctrl/host/ctrl_loop_host.h
+@@ -23,6 +23,9 @@
+ // measured by any harness here and are not claimed: the costs that follow the
+ // descriptor set rather than the streams, and the preemption of that thread,
+ // on which the millisecond bounds (CTRL_LOOP_QUEUED_MS, CTRL_LOOP_TX_MS) rest.
++// A host build may also define CTRL_LOOP_MRP_FIRST, its traffic order: SRP's
++// records, builds and polls before tier 1's (ctrl_loop.h, MRP FIRST). The
++// figures here are the same; what the order moves is stated there.
+ #ifndef CTRL_LOOP_HOST_H
+ #define CTRL_LOOP_HOST_H
+ 

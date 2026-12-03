@@ -1,0 +1,145 @@
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Subject: [PATCH] AECP: a press that starts identification sends IDENTIFY_NOTIFICATION, each second while it lasts
+
+IEEE 1722.1-2021 7.4.39 and Milan v1.2 5.4.5.4: an entity identified by a
+local control announces it. The destination and the fields are la_avdecc's
+(what Hive runs): CommandStateMachine::handleAecpResponse takes an AEM
+unsolicited response whose controller_entity_id is Identify_ControllerEntityID
+(90:e0:f0:ff:fe:01:00:01) as an identify notification, sent to
+Identify_Mac_Address (91:e0:f0:01:00:01); it reads the target_entity_id. The
+payload is SET_CONTROL's for the IDENTIFY control (descriptor_type CONTROL,
+its index, the value 255). la_avdecc ends an entity's identification 1.2 s
+after its last notification, so it is sent again each second while
+identification a press started lasts, from its own sequence_id, on each
+interface.
+
+The press's unsolicited SET_CONTROL to every registered controller is
+unchanged and goes first. A press that ends identification, its expiry and a
+controller's SET_CONTROL send none: la_avdecc reads any notification as
+identifying. The frame is built in the response buffer and sent as a
+response is, so transport backpressure holds it, and it is sent once.
+
+The host tests are milan-linux's tests/test_identify.c,
+test_identify_timeout.c and identify_integration.py.
+
+diff --git a/sw/firmware/ctrl/aecp/aecp.c b/sw/firmware/ctrl/aecp/aecp.c
+index ac9308f..232e0f9 100644
+--- a/sw/firmware/ctrl/aecp/aecp.c
++++ b/sw/firmware/ctrl/aecp/aecp.c
+@@ -186,6 +186,10 @@ static void arm(struct aecp *a)
+ 		deadline = a->identify_timer.deadline;
+ 		armed = true;
+ 	}
++	if (a->identify_notice.armed && (!armed || due(deadline, a->identify_notice.deadline))) {
++		deadline = a->identify_notice.deadline;
++		armed = true;
++	}
+ 	for (unsigned i = 0; i < a->cfg.interfaces; ++i) {
+ 		for (unsigned n = 0; (a->used[i] >> n) != 0u; ++n) {
+ 			struct aecp_registration *r = &a->registry[i][n];
+@@ -320,6 +324,12 @@ bool aecp_identify_toggle(struct aecp *a, uint16_t index)
+ 	a->identify = a->identify == 0u ? 255u : 0u;
+ 	d->value[108] = a->identify;
+ 	aecp_identify_arm(a, d, index, a->identify);
++	// a press that starts identification announces it, once its SET_CONTROL notice is sent; one that ends it, by a
++	// press or the expiry, does not: la_avdecc reads any IDENTIFY_NOTIFICATION as identifying
++	a->identify_notice.armed = a->identify != 0u;
++	a->identify_notice.index = index;
++	a->identify_notice.deadline = a->now;
++	a->identify_notice.owed = 0u;
+ 	aecp_note(a, AECP_CHANGE_IDENTIFY, 26u, index);
+ 	header(a, 0, 0, a->cfg.entity_id, 0, 0, 0x18u, 1u);
+ 	aecp_put16(a->response + 38, 26u);
+@@ -848,6 +858,36 @@ static bool transmit(struct aecp *a, bool drains)
+ 
+ static bool scan(struct aecp *a);
+ 
++// The IDENTIFY_NOTIFICATION due, if any, in the response buffer, as a response is sent: one frame to each interface,
++// each at the next sequence_id. Identification ended by a controller's SET_CONTROL is no longer announced.
++static bool identify_notice(struct aecp *a)
++{
++	if (a->identify_notice.armed && a->identify == 0u) {
++		a->identify_notice.armed = false;
++		a->identify_notice.owed = 0u;
++	}
++	if (a->identify_notice.armed && a->identify_notice.owed == 0u && due(a->now, a->identify_notice.deadline)) {
++		a->identify_notice.owed = (uint8_t)((1u << a->cfg.interfaces) - 1u);
++		a->identify_notice.deadline = a->now + AECP_IDENTIFY_NOTICE_MS;
++	}
++	if (a->identify_notice.owed == 0u) {
++		return false;
++	}
++	unsigned i = 0;
++	while (((a->identify_notice.owed >> i) & 1u) == 0u) {
++		++i;
++	}
++	a->identify_notice.owed &= (uint8_t)~(1u << i);
++	header(a, i, AECP_IDENTIFY_MAC, a->cfg.entity_id, AECP_IDENTIFY_CONTROLLER, a->identify_notice.sequence++,
++	       0x8026u, 1u);
++	aecp_put16(a->response + 38, 26u);
++	aecp_put16(a->response + 40, a->identify_notice.index);
++	a->response[42] = a->identify;
++	finish(a, AECP_SUCCESS, 5u);
++	a->requester = 0;
++	return true;
++}
++
+ static bool asynchronous(struct aecp *a)
+ {
+ 	if (a->locked && due(a->now, a->lock_deadline)) {
+@@ -1038,6 +1078,9 @@ bool aecp_poll(struct aecp *a)
+ 	    aecp_identify_toggle(a, a->identify_timer.index)) {
+ 		return true;
+ 	}
++	if (identify_notice(a)) {
++		return true;
++	}
+ 	bool pending = asynchronous(a);
+ 	arm(a);
+ 	return pending || a->retry_held;
+diff --git a/sw/firmware/ctrl/aecp/aecp.h b/sw/firmware/ctrl/aecp/aecp.h
+index 45af250..85a7435 100644
+--- a/sw/firmware/ctrl/aecp/aecp.h
++++ b/sw/firmware/ctrl/aecp/aecp.h
+@@ -334,6 +334,14 @@ struct aecp_config {
+ };
+ // GET_MILAN_INFO's features_flags bit for maps_while_running (Milan v1.2 Table 5.20)
+ #define AECP_TALKER_MAPS_WHILE_RUNNING 0x00000002u
++// IDENTIFY_NOTIFICATION (IEEE 1722.1-2021 7.4.39, Milan v1.2 5.4.5.4) as la_avdecc, the controller library Hive runs,
++// takes it: an AEM unsolicited response to the identification multicast address with the IDENTIFY
++// controller_entity_id (AemAecpdu::Identify_Mac_Address, Identify_ControllerEntityID), its payload SET_CONTROL's for
++// the IDENTIFY control. Sent again each AECP_IDENTIFY_NOTICE_MS while identification a press started lasts: la_avdecc
++// ends an entity's identification 1.2 s after its last one.
++#define AECP_IDENTIFY_MAC 0x91e0f0010001ull
++#define AECP_IDENTIFY_CONTROLLER 0x90e0f0fffe010001ull
++#define AECP_IDENTIFY_NOTICE_MS 1000u
+ struct aecp {
+ 	struct aecp_config cfg;
+ 	const struct aecp_ports *ports;
+@@ -383,6 +391,15 @@ struct aecp {
+ 		bool armed;
+ 	} identify_timer;
+ 	bool local_identify; // local notice waits for the face commit before fan-out
++	// IDENTIFY_NOTIFICATION while identification a press started lasts: the next due at deadline, owed to the
++	// interfaces in owed, one bit each, at its own sequence_id
++	struct {
++		uint32_t deadline;
++		uint16_t index;
++		uint16_t sequence;
++		uint8_t owed;
++		bool armed;
++	} identify_notice;
+ 	// The owed-notice queue (#894): its oldest entry, its count and how far the oldest's walk of the recipients is.
+ 	uint8_t owed_head;
+ 	uint8_t owed_count;
+@@ -443,7 +460,9 @@ void aecp_tx_complete(struct aecp *, uint32_t cookie, uint32_t departure_ms);
+ void aecp_changed(struct aecp *, uint16_t type, uint16_t index, unsigned events);
+ // Event-loop owner only. False: busy or not an IDENTIFY descriptor; retry later.
+ // A local press is not a controller command and is not subject to its lock.
+-// On acceptance, update the descriptor and notify every registered controller.
++// On acceptance, update the descriptor and notify every registered controller;
++// a press that starts identification also sends IDENTIFY_NOTIFICATION, each
++// AECP_IDENTIFY_NOTICE_MS until identification ends.
+ bool aecp_identify_toggle(struct aecp *, uint16_t index);
+ bool aecp_locked(struct aecp *, uint64_t *owner);
+ // IEEE 1722.1-2021 7.4.43 (#871): true once an accepted REBOOT's SUCCESS, its

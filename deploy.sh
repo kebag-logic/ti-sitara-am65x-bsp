@@ -1,4 +1,7 @@
 #!/bin/bash
+# Legacy deployment notes; currently performs no deployment.
+# Usage: deploy.sh (no arguments).
+# Input: repository location. Output: local path variables only; no files copied.
 
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 

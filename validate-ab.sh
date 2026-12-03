@@ -11,7 +11,7 @@ BOARD="${BOARD:-board}"
 BUNDLE="${1:-$HERE/res/rauc/myir-am62x-bundle.raucb}"
 SSH="ssh -o ConnectTimeout=10 $BOARD"
 # eth1's MAC randomizes each boot (DT has no MAC) -> the jump host's ARP for the board goes stale after a reboot; flush it to reconnect
-JUMP="${JUMP:-jump-host}"; BOARDIP="${BOARDIP:-192.168.1.10}"
+JUMP="${JUMP:-jump-host}"; BOARDIP="${BOARDIP:?set the private device address}"
 arp_flush(){ ssh -o ConnectTimeout=8 "$JUMP" "sudo ip neigh flush $BOARDIP" 2>/dev/null || true; }
 say(){ echo "== $* =="; }
 # root mounts as /dev/root on the rauc rootfs, so read the booted slot (A/B) from rauc itself

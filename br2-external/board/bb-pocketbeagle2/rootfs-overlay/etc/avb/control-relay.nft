@@ -1,0 +1,64 @@
+# EtherTypes: 0x0800 IPv4, 0x0806 ARP, 0x86dd IPv6, 0x22f0 AVTP.
+# AVDECC subtypes: 0xfa ADP, 0xfb AECP, 0xfc ACMP; media is excluded.
+# Inline VLAN tags add 32 bits each. Ethernet payload starts at bit 112;
+# one tag moves it to 144, two to 176. PCP 2/3 are reserved for streams.
+# SPDX-License-Identifier: Apache-2.0
+# Only virtual ports join this bridge. Physical eth0/usb0 keep their addresses,
+# packet sockets, XDP program, queues and IRQ placement.
+table bridge control_relay {
+    chain admit {
+        meta priority set 0
+        counter accept
+    }
+    # Toward each side, the Ethernet RX and local TX copies together: 1000
+    # frames/s and 2 Mbit/s, as on the tc mirrors. AVDECC has half to itself;
+    # IP, ARP and IPv6 share the other half with AVDECC past its own. A rule
+    # counts a class only once the classification below has named it.
+    chain avdecc {
+        iifname "cr-eth" limit rate 500/second burst 16 packets limit rate 125000 bytes/second burst 8192 bytes goto admit
+        iifname "cr-usb" limit rate 500/second burst 16 packets limit rate 125000 bytes/second burst 8192 bytes goto admit
+        goto shared
+    }
+    chain shared {
+        iifname "cr-eth" limit rate over 500/second burst 16 packets counter drop
+        iifname "cr-eth" limit rate over 125000 bytes/second burst 8192 bytes counter drop
+        iifname "cr-usb" limit rate over 500/second burst 16 packets counter drop
+        iifname "cr-usb" limit rate over 125000 bytes/second burst 8192 bytes counter drop
+        goto admit
+    }
+    chain allowed {
+        ether type { 0x0800, 0x0806, 0x86dd } goto shared
+        ether type 0x22f0 @ll,112,8 { 0xfa, 0xfb, 0xfc } goto avdecc
+        ether type { 0x8100, 0x88a8 } jump tagged
+        counter drop
+    }
+    chain tagged {
+        # PCP 2/3 are SR class B/A, including priority tags (VID zero).
+        @ll,112,16 & 0xc000 == 0x4000 counter drop
+        @ll,128,16 { 0x0800, 0x0806, 0x86dd } goto shared
+        @ll,128,16 0x22f0 @ll,144,8 { 0xfa, 0xfb, 0xfc } goto avdecc
+        @ll,128,16 { 0x8100, 0x88a8 } jump double_tagged
+    }
+    chain double_tagged {
+        @ll,144,16 & 0xc000 == 0x4000 counter drop
+        @ll,160,16 { 0x0800, 0x0806, 0x86dd } goto shared
+        @ll,160,16 0x22f0 @ll,176,8 { 0xfa, 0xfb, 0xfc } goto avdecc
+        # Unknown encapsulations / more than two VLAN tags fail closed.
+        counter drop
+    }
+    chain forward {
+        type filter hook forward priority -200; policy accept;
+        iifname "cr-eth" oifname "cr-usb" goto allowed
+        iifname "cr-usb" oifname "cr-eth" goto allowed
+        iifname { "cr-eth", "cr-usb" } counter drop
+        oifname { "cr-eth", "cr-usb" } counter drop
+    }
+    chain input {
+        type filter hook input priority -200; policy accept;
+        iifname { "cr-eth", "cr-usb" } counter drop
+    }
+    chain output {
+        type filter hook output priority -200; policy accept;
+        oifname { "cr-eth", "cr-usb" } counter drop
+    }
+}

@@ -1,0 +1,287 @@
+From 369b726a948b7b42d83086771a9bcdef91438458 Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Wed, 2 Dec 2026 09:33:16 +0100
+Subject: [PATCH] Estimate the previous grandmaster rate at its final Sync
+
+---
+ src/flexptp/gptp.c          | 54 ++++++++++++++++++------------
+ tests/conformance/checks.py | 65 +++++++++++++++++++++++++++----------
+ tests/conformance/tester.py | 17 ++++++++--
+ 3 files changed, 95 insertions(+), 41 deletions(-)
+
+diff --git a/src/flexptp/gptp.c b/src/flexptp/gptp.c
+index e6792de..e14b472 100644
+--- a/src/flexptp/gptp.c
++++ b/src/flexptp/gptp.c
+@@ -140,11 +140,14 @@ void ptp_gptp_sync_history_clear(void) {
+ #define TWO_POW_41 (2199023255552.0)           ///< scaledLastGmFreqChange's scale (IEEE 802.1AS-2011 11.4.4.3.9)
+ 
+ /**
+- * The grandmaster's frequency against our oscillator, in ppb, from the Syncs followed. At each Sync k the
++ * The grandmaster's frequency against our oscillator at the last Sync followed, in ppb. At each Sync k the
+  * grandmaster's time less our oscillator's, up to a constant, is y_k = (what the tuning added to our time since the
+  * first Sync) - (our time error at k), as the time error is our time less the grandmaster's; the slope of y over our
+- * time is the grandmaster's frequency against our oscillator. A least-squares line through all the Syncs, so the
+- * timestamps' jitter enters little.
++ * time is the grandmaster's frequency against our oscillator. Two oscillators drift against each other, so that slope
++ * is wanted where the grandmaster went, not on average: a least-squares parabola through all the Syncs, with our time
++ * counted from the last one, has its slope there as its linear coefficient. A line through them would give the
++ * slope half the span earlier, off by the drift over 16 s. The parabola's end slope carries about four times the
++ * line's share of the timestamps' jitter: under 1 ppb rms with hardware timestamps.
+  */
+ static bool gm_rate_ppb(double *pPpb, int64_t *pLastErrorNs) {
+     const PtpGptpSyncHistory *h = &S.gptp.syncHist;
+@@ -155,40 +158,51 @@ static bool gm_rate_ppb(double *pPpb, int64_t *pLastErrorNs) {
+ 
+     uint16_t first = (h->next + PTP_GPTP_SYNC_HISTORY - h->n) % PTP_GPTP_SYNC_HISTORY;
+     uint16_t last = (h->next + PTP_GPTP_SYNC_HISTORY - 1) % PTP_GPTP_SYNC_HISTORY;
+-    int64_t t0 = h->s[first].localNs;
++    int64_t tLast = h->s[last].localNs;
+ 
+-    if (h->s[last].localNs - t0 < PTP_GPTP_HISTORY_MIN_NS) {
++    if (tLast - h->s[first].localNs < PTP_GPTP_HISTORY_MIN_NS) {
+         return false;
+     }
+ 
+-    double added = 0.0; // ns the tuning added to our time since the first Sync
+-    double sum_time_ns = 0.0, sum_phase_ns = 0.0, sum_time_squared = 0.0, sum_time_phase = 0.0;
++    double added = 0.0;      // ns the tuning added to our time since the first Sync
++    double sumT[5] = {0.0};  // sumT[i]: the sum of tSec^i over the Syncs
++    double sumTY[3] = {0.0}; // sumTY[i]: the sum of tSec^i x yNs over the Syncs
+ 
+     for (uint16_t k = 0; k < h->n; k++) {
+-        const PtpGptpSyncSample *a = &h->s[(first + k) % PTP_GPTP_SYNC_HISTORY];
++        const PtpGptpSyncSample *sample = &h->s[(first + k) % PTP_GPTP_SYNC_HISTORY];
+ 
+         if (k > 0) {
+-            const PtpGptpSyncSample *p = &h->s[(first + k - 1) % PTP_GPTP_SYNC_HISTORY];
+-            added += p->tuningPpb * 1e-9 * (double)(a->localNs - p->localNs);
++            const PtpGptpSyncSample *prev = &h->s[(first + k - 1) % PTP_GPTP_SYNC_HISTORY];
++            added += prev->tuningPpb * 1e-9 * (double)(sample->localNs - prev->localNs);
+         }
+ 
+-        double sample_time_ns = (double)(a->localNs - t0);
+-        double sample_phase_ns = added - (double)a->errorNs;
++        double tSec = (double)(sample->localNs - tLast) * 1e-9; // our time from the last Sync, s (<= 0)
++        double yNs = added - (double)sample->errorNs;           // the grandmaster's time less our oscillator's, ns
++        double tPow = 1.0;                                       // tSec^i
+ 
+-        sum_time_ns += sample_time_ns;
+-        sum_phase_ns += sample_phase_ns;
+-        sum_time_squared += sample_time_ns * sample_time_ns;
+-        sum_time_phase += sample_time_ns * sample_phase_ns;
++        for (int i = 0; i < 5; i++) {
++            sumT[i] += tPow;
++            if (i < 3) {
++                sumTY[i] += tPow * yNs;
++            }
++            tPow *= tSec;
++        }
+     }
+ 
+-    double n = (double)h->n;
+-    double den = n * sum_time_squared - sum_time_ns * sum_time_ns;
++    // yNs = c0 + c1 tSec + c2 tSec^2 by the normal equations, c1 by Cramer's rule: the slope at the last Sync, in
++    // ns/s, that is ppb
++    double det = sumT[0] * (sumT[2] * sumT[4] - sumT[3] * sumT[3]) -
++                 sumT[1] * (sumT[1] * sumT[4] - sumT[3] * sumT[2]) +
++                 sumT[2] * (sumT[1] * sumT[3] - sumT[2] * sumT[2]);
++    double detSlope = sumT[0] * (sumTY[1] * sumT[4] - sumT[3] * sumTY[2]) -
++                      sumTY[0] * (sumT[1] * sumT[4] - sumT[3] * sumT[2]) +
++                      sumT[2] * (sumT[1] * sumTY[2] - sumTY[1] * sumT[2]);
+ 
+-    if (den <= 0.0) {
++    if (det <= 0.0) {
+         return false;
+     }
+ 
+-    *pPpb = (n * sum_time_phase - sum_time_ns * sum_phase_ns) / den * 1e9;
++    *pPpb = detSlope / det;
+     *pLastErrorNs = h->s[last].errorNs;
+ 
+     return true;
+diff --git a/tests/conformance/checks.py b/tests/conformance/checks.py
+index c1cc992..d1770ca 100644
+--- a/tests/conformance/checks.py
++++ b/tests/conformance/checks.py
+@@ -941,13 +941,18 @@ def g3_aging_instant(ctx: Context) -> list:
+ # frequency of its time against the grandmaster's it followed, scaledLastGmFreqChange = 2^41 x (rate ratio - 1)
+ # (IEEE 802.1AS-2011 10.2.8.2.1 j)-l), 10.2.2.1.8-10.2.2.1.10, 11.4.4.3.7-11.4.4.3.9; the bench's
+ # grandmaster change). The rate ratio is exact here: the DUT's virtual clock runs at its drift plus its tuning from
+-# CLOCK_REALTIME (its status block holds the tuning it keeps as grandmaster), the tester's grandmaster at rate_ppb.
++# CLOCK_REALTIME (its status block holds the tuning it keeps as grandmaster), the tester's grandmaster at rate_ppb,
++# moving by drift_ppb_s every second, so its rate at the moment it stops is the one to count from.
+ GM_CHANGE_DRIFT_PPB = 20000      # the DUT's own oscillator, 20 ppm fast
+ GM_CHANGE_RATE_PPB = 10000       # the tester's grandmaster time, 10 ppm fast
+ GM_CHANGE_TOL = 0.5              # the bench's tolerance on the frequency change
+-GM_CHANGE_HOST_PPB = 30.0        # below it, an absolute 30 ppb: this host's software timestamps (the line's error
+-                                 # measured up to 20 ppb with five runs at once)
++GM_CHANGE_HOST_PPB = 100.0       # below it, an absolute 100 ppb: this host's software timestamps put the DUT's time
++                                 # errors 0.4 to 0.8 us rms about the curve it fits, and the slope at the curve's
++                                 # end carries 27 ppb rms of that (30 runs, the largest 64 ppb), so 100 ppb is
++                                 # about 3.7 times that spread; a rate averaged over the Syncs kept errs 300 ppb
++                                 # and more in G3.15f
+ GM_CHANGE_SLAVE_S = 33.0         # SLAVE as long as on the bench (3 s, then 30 s silent): the DUT's 32 s of Syncs
++GM_CHANGE_DRIFTING_PPB_S = 20.0  # G3.15e/f: the grandmaster's rate moves 20 ppb a second, 660 ppb over the 33 s
+ 
+ 
+ def _fu_infos(ctx: Context, dut_id: bytes, t0: int, t1: int) -> list:
+@@ -955,35 +960,37 @@ def _fu_infos(ctx: Context, dut_id: bytes, t0: int, t1: int) -> list:
+     return [c.msg.info for c in caps if getattr(c.msg, "info", None) is not None]
+ 
+ 
+-def g3_gm_change(ctx: Context) -> list:
++def g3_gm_change(ctx: Context, gm_rate_ppb: int = GM_CHANGE_RATE_PPB, fu_delay_s: float = 0.0,
++                 drift_ppb_s: float = 0.0, rel_tol: float = GM_CHANGE_TOL,
++                 ids: tuple = ("G3.15", "G3.15a", "G3.15b")) -> list:
+     """G3.15a/b grandmaster alone, then SLAVE of the tester's grandmaster (its time 10 ppm fast) for 33 s, then that
+     grandmaster stops: as grandmaster again the DUT's Follow_Up TLV carries one gmTimeBaseIndicator, none it carried
+-    before (a), and scaledLastGmFreqChange within 50 % (or 30 ppb) of 2^41 x (its time's rate / the grandmaster's - 1)
+-    (b) (IEEE 802.1AS-2011 10.2.8.2.1 j)-l), 11.4.4.3.7, 11.4.4.3.9). The 30 ppb is this host's: its software
+-    timestamps put the DUT's time errors 0.4 to 0.8 us rms about the line it fits, with bursts under load; the
+-    board's hardware timestamps, tens of ns, leave the bench's 50 %."""
++    before (a), and scaledLastGmFreqChange within 50 % (or 100 ppb) of 2^41 x (its time's rate / the grandmaster's -
++    1) (b) (IEEE 802.1AS-2011 10.2.8.2.1 j)-l), 11.4.4.3.7, 11.4.4.3.9). The 100 ppb is this host's
++    (GM_CHANGE_HOST_PPB); the board's hardware timestamps, tens of ns, leave the bench's 50 %."""
+     ctx.responder()
+     dut = ctx.dut(drift_ppb=GM_CHANGE_DRIFT_PPB)
+ 
+     if wait_master(dut) is None:
+-        return [("G3.15", False, "never MASTER alone: %r" % dut.status())]
++        return [(ids[0], False, "never MASTER alone: %r" % dut.status())]
+ 
+     dut_id = dut.identity()
+     t0 = now_ns()
+     time.sleep(3.0)
+     before = _fu_infos(ctx, dut_id, t0, now_ns())
+ 
+-    gm = ctx.gm(rate_ppb=GM_CHANGE_RATE_PPB)
++    gm = ctx.gm(rate_ppb=gm_rate_ppb, fu_delay_s=fu_delay_s, drift_ppb_s=drift_ppb_s)
+ 
+     if wait_slave_to(dut, gm.identity) is None:
+-        return [("G3.15", False, "never SLAVE to the tester: %r" % dut.status())]
++        return [(ids[0], False, "never SLAVE to the tester: %r" % dut.status())]
+ 
+     time.sleep(GM_CHANGE_SLAVE_S)
+     gm.send_announce = False
+     gm.send_sync = False
++    gm_ppb = gm.rate_at(time.time_ns())
+ 
+     if dut.wait_status(is_state(MASTER), ANNOUNCE_TIMEOUT_S[1] + 2) is None:
+-        return [("G3.15", False, "never MASTER again: %r" % dut.status())]
++        return [(ids[0], False, "never MASTER again: %r" % dut.status())]
+ 
+     t1 = now_ns()
+     time.sleep(3.0)
+@@ -993,20 +1000,40 @@ def g3_gm_change(ctx: Context) -> list:
+     tb, ta = sorted({i.gm_time_base_indicator for i in before}), sorted({i.gm_time_base_indicator for i in after})
+     fa = sorted({i.scaled_last_gm_freq_change for i in after})
+     ok_a = bool(before) and len(ta) == 1 and not (set(ta) & set(tb))
+-    out = [("G3.15a", ok_a, "gmTimeBaseIndicator %s before (%d Follow_Ups), %s as grandmaster again (%d)" % (
++    out = [(ids[1], ok_a, "gmTimeBaseIndicator %s before (%d Follow_Ups), %s as grandmaster again (%d)" % (
+         tb, len(before), ta, len(after)))]
+ 
+     ours = 1.0 + (GM_CHANGE_DRIFT_PPB + st.tuning_ppb) * 1e-9
+-    theirs = 1.0 + GM_CHANGE_RATE_PPB * 1e-9
++    theirs = 1.0 + gm_ppb * 1e-9
+     expected = 2.0 ** 41 * (ours / theirs - 1.0)
+-    tol = max(GM_CHANGE_TOL * abs(expected), 2.0 ** 41 * GM_CHANGE_HOST_PPB * 1e-9)
++    tol = max(rel_tol * abs(expected), 2.0 ** 41 * GM_CHANGE_HOST_PPB * 1e-9)
+     ok_b = len(fa) == 1 and abs(fa[0] - expected) <= tol
+-    out.append(("G3.15b", ok_b, "scaledLastGmFreqChange %s, expected %.0f +/- %.0f (tuning kept %.3f ppb, drift %d ppb,"
+-                " the grandmaster %+d ppb)" % (fa, expected, tol, st.tuning_ppb, GM_CHANGE_DRIFT_PPB,
+-                                               GM_CHANGE_RATE_PPB)))
++    out.append((ids[2], ok_b, "scaledLastGmFreqChange %s, expected %.0f +/- %.0f (tuning kept %.3f ppb, the DUT's"
++                " oscillator %+d ppb,"
++                " the grandmaster %+.1f ppb as it stopped)" % (fa, expected, tol, st.tuning_ppb, GM_CHANGE_DRIFT_PPB,
++                                                              gm_ppb)))
+     return out
+ 
+ 
++def g3_gm_change_late_follow_up(ctx: Context) -> list:
++    """G3.15c/d G3.15 with each Follow_Up 100 ms after its Sync, the grandmaster 30 ppm slow: the tuning the DUT sets
++    on a Sync takes effect when its Follow_Up comes, so the frequency change must count each tuning from then, not
++    from the Sync's receipt (the board's grandmaster change, 12-02: 2^41 x 5.3 ppb sent where 2^41 x -1.6 ppb was
++    measured, the error with the sign of the servo's 12 ppm pull-in)."""
++    return g3_gm_change(ctx, gm_rate_ppb=-30000, fu_delay_s=0.1, ids=("G3.15c", "G3.15c", "G3.15d"))
++
++
++def g3_gm_change_drifting(ctx: Context) -> list:
++    """G3.15e/f G3.15 with the grandmaster's rate moving 20 ppb a second, from 740 ppb under the DUT's oscillator to
++    about the same as it: the frequency change counts the grandmaster's rate when it went, not its average over the
++    Syncs kept, which lags it by their half span, 330 ppb here. Within this host's 100 ppb alone: the tuning the DUT
++    keeps moves its expected change by hundreds of ppb from run to run, and 50 % of that would pass the lag (the
++    board's grandmaster change, 12-02: 2^41 x 9.08 ppb sent where its own last 10 s gave 2^41 x 0.4 ppb, the two
++    boards' oscillators drifting 8 to 19 ppb in 20 s)."""
++    return g3_gm_change(ctx, gm_rate_ppb=GM_CHANGE_DRIFT_PPB - 740, drift_ppb_s=GM_CHANGE_DRIFTING_PPB_S,
++                        rel_tol=0.0, ids=("G3.15e", "G3.15e", "G3.15f"))
++
++
+ def g3_sync_info(ctx: Context) -> list:
+     """G3.11 only a Sync with its own Follow_Up is sync information (IEEE 802.1AS-2011 11.2.13: a Follow_Up of the
+     Sync's sequenceId, before the next Sync); the master information ages on syncReceiptTimeout without it (10.3.10,
+@@ -1757,6 +1784,8 @@ CHECKS = [
+     ("g3-timeouts", g3_timeouts),
+     ("g3-aging-instant", g3_aging_instant),
+     ("g3-gm-change", g3_gm_change),
++    ("g3-gm-change-late-follow-up", g3_gm_change_late_follow_up),
++    ("g3-gm-change-drifting", g3_gm_change_drifting),
+     ("g3-sync-info", g3_sync_info),
+     ("g3-follow-up-timing", g3_follow_up_timing),
+     ("g3-slave-silent", g3_slave_silent),
+diff --git a/tests/conformance/tester.py b/tests/conformance/tester.py
+index da27c11..f11aef8 100644
+--- a/tests/conformance/tester.py
++++ b/tests/conformance/tester.py
+@@ -453,7 +453,8 @@ class GrandMaster:
+     here, so that the first Sync already follows them. announce_interval_s
+     does for Announce what sync_interval_s does for Sync. rate_ppb makes the
+     grandmaster time run that much faster than CLOCK_REALTIME from the
+-    grandmaster's start.
++    grandmaster's start, and drift_ppb_s moves that rate by as much every
++    second from then on (an oscillator that drifts).
+     """
+ 
+     def __init__(self, ep: Endpoint, *, identity: Optional[bytes] = None, port: int = 1,
+@@ -463,7 +464,7 @@ class GrandMaster:
+                  steps_removed: int = 0, path_trace=None, time_offset_ns: int = 0,
+                  fu_info: Optional[gptp.FollowUpInfoTlv] = None, fu_mode: str = "paired",
+                  fu_delay_s: float = 0.0, sync_interval_s: Optional[float] = None,
+-                 announce_interval_s: Optional[float] = None, rate_ppb: float = 0.0):
++                 announce_interval_s: Optional[float] = None, rate_ppb: float = 0.0, drift_ppb_s: float = 0.0):
+         self.ep = ep
+         self.identity = identity or ep.identity
+         self.port = port
+@@ -490,6 +491,7 @@ class GrandMaster:
+         self.sync_interval_s = sync_interval_s
+         self.announce_interval_s = announce_interval_s
+         self.rate_ppb = rate_ppb
++        self.drift_ppb_s = drift_ppb_s
+         self.t_start_ns = time.time_ns()
+         self._late_follow_ups = []      # (when to send, the Follow_Up), in sending order
+ 
+@@ -549,7 +551,7 @@ class GrandMaster:
+         fu = gptp.build_follow_up(
+             src,
+             fu_seq,
+-            t1 + self.time_offset_ns + round((t1 - self.t_start_ns) * self.rate_ppb * 1e-9),
++            t1 + self.time_offset_ns + self.offset_at(t1),
+             domain=self.domain,
+             log_interval=self.log_sync,
+             info=self.fu_info,
+@@ -563,6 +565,15 @@ class GrandMaster:
+         self.sync_seq = (self.sync_seq + 1) & 0xFFFF
+         self.syncs_sent += 1
+ 
++    def rate_at(self, t_ns: int) -> float:
++        """The grandmaster time's rate against CLOCK_REALTIME at t_ns, in ppb."""
++        return self.rate_ppb + self.drift_ppb_s * (t_ns - self.t_start_ns) * 1e-9
++
++    def offset_at(self, t_ns: int) -> int:
++        """What the rate added to the grandmaster time by t_ns since the start, in ns: the integral of rate_at."""
++        e = t_ns - self.t_start_ns
++        return round(e * self.rate_ppb * 1e-9 + 0.5 * self.drift_ppb_s * 1e-9 * e * e * 1e-9)
++
+     def _send_late_follow_ups(self, now: float) -> None:
+         while self._late_follow_ups and self._late_follow_ups[0][0] <= now:
+             _, fu = self._late_follow_ups.pop(0)

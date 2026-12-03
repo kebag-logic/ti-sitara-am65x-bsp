@@ -1,0 +1,35 @@
+#!/bin/sh
+
+# SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+# SPDX-License-Identifier: Apache-2.0
+
+# Usage: S41ptp0prio [start|restart|stop]; no argument means start.
+# Requires root and the ptp0 kernel worker. PTP0_PRIO defaults to 65.
+# Outputs placement diagnostics; stop is a no-op.
+
+# The CPTS worker kthread ptp0 (am65_cpts_ts_work) at SCHED_FIFO PTP0_PRIO on
+# CPU 0. It hands every transmit timestamp back to its socket. At SCHED_OTHER
+# it waits behind the NIC's IRQ and NAPI threads, and under stream load past
+# flexptpd's 20 ms timestamp timeout: on the bench, 30-38 lost transmit
+# timestamps per 2 minutes with 16 streams each way, none at FIFO 65. 65 is
+# above flexptpd (AVB_GPTP_PRIO, 53) and NAPI (AVB_NAPI_PRIO, 59).
+# CPSW DMA interrupts run as hard IRQs, without a thread priority.
+#
+# Undo at run time: chrt -o -p 0 <the ptp0 pid>.
+
+PRIO=${PTP0_PRIO:-65}
+
+case "$1" in
+start|restart|"")
+	for d in /proc/[0-9]*; do
+		[ "$(cat "$d/comm" 2>/dev/null)" = ptp0 ] || continue
+		chrt -f -p "$PRIO" "${d#/proc/}" && echo "ptp0 (pid ${d#/proc/}) at SCHED_FIFO $PRIO"
+	done
+	;;
+stop)
+	;;
+*)
+	echo "usage: $0 {start|stop}"
+	exit 1
+	;;
+esac

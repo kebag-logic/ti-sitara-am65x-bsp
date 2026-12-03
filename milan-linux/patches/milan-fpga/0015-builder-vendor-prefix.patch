@@ -1,0 +1,275 @@
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Subject: [PATCH] builder: the hash-derived entity_model_id takes a 24-bit OUI or a 36-bit OUI-36 as its vendor prefix
+
+derive_model_id takes the vendor prefix and its width as parameters: a
+24-bit OUI (an IEEE RA MA-L assignment; the shape hash fills the low 40
+bits, as always) or a 36-bit OUI-36 (MA-S; the hash fills 28).
+entity.vendor_oui declares either by its digit count, leading zeros
+included: up to 6 digits are an OUI, as every earlier image read them, 9
+an OUI-36; 7, 8 or more than 9 are refused, as are the I/G bit of the first
+octet and a pin or literal id that carries another prefix.
+
+No default and no shipped value changes: undeclared, the prefix is
+MODEL_ID_OUI over 40 hash bits, so every hash-derived id is the one it was,
+and a pinned id (the board's model_id_pin) is untouched. Which IEEE RA
+assignment the entity's model ID is folded under is the owner's decision.
+
+test_builder.py gate 8b checks it (--gates test_model_id_vendor_prefix).
+
+diff --git a/docs/ENDSTATION_BUILDER.md b/docs/ENDSTATION_BUILDER.md
+index 3775a71..24eacdf 100644
+--- a/docs/ENDSTATION_BUILDER.md
++++ b/docs/ENDSTATION_BUILDER.md
+@@ -1017,7 +1017,7 @@ Line numbers are those of the cited file at the time of writing.
+ | 0 | `schema` / `schema_version` | the schema id `kebag-logic/milan-endstation-config` and a `1.x` version; anything else is refused before any section is read (`_load_document`, `sw/builder/endstation_builder.py` lines 3423 to 3435). The tracked configs declare `1.2.0`; schema 1.2 added only optional keys (rows 2a, 3a, 4c, 4d and 9a), each defaulting to what every earlier image served, so a `1.1.x` config loads unchanged, argv, model id and image byte for byte (`test_builder.py` gate 25c) | - | check |
+ | 1 | `entity.name` | ENTITY `entity_name` (identity only, excluded from the model hash) | 1722.1 7.2.1, 6.2.2.8 | AEM (`aem_specs.py` line 225) |
+ | 2 | `entity.entity_model_id` / `entity.model_id_pin` | ENTITY + ADPDU `entity_model_id`: the pin wins, else `hash-derived` folds the model shape (D4), else the literal (`load_config`, lines 3755 to 3763) | 1722.1 6.2.2.8 | AEM (`gen_aemi_image.py` line 177); fw (`MILAN_MODEL_ID_*` into `ADP_MODEL_ID_LO/HI`) |
+-| 2a | `entity.vendor_oui` (optional, schema 1.2) | the OUI prefix of every hash-derived `entity_model_id`, default `0x001BC5` (`MODEL_ID_OUI`): `derive_model_id` (line 3326) folds the 40-bit shape hash under it, so it moves the id's top 24 bits and nothing else. **Changing it re-identifies the entity**: the OUI is part of `entity_model_id` by construction, so every controller cache keyed by the old id misses, exactly as a changed model would (D4). Refused outside 24 bits, with the I/G bit of its first octet set, or when row 2's pin or literal id carries another OUI, because that id wins and the declaration would reach no descriptor (`_vendor_oui`, line 3521; `load_config`, lines 4151 to 4167) | 1722.1 6.2.2.8 | AEM (row 2's id, `gen_aemi_image.py` line 186); fw (`MILAN_MODEL_ID_*`) |
++| 2a | `entity.vendor_oui` (optional, schema 1.2) | the vendor prefix of every hash-derived `entity_model_id`, default the 24-bit OUI `0x001BC5` (`MODEL_ID_OUI`): `derive_model_id` (line 3326) folds the shape hash's low 40 bits under a 24-bit OUI (up to 6 digits, IEEE RA MA-L) or its low 28 bits under a 36-bit OUI-36 (9 digits, MA-S), so it moves the id's top 24 or 36 bits and nothing else; under the default every id is the one it always was. **Changing it re-identifies the entity**: the OUI is part of `entity_model_id` by construction, so every controller cache keyed by the old id misses, exactly as a changed model would (D4). Refused at 7, 8 or more than 9 digits, with the I/G bit of its first octet set, or when row 2's pin or literal id carries another prefix, because that id wins and the declaration would reach no descriptor (`_vendor_oui`, line 3521; `load_config`, lines 4151 to 4167) | 1722.1 6.2.2.8 | AEM (row 2's id, `gen_aemi_image.py` line 186); fw (`MILAN_MODEL_ID_*`) |
+ | 3 | `entity.entity_id` | ENTITY/ADPDU `entity_id`: `mac-derived` (the default) expands row 6a's MAC to an EUI-64, an explicit EUI-64 wins (`derive_entity_id`, line 4135) | 1722.1 6.2.2.7 | AEM (`gen_aemi_image.py` line 176); fw (`MILAN_ENTITY_ID_*` into `ADP_ENTITY_ID_LO/HI`) |
+ | 3a | `entity.entity_capabilities` (optional, schema 1.2) | nothing it chooses. ENTITY and ADPDU `entity_capabilities` are `ADP_ENTITY_CAPS_C` (`protocol-processor/hdl/adp/pp_adp_pkg.sv` line 53), which the ADP engine sends with no CSR in the path and `gen_aemi_image.py` bakes into the image (`adp_entity_capabilities_declaration`, line 121). **Declared and verified**, like row 32's gPTP fields: a stated value that differs is a `ConfigError` naming that file and line (`_verify_entity_capabilities`, line 3539); absent, the image derives it as before | 1722.1 7.2.1 Table 7-2, Table 6-3 | check; AEM (`gen_aemi_image.py` line 187, from the constant) |
+ | 4 | `entity.vendor_name` / `entity.serial_number` / `entity.group_name` | ENTITY strings + LOCALE/STRINGS refs (all 6.2.2.8-excluded) | 1722.1 7.2.1, 7.2.11-12 | AEM (`aem_specs.py` lines 227 to 229) |
+diff --git a/sw/builder/README-parameters.md b/sw/builder/README-parameters.md
+index a59ccef..4405c77 100644
+--- a/sw/builder/README-parameters.md
++++ b/sw/builder/README-parameters.md
+@@ -165,7 +165,7 @@ Hexadecimal text is hex digits with an optional `0x` or `0X` prefix.
+ A single underscore may stand between two digits, as in `"0x001B_C50A_C100_0005"`.
+ For example, `"1234567890123456"` retains those hexadecimal digits.
+ The digit count, leading zeros included, must fit the field's width.
+-`entity.vendor_oui` holds 6 digits, `entity.entity_capabilities` 8, `srp.stream_dmac_base` 12, and the identity and format fields 16.
++`entity.vendor_oui` holds up to 6 digits (an OUI) or 9 (an OUI-36), `entity.entity_capabilities` 8, `srp.stream_dmac_base` 12, and the identity and format fields 16.
+ Signs, leading or trailing whitespace, and leading, trailing or doubled underscores refuse.
+ YAML numbers and other non-strings receive a named quote instruction.
+ This includes octal, base-60 integers, booleans and explicit nulls.
+@@ -197,15 +197,15 @@ NUL.
+ | `names.clock_sources.internal` | `Internal` | INTERNAL CLOCK_SOURCE name; refused unless the config offers `internal`. |
+ | `names.clock_sources.crf` | `CRF Clock` | CRF sink CLOCK_SOURCE name; refused unless the config offers `crf`. |
+ | `entity.locale` | `en-EN` | LOCALE `locale_identifier`. |
+-| `entity.vendor_oui` | `0x001BC5` | The 24-bit OUI a hash-derived model ID is folded under. |
++| `entity.vendor_oui` | `0x001BC5` | The vendor prefix a hash-derived model ID is folded under: a 24-bit OUI (up to 6 digits; the hash fills 40 bits) or a 36-bit OUI-36 (9 digits; the hash fills 28). |
+ | `entity.entity_capabilities` | derived | Verified only: must equal the ADP engine's `ADP_ENTITY_CAPS_C`. |
+ 
+ Names and the locale are not model-shape inputs, so they never move a
+ hash-derived model ID. `entity.vendor_oui` is part of the model ID by
+ construction: changing it re-identifies the entity, and every controller
+ cache keyed by the old ID misses. A pinned or literal model ID that carries
+-another OUI refuses the key, as does an OUI outside 24 bits or with the I/G
+-bit of its first octet set. `entity.entity_capabilities` never chooses a
++another prefix refuses the key, as does a value of 7, 8 or more than 9
++digits, or one with the I/G bit of its first octet set. `entity.entity_capabilities` never chooses a
+ value: a declaration that differs from
+ `protocol-processor/hdl/adp/pp_adp_pkg.sv` is refused with that file and
+ line. `names.clock_sources.stream` names every per-listener Stream Clock
+diff --git a/sw/builder/endstation_builder.py b/sw/builder/endstation_builder.py
+index c621ada..4dce796 100644
+--- a/sw/builder/endstation_builder.py
++++ b/sw/builder/endstation_builder.py
+@@ -132,7 +132,12 @@ PLATFORM_SCHEMA_VERSION = "2.0.0"    # 2.x: gateware DRAM reservation only
+ # here or by declaring the key, re-identifies every hash-derived model - never
+ # change it casually.
+ MODEL_ID_OUI = 0x001BC5              # Kebag Logic vendor OUI (00-1B-C5)
+-MODEL_ID_HASH_BITS = 40              # EUI-64 bits taken from the sha256
++MODEL_ID_HASH_BITS = 40              # EUI-64 bits taken from the sha256 under a 24-bit OUI
++#: The vendor prefix widths a hash-derived entity_model_id may be folded under:
++#: an IEEE RA MA-L assignment's 24-bit OUI (the hash fills 40 bits) or an MA-S
++#: assignment's 36-bit OUI-36 (the hash fills 28). `entity.vendor_oui` is the
++#: one or the other by its digit count: up to 6, or 9.
++MODEL_ID_PREFIX_BITS = (24, 36)
+ 
+ #: The singleton object_names a config may declare (schema 1.2 `names:`),
+ #: with the literal each descriptor carries when it does not. IMPORTED from
+@@ -3660,15 +3665,22 @@ def model_shape(cfg: dict[str, Any]) -> dict[str, Any]:
+     return shape
+ 
+ 
+-def derive_model_id(shape: dict[str, Any], oui: int = MODEL_ID_OUI) -> int:
+-    """Deterministic EUI-64 from the model shape, under the vendor `oui`
++def derive_model_id(shape: dict[str, Any], oui: int = MODEL_ID_OUI,
++                    oui_bits: int = 24) -> int:
++    """Deterministic EUI-64 from the model shape, under the vendor prefix
++    `oui` of `oui_bits` bits, 24 (an OUI) or 36 (an OUI-36)
+     (`entity.vendor_oui`, default MODEL_ID_OUI; recipe in
+-    sw/builder/README-parameters.md). The OUI is the prefix, not a hash
+-    input, so a declared one moves the top 24 bits and nothing else."""
++    sw/builder/README-parameters.md). The prefix is not a hash input, so a
++    declared one moves the top `oui_bits` bits; the hash's low 64 - oui_bits
++    bits fill the rest, so a 24-bit OUI gives the ids it always gave."""
++    if oui_bits not in MODEL_ID_PREFIX_BITS or not 0 <= oui < 1 << oui_bits:
++        raise ValueError(f"vendor prefix 0x{oui:X} of {oui_bits} bits: a "
++                         f"24-bit OUI or a 36-bit OUI-36 only")
+     canon = json.dumps(shape, sort_keys=True, separators=(",", ":")).encode()
+     top8 = int.from_bytes(hashlib.sha256(canon).digest()[:8], "big")
+-    mask = (1 << MODEL_ID_HASH_BITS) - 1
+-    return (oui << MODEL_ID_HASH_BITS) | (top8 & mask)
++    hash_bits = 64 - oui_bits
++    mask = (1 << hash_bits) - 1
++    return (oui << hash_bits) | (top8 & mask)
+ 
+ 
+ # ---------------------------------------------- gPTP engine pinned dataset --
+@@ -3940,20 +3952,30 @@ def _declared_uint(v: Any, bits: int, ctx: str) -> int:
+ 
+ 
+ def _vendor_oui(ent):
+-    """entity.vendor_oui (schema 1.2): the 24-bit OUI a hash-derived
+-    entity_model_id is folded under, default MODEL_ID_OUI. The I/G bit of the
+-    first octet is refused: an OUI never carries it, and D4
++    """entity.vendor_oui (schema 1.2): the vendor prefix a hash-derived
++    entity_model_id is folded under and its width, (MODEL_ID_OUI, 24) by
++    default. Its digit count, leading zeros included, is its width: up to 6
++    digits are a 24-bit OUI (IEEE RA MA-L), as every earlier image read them,
++    9 a 36-bit OUI-36 (MA-S); 7, 8 or more than 9 are refused. The I/G bit
++    of the first octet is refused: an OUI never carries it, and D4
+     (docs/ENDSTATION_BUILDER.md) records that 6.2.2.8 uses that bit of the
+     EUI-64 for dynamically assigned ids, which this builder never emits."""
+     if "vendor_oui" not in ent:
+-        return MODEL_ID_OUI
+-    oui = _declared_uint(ent["vendor_oui"], 24, "entity.vendor_oui")
+-    if oui & 0x010000:
++        return MODEL_ID_OUI, 24
++    v = ent["vendor_oui"]
++    oui = _declared_uint(v, max(MODEL_ID_PREFIX_BITS), "entity.vendor_oui")
++    digits = len(HEX_TEXT.fullmatch(v)[1].replace("_", ""))
++    if 6 < digits < 9:
+         raise ConfigError(
+-            f"entity.vendor_oui 0x{oui:06X} sets the I/G bit of its first "
++            f"entity.vendor_oui: {v!r} is outside 24 bits ({digits} hex digits, "
++            f"at most 6; a 36-bit OUI-36 holds exactly 9)")
++    bits = 24 if digits <= 6 else 36
++    if (oui >> (bits - 8)) & 1:
++        raise ConfigError(
++            f"entity.vendor_oui 0x{oui:0{bits // 4}X} sets the I/G bit of its first "
+             f"octet: that is a group address, not an OUI, and it would mark "
+             f"every hash-derived entity_model_id as dynamically assigned")
+-    return oui
++    return oui, bits
+ 
+ 
+ def _verify_entity_capabilities(ent):
+@@ -4852,11 +4874,12 @@ def load_config(path: str) -> dict[str, Any]:
+             lb_backed=interface["cluster_fabric"]["loopback_lane"]))
+ 
+     # entity_model_id resolution: pin > hash-derived > literal. The vendor OUI
+-    # (schema 1.2) prefixes the hash; a pin or a literal is a whole EUI-64 and
+-    # wins, so a DECLARED OUI its prefix contradicts is refused, not ignored.
++    # or OUI-36 (schema 1.2) prefixes the hash; a pin or a literal is a whole
++    # EUI-64 and wins, so a DECLARED prefix it contradicts is refused, not
++    # ignored.
+     shape = model_shape(out)
+-    oui = _vendor_oui(ent)
+-    hashed = derive_model_id(shape, oui)
++    oui, oui_bits = _vendor_oui(ent)
++    hashed = derive_model_id(shape, oui, oui_bits)
+     raw = _req(ent, "entity_model_id", "entity")
+     pin = ent.get("model_id_pin")
+     # A pin chooses the emitted identity, but cannot hide an invalid literal.
+@@ -4868,11 +4891,12 @@ def load_config(path: str) -> dict[str, Any]:
+     else:
+         mid, src = literal, "literal"
+     if src != "hash" and "vendor_oui" in ent \
+-            and (mid >> MODEL_ID_HASH_BITS) != oui:
++            and (mid >> (64 - oui_bits)) != oui:
++        width = oui_bits // 4
+         raise ConfigError(
+-            f"entity.vendor_oui 0x{oui:06X} contradicts the {src} "
+-            f"entity_model_id 0x{mid:016X} (OUI "
+-            f"0x{mid >> MODEL_ID_HASH_BITS:06X}): that id wins, so the "
++            f"entity.vendor_oui 0x{oui:0{width}X} contradicts the {src} "
++            f"entity_model_id 0x{mid:016X} (prefix "
++            f"0x{mid >> (64 - oui_bits):0{width}X}): that id wins, so the "
+             f"declared OUI would reach no descriptor")
+     entity["entity_model_id"] = f"0x{mid:016X}"
+     out["model_id"] = dict(value=f"0x{mid:016X}", source=src,
+diff --git a/sw/builder/test_builder.py b/sw/builder/test_builder.py
+index fa0e031..c7b171a 100644
+--- a/sw/builder/test_builder.py
++++ b/sw/builder/test_builder.py
+@@ -19600,6 +19600,77 @@ def test_model_id_hashing() -> None:
+           f"arty_current pinned to {DEPLOYED_MODEL_ID}")
+ 
+ 
++def test_model_id_vendor_prefix() -> None:
++    """Gate 8b: the hash-derived entity_model_id takes its vendor prefix as a
++    parameter, a 24-bit OUI (IEEE RA MA-L) or a 36-bit OUI-36 (MA-S), and
++    `entity.vendor_oui` declares it by its digit count. Under the default
++    24-bit OUI every id is the one it always was: the OUI over the shape
++    hash's low 40 bits, so no shipped entity_model_id moves."""
++    config = CONFIGS["arty_4x4"]
++    a = eb.load_config(config)
++    shape = eb.model_shape(a)
++    canon = json.dumps(shape, sort_keys=True, separators=(",", ":")).encode()
++    top8 = int.from_bytes(hashlib.sha256(canon).digest()[:8], "big")
++    old = (eb.MODEL_ID_OUI << 40) | (top8 & ((1 << 40) - 1))
++    assert eb.derive_model_id(shape) == old, "the default prefix moved a hash-derived id"
++    assert eb.derive_model_id(shape, eb.MODEL_ID_OUI, 24) == old
++    assert int(a["model_id"]["value"], 16) == old
++    cur = eb.load_config(CONFIGS["arty_current"])
++    assert cur["entity"]["entity_model_id"] == DEPLOYED_MODEL_ID
++    # a 36-bit prefix: the hash fills the low 28 bits
++    oui36 = 0x001BC5ABC
++    assert eb.derive_model_id(shape, oui36, 36) == (oui36 << 28) | (top8 & ((1 << 28) - 1))
++    for oui, bits in ((0x123, 12), (0x1234567, 28), (1 << 24, 24), (1 << 36, 36)):
++        try:
++            eb.derive_model_id(shape, oui, bits)
++        except ValueError:
++            continue
++        raise AssertionError(f"a {bits}-bit prefix 0x{oui:X} was taken")
++
++    def built(value: object) -> dict[str, Any]:
++        """arty_4x4 with entity.vendor_oui declared as `value`, loaded."""
++        p = _variant(config, _setting(("entity.vendor_oui", value)))
++        try:
++            return eb.load_config(p)
++        finally:
++            p.unlink()
++    for text, oui, bits in (("0x001BC5ABC", oui36, 36), ("001B_C5AB_C", oui36, 36),
++                            ("0x123456", 0x123456, 24), ("0x1BC5", 0x001BC5, 24)):
++        got = built(text)
++        mid = int(got["model_id"]["value"], 16)
++        assert got["model_id"]["source"] == "hash", text
++        assert mid == eb.derive_model_id(shape, oui, bits), (text, hex(mid))
++        assert mid >> (64 - bits) == oui, (text, hex(mid))
++    # refused, each for its reason
++    pinned = CONFIGS["arty_current"]
++    for label, base, value, reason in (
++        ("7 digits", config, "0x1BC5ABC", "is outside 24 bits (7 hex digits, at most 6; a 36-bit OUI-36"),
++        ("8 digits", config, "0x01BC5ABC", "is outside 24 bits (8 hex digits, at most 6; a 36-bit OUI-36"),
++        ("10 digits", config, "0x001BC5ABCD", "outside 36 bits"),
++        ("OUI-36 with the I/G bit", config, "0x011BC5ABC", "I/G bit"),
++        ("an OUI-36 the pin contradicts", pinned, "0x001BC5ABC", "contradicts the pin"),
++    ):
++        p = _variant(base, _setting(("entity.vendor_oui", value)))
++        try:
++            eb.load_config(p)
++        except eb.ConfigError as exc:
++            assert reason in str(exc), (label, str(exc))
++        else:
++            raise AssertionError(f"{label}: entity.vendor_oui {value} was taken")
++        finally:
++            p.unlink()
++    # a pin under the declared OUI-36 is accepted, unchanged
++    pin = int(DEPLOYED_MODEL_ID, 16)
++    p = _variant(pinned, _setting(("entity.vendor_oui", f"0x{pin >> 28:09X}")))
++    try:
++        assert eb.load_config(p)["entity"]["entity_model_id"] == DEPLOYED_MODEL_ID
++    finally:
++        p.unlink()
++    print(f"  [gate 8b] model-id prefix: the default 24-bit OUI gives every id it gave "
++          f"(arty_4x4 0x{old:016X}, arty_current pinned {DEPLOYED_MODEL_ID}); a 36-bit "
++          f"OUI-36 0x{oui36:09X} prefixes 28 hash bits; 5 misdeclarations refused by reason")
++
++
+ def sweep_config(board: str) -> Path:
+     """The end-station config sweep.sh itself builds for <board>, read out of
+     its own `CFG=${SWEEP_CFG:-...}` case arm.
+@@ -31123,7 +31194,8 @@ if __name__ == "__main__":
+                test_current_shape_matches_gen_aem_store,
+                test_capability_marks, test_bad_configs_rejected,
+                test_port_layout_invariants, test_both_policies_valid,
+-               test_model_id_hashing, test_sweep_opts_fragments,
++               test_model_id_hashing, test_model_id_vendor_prefix,
++               test_sweep_opts_fragments,
+                test_gen_aem_store_consumes_overlay,
+                test_resource_calibration, test_resource_determinism,
+                test_resource_verdicts, test_milan_723_crf_output_rule,

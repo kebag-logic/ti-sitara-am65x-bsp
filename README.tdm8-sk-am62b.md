@@ -1,9 +1,8 @@
 # TDM8 → USB Audio Class 2.0 gadget on the TI SK-AM62B-P1
 
-The same function as `README.tdm8-uac2.md` does for the MYIR AM6254: stream the
-Kebag-Logic AVB **FPGA**'s TDM8 link into a **USB Audio Class 2.0 device** that
-the AM62x presents on its USB-C port, so a host sees one multichannel UAC2
-interface and the FPGA's render/capture lanes can be validated against it.
+This provides the MYIR TDM8/UAC2 function on SK-AM62B-P1; see `README.tdm8-uac2.md`.
+
+AM62x exposes the AVB FPGA’s TDM8 link as multichannel UAC2 over USB-C, allowing render and capture validation.
 
 ```
   FPGA  ──8 slots──▶ McASP AXR rx ──▶ hw:TDM8 capture  ──alsaloop──▶ gadget playback ──USB IN ──▶ host
@@ -11,10 +10,9 @@ interface and the FPGA's render/capture lanes can be validated against it.
         ◀─BCLK 12.288 MHz ── FSYNC 48 kHz ──  (FPGA is bit-clock and frame master)
 ```
 
-Everything above the device tree — the codec shim, the kernel fragment, the
-gadget builder, the `alsaloop` bridge, `/etc/tdm8/tdm8.env` — is shared with the
-MYIR board. Read `README.tdm8-uac2.md` first: this file only documents what is
-different, and §2, §7 and §10 there apply verbatim.
+Everything above the device tree ;  the codec shim, the kernel fragment, the gadget builder, the `alsaloop` bridge, `/etc/tdm8/tdm8.env` ;  is shared with the MYIR board.
+
+Read `README.tdm8-uac2.md` first: this file only documents what is different, and §2, §7 and §10 there apply verbatim.
 
 ---
 
@@ -23,23 +21,25 @@ different, and §2, §7 and §10 there apply verbatim.
 On the MYIR MYD-YM62X, McASP1's four TDM wires come out on the J11 GPMC header
 and nothing else wants them. The SK-AM62B-P1 is not so kind.
 
-### McASP1 — the right McASP, the wrong connector
+### McASP1 ;  the right McASP, the wrong connector
 
 TI's own `main_mcasp1_pins_default` in `k3-am62x-sk-common.dtsi` muxes **exactly
 the four pads the MYIR TDM8 link uses, in the same directions**:
 
 | Signal | Pad | Mux | Ball | SoC dir |
 |---|---|---|---|---|
-| `MCASP1_ACLKX` — BCLK | `0x0090` | 2 | M24 | **in** |
-| `MCASP1_AFSX` — FSYNC | `0x0098` | 2 | U23 | **in** |
-| `MCASP1_AXR0` — SoC→FPGA | `0x008c` | 2 | L25 | **out** |
-| `MCASP1_AXR2` — FPGA→SoC | `0x0084` | 2 | L23 | **in** |
+| `MCASP1_ACLKX` ;  BCLK | `0x0090` | 2 | M24 | **in** |
+| `MCASP1_AFSX` ;  FSYNC | `0x0098` | 2 | U23 | **in** |
+| `MCASP1_AXR0` ;  SoC→FPGA | `0x008c` | 2 | L25 | **out** |
+| `MCASP1_AXR2` ;  FPGA→SoC | `0x0084` | 2 | L23 | **in** |
 
-so the device-tree delta is a near-copy of the MYIR one. But on the SK those
-four nets are the **on-board audio bus**. They run through a FET switch and a
-buffer to the TLV320AIC3106 codec (3.5 mm TRRS jack), the SII9022 HDMI bridge's
-I²S input, and the M.2 E-key connector's BT PCM pins. Mainline names the three
-control lines on the TCA6424 expander (`exp1`, `0x22` on `main_i2c1`):
+so the device-tree delta is a near-copy of the MYIR one.
+
+But on the SK those four nets are the **on-board audio bus**.
+
+A FET switch and buffer connect these signals to three loads: TLV320AIC3106 at the TRRS jack, SII9022 HDMI I²S, and M.2 E-key BT PCM.
+
+Mainline names the three control lines on the TCA6424 expander (`exp1`, `0x22` on `main_i2c1`):
 
 ```
 line 18  MCASP1_FET_EN
@@ -47,12 +47,11 @@ line 19  MCASP1_BUF_BT_EN
 line 20  MCASP1_FET_SEL
 ```
 
-Of the four, only **`MCASP1_AXR2` reaches J3 (pin 15)** and `MCASP1_AXR1` reaches
-J3-31. `ACLKX`, `AFSX` and `AXR0` do not come out on any header, so the FPGA
-cable has to meet this bus at the **M.2 E-key connector** (BT PCM pins, behind
-`MCASP1_BUF_BT_EN`) or at the buffer itself.
+Of the four, only **`MCASP1_AXR2` reaches J3 (pin 15)** and `MCASP1_AXR1` reaches J3-31.
 
-### McASP0 — the right connector, one pin short
+ACLKX, AFSX and AXR0 reach no header. Connect at the M.2 E-key BT PCM pins behind MCASP1_BUF_BT_EN, or at the buffer.
+
+### McASP0 ;  the right connector, one pin short
 
 The 40-pin user expansion header **J3** (RPi-compatible; `SPRUJ40` Table 2-25)
 carries most of McASP0:
@@ -62,23 +61,22 @@ carries most of McASP0:
 | 11 | `EXP_SPI2_CS1` | B20 | `0x01a4` | `MCASP0_ACLKX` |
 | 12 | `EXP_SPI2_CS0` | E19 | `0x01ac` | `MCASP0_AFSR` |
 | 33 | `EXP_EHRPWM1_B` | E18 | `0x01a0` | `MCASP0_AXR0` |
-| 35 | — | A19 | `0x0198` | `MCASP0_AXR2` |
+| 35 | ;  | A19 | `0x0198` | `MCASP0_AXR2` |
 | 36 | `EXP_EHRPWM1_A` | B18 | `0x019c` | `MCASP0_AXR1` |
-| 38 | — | B19 | `0x0194` | `MCASP0_AXR3` |
-| 39 | — | A20 | `0x01b0` | `MCASP0_ACLKR` |
+| 38 | ;  | B19 | `0x0194` | `MCASP0_AXR3` |
+| 39 | ;  | A20 | `0x01b0` | `MCASP0_ACLKR` |
 
 **`MCASP0_AFSX` (pad `0x01a8`, ball D20) is not on J3.** That single omission is
 what splits this board in two, because of how the McASP is wired internally:
 
-* the **transmit** section is clocked by `ACLKX` + `AFSX` — always, in both
+* the **transmit** section is clocked by `ACLKX` + `AFSX` ;  always, in both
   synchronous and `ti,async-mode`;
 * the **receive** section uses `ACLKX`/`AFSX` when `ASYNC = 0`, or `ACLKR`/`AFSR`
   when `ASYNC = 1`.
 
-There is no register path that feeds the transmit section from `ACLKR`/`AFSR`
-(see `davinci_mcasp_hw_params()` → `mcasp_common_hw_param()` in
-`sound/soc/ti/davinci-mcasp.c`). So on J3 the FPGA can drive a receive frame and
-nothing else: **capture only**, whichever side is master.
+There is no register path that feeds the transmit section from `ACLKR`/`AFSR` (see `davinci_mcasp_hw_params()` → `mcasp_common_hw_param()` in `sound/soc/ti/davinci-mcasp.c`).
+
+So on J3 the FPGA can drive a receive frame and nothing else: **capture only**, whichever side is master.
 
 ### So: two device trees, pick one at the boot menu
 
@@ -96,7 +94,7 @@ nothing else: **capture only**, whichever side is master.
 kernel on the stock SK device tree), with `tdm8` as the default and
 `prompt 1 / timeout 30`, so the serial console always has a way out.
 
-### Wiring — McASP1 variant (8×8)
+### Wiring ;  McASP1 variant (8×8)
 
 Four wires plus ground, same contract as the MYIR link:
 
@@ -106,14 +104,13 @@ Four wires plus ground, same contract as the MYIR link:
 | 2 | `MCASP1_AFSX` | frame sync out, 48 kHz | FPGA → SoC |
 | 3 | `MCASP1_AXR2` | serial data out, 8 slots | FPGA → SoC |
 | 4 | `MCASP1_AXR0` | serial data in, 8 slots | SoC → FPGA |
-| 5,6 | `GND` | ground | — |
+| 5,6 | `GND` | ground | ;  |
 
 #### Pin-to-pin: full duplex, SK-AM62B-P1 to AX7101 J11
 
-There is NO clean J3-to-J11 ribbon for full duplex. Of the four McASP1 signals
-only `MCASP1_AXR2` reaches the 40-pin header (J3-15); `ACLKX`, `AFSX` and `AXR0`
-do not come out on any header and must be tapped at the M.2 E-key connector's
-BT PCM pins (behind `MCASP1_BUF_BT_EN`) or at the on-board audio buffer.
+There is NO clean J3-to-J11 ribbon for full duplex.
+
+Only McASP1 AXR2 reaches J3, at pin 15. ACLKX, AFSX and AXR0 require the M.2 BT PCM connection behind MCASP1_BUF_BT_EN, or the audio buffer.
 
 | Function | AX7101 J11 pin (ball) | Direction | SoC signal (ball) | SK access point |
 |---|---|---|---|---|
@@ -123,28 +120,27 @@ BT PCM pins (behind `MCASP1_BUF_BT_EN`) or at the on-board audio buffer.
 | Data in, 8 slots (capture) | **7** (F20) | SoC -> FPGA | `MCASP1_AXR0` (L25) | M.2 E-key / buffer (no header) |
 | GND | **1**, **37**/**38** | shared | `GND` | J3 ground (for AXR2) + M.2/buffer ground |
 
-Before connecting, isolate the on-board loads (TLV320AIC3106 codec, SII9022 HDMI,
-M.2 BT) from the bus with the TCA6424 expander lines `MCASP1_FET_EN`,
-`MCASP1_BUF_BT_EN`, `MCASP1_FET_SEL` (polarity found on the bench, then hogged in
-the dts) or the FPGA and the codec drive into each other. Same 3.3 V, same
-22-33 ohm series resistor in BCLK, same <= 15 cm ribbon rule.
+Before connecting, isolate the codec, HDMI and BT loads through TCA6424 lines MCASP1_FET_EN, MCASP1_BUF_BT_EN and MCASP1_FET_SEL.
 
-**The exact M.2 E-key and buffer pin numbers for ACLKX / AFSX / AXR0 need the
-SK-AM62B-P1 board schematic (TI SPRUJ40 / the EVM schematic), which is not on
-this machine.** Until that is on hand, the header-only capture path (McASP0 on
-J3, one plain ribbon, 8-in) is the buildable full connection; full duplex needs
-the schematic (or a scope on the buffer nets) to finish the three off-header
-wires safely.
+The device tree hogs their experimentally confirmed levels. Otherwise, FPGA and codec outputs can contend.
+
+Same 3.3 V, same 22-33 ohm series resistor in BCLK, same <= 15 cm ribbon rule.
+
+Exact M.2 and buffer pins for ACLKX/AFSX/AXR0 require the SK-AM62B-P1 schematic, TI SPRUJ40 or the EVM schematic. It was unavailable during bring-up.
+
+Until verified, use header-only McASP0 capture on J3: one ribbon, eight inputs.
+
+Full duplex needs the schematic or scoped buffer nets before connecting its three off-header wires.
 
 ### Wiring - split full duplex (capture AND render), the recommended 8x8
 
-The clean way to get capture and render on this board is the SPLIT tree
-`k3-am625-sk-tdm8-split.dtb`: one McASP TRANSMITS and the other RECEIVES, and the
-FPGA's single BCLK and FSYNC each fan out to both. McASP1 transmits (feeds the
-FPGA capture), McASP0 receives in async mode (captures the FPGA render). This is
-better than the single-McASP McASP1 tree because only the transmit CLOCK pair has
-to leave the header; every data wire is on J3. Two off-header wires instead of
-three, and no bus-isolation FET juggling.
+The split tree, `k3-am625-sk-tdm8-split.dtb`, uses one McASP transmitter and one receiver. The FPGA’s BCLK and FSYNC each fan out to both.
+
+McASP1 transmits (feeds the FPGA capture), McASP0 receives in async mode (captures the FPGA render).
+
+This is better than the single-McASP McASP1 tree because only the transmit CLOCK pair has to leave the header; every data wire is on J3.
+
+Two off-header wires instead of three, and no bus-isolation FET juggling.
 
 | Function | AX7101 J11 pin (ball) | Direction | SK signal (ball, pad) | SK access point |
 |---|---|---|---|---|
@@ -154,35 +150,34 @@ three, and no bus-isolation FET juggling.
 | Data in, capture (8 slots) | **7** (F20) | SoC -> FPGA | MCASP1_AXR1 (L24, 0x088), SoC TX | **J3-31** |
 | GND | **1**, **37**/**38** | shared | GND | J3-25/34 (and a ground beside the OSPI solder pads) |
 
-The FPGA's BCLK and FSYNC each drive two 3.3 V CMOS loads: put the 22-33 ohm
-series resistor at the FPGA end, BEFORE the split, and keep the two stubs short.
-BCLK from J11.6 goes to J3-39 and to the OSPI0_D6 pad; FSYNC from J11.8 goes to
-J3-12 and to the OSPI0_D7 pad. Only those two clock wires (OSPI0_D6/D7, balls
-H25/J22) are off-header solder points; the two data wires and both grounds are on
-J3.
+Each FPGA clock drives two 3.3 V CMOS loads. Place its 22-33 ohm series resistor before the split, at the FPGA, and keep both stubs short.
 
-This tree gives up, while booted: the OSPI NOR flash (`&ospi0`, whose D6/D7 pads
-carry the transmit clock), MAIN_UART1 (J3-39/J3-12, the TIFS trace UART - scope
-J3-39 first), EHRPWM1 (J3-33), and the on-board 3.5 mm codec (`&codec_audio`,
-since McASP1 is ours). It registers TWO ALSA cards, TDM8TX and TDM8RX.
+BCLK from J11.6 goes to J3-39 and to the OSPI0_D6 pad; FSYNC from J11.8 goes to J3-12 and to the OSPI0_D7 pad.
 
-To run it: build with `BOARD=sk ./build-tdm8-uac2-sk.sh all`, select the
-`tdm8-split` label at the boot menu (or set `TDM8_DEFAULT_LABEL=tdm8-split`), and
-in `/etc/tdm8/tdm8.env` set `TDM8_DIRECTION=duplex` and uncomment
-`TDM8_CARD_ID_TX=TDM8TX` and `TDM8_CARD_ID_RX=TDM8RX`. The bridge then pumps the
-host's USB-OUT into TDM8TX (McASP1 -> FPGA capture) and TDM8RX (McASP0 <- FPGA
-render) into the host's USB-IN, an 8-in / 8-out UAC2 device on the USB-C port.
+Only those two clock wires (OSPI0_D6/D7, balls H25/J22) are off-header solder points; the two data wires and both grounds are on J3.
 
-Why split at all: a McASP transmit section is always clocked from its own
-ACLKX/AFSX, and no McASP transmit frame sync reaches any expansion header of this
-board (MCASP0_AFSX is on D20, MCASP1_AFSX on J22). Splitting does not change that,
-but by putting TRANSMIT on McASP1 (whose AXR1 data pin is on J3-31) and RECEIVE on
-McASP0 (async, on the J3 ACLKR/AFSR pair), it confines the off-header wires to the
-single transmit-clock pair.
+While booted, this tree disables:
 
-Before connecting, take the on-board loads off the bus, or the codec and the
-FPGA will drive into each other. The expander lines are named, so find them
-rather than counting:
+- OSPI NOR, whose D6/D7 pads carry transmit clocks.
+- MAIN_UART1 on J3-39/J3-12, the TIFS trace UART; scope J3-39 first.
+- EHRPWM1 on J3-33.
+- The 3.5 mm codec, `codec_audio`, because McASP1 belongs to this link.
+
+It registers TWO ALSA cards, TDM8TX and TDM8RX.
+
+To run it: build with `BOARD=sk ./build-tdm8-uac2-sk.sh all`, select the `tdm8-split` label at the boot menu (or set `TDM8_DEFAULT_LABEL=tdm8-split`), and in `/etc/tdm8/tdm8.env` set `TDM8_DIRECTION=duplex` and uncomment `TDM8_CARD_ID_TX=TDM8TX` and `TDM8_CARD_ID_RX=TDM8RX`.
+
+The bridge then pumps the host's USB-OUT into TDM8TX (McASP1 -> FPGA capture) and TDM8RX (McASP0 <- FPGA render) into the host's USB-IN, an 8-in / 8-out UAC2 device on the USB-C port.
+
+McASP transmit requires its own ACLKX/AFSX pins. Neither transmit frame-sync ball reaches an expansion header: MCASP0_AFSX is D20; MCASP1_AFSX is J22.
+
+Splitting cannot remove that restriction. McASP1 transmits through AXR1 on J3-31; asynchronous McASP0 receives through J3 ACLKR/AFSR.
+
+Only the transmit-clock pair then needs off-header connections.
+
+Before connecting, take the on-board loads off the bus, or the codec and the FPGA will drive into each other.
+
+The expander lines are named, so find them rather than counting:
 
 ```sh
 gpiofind MCASP1_FET_EN MCASP1_BUF_BT_EN MCASP1_FET_SEL
@@ -193,12 +188,11 @@ gpioget $(gpiofind MCASP1_FET_EN)
 gpioset $(gpiofind MCASP1_FET_EN)=0
 ```
 
-**The polarity of these three is not in the device tree and this BSP does not
-guess it.** Once you have proved a working combination on the bench, make it
-survive a reboot by uncommenting the `gpio-hog` block at the bottom of
-`res/tdm8-sk/k3-am625-sk-tdm8.dts` with the levels you found.
+The device tree does not define these three polarities, so the BSP leaves them unspecified.
 
-### Wiring — McASP0 / J3 variant (8 in)
+After validating levels, uncomment the gpio-hog block in `res/tdm8-sk/k3-am625-sk-tdm8.dts` to preserve the configuration across reboot.
+
+### Wiring ;  McASP0 / J3 variant (8 in)
 
 | Wire | J3 pin | SoC signal | FPGA side |
 |------|--------|------------|-----------|
@@ -223,9 +217,9 @@ the capture-only J3 path connect exactly these, ground included:
 
 Five conductors, three signals and two grounds. Rules:
 
-- **No power rail between the boards.** AX7101 J11.2 is +5 V and J11.39/J11.40
-  are +3.3 V; SK J3-1/17 are `VCC3V3_EXP` and J3-2/4 are `VCC5V0_EXP`. Leave all
-  of them unconnected; the SK powers from its own USB-C.
+- **No power rail between the boards.** AX7101 J11.2 is +5 V and J11.39/J11.40 are +3.3 V; SK J3-1/17 are `VCC3V3_EXP` and J3-2/4 are `VCC5V0_EXP`.
+
+  Leave all of them unconnected; the SK powers from its own USB-C.
 - Both ends are 3.3 V I/O (AX7101 banks 15/16 at 3.3 V; the SK J3 bank is 3.3 V),
   so no level shifter.
 - Put a 22-33 ohm series resistor in the BCLK wire (J11.6 -> J3-39), and scope
@@ -241,29 +235,29 @@ duplex variant above.
 Two on-board owners are released by `k3-am625-sk-tdm8-j3.dts`:
 
 * **`&epwm1` → disabled.** `EHRPWM1_B` is the same pad as `MCASP0_AXR0`.
-* **`&main_uart1` → disabled.** J3-39 and J3-12 are `UART1_TXD`/`UART1_RXD`, and
-  mainline marks that node `status = "reserved"` with the comment *"Main UART1
-  is used by TIFS firmware"*. Disabling the node stops **Linux** claiming the
-  pads, but it cannot stop the **TIFS firmware** — if the TIFS build on your
-  board emits trace there it keeps driving J3-39 as an output, against the
-  FPGA's BCLK. Scope J3-39 for UART traffic before you plug the cable in, and
-  put a 22–33 Ω series resistor in the BCLK wire either way.
+* **`&main_uart1` → disabled.** J3-39 and J3-12 are `UART1_TXD`/`UART1_RXD`, and mainline marks that node `status = "reserved"` with the comment *"Main UART1 is used by TIFS firmware"*.
 
-Other J3 electrical notes: the header is a **3.3 V** bank, `VCC3V3_EXP`
-(J3-1/17) and `VCC5V0_EXP` (J3-2/4) are switched by the expander's
-`EXP_PS_3V3_En` / `EXP_PS_5V0_En`, and J3-27/28 are `I2C0` with the HAT ID
-EEPROM on them — leave those alone. Keep the ribbon ≤ 15 cm and use the ground
-pins next to the signals, not only the ends.
+Disabling the node prevents Linux from claiming the pads. It cannot stop TIFS firmware trace output.
+
+If enabled, that trace still drives J3-39 against the FPGA BCLK.
+
+  Scope J3-39 for UART traffic before you plug the cable in, and put a 22–33 Ω series resistor in the BCLK wire either way.
+
+J3 uses 3.3 V signaling. Expander controls EXP_PS_3V3_En and EXP_PS_5V0_En switch VCC3V3_EXP at J3-1/17 and VCC5V0_EXP at J3-2/4.
+
+Leave J3-27/28 I2C0 alone; the HAT ID EEPROM uses it.
+
+Keep the ribbon ≤ 15 cm and use the ground pins next to the signals, not only the ends.
 
 ### USB side
 
-The gadget binds **usb0** (`31000000.usb`), the DRD behind the **USB-C port**,
-which on this board is also the power inlet. Both TDM8 device trees set
-`dr_mode = "peripheral"` so the gadget binds deterministically; PD is negotiated
-by the TPS6598x independently, so the board still powers up normally. Drop that
-override to go back to mainline's role switching. There is no USB3 PHY: the
-gadget runs USB 2.0 high-speed, and 8 ch × 4 B × 48 kHz = 192 B per 125 µs
-microframe against 1024 B available.
+The gadget binds **usb0** (`31000000.usb`), the DRD behind the **USB-C port**, which on this board is also the power inlet.
+
+Both TDM8 device trees set `dr_mode = "peripheral"` so the gadget binds deterministically; PD is negotiated by the TPS6598x independently, so the board still powers up normally.
+
+Drop that override to go back to mainline's role switching.
+
+There is no USB3 PHY: the gadget runs USB 2.0 high-speed, and 8 ch × 4 B × 48 kHz = 192 B per 125 µs microframe against 1024 B available.
 
 Sources for the pin tables: `SPRUJ40` *EVM User's Guide: SK-AM62, SK-AM62B,
 SK-AM62B-P1* Table 2-25, cross-checked against the `P11/P26/P33/P36 of J3`
@@ -274,11 +268,13 @@ and against `doc/board/ti/am62x_sk.rst` in U-Boot.
 
 ## 2. Clock and framing contract
 
-Identical to the MYIR link — see `README.tdm8-uac2.md` §2. In short: the FPGA
-owns the oscillator and is bit-clock and frame master, BCLK = 48 000 × 8 × 32 =
-12.288 MHz, FSYNC = 48 kHz, `dsp_a`, 8 × 32-bit slots with 24 valid bits
-left-justified (`S32_LE`). `TDM8_RATE` only tells software what to expect;
-nothing on the AM62x side can force a rate onto a link it does not clock.
+Identical to the MYIR link ;  see `README.tdm8-uac2.md` §2.
+
+The FPGA owns the oscillator and masters bit clock and frame sync. BCLK is 48000 × 8 × 32 = 12.288 MHz; FSYNC is 48 kHz.
+
+The format is dsp_a, eight 32-bit slots, with 24 valid bits left-justified in S32_LE.
+
+`TDM8_RATE` only tells software what to expect; nothing on the AM62x side can force a rate onto a link it does not clock.
 
 The McASP1 tree runs **synchronous** (no `ti,async-mode`) because `MCASP1_ACLKR`
 /`AFSR` are not wired. The J3 tree runs **asynchronous**, which is the whole
@@ -306,50 +302,52 @@ Shared with the MYIR board: `res/tdm8/kl-tdm8-dummy.c`,
 
 ### The BCDMA cyclic-RX kernel patch
 
-`res/tdm8/patches/0001-dmaengine-ti-k3-udma-count-bcdma-cyclic-rx-static-tr-z-in-bursts.patch` is a
-fix in `drivers/dma/ti/k3-udma.c`, and it applies to this board for
-the same reason it applies to the other two: the SoC, not the wiring. Without
-it an 8-channel capture dies after exactly one period with
-`read error: Input/output error`, whatever the period size.
+`res/tdm8/patches/0001-dmaengine-ti-k3-udma-count-bcdma-cyclic-rx-static-tr-z-in-bursts.patch` is a fix in `drivers/dma/ti/k3-udma.c`, and it applies to this board for the same reason it applies to the other two: the SoC, not the wiring.
 
-On a BCDMA `DEV_TO_MEM` cyclic channel the upstream driver programs the PDMA
-static TR Z (`BSTCNT`) in elements, but the PDMA counts it in bursts of `elcnt`
-elements. The two agree only while `elcnt` is 1. These boards set
-`rx-num-evt = <32>`, so McASP asks for 32-word bursts, the PDMA closes a packet
-only every 32 periods while every period's last TR carries EOP, and the cyclic
-TR descriptor retires after the first period. The patch computes Z per period
-in bursts, as the packet-mode branch already does, and keeps EOP on every RX
-period: that is what lets a BCDMA RX channel finish a teardown.
+Without it an 8-channel capture dies after exactly one period with `read error: Input/output error`, whatever the period size.
 
-The first version of this fix (kernel build `#5`, 2026-09-17) took EOP off RX
-instead. Capture ran, but every capture stop then timed out in
-`udma_synchronize()` (`chan<N> teardown timeout!`) and fell back to the hard
-channel reset. The alsaloop bridge restarts capture on every xrun, and on the
-PocketBeagle 2 that left CPU 0 in an interrupt livelock (RCU stall) seconds
-after the bridge started. This version (build `#6`, 2026-09-28) ran the bridge
-for 30 minutes with one teardown completion per capture stop and no stall.
+On a BCDMA `DEV_TO_MEM` cyclic channel the upstream driver programs the PDMA static TR Z (`BSTCNT`) in elements, but the PDMA counts it in bursts of `elcnt` elements.
 
-`res/tdm8/apply-tdm8-kernel.sh` stages it with the codec shim, so the `shim`
-phase of `build-tdm8-uac2-sk.sh` applies it and every kernel-building phase
-runs `shim` first. It is not a manual step, and nothing is committed into the
-`linux` submodule. Proof on the board:
+The two agree only while `elcnt` is 1.
+
+`rx-num-evt = <32>` requests 32-word McASP bursts. The PDMA closes a packet every 32 periods, but every period’s last TR carries EOP.
+
+That mismatch retires the cyclic descriptor after one period.
+
+The patch counts each period’s Z value in bursts, matching packet mode. It retains EOP on every RX period so BCDMA RX teardown can complete.
+
+The first version of this fix (kernel build `#5`, 2026-09-17) took EOP off RX instead.
+
+Capture ran, but every capture stop then timed out in `udma_synchronize()` (`chan<N> teardown timeout!`) and fell back to the hard channel reset.
+
+The alsaloop bridge restarts capture on every xrun, and on the PocketBeagle 2 that left CPU 0 in an interrupt livelock (RCU stall) seconds after the bridge started.
+
+This version (build `#6`, 2026-09-28) ran the bridge for 30 minutes with one teardown completion per capture stop and no stall.
+
+`res/tdm8/apply-tdm8-kernel.sh` stages it with the codec shim, so the `shim` phase of `build-tdm8-uac2-sk.sh` applies it and every kernel-building phase runs `shim` first.
+
+It is not a manual step, and nothing is committed into the `linux` submodule.
+
+Proof on the board:
 
 ```sh
 arecord -D hw:TDM8,0 -c8 -f S32_LE -r48000 -d3 /tmp/c.wav
 ls -l /tmp/c.wav        # exit 0 and exactly 4608044 bytes
 ```
 
-**No stop-time residue.** With this version a capture stop completes its
-teardown. A `chan<N> teardown timeout!` at stop, or an RCU stall on CPU 0 soon
-after the bridge starts, means the kernel still carries the build `#5`
-workaround: rebuild from the current `res/tdm8/patches/` and redeploy. `README.tdm8-pb2.md` section 3 has the full write-up.
+**No stop-time residue.** With this version a capture stop completes its teardown.
+
+A `chan<N> teardown timeout!` at stop, or an RCU stall on CPU 0 soon after the bridge starts, means the kernel still carries the build `#5` workaround: rebuild from the current `res/tdm8/patches/` and redeploy.
+
+`README.tdm8-pb2.md` section 3 has the full write-up.
 
 ### No device-tree injector here
 
-The MYIR board boots a vendor blob with no source and no `__symbols__`, which is
-why `res/tdm8/mk-tdm8-dtb.py` exists. Mainline carries `k3-am625-sk.dts`, so the
-SK trees are ordinary sources that `#include` it and are built by `dtc` in the
-normal way. Verify the delta at any time:
+The MYIR board boots a vendor blob with no source and no `__symbols__`, which is why `res/tdm8/mk-tdm8-dtb.py` exists.
+
+Mainline carries `k3-am625-sk.dts`, so the SK trees are ordinary sources that `#include` it and are built by `dtc` in the normal way.
+
+Verify the delta at any time:
 
 ```sh
 ./build-tdm8-uac2-sk.sh dtb
@@ -357,19 +355,17 @@ diff <(dtc -q -I dtb -O dts res/tdm8-sk/k3-am625-sk.dtb) \
      <(dtc -q -I dtb -O dts res/tdm8-sk/k3-am625-sk-tdm8.dtb)
 ```
 
-For the McASP1 tree that is: the model string, `dr_mode`, `tdm-slots 2 → 8`,
-`tx/rx-num-evt`, `status = "disabled"` on `codec_audio`, and the two new root
-nodes. `serial-dir` and the pinmux need no change at all — TI already has
-`1 0 2 0` and the four pads.
+For the McASP1 tree that is: the model string, `dr_mode`, `tdm-slots 2 → 8`, `tx/rx-num-evt`, `status = "disabled"` on `codec_audio`, and the two new root nodes.
+
+`serial-dir` and the pinmux need no change at all ;  TI already has `1 0 2 0` and the four pads.
 
 ### One kernel tree, two boards
 
-`build-tdm8-uac2.sh` (MYIR) and `build-tdm8-uac2-sk.sh` (SK) share `./linux` and
-each rewrites `linux/.config` in its `config` step. Run one board's `image` or
-`all` through to the end before starting the other's; switching boards means a
-full reconfigure and rebuild either way. The two kernels do *not* collide once
-built — `-tdm8` vs `-tdm8-sk` keeps `/lib/modules` and the staged `Image-*.gz`
-apart.
+`build-tdm8-uac2.sh` (MYIR) and `build-tdm8-uac2-sk.sh` (SK) share `./linux` and each rewrites `linux/.config` in its `config` step.
+
+Run one board's `image` or `all` through to the end before starting the other's; switching boards means a full reconfigure and rebuild either way.
+
+The two kernels do *not* collide once built ;  `-tdm8` vs `-tdm8-sk` keeps `/lib/modules` and the staged `Image-*.gz` apart.
 
 ---
 
@@ -392,13 +388,9 @@ BOARD=sk ./build-tdm8-uac2-sk.sh all
 Env: `KVER` (default `v7.1`), `BOARD` (ssh alias, default `sk`), `JOBS`,
 `CROSS_COMPILE` (default `aarch64-linux-gnu-`).
 
-`config` pulls `/proc/config.gz` from `$BOARD` if it answers and otherwise starts
-from plain `arm64 defconfig`, which already carries the whole K3 base. It then
-asserts that `SND_SOC_KL_TDM8_DUMMY`, `SND_SIMPLE_CARD`, `SND_SOC_DAVINCI_MCASP`,
-`USB_F_UAC2`, `USB_CONFIGFS` and `USB_DWC3_AM62` survived `olddefconfig`, and
-separately that `MMC_SDHCI_AM654`, `GPIO_PCA953X` and `REGULATOR_GPIO` are `=y` —
-the microSD's `vmmc` regulator hangs off the TCA6424 expander, so as modules the
-board cannot reach its own rootfs.
+`config` pulls `/proc/config.gz` from `$BOARD` if it answers and otherwise starts from plain `arm64 defconfig`, which already carries the whole K3 base.
+
+It then asserts that `SND_SOC_KL_TDM8_DUMMY`, `SND_SIMPLE_CARD`, `SND_SOC_DAVINCI_MCASP`, `USB_F_UAC2`, `USB_CONFIGFS` and `USB_DWC3_AM62` survived `olddefconfig`, and separately that `MMC_SDHCI_AM654`, `GPIO_PCA953X` and `REGULATOR_GPIO` are `=y` ; the microSD's `vmmc` regulator hangs off the TCA6424 expander, so as modules the board cannot reach its own rootfs.
 
 `deploy` writes a **new** `extlinux.conf` with `tdm8`, `tdm8-j3` and `notdm8` and
 keeps the original as `extlinux.conf.orig`.
@@ -410,7 +402,7 @@ This path leaves the rootfs alone. For `alsaloop`, `amixer`, `libsamplerate` and
 
 ## 5. Build it into the image
 
-Same ordering rules as `README.tdm8-uac2.md` §5 — the numbered steps there apply,
+Same ordering rules as `README.tdm8-uac2.md` §5 ;  the numbered steps there apply,
 with these substitutions:
 
 | MYIR | SK-AM62B-P1 |
@@ -455,11 +447,11 @@ arecord -D hw:TDM8,0 -c8 -f S32_LE -r48000 -d3 /tmp/c.wav
 ls -l /tmp/c.wav        # exit 0 and exactly 4608044 bytes
 ```
 
-### Step 0 — host prerequisites
+### Step 0 ;  host prerequisites
 
 See `README.prereq.md`. For this pipeline: an `aarch64-linux-gnu-` toolchain for
 the A53 side, `arm-none-linux-gnueabihf-` for the R5 SPL and OP-TEE, `bc`, `dtc`,
-`python3`, and — for step 5 — `sudo`, a loadable `loop` module, `mtools`,
+`python3`, and ;  for step 5 ;  `sudo`, a loadable `loop` module, `mtools`,
 `e2fsprogs` and `util-linux`.
 
 ```sh
@@ -467,7 +459,7 @@ which aarch64-linux-gnu-gcc arm-none-linux-gnueabihf-gcc dtc bc python3 mformat 
 grep -qw loop /proc/devices && echo "step 5 will work"
 ```
 
-### Step 1 — bootloaders
+### Step 1 ;  bootloaders
 
 ```sh
 ./build.sh SK
@@ -476,7 +468,7 @@ grep -qw loop /proc/devices && echo "step 5 will work"
 Produces `u-boot-official/out_sk/r5/tiboot3-am62x-{gp,hs-fs,hs}-evm.bin`,
 `out_sk/a53/tispl.bin` and `out_sk/a53/u-boot.img`.
 
-#### Which `tiboot3` — this matters, and it is board-specific
+#### Which `tiboot3` ;  this matters, and it is board-specific
 
 The three are different *containers*, not one image with three signatures
 (`arch/arm/dts/k3-am625-sk-binman.dtsi`):
@@ -487,19 +479,17 @@ The three are different *containers*, not one image with three signatures
 | `hs-fs` | `u_boot_spl_fs` | `…-hs-fs-enc.bin`, **encrypted**, + `-hs-fs-cert.bin` | `custMpk.pem` |
 | `hs` | `u_boot_spl` | `…-hs-enc.bin`, **encrypted**, + `-hs-cert.bin` | `custMpk.pem` |
 
-A GP device's ROM ignores the certificate but needs the GP TIFS build; an HS-FS
-device's ROM authenticates the certificate and needs the HS-FS TIFS. Neither
-boots the other's image, and the failure is **silent** — the ROM rejects it
-before anything reaches the UART, so a wrong `tiboot3.bin` looks like a dead
-board, not an error message.
+A GP device's ROM ignores the certificate but needs the GP TIFS build; an HS-FS device's ROM authenticates the certificate and needs the HS-FS TIFS.
 
-**Use the `hs-fs` image**: SK-AM62B-P1 ships HS-FS silicon, and binman symlinks
-`tiboot3.bin` to exactly that one. Do not take the symlink as proof on its own,
-though — the MYIR board in this same BSP symlinks `tiboot3.bin` to its *hs-fs*
-variant while actually being GP (`README.silcons`), which is why
-`build-spare-sd.sh` defaults to `tiboot3-am62x-gp-myc-am62x.bin` there.
+Cross-booting these images fails silently. ROM rejects the wrong tiboot3 before UART initialization, making the device appear dead rather than printing an error.
 
-Confirm on your own board from the U-Boot banner — `print_cpuinfo()` in
+**Use the `hs-fs` image**: SK-AM62B-P1 ships HS-FS silicon, and binman symlinks `tiboot3.bin` to exactly that one.
+
+A tiboot3 symlink alone does not establish silicon type. This BSP’s MYIR link names HS-FS despite that device being GP; see `README.silcons`.
+
+Its spare-card script therefore defaults explicitly to `tiboot3-am62x-gp-myc-am62x.bin`.
+
+Confirm on your own board from the U-Boot banner ;  `print_cpuinfo()` in
 `arch/arm/mach-k3/common.c` prints the device type after the family and
 revision:
 
@@ -507,10 +497,9 @@ revision:
 SoC:   AM62X SR1.0 HS-FS        <- or GP, or HS-SE
 ```
 
-Linux's `k3-socinfo.c` does not expose this in sysfs, so U-Boot is the place to
-look. If your board says **GP**, nothing needs rebuilding — `build.sh SK` made
-all three variants and `build-spare-sd.sh` just copies `$R5` to `::tiboot3.bin`,
-so swap that one file on the finished card:
+Linux's `k3-socinfo.c` does not expose this in sysfs, so U-Boot is the place to look.
+
+If your board says **GP**, nothing needs rebuilding ;  `build.sh SK` made all three variants and `build-spare-sd.sh` just copies `$R5` to `::tiboot3.bin`, so swap that one file on the finished card:
 
 ```sh
 mcopy -o -i res/spare-sd-sk/sk-am62b-tdm8.img@@1048576 \
@@ -519,7 +508,7 @@ mcopy -o -i res/spare-sd-sk/sk-am62b-tdm8.img@@1048576 \
 
 or pass `R5_NAME=tiboot3-am62x-gp-evm.bin` to step 5 and rebuild the image.
 
-### Step 2 — kernel, device trees, modules
+### Step 2 ;  kernel, device trees, modules
 
 ```sh
 ./build-tdm8-uac2-sk.sh image
@@ -530,14 +519,14 @@ board. Outputs: `linux/arch/arm64/boot/Image.gz`, `res/tdm8-sk/*.dtb`,
 `.kstage-tdm8-sk/lib/modules/7.1.0-tdm8-sk/`, and a staged
 `res/spare-sd-sk/boot/` with all three extlinux labels.
 
-### Step 3 — which variant starts at boot
+### Step 3 ;  which variant starts at boot
 
 `br2-external/board/ti-sk-am62b/rootfs-overlay/etc/tdm8/tdm8.env` ships
 `TDM8_ENABLE=yes` and `TDM8_DIRECTION=duplex`, matching the default `tdm8`
 (McASP1) label. If you are cabling to J3 instead, set `TDM8_DIRECTION=capture`
 **before** step 4 so the gadget advertises 8-in / 0-out.
 
-### Step 4 — rootfs
+### Step 4 ;  rootfs
 
 One Buildroot checkout, two boards: `.config` and `output/` are per build
 directory, so building the SK in `../buildroot` itself overwrites the MYIR ones.
@@ -549,7 +538,7 @@ make -C ../buildroot O=$PWD/../buildroot-sk \
 make -C ../buildroot O=$PWD/../buildroot-sk
 ```
 
-Images then land in `../buildroot-sk/images/` — note that is `<O>/images/`, not
+Images then land in `../buildroot-sk/images/` ;  note that is `<O>/images/`, not
 `<O>/output/images/`, which is what step 5's `ROOTTAR` has to point at.
 
 In-tree works too if you do not care about the MYIR `.config`:
@@ -561,9 +550,7 @@ make
 cd ../ti-sitara-am65x-bsp
 ```
 
-Re-run the defconfig line even on an existing tree — and note that **both**
-boards' defconfigs changed in this commit (they now list two overlay
-directories), so an old `.config` will silently miss `tdm8-uac2.sh`.
+Rerun defconfig even in existing trees. Both device defconfigs now list two overlays; an older .config silently omits tdm8-uac2.sh.
 
 ```sh
 tar tzf ../buildroot-sk/images/rootfs.tar.gz |
@@ -571,7 +558,7 @@ tar tzf ../buildroot-sk/images/rootfs.tar.gz |
 # expect 6 or more
 ```
 
-### Step 5 — the microSD image
+### Step 5 ;  the microSD image
 
 ```sh
 BOOTSRC=res/spare-sd-sk/boot \
@@ -582,10 +569,11 @@ ROOTTAR=../buildroot-sk/images/rootfs.tar.gz \
   ./build-spare-sd.sh res/spare-sd-sk/sk-am62b-tdm8.img
 ```
 
-`ROOTTAR` is not optional — without it the script falls back to the MYIR board
-snapshot. Use `../buildroot/output/images/rootfs.tar.gz` if you built in-tree. `KIMG_NAME` is only the presence check; the whole staged
-`res/spare-sd-sk/boot/` tree is copied, so the card boots `tdm8` by default with
-`tdm8-j3` and `notdm8` on the serial console.
+`ROOTTAR` is not optional ;  without it the script falls back to the MYIR board snapshot.
+
+Use `../buildroot/output/images/rootfs.tar.gz` if you built in-tree.
+
+`KIMG_NAME` is only the presence check; the whole staged `res/spare-sd-sk/boot/` tree is copied, so the card boots `tdm8` by default with `tdm8-j3` and `notdm8` on the serial console.
 
 The card comes out as MBR p1 = FAT32 (`tiboot3.bin`, `tispl.bin`, `u-boot.img`,
 `Image-*.gz`, `ti/*.dtb`, `extlinux/`) and p2 = ext4 rootfs. That is what the
@@ -593,11 +581,11 @@ SK's U-Boot wants: `boot_targets` starts at `mmc1`, and the extlinux bootmeth
 looks for `extlinux/extlinux.conf` under both `/` and `/boot/`.
 
 The A/B card (`build-spare-sd-ab.sh`) and the RAUC bundle are **not** ported to
-this board — `res/ab/boot.cmd`, the MYIR `fw_env.config` offsets and
+this board ;  `res/ab/boot.cmd`, the MYIR `fw_env.config` offsets and
 `etc/rauc/system.conf` are all MYIR-specific. The SK gets the single-slot image
 only.
 
-### Step 6 — verify, then flash
+### Step 6 ;  verify, then flash
 
 ```sh
 IMG=res/spare-sd-sk/sk-am62b-tdm8.img
@@ -615,7 +603,7 @@ ls .kstage-tdm8-sk/lib/modules/                                  # 7.1.0-tdm8-sk
 sudo dd if=$IMG of=/dev/sdX bs=4M conv=fsync status=progress
 ```
 
-Set the boot-mode switches to **SD** before powering up — `SW2: 01000000`,
+Set the boot-mode switches to **SD** before powering up ;  `SW2: 01000000`,
 `SW1: 11000010`, ON = 1 (U-Boot `doc/board/ti/am62x_sk.rst`). Console is the
 XDS110 USB debug port, `ttyS2`, 115200 8N1.
 
@@ -645,10 +633,9 @@ arecord -D hw:TDM8,0 --dump-hw-params -d1 /dev/null 2>&1 | grep -E 'CHANNELS|RAT
 dmesg | grep -iE 'mcasp|tdm8|simple-card|uac2'
 ```
 
-On the **J3** tree the stock card is still registered, so expect
-`0 [AM62x-SKEVM]`, `1 [TDM8]`, `2 [UAC2Gadget]` — which is why
-`/etc/tdm8/tdm8.env` looks cards up by **id**, not index. `aplay -D hw:TDM8,0`
-is expected to fail there: that device tree has no TX serializer.
+On the **J3** tree the stock card is still registered, so expect `0 [AM62x-SKEVM]`, `1 [TDM8]`, `2 [UAC2Gadget]` ;  which is why `/etc/tdm8/tdm8.env` looks cards up by **id**, not index.
+
+`aplay -D hw:TDM8,0` is expected to fail there: that device tree has no TX serializer.
 
 Proving the wire, and the host side, are exactly as in `README.tdm8-uac2.md` §6:
 
@@ -671,8 +658,8 @@ and the SK ships `TDM8_ENABLE=yes`:
 |---|---|---|
 | `TDM8_ENABLE` | `yes` | `S99usb_gadgets` builds the TDM8 gadget + bridge at boot |
 | `TDM8_DIRECTION` | `duplex` | `duplex` \| `capture` \| `playback`. `capture` = the J3 device tree: UAC2 becomes 8-in / 0-out and only the `to-host` alsaloop leg runs |
-| `TDM8_USB0_IP` | `192.168.7.11/24` | `.10` is the MYIR board, so the two can share a host |
-| `TDM8_ECM_DEV_ADDR` | `6a:65:62:6f:6f:10` | ditto, distinct from the MYIR gadget |
+| `TDM8_USB0_IP` | empty | set a private device address/prefix; empty leaves network configuration unchanged |
+| `TDM8_ECM_DEV_ADDR` | empty | kernel-generated unless a private overlay supplies the device MAC |
 
 ---
 
@@ -682,13 +669,13 @@ Everything in `README.tdm8-uac2.md` §9 applies. Board-specific additions:
 
 | Symptom | Cause |
 |---|---|
-| No `TDM8` card, `AM62x-SKEVM` present | the `notdm8` label was selected, or you are on the McASP1 tree and `codec_audio` won the race — check `cat /proc/device-tree/model` and the booted `fdt` |
-| `TDM8` card exists, every open blocks | FPGA not driving BCLK/FSYNC — or, on the McASP1 tree, the FET switch still has the codec on the bus. `gpioget $(gpiofind MCASP1_FET_EN)` |
+| No `TDM8` card, `AM62x-SKEVM` present | the `notdm8` label was selected, or you are on the McASP1 tree and `codec_audio` won the race ;  check `cat /proc/device-tree/model` and the booted `fdt` |
+| `TDM8` card exists, every open blocks | FPGA not driving BCLK/FSYNC ;  or, on the McASP1 tree, the FET switch still has the codec on the bus. `gpioget $(gpiofind MCASP1_FET_EN)` |
 | Capture is all zeros on the McASP1 tree | the FET is routing McASP1 to the codec or HDMI bridge instead of your cable |
 | J3 tree: BCLK looks like UART framing | the TIFS firmware is driving J3-39 (`UART1_TXD`). Scope it; disabling `&main_uart1` only stops Linux |
-| J3 tree: `aplay` fails with `Invalid argument` | expected — no TX serializer. Set `TDM8_DIRECTION=capture` |
+| J3 tree: `aplay` fails with `Invalid argument` | expected ;  no TX serializer. Set `TDM8_DIRECTION=capture` |
 | Host sees 8-in / 8-out on the J3 tree | `TDM8_DIRECTION` is still `duplex`; the OUT endpoint has nowhere to go |
-| No `UAC2Gadget` card | `cat /sys/kernel/config/usb_gadget/g/UDC` should read `31000000.usb`. If `/sys/class/udc` is empty, the Type-C port is not in device role — check `dr_mode = "peripheral"` made it into the booted tree |
+| No `UAC2Gadget` card | `cat /sys/kernel/config/usb_gadget/g/UDC` should read `31000000.usb`. If `/sys/class/udc` is empty, the Type-C port is not in device role ;  check `dr_mode = "peripheral"` made it into the booted tree |
 | Board does not reach its rootfs | `GPIO_PCA953X`/`REGULATOR_GPIO`/`MMC_SDHCI_AM654` must be `=y`; the microSD's `vmmc` is gated by the TCA6424 expander |
 | Boots the stock TI image instead | boot-mode switches, or U-Boot found `/boot/extlinux/extlinux.conf` on another partition first |
 
@@ -696,12 +683,8 @@ Everything in `README.tdm8-uac2.md` §9 applies. Board-specific additions:
 
 ## 9. Relationship to the MYIR board
 
-The two are independent targets in one tree: separate bootloader output dirs
-(`out_myir` / `out_sk`), separate Buildroot defconfigs, separate kernel releases,
-separate staged boot dirs and images. They share the `linux/` submodule, the
-codec shim, the TDM8 kernel fragment and the whole userspace bridge, so a fix to
-`tdm8-uac2.sh` or `kl-tdm8-dummy.c` lands on both.
+The two are independent targets in one tree: separate bootloader output dirs (`out_myir` / `out_sk`), separate Buildroot defconfigs, separate kernel releases, separate staged boot dirs and images.
 
-Running the same FPGA image against both boards is the point: the MYIR link is
-the one `README.tdm8-validation.md` logs, and the SK gives a second, independent
-McASP receiver to separate an FPGA problem from a board problem.
+They share the `linux/` submodule, the codec shim, the TDM8 kernel fragment and the whole userspace bridge, so a fix to `tdm8-uac2.sh` or `kl-tdm8-dummy.c` lands on both.
+
+Run the same FPGA image with both devices. The MYIR results are in `README.tdm8-validation.md`; SK provides an independent McASP receiver for separating FPGA and board faults.

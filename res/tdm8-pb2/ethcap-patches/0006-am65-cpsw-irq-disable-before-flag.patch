@@ -1,0 +1,60 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: disable the DMA IRQ before its flag
+
+The handlers set irq_disabled before disable_irq_nosync(). A TX poll that an
+AF_XDP wakeup runs on another CPU could then enable the line first: an
+unbalanced enable_irq warning, and the TX IRQ masked for good. Disable the
+line first and publish the flag with release/acquire.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -1436,8 +1436,8 @@
+ 	dev_dbg(common->dev, "%s num_rx:%d %d\n", __func__, num_rx, budget);
+ 
+ 	if (num_rx < budget && napi_complete_done(napi_rx, num_rx)) {
+-		if (flow->irq_disabled) {
+-			flow->irq_disabled = false;
++		if (smp_load_acquire(&flow->irq_disabled)) {
++			WRITE_ONCE(flow->irq_disabled, false);
+ 			if (unlikely(flow->rx_pace_timeout)) {
+ 				hrtimer_start(&flow->rx_hrtimer,
+ 					      ns_to_ktime(flow->rx_pace_timeout),
+@@ -1690,8 +1690,8 @@
+ 		/* the IRQ is only re-enabled if its handler disabled it: a
+ 		 * poll scheduled by an AF_XDP wakeup leaves it as it is
+ 		 */
+-		if (tx_chn->irq_disabled) {
+-			tx_chn->irq_disabled = false;
++		if (smp_load_acquire(&tx_chn->irq_disabled)) {
++			WRITE_ONCE(tx_chn->irq_disabled, false);
+ 			if (unlikely(tx_chn->tx_pace_timeout && !tdown)) {
+ 				hrtimer_start(&tx_chn->tx_hrtimer,
+ 					      ns_to_ktime(tx_chn->tx_pace_timeout),
+@@ -1714,8 +1714,12 @@
+ {
+ 	struct am65_cpsw_rx_flow *flow = dev_id;
+ 
+-	flow->irq_disabled = true;
++	/* disable first, then say so: a poll that sees irq_disabled (an AF_XDP wakeup can run it on another CPU
++	 * while the line is still enabled) must find the line already disabled, or its enable_irq() comes first,
++	 * is unbalanced, and the disable that follows leaves the line masked for good
++	 */
+ 	disable_irq_nosync(irq);
++	smp_store_release(&flow->irq_disabled, true);
+ 	napi_schedule(&flow->napi_rx);
+ 
+ 	return IRQ_HANDLED;
+@@ -1725,8 +1729,12 @@
+ {
+ 	struct am65_cpsw_tx_chn *tx_chn = dev_id;
+ 
+-	tx_chn->irq_disabled = true;
++	/* disable first, then say so: a poll that sees irq_disabled (an AF_XDP wakeup can run it on another CPU
++	 * while the line is still enabled) must find the line already disabled, or its enable_irq() comes first,
++	 * is unbalanced, and the disable that follows leaves the line masked for good
++	 */
+ 	disable_irq_nosync(irq);
++	smp_store_release(&tx_chn->irq_disabled, true);
+ 	napi_schedule(&tx_chn->napi_tx);
+ 
+ 	return IRQ_HANDLED;

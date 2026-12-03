@@ -1,0 +1,12 @@
+#!/bin/sh
+# ifup runs pre-up hooks before setting IFF_UP, including S40network.
+# Fail closed: never bring eth0 up with negotiated or forced pause.
+[ "${IFACE:-}" = eth0 ] || exit 0
+ethtool -A "$IFACE" autoneg off rx off tx off || exit 1
+pause=$(ethtool -a "$IFACE") || exit 1
+printf "%s\n" "$pause" | awk '
+/^[[:space:]]*Autonegotiate:/ { an=$2; n++ }
+/^[[:space:]]*RX:/ { rx=$2; n++ }
+/^[[:space:]]*TX:/ { tx=$2; n++ }
+END { exit !(n == 3 && an == "off" && rx == "off" && tx == "off") }
+' || { echo "eth0: pause policy refused; interface remains down" >&2; exit 1; }

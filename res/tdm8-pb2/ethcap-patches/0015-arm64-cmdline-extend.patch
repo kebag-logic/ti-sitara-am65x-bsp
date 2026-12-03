@@ -1,0 +1,18 @@
+Expose the existing OF command-line append mode on arm64.
+
+--- a/arch/arm64/Kconfig
++++ b/arch/arm64/Kconfig
+@@ -2391,6 +2391,13 @@
+ 	  the boot loader doesn't provide any, the default kernel command
+ 	  string provided in CMDLINE will be used.
+ 
++config CMDLINE_EXTEND
++	bool "Append the default kernel command string"
++	help
++	  Append CONFIG_CMDLINE to the bootloader arguments. Keep the
++	  bootloader root device and slot selection while adding parameters
++	  required by a kernel delivered through a rootfs-only update.
++
+ config CMDLINE_FORCE
+ 	bool "Always use the default kernel command string"
+ 	help

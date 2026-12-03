@@ -1,0 +1,18 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: 2048 TX descriptors per channel
+
+At about 128k frames/s the 500-descriptor TX pool lasts 4 ms. TX completions
+that arrive 4-19 ms late then run it dry, and the sender sees ENOBUFS.
+2048 descriptors cover those lags.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -146,7 +146,7 @@
+ 
+ #define AM65_CPSW_ALE_AGEOUT_DEFAULT	30
+ /* Number of TX/RX descriptors per channel/flow */
+-#define AM65_CPSW_MAX_TX_DESC	500
++#define AM65_CPSW_MAX_TX_DESC	2048
+ #define AM65_CPSW_MAX_RX_DESC	500
+ 
+ #define AM65_CPSW_NAV_PS_DATA_SIZE 16

@@ -1,4 +1,7 @@
 #!/bin/sh
+# Prepare the Buildroot target tree for boot and installed kernel modules.
+# Usage: post-build.sh TARGET_DIR (called by Buildroot).
+# Inputs: merged overlays and optional KL_MODDIR. Output: updated target files.
 
 # Buildroot post-build for the TI SK-AM62B-P1: make the init scripts + gadget
 # helpers executable, lock down /root/.ssh, and bake the cross-built kernel

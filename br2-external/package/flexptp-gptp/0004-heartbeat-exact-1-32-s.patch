@@ -1,0 +1,244 @@
+From 351a087259c5730b1aa53c4b18048451958bd7d9 Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Wed, 2 Dec 2026 09:19:46 +0100
+Subject: [PATCH] heartbeat exact 1 32 s
+
+---
+ linux/flexptp_options.h     |  4 +++-
+ src/flexptp/bmca.c          |  6 +++---
+ src/flexptp/gptp.c          |  2 +-
+ src/flexptp/master.c        |  6 +++---
+ src/flexptp/ptp_defs.h      | 13 +++++++++++--
+ src/flexptp/slave.c         |  2 +-
+ src/flexptp/task_ptp.c      |  9 ++++-----
+ src/flexptp/task_ptp.h      |  4 ++--
+ tests/conformance/checks.py | 36 ++++++++++++++++++++++++++++++++++++
+ 9 files changed, 64 insertions(+), 18 deletions(-)
+
+diff --git a/linux/flexptp_options.h b/linux/flexptp_options.h
+index bb67544..c953e2f 100644
+--- a/linux/flexptp_options.h
++++ b/linux/flexptp_options.h
+@@ -17,7 +17,9 @@
+ #define FLEXPTP_LINUX
+ #define PTP_HLT_INTERFACE
+ 
+-#define PTP_HEARTBEAT_TICKRATE_MS (31)
++// the heartbeat: exactly 1/32 s, so that every gPTP interval from 125 ms up is a whole number of ticks
++// (src/flexptp/ptp_defs.h, PTP_HEARTBEAT_TICK_US); the POSIX timer takes nanoseconds
++#define PTP_HEARTBEAT_TICK_US (31250)
+ 
+ // ---- messages: an Announce with a path trace of 63 entries (64 + 4 + 8 x 63 octets), so that the 62
+ // the BMCA keeps arrive whole and the status block is layout 3 (63 entries; gptp_status.h) ----
+diff --git a/src/flexptp/bmca.c b/src/flexptp/bmca.c
+index 2b17e9c..4d7eabf 100644
+--- a/src/flexptp/bmca.c
++++ b/src/flexptp/bmca.c
+@@ -99,7 +99,7 @@ void ptp_bmca_tick() {
+         }
+     } break;
+     case PTP_BMCA_LISTENING: {
+-        if (sd > (PTP_BMCA_LISTENING_TIMEOUT_MS / PTP_HEARTBEAT_TICKRATE_MS)) { // if the LISTENING state residence time has expired...
++        if (sd > FLEXPTP_MS_IN_TICKS(PTP_BMCA_LISTENING_TIMEOUT_MS)) { // if the LISTENING state residence time has expired...
+             if (master_mode_enabled && (bmCI == ourCI)) {                       // if it's us who takes the MASTER role...
+                 state = PTP_BMCA_PRE_MASTER;
+             } else {                                                              // if we should follow a remote master
+@@ -110,7 +110,7 @@ void ptp_bmca_tick() {
+         }
+     } break;
+     case PTP_BMCA_PRE_MASTER: {
+-        if (sd > (PTP_MASTER_QUALIFICATION_TIMEOUT * ptp_logi2ms(S.profile.logAnnouncePeriod) / PTP_HEARTBEAT_TICKRATE_MS)) {
++        if (sd > FLEXPTP_MS_IN_TICKS(PTP_MASTER_QUALIFICATION_TIMEOUT * ptp_logi2ms(S.profile.logAnnouncePeriod))) {
+             state = PTP_BMCA_MASTER;
+         }
+     } break;
+@@ -118,7 +118,7 @@ void ptp_bmca_tick() {
+         state = PTP_BMCA_SLAVE;
+     } break;
+     case PTP_BMCA_SLAVE: {
+-        if (S.bmca.masterTOCntr++ > (PTP_ANNOUNCE_RECEIPT_TIMEOUT * S.bmca.masterAnnPer_ms / PTP_HEARTBEAT_TICKRATE_MS)) { // if a master dropout is detected
++        if (S.bmca.masterTOCntr++ > FLEXPTP_MS_IN_TICKS(PTP_ANNOUNCE_RECEIPT_TIMEOUT * S.bmca.masterAnnPer_ms)) { // if a master dropout is detected
+             if (master_mode_enabled) {
+                 S.bmca.masterProps = S.capabilities; // let's assume we are the best MASTER for this time
+             } else {
+diff --git a/src/flexptp/gptp.c b/src/flexptp/gptp.c
+index 1230815..88a9de4 100644
+--- a/src/flexptp/gptp.c
++++ b/src/flexptp/gptp.c
+@@ -55,7 +55,7 @@ uint32_t ptp_gptp_log_to_us(int8_t logInterval) {
+ 
+ uint32_t ptp_gptp_log_to_ticks(int8_t logInterval) {
+     uint32_t us = ptp_gptp_log_to_us(logInterval);
+-    uint32_t tick_us = PTP_HEARTBEAT_TICKRATE_MS * 1000;
++    uint32_t tick_us = PTP_HEARTBEAT_TICK_US;
+ 
+     uint32_t ticks = (us + tick_us / 2) / tick_us;
+ 
+diff --git a/src/flexptp/master.c b/src/flexptp/master.c
+index 05967a6..53314b0 100644
+--- a/src/flexptp/master.c
++++ b/src/flexptp/master.c
+@@ -450,9 +450,9 @@ void ptp_master_update_intervals() {
+         return;
+     }
+ 
+-    S.master.syncTickPeriod = ptp_logi2ms(S.profile.logSyncPeriod) / PTP_HEARTBEAT_TICKRATE_MS;
+-    S.master.announceTickPeriod = ptp_logi2ms(S.profile.logAnnouncePeriod) / PTP_HEARTBEAT_TICKRATE_MS;
+-    S.master.pdelayReqTickPeriod = ptp_logi2ms((S.profile.logDelayReqPeriod == PTP_LOGPER_SYNCMATCHED) ? S.profile.logSyncPeriod : S.profile.logDelayReqPeriod) / PTP_HEARTBEAT_TICKRATE_MS;
++    S.master.syncTickPeriod = FLEXPTP_MS_IN_TICKS(ptp_logi2ms(S.profile.logSyncPeriod));
++    S.master.announceTickPeriod = FLEXPTP_MS_IN_TICKS(ptp_logi2ms(S.profile.logAnnouncePeriod));
++    S.master.pdelayReqTickPeriod = FLEXPTP_MS_IN_TICKS(ptp_logi2ms((S.profile.logDelayReqPeriod == PTP_LOGPER_SYNCMATCHED) ? S.profile.logSyncPeriod : S.profile.logDelayReqPeriod));
+ }
+ 
+ void ptp_master_enable() {
+diff --git a/src/flexptp/ptp_defs.h b/src/flexptp/ptp_defs.h
+index 30e5521..f3289a7 100644
+--- a/src/flexptp/ptp_defs.h
++++ b/src/flexptp/ptp_defs.h
+@@ -125,7 +125,15 @@ extern const uint8_t PTP_ETHERNET_PEER_DELAY[6]; ///< PTP's L2 Peer_Delay Ethern
+ #endif
+ 
+ #ifndef PTP_HEARTBEAT_TICKRATE_MS
+-#define PTP_HEARTBEAT_TICKRATE_MS (31) ///< Heartbeat ticking period
++#define PTP_HEARTBEAT_TICKRATE_MS (31) ///< Heartbeat ticking period, for a port whose timer takes milliseconds
++#endif
++
++#ifndef PTP_HEARTBEAT_TICK_US
++/// The heartbeat's exact period in microseconds, the unit of every tick conversion in the core. A port whose
++/// timer takes finer units sets it: the Linux daemon 31 250, 1/32 s. Only a period that divides 125 ms (and
++/// so every power-of-two interval from it up) sends the gPTP messages at their exact mean interval (IEEE
++/// 802.1AS-2020 10.7.2.1, 11.5.2.1): a 31 ms tick sends every 124 ms and 992 ms.
++#define PTP_HEARTBEAT_TICK_US (PTP_HEARTBEAT_TICKRATE_MS * 1000)
+ #endif
+ 
+ #ifndef PTP_PORT_ID
+@@ -235,7 +243,8 @@ extern const uint8_t PTP_ETHERNET_PEER_DELAY[6]; ///< PTP's L2 Peer_Delay Ethern
+ 
+ // ----------------
+ 
+-#define FLEXPTP_MS_TO_TICKS(ms) ((ms + (PTP_HEARTBEAT_TICKRATE_MS - 1)) / PTP_HEARTBEAT_TICKRATE_MS)  ///< Interval conversion between milliseconds and ticks
++#define FLEXPTP_MS_TO_TICKS(ms) (((uint32_t)(ms) * 1000u + (PTP_HEARTBEAT_TICK_US - 1)) / PTP_HEARTBEAT_TICK_US) ///< Ticks to cover a duration in milliseconds (rounded up)
++#define FLEXPTP_MS_IN_TICKS(ms) ((uint32_t)(ms) * 1000u / PTP_HEARTBEAT_TICK_US) ///< Whole ticks in a duration in milliseconds (rounded down)
+ 
+ #define FLEXPTP_RANDOM_TAGGED_MESSAGE_TTL_TICKS (20)
+ 
+diff --git a/src/flexptp/slave.c b/src/flexptp/slave.c
+index 8a07743..6a0e072 100644
+--- a/src/flexptp/slave.c
++++ b/src/flexptp/slave.c
+@@ -584,7 +584,7 @@ void ptp_slave_enable() {
+     S.slave.enabled = true;
+ 
+     if (S.profile.logDelayReqPeriod != PTP_LOGPER_SYNCMATCHED) {
+-        S.slave.delReqTickPeriod = ptp_logi2ms(S.profile.logDelayReqPeriod) / PTP_HEARTBEAT_TICKRATE_MS;
++        S.slave.delReqTickPeriod = FLEXPTP_MS_IN_TICKS(ptp_logi2ms(S.profile.logDelayReqPeriod));
+     }
+ }
+ 
+diff --git a/src/flexptp/task_ptp.c b/src/flexptp/task_ptp.c
+index f3cfaad..5a9d2b9 100644
+--- a/src/flexptp/task_ptp.c
++++ b/src/flexptp/task_ptp.c
+@@ -157,10 +157,10 @@ static PtpMsgBufBlock sRawTxMsgBufPool[TX_PACKET_FIFO_LENGTH];
+ // clang-format off
+ 
+ /**
+- * Provide the flexPTP with periodic ticks of PTP_HEARTBEAT_TICKRATE_MS intervals.
++ * Provide the flexPTP with periodic ticks of PTP_HEARTBEAT_TICK_US intervals.
+  * This function is only exposed if operating in FLEXPTP_OSLESS mode!
+  * 
+- * Call this function at PTP_HEARTBEAT_TICKRATE_MS intervals if operating in FLEXPTP_OSLESS
++ * Call this function at PTP_HEARTBEAT_TICK_US intervals if operating in FLEXPTP_OSLESS
+  * mode, otherwise flexPTP manages it.
+  */
+ #ifndef FLEXPTP_OSLESS
+@@ -239,7 +239,7 @@ void ptp_start_heartbeat_tmr() {
+ #elif defined(FLEXPTP_LINUX)
+     struct itimerspec its = {
+         .it_interval = {
+-            .tv_sec = PTP_HEARTBEAT_TICKRATE_MS / 1000, .tv_nsec = (PTP_HEARTBEAT_TICKRATE_MS % 1000) * 1000000},
++            .tv_sec = PTP_HEARTBEAT_TICK_US / 1000000, .tv_nsec = (PTP_HEARTBEAT_TICK_US % 1000000) * 1000},
+         .it_value = {.tv_sec = 1, .tv_nsec = 0} // just some non-zero value
+     };
+     timer_settime(sHeartBeatTmr, 0, &its, NULL);
+@@ -287,8 +287,7 @@ bool ptp_aux_timer_set(uint32_t period_us) {
+     if (period_us == 0) {
+         sAuxPeriodTicks = 0;
+     } else {
+-        uint32_t period_ms = (period_us + 500) / 1000;
+-        uint32_t ticks = (period_ms + PTP_HEARTBEAT_TICKRATE_MS / 2) / PTP_HEARTBEAT_TICKRATE_MS;
++        uint32_t ticks = (period_us + PTP_HEARTBEAT_TICK_US / 2) / PTP_HEARTBEAT_TICK_US;
+         sAuxPeriodTicks = MAX(ticks, 1);
+     }
+ 
+diff --git a/src/flexptp/task_ptp.h b/src/flexptp/task_ptp.h
+index ab65600..898e788 100644
+--- a/src/flexptp/task_ptp.h
++++ b/src/flexptp/task_ptp.h
+@@ -116,10 +116,10 @@ bool ptp_event_enqueue(const PtpCoreEvent * event);
+ 
+ #ifdef FLEXPTP_OSLESS
+ /**
+- * Provide the flexPTP with periodic ticks of PTP_HEARTBEAT_TICKRATE_MS intervals.
++ * Provide the flexPTP with periodic ticks of PTP_HEARTBEAT_TICK_US intervals.
+  * This function is only exposed if operating in FLEXPTP_OSLESS mode!
+  * 
+- * Call this function at PTP_HEARTBEAT_TICKRATE_MS intervals if operating in FLEXPTP_OSLESS
++ * Call this function at PTP_HEARTBEAT_TICK_US intervals if operating in FLEXPTP_OSLESS
+  * mode, otherwise flexPTP manages it.
+  */
+ void ptp_heartbeat_tmr_cb();
+diff --git a/tests/conformance/checks.py b/tests/conformance/checks.py
+index bf3f80a..b24ab35 100644
+--- a/tests/conformance/checks.py
++++ b/tests/conformance/checks.py
+@@ -803,6 +803,41 @@ def g3_path_trace(ctx: Context) -> list:
+     return out
+ 
+ 
++MEAN_TOL = 0.001                 # a mean message interval: +/-0.1 %, against the exact value
++
++
++def mean_interval(caps: list) -> float:
++    """The mean interval of a run of captures: the first to the last over their count, so only the two ends'
++    capture jitter enters it."""
++    return (caps[-1].ts - caps[0].ts) / 1e9 / (len(caps) - 1) if len(caps) > 1 else float("nan")
++
++
++def g3_mean_intervals(ctx: Context) -> list:
++    """G3.7 as grandmaster, the mean interval of Sync, Announce and Pdelay_Req over 10 s is the exact log
++    interval: 125 ms (-3), 1 s (0) and 1 s (0), within 0.1 % (IEEE 802.1AS-2020 10.7.2.1 and 11.5.2.1, a
++    mean interval; 11.5.2.3, 10.7.2.2 and 11.5.2.2 the defaults; Milan v1.2 4.2.6.2.2)."""
++    ctx.responder()
++    dut = ctx.dut()
++
++    if wait_master(dut) is None:
++        return [("G3.7", False, "never MASTER alone: %r" % dut.status())]
++
++    dut_id = dut.identity()
++    t0 = now_ns()
++    time.sleep(10.0)
++    out = []
++
++    for name, label, kind, nominal in (("G3.7a", "Sync", gptp.SYNC, 0.125), ("G3.7b", "Announce", gptp.ANNOUNCE, 1.0),
++                                       ("G3.7c", "Pdelay_Req", gptp.PDELAY_REQ, 1.0)):
++        caps = ctx.dut_frames(dut_id, types=kind, since=t0, domain=0)
++        mean = mean_interval(caps)
++        ok = len(caps) >= 9 and abs(mean - nominal) <= MEAN_TOL * nominal
++        out.append((name, ok, "%s: mean %.6f s over %d intervals, nominal %.3f s (%+.3f %%)" % (
++            label, mean, max(len(caps) - 1, 0), nominal, (mean / nominal - 1) * 100)))
++
++    return out
++
++
+ def _rates(ctx: Context, dut_id: bytes, seconds: float) -> dict:
+     t0 = now_ns()
+     time.sleep(seconds)
+@@ -1046,6 +1081,7 @@ CHECKS = [
+     ("g3-timeouts", g3_timeouts),
+     ("g3-foreign-sync", g3_foreign_sync),
+     ("g3-grandmaster", g3_grandmaster),
++    ("g3-mean-intervals", g3_mean_intervals),
+     ("g3-path-trace", g3_path_trace),
+     ("g4-signaling", g4_signaling),
+     ("g5-rsync-messages", g5_rsync_messages),

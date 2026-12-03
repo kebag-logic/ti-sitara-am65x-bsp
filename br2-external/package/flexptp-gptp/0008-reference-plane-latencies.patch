@@ -1,0 +1,248 @@
+From 05f0aa432e990ee55344ecdbf996f4f72381f0ed Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Wed, 2 Dec 2026 09:19:46 +0100
+Subject: [PATCH] reference plane latencies
+
+---
+ src/flexptp/cli_cmds.c           | 15 ++++++++
+ src/flexptp/ptp_types.h          |  2 ++
+ src/flexptp/settings_interface.c | 10 ++++++
+ src/flexptp/settings_interface.h | 16 +++++++++
+ src/flexptp/task_ptp.c           | 22 +++++++++++-
+ tests/conformance/checks.py      | 59 ++++++++++++++++++++++++++++++++
+ 6 files changed, 123 insertions(+), 1 deletion(-)
+
+diff --git a/src/flexptp/cli_cmds.c b/src/flexptp/cli_cmds.c
+index 4441ba6..a5c350d 100644
+--- a/src/flexptp/cli_cmds.c
++++ b/src/flexptp/cli_cmds.c
+@@ -41,6 +41,19 @@ static CMD_FUNCTION(CB_offset) {
+     return 0;
+ }
+ 
++static CMD_FUNCTION(CB_latency) {
++    if (argc == 2) {
++        ptp_set_latency(atoi(ppArgs[0]), atoi(ppArgs[1]));
++    } else if (argc != 0) {
++        return -1;
++    }
++
++    int32_t ingress, egress;
++    ptp_get_latency(&ingress, &egress);
++    MSG("> ingressLatency %d ns, egressLatency %d ns\n", ingress, egress);
++    return 0;
++}
++
+ static CMD_FUNCTION(CB_log) {
+     bool logEn = false;
+ 
+@@ -464,6 +477,7 @@ static CMD_FUNCTION(CB_rsync) {
+ enum PTP_CMD_IDS {
+     CMD_RESET,
+     CMD_OFFSET,
++    CMD_LATENCY,
+     CMD_LOG,
+     CMD_TIME,
+     CMD_MASTER,
+@@ -494,6 +508,7 @@ void ptp_register_cli_commands() {
+ #ifdef CLI_REG_CMD
+     sCmds[CMD_RESET] = CLI_REG_CMD("ptp reset \t\t\tReset PTP subsystem", 2, 0, CB_reset);
+     sCmds[CMD_OFFSET] = CLI_REG_CMD("ptp servo offset [offset_ns] \t\t\tSet or query clock offset", 3, 0, CB_offset);
++    sCmds[CMD_LATENCY] = CLI_REG_CMD("ptp latency [<ingress_ns> <egress_ns>] \t\t\tSet or query the timestamps' latencies to the reference plane", 2, 0, CB_latency);
+     sCmds[CMD_LOG] = CLI_REG_CMD("ptp log {def|corr|ts|info|locked|bmca|logid} {on|off} \t\t\tTurn on or off logging", 2, 2, CB_log);
+     sCmds[CMD_TIME] = CLI_REG_CMD("time [ns] \t\t\tPrint time", 1, 0, CB_time);
+     sCmds[CMD_MASTER] = CLI_REG_CMD("ptp master [[un]prefer] [clockid] \t\t\tMaster clock settings", 2, 0, CB_master);
+diff --git a/src/flexptp/ptp_types.h b/src/flexptp/ptp_types.h
+index a3b655c..20f741c 100644
+--- a/src/flexptp/ptp_types.h
++++ b/src/flexptp/ptp_types.h
+@@ -682,6 +682,8 @@ typedef struct {
+ 
+     struct {
+         TimestampI offset;      ///< PPS signal offset
++        int32_t ingressLatency_ns; ///< reference plane to the ingress timestamp point (IEEE 802.1AS-2011 8.4.3)
++        int32_t egressLatency_ns;  ///< egress timestamp point to the reference plane (IEEE 802.1AS-2011 8.4.3)
+         uint64_t clockIdentity; ///< clockIdentity calculated from MAC address
+     } hwoptions;                ///< Hardware options
+ 
+diff --git a/src/flexptp/settings_interface.c b/src/flexptp/settings_interface.c
+index 322c273..116fee0 100644
+--- a/src/flexptp/settings_interface.c
++++ b/src/flexptp/settings_interface.c
+@@ -21,6 +21,16 @@ int32_t ptp_get_clock_offset() {
+     return nsI(&S.hwoptions.offset);
+ }
+ 
++void ptp_set_latency(int32_t ingress_ns, int32_t egress_ns) {
++    S.hwoptions.ingressLatency_ns = ingress_ns;
++    S.hwoptions.egressLatency_ns = egress_ns;
++}
++
++void ptp_get_latency(int32_t *pIngress_ns, int32_t *pEgress_ns) {
++    *pIngress_ns = S.hwoptions.ingressLatency_ns;
++    *pEgress_ns = S.hwoptions.egressLatency_ns;
++}
++
+ void ptp_prefer_master_clock(uint64_t clockId) {
+     S.bmca.preventMasterSwitchOver = true;
+     S.bmca.masterProps.grandmasterClockIdentity = clockId;
+diff --git a/src/flexptp/settings_interface.h b/src/flexptp/settings_interface.h
+index 8c2ad4c..8d8011c 100644
+--- a/src/flexptp/settings_interface.h
++++ b/src/flexptp/settings_interface.h
+@@ -33,6 +33,22 @@ void ptp_set_clock_offset(int32_t offset); // set clock offset in nanoseconds
+  */
+ int32_t ptp_get_clock_offset();
+ 
++/**
++ * Set the latencies between the timestamp measurement plane and the reference plane, the boundary between the port
++ * and the medium (IEEE 802.1AS-2011 8.4.3, its NOTE 2): every egress timestamp is taken egress_ns later, and every
++ * ingress timestamp ingress_ns earlier. 0 and 0 (the default) take the timestamps as the hardware gives them.
++ *
++ * @param ingress_ns ingressLatency in nanoseconds
++ * @param egress_ns egressLatency in nanoseconds
++ */
++void ptp_set_latency(int32_t ingress_ns, int32_t egress_ns);
++
++/**
++ * @param pIngress_ns ingressLatency in nanoseconds
++ * @param pEgress_ns egressLatency in nanoseconds
++ */
++void ptp_get_latency(int32_t *pIngress_ns, int32_t *pEgress_ns);
++
+ /**
+  * Make the PTP engine to expect messages from a particular master.
+  * 
+diff --git a/src/flexptp/task_ptp.c b/src/flexptp/task_ptp.c
+index 5a9d2b9..6723f5b 100644
+--- a/src/flexptp/task_ptp.c
++++ b/src/flexptp/task_ptp.c
+@@ -11,6 +11,7 @@
+ #include "ptp_defs.h"
+ #include "ptp_types.h"
+ #include "settings_interface.h"
++#include "timeutils.h"
+ 
+ #include <flexptp_options.h>
+ #include <time.h>
+@@ -553,6 +554,21 @@ bool ptp_event_enqueue(const PtpCoreEvent *event) {
+     return ok;
+ }
+ 
++/**
++ * Move a timestamp from where the hardware took it to the reference plane (IEEE 802.1AS-2011 8.4.3, its NOTE 2):
++ * egressTimestamp = egressMeasuredTimestamp + egressLatency, ingressTimestamp = ingressMeasuredTimestamp -
++ * ingressLatency. A zero timestamp, a message's without one, stays zero.
++ */
++static void to_reference_plane(TimestampI *pTs, int32_t latency_ns) {
++    if ((latency_ns == 0) || ((pTs->sec == 0) && (pTs->nanosec == 0))) {
++        return;
++    }
++
++    TimestampI l;
++    nsToTsI(&l, latency_ns);
++    addTime(pTs, pTs, &l);
++}
++
+ // put ptp message onto processing queue
+ void ptp_receive_enqueue(const void *pPayload, uint32_t len, uint32_t ts_sec, uint32_t ts_ns, int tp) {
+     // only consider messages received on the matching transport layer
+@@ -907,9 +923,10 @@ fifo_pop(&sNotificationFIFO, &notification);
+                 CLILOG(S.logging.logid && S.logging.info, "[LOG-INFO] ");
+                 CLILOG(S.logging.info, "Transmit timestamp lost (%u), message released.\n", ts.uid);
+             } else if (pRawMsg != NULL) {
+-                // insert the timestamp
++                // insert the timestamp, moved from where it was taken to the reference plane
+                 pRawMsg->ts.sec = ts.seconds;
+                 pRawMsg->ts.nanosec = ts.nanoseconds;
++                to_reference_plane(&pRawMsg->ts, S.hwoptions.egressLatency_ns);
+ 
+                 // set the 'sent' flag
+                 msgb_set_sent(&sRawTxMsgBuf, pRawMsg);
+@@ -981,6 +998,9 @@ fifo_pop(&sNotificationFIFO, &notification);
+             // fetch message
+             RawPtpMessage *pRawMsg = msgb_get_by_uid(&sRawRxMsgBuf, uid);
+             if (pRawMsg != NULL) {
++                // the timestamp, moved from where it was taken to the reference plane
++                to_reference_plane(&pRawMsg->ts, -S.hwoptions.ingressLatency_ns);
++
+                 // process packet
+                 ptp_process_packet(pRawMsg);
+ 
+diff --git a/tests/conformance/checks.py b/tests/conformance/checks.py
+index 9f5a5b7..9b0c730 100644
+--- a/tests/conformance/checks.py
++++ b/tests/conformance/checks.py
+@@ -340,6 +340,64 @@ def g2_rate_delay(ctx: Context) -> list:
+     return out
+ 
+ 
++LATENCY_NS = 40_000                     # large against veth's jitter, so a shift of half of it stands out
++LATENCY_TOL_NS = 5_000
++
++
++def _settled(dut: Dut, gm_id: bytes) -> Optional[tuple]:
++    """(median meanLinkDelay, median clock error) of a DUT once it is a settled slave of the tester, or None."""
++    if wait_slave_to(dut, gm_id) is None:
++        return None
++
++    time.sleep(12.0)
++    since = time.monotonic()
++    mlds = []
++
++    while time.monotonic() < since + 4.0:
++        mlds.append(dut.status().meanLinkDelay_ns)
++        time.sleep(0.2)
++
++    errs = dut.vclock_errors(since)
++    return (median(mlds), median(errs)) if errs else None
++
++
++def g2_latency(ctx: Context) -> list:
++    """G2.5 the timestamps at the reference plane (IEEE 802.1AS-2011 8.4.3, its NOTE 2): with "ptp latency INGRESS
++    EGRESS" the egress timestamps are taken that much later and the ingress ones that much earlier. Against the same
++    DUT without them, its meanLinkDelay is (ingress + egress) / 2 less, and as a slave its clock settles
++    (ingress - egress) / 2 from the grandmaster's:
++    a: ingress 40 us: meanLinkDelay 20 us less, the clock 20 us ahead;
++    b: egress 40 us: meanLinkDelay 20 us less, the clock 20 us behind."""
++    ctx.responder()
++    gm = ctx.gm()
++    seen = {}
++
++    for name, config in (("base", []), ("G2.5a", ["ptp latency %d 0" % LATENCY_NS]),
++                         ("G2.5b", ["ptp latency 0 %d" % LATENCY_NS])):
++        dut = ctx.dut(config, offset_ns=0, drift_ppb=0)
++        seen[name] = _settled(dut, gm.identity)
++        dut.stop()
++
++    if seen["base"] is None:
++        return [("G2.5", False, "never a settled slave without latencies")]
++
++    mld0, err0 = seen["base"]
++    out = []
++
++    for name, sign in (("G2.5a", 1), ("G2.5b", -1)):
++        if seen[name] is None:
++            out.append((name, False, "never a settled slave"))
++            continue
++
++        d_mld = seen[name][0] - mld0
++        d_err = seen[name][1] - err0
++        ok = abs(d_mld + LATENCY_NS / 2) <= LATENCY_TOL_NS and abs(d_err - sign * LATENCY_NS / 2) <= LATENCY_TOL_NS
++        out.append((name, ok, "meanLinkDelay %+d ns (expected %+d), clock error %+d ns (expected %+d), against %d ns and %d ns" % (
++            d_mld, -LATENCY_NS // 2, d_err, sign * LATENCY_NS // 2, mld0, err0)))
++
++    return out
++
++
+ def _ascap_cycle(dut: Dut, cause: Callable, cure: Callable, drop_within: float) -> tuple:
+     """(dropped after s, back after s): asCapable goes away with cause(), returns with cure()."""
+     t0 = time.monotonic()
+@@ -1247,6 +1305,7 @@ CHECKS = [
+     ("g1-daemon", g1_daemon),
+     ("g2-cadence", g2_cadence),
+     ("g2-rate-delay", g2_rate_delay),
++    ("g2-latency", g2_latency),
+     ("g2-ascapable", g2_ascapable),
+     ("g2-responder", g2_responder),
+     ("g3-bmca", g3_bmca),
