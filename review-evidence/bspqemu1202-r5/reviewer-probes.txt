@@ -1,0 +1,116 @@
+# The round 4 reviewers' own probe scripts, run unchanged (private helper: one run per tree)
+# R987-4: probes/pin_contract_probe.py, probes/start_failure_probe.py; R988-4: independent_probes.py, cache_probe.py.
+# Each script takes a checkout (or its tests/virtual) and a scratch directory; scratch paths are shown as <SCRATCH>.
+
+# ===== round 4's tree (7ddcf2efd3ab398d476d261915963b46d8f3444f)
+## R987-4 pin_contract_probe.py at 7ddcf2e
+== A last on stop close
+   rc=0 stderr_lines=0
+   note: avb-gptp.sh (sha256 66d1a22bcdad6757a719d74e9508e61ca8ffd0134c7b3c2cf356dcc6d9b4b064): start(), lines 9-40, replaced: flexptpd -s (software timestamps; virtio has no PHC)
+   true start() lines 9-32; pin says 9-40; stop() deleted: True
+== B last before first
+   rc=0 stderr_lines=0
+   note: avb-shaper.sh (sha256 ff11d20ea7f2961d1b11df17463b9896c079462d19fe5525d767f909fb16490d): start(), lines 28-27, replaced: the stream VLAN only (virtio has no TX channels, PHY, mqprio or cbs)
+   start() definitions after the edit: 2; the board's start() comes last: True
+== C non-numeric last
+   rc=1 stderr_lines=2
+   stderr: sed: -e expression #1, char 4: extra characters after command
+   stderr: guest-profile: tests/virtual/profile-pins.txt: lines 9-32x of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765) are not its start()
+== D first zero
+   rc=1 stderr_lines=2
+   stderr: sed: -e expression #1, char 2: invalid usage of line address 0
+   stderr: guest-profile: tests/virtual/profile-pins.txt: lines 0-32 of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765) are not its start()
+== E three fields
+   rc=1 stderr_lines=1
+   stderr: guest-profile: tests/virtual/profile-pins.txt: lines 9- of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765) are not its start()
+== F absolute symlink to unlisted
+   rc=0 stderr_lines=0
+   unlisted target sha256 72c094fe1e0fbb23...; refused: False; target unchanged: True
+== G relative symlink to unlisted
+   rc=1 stderr_lines=1
+   stderr: guest-profile: avb-gptp.sh (sha256 72c094fe1e0fbb2368c036e6c87fde5388cc503071d6a35f54f3cf192e2b91ad) is not a version tests/virtual/profile-pins.txt lists; read its start() before listing it
+   refused: True
+== H listed 0750
+   rc=0 stderr_lines=0
+   note: avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): start(), lines 9-32, replaced: flexptpd -s (software timestamps; virtio has no PHC)
+   mode before: 0o750; mode after: 0o755
+
+counterexamples found: 5 (A, B: mistyped pins the pin check passes; C-E: refusals of more than one line; F: an unlisted version neither refused nor edited)
+## R987-4 start_failure_probe.py
+hang: QEMU did not start: QEMU never opened its console socket (QEMU exit status None; see <SCRATCH>/report-hang/qemu.log)
+killed: QEMU did not start: QEMU exited before it opened its console socket (QEMU exit status -9; see <SCRATCH>/report-killed/qemu.log)
+## R988-4 independent_probes.py
+{"host_ran": false, "one_line": true, "probe": "avb-gptp.sh-prefix", "refused": true, "unchanged": true}
+{"host_ran": false, "one_line": true, "probe": "avb-gptp.sh-suffix", "refused": true, "unchanged": true}
+{"host_ran": false, "one_line": true, "probe": "avb-gptp.sh-body", "refused": true, "unchanged": true}
+{"accepted": true, "prefix_identical": true, "probe": "avb-gptp.sh-bytes", "suffix_identical": true}
+{"host_ran": false, "one_line": true, "probe": "milan-bridge.sh-prefix", "refused": true, "unchanged": true}
+{"host_ran": false, "one_line": true, "probe": "milan-bridge.sh-suffix", "refused": true, "unchanged": true}
+{"host_ran": false, "one_line": true, "probe": "milan-bridge.sh-body", "refused": true, "unchanged": true}
+{"accepted": true, "prefix_identical": true, "probe": "milan-bridge.sh-bytes", "suffix_identical": true}
+{"host_ran": false, "one_line": true, "probe": "avb-shaper.sh-prefix", "refused": true, "unchanged": true}
+{"host_ran": false, "one_line": true, "probe": "avb-shaper.sh-suffix", "refused": true, "unchanged": true}
+{"host_ran": false, "one_line": true, "probe": "avb-shaper.sh-body", "refused": true, "unchanged": true}
+{"accepted": true, "prefix_identical": true, "probe": "avb-shaper.sh-bytes", "suffix_identical": true}
+{"probe": "wrong-name", "refused": true, "unchanged": true}
+{"accepted": true, "changed": true, "probe": "wrong-name-mutant"}
+{"exit": 0, "helper_preserved": false, "intended_last": 32, "pinned_last": 45, "probe": "wrong-brace"}
+{"invalidated": true, "probe": "cache-pin-change"}
+## R988-4 cache_probe.py
+{"revoked_pin_refused": true, "stale_guest_reused": false}
+
+# ===== the head (451a8586b6d71aa798ad24b842518175a1990c1e)
+## R987-4 pin_contract_probe.py at 451a858
+== A last on stop close
+   rc=1 stderr_lines=1
+   stderr: guest-profile: tests/virtual/profile-pins.txt: lines 9-40 of avb-gptp.sh (sha256 66d1a22bcdad6757a719d74e9508e61ca8ffd0134c7b3c2cf356dcc6d9b4b064) are not its start()
+   true start() lines 9-32; pin says 9-40; stop() deleted: False
+== B last before first
+   rc=1 stderr_lines=1
+   stderr: guest-profile: tests/virtual/profile-pins.txt: lines 28-27 of avb-shaper.sh (sha256 ff11d20ea7f2961d1b11df17463b9896c079462d19fe5525d767f909fb16490d) are not its start()
+   start() definitions after the edit: 1; the board's start() comes last: True
+== C non-numeric last
+   rc=1 stderr_lines=1
+   stderr: guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): '32x' is not a line number
+== D first zero
+   rc=1 stderr_lines=1
+   stderr: guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): '0' is not a line number
+== E three fields
+   rc=1 stderr_lines=1
+   stderr: guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): 3 fields, not 4
+== F absolute symlink to unlisted
+   rc=1 stderr_lines=1
+   stderr: guest-profile: /usr/sbin/avb-gptp.sh is a symbolic link; the profile edits nothing through one
+   unlisted target sha256 72c094fe1e0fbb23...; refused: True; target unchanged: True
+== G relative symlink to unlisted
+   rc=1 stderr_lines=1
+   stderr: guest-profile: /usr/sbin/avb-gptp.sh is a symbolic link; the profile edits nothing through one
+   refused: True
+== H listed 0750
+   rc=0 stderr_lines=0
+   note: avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): start(), lines 9-32, replaced: flexptpd -s (software timestamps; virtio has no PHC)
+   mode before: 0o750; mode after: 0o750
+
+counterexamples found: 0 (A, B: mistyped pins the pin check passes; C-E: refusals of more than one line; F: an unlisted version neither refused nor edited)
+## R987-4 start_failure_probe.py
+hang: QEMU did not start: QEMU did not open its console socket within 10 s (QEMU was still running, and was stopped; see <SCRATCH>/report-hang/qemu.log)
+killed: QEMU did not start: QEMU exited before it opened its console socket (QEMU was killed by signal 9; see <SCRATCH>/report-killed/qemu.log)
+## R988-4 independent_probes.py
+{"host_ran": false, "one_line": true, "probe": "avb-gptp.sh-prefix", "refused": true, "unchanged": true}
+{"host_ran": false, "one_line": true, "probe": "avb-gptp.sh-suffix", "refused": true, "unchanged": true}
+{"host_ran": false, "one_line": true, "probe": "avb-gptp.sh-body", "refused": true, "unchanged": true}
+{"accepted": true, "prefix_identical": true, "probe": "avb-gptp.sh-bytes", "suffix_identical": true}
+{"host_ran": false, "one_line": true, "probe": "milan-bridge.sh-prefix", "refused": true, "unchanged": true}
+{"host_ran": false, "one_line": true, "probe": "milan-bridge.sh-suffix", "refused": true, "unchanged": true}
+{"host_ran": false, "one_line": true, "probe": "milan-bridge.sh-body", "refused": true, "unchanged": true}
+{"accepted": true, "prefix_identical": true, "probe": "milan-bridge.sh-bytes", "suffix_identical": true}
+{"host_ran": false, "one_line": true, "probe": "avb-shaper.sh-prefix", "refused": true, "unchanged": true}
+{"host_ran": false, "one_line": true, "probe": "avb-shaper.sh-suffix", "refused": true, "unchanged": true}
+{"host_ran": false, "one_line": true, "probe": "avb-shaper.sh-body", "refused": true, "unchanged": true}
+{"accepted": true, "prefix_identical": true, "probe": "avb-shaper.sh-bytes", "suffix_identical": true}
+{"probe": "wrong-name", "refused": true, "unchanged": true}
+{"accepted": true, "changed": true, "probe": "wrong-name-mutant"}
+{"exit": 1, "helper_preserved": true, "intended_last": 32, "pinned_last": 45, "probe": "wrong-brace"}
+{"invalidated": true, "probe": "cache-pin-change"}
+## R988-4 cache_probe.py
+{"revoked_pin_refused": true, "stale_guest_reused": false}

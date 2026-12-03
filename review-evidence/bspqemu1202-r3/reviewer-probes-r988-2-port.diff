@@ -1,0 +1,40 @@
+--- probes.py
++++ probes-round3.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-"""Independent boundary probes for BSP virtual testing.
++"""Independent boundary probes for BSP virtual testing (R988-2's probes.py; avb.env rows ported to round 3).
+ 
+ Usage: python3 -I probes.py CHECKOUT SCRATCH
+ Writes disposable inputs only below SCRATCH. Assertions cover the stated
+@@ -84,7 +84,6 @@
+ print("PASS all incomplete identity cuts withheld by redactor, timeout and report")
+ 
+ for filename, original, changed in (
+-    ("etc/avb/avb.env", "AVB_XSK=1,2\n", "AVB_XDP=1,2\n"),
+     ("usr/sbin/avb-gptp.sh", fixture.GPTP, fixture.GPTP.replace("-i $IF", "-I $IF")),
+     ("usr/sbin/milan-bridge.sh", fixture.BRIDGE, fixture.BRIDGE.replace("-E ", "-D ")),
+     ("usr/sbin/avb-shaper.sh", fixture.SHAPER, fixture.SHAPER.replace("\tphy_prepare\n", "\tnew_duty\n")),
+@@ -103,6 +102,22 @@
+             p.tearDown()
+ 
+ 
++# Port for round 3: avb.env is never edited, so each of R988-2's four avb.env
++# variants must profile (exit 0) and stay byte-identical.
++for label, content in (("absent", "# no matching text\n"), ("duplicated", "AVB_XSK=1,2\n" * 2),
++                       ("commented", "# AVB_XSK=1,2\n"), ("changed", "AVB_XDP=1,2\n")):
++    p = fixture.Profile()
++    p.setUp()
++    try:
++        p.avb_stack({"etc/avb/avb.env": content})
++        outcome = p.profile()
++        assert outcome.returncode == 0, (label, outcome.stderr)
++        assert (p.root / "etc/avb/avb.env").read_text() == content, label
++        print(f"PASS profile keeps etc/avb/avb.env as the image has it: {label}")
++    finally:
++        p.tearDown()
++
++
+ class Gadget(fixture.SimulatedGuest):
+     """Independent status-record omissions and teardown failures."""
+     def __init__(self, missing=None, updates=None):

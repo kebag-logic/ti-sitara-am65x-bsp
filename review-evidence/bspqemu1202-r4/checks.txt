@@ -1,0 +1,68 @@
+# Static checks at head 7ddcf2efd3ab398d476d261915963b46d8f3444f
+
+## Privacy check of every added line (7791ccc923a98c70d86637df26a0a0ee7677bf16..head), run bare
+push-privacy-check: 0 private line(s) in 7791ccc923a98c70d86637df26a0a0ee7677bf16..HEAD
+
+## Added lines whose own text starts with '++' (a '+++'-skipping scan would miss them)
+0
+
+## git diff --check 7791ccc923a98c70d86637df26a0a0ee7677bf16..head (trailing whitespace)
+clean
+
+## Shell syntax at the head, as #34's tools/check_syntax.py reads it (on the trial merge below)
+tests/virtual/*.sh: each starts with #!/bin/sh, in check_syntax.py's table: sh -n and bash --posix -n
+#!/bin/sh tests/virtual/guest-profile.sh
+#!/bin/sh tests/virtual/host-deps.sh
+#!/bin/sh tests/virtual/public-image.sh
+#!/bin/sh tests/virtual/stage-root.sh
+
+## R987-2's scripts/undocumented.py on tests/virtual/*.py, test methods left out
+tests/virtual/checks.py:91 def __init__
+tests/virtual/machine.py:66 def __init__
+tests/virtual/machine.py:120 def __init__
+tests/virtual/machine.py:215 def __init__
+tests/virtual/selftest.py:215 def setUp
+tests/virtual/selftest.py:218 def tearDown
+tests/virtual/selftest.py:313 def setUp
+tests/virtual/selftest.py:316 def tearDown
+tests/virtual/selftest.py:616 def setUp
+tests/virtual/selftest.py:631 def tearDown
+tests/virtual/selftest.py:868 def __init__
+tests/virtual/selftest.py:902 def __init__
+tests/virtual/selftest.py:1105 def setUp
+tests/virtual/selftest.py:1113 def tearDown
+(left: constructors and unittest's setUp and tearDown; each class has its docstring)
+
+## R987-2's scripts/doc_paragraph_words.py on docs/virtual-testing.md
+0 paragraph(s) over 30 words
+
+## Commit messages: one line, no trailers
+3b72340997a6265f18a4d844014de9c1dc646a4b (80 characters, 1 line): tests/virtual: boot a built image under QEMU and run the control-plane smoke set
+b45eb5cf099600cdc7d89e6262edd9f1e4a14b02 (100 characters, 1 line): tests/virtual: check AEM replies and profile drift exactly, redact cut banners, exit 2 when no guest
+015799d4887b0737b50a2a5c6feaf909d3eec438 (69 characters, 1 line): tests/virtual: profile functions as bash parses them; name bad inputs
+a2a386255666f128bbe793fe1ce32ba8adc563f6 (70 characters, 1 line): tests/virtual: edit only pinned script versions; drop the shell reader
+7ddcf2efd3ab398d476d261915963b46d8f3444f (64 characters, 1 line): tests/virtual: test the refusal of an image without /etc/inittab
+Rounds 1 and 2 predate PR #34's 72-character rule; a squash merge keeps only the pull request's one-line title.
+
+## With PR #34 (head 7c1521007db5a496b32089e331dfa82df4e26419): the trial merge, then #34's checks on it
+git merge-tree --write-tree 7ddcf2e 7c15210: clean, no conflict, tree 2d30a88e73414c5ee8c768176cea1d0d0337c3c8
+### tools/check_public_text.py (#34) on this pull request's range
+public text: OK (7791ccc923a9..HEAD, 0 findings)
+### PR #32's documentation checkers on the merge (markdown-it-py from tools/requirements.txt, in a virtual environment)
+documentation style: OK (26 documents, 0 findings; markdown-it-py 4.0.0)
+documentation links: OK (26 documents, 0 findings; markdown-it-py 4.0.0)
+### tools/run_host_tests.sh (#34) on the merge (this host: sh is bash; the act runs use dash)
+syntax: 21 bash, 24 sh and 16 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+Ran 67 tests in 2.772s
+OK
+host tests: OK (0 failed)
+### tests/virtual/selftest.py on the merge
+OK
+
+## Real images at this head (run.py smoke, from a clean export of the head)
+public release image pb2-ethcap-2026.10.07-r2 (--require guest,configfs-gadget): exit 0; guest PASS, configfs-gadget PASS, the other four SKIP
+three unreleased Milan bridge RAUC bundles (--require all); in each, the three service scripts matched a line of profile-pins.txt,
+and profile.txt names the sha256 and the lines replaced:
+  two current builds: exit 0 and 0; all six checks PASS
+  the earlier build with the known control-relay defect: exit 1; relay-untag FAIL, the other five PASS
+Those bundles and their reports are not public.

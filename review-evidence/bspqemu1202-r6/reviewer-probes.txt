@@ -1,0 +1,170 @@
+# The round 5 reviewers' own probe and mutant scripts, run unchanged on round 5's tree, then on the head
+# R987-5: no_link_gap_probe.sh, own_mutants.py; R988-5: profile_contract_probe.py (under sh, and under Debian's
+# dash 0.5.12-2), own_mutants.py (from a copy: it writes its logs beside itself).
+# Scratch paths are shown as <scratch>, this lane's directory as <work>, a reviewer's packet as <key packet>.
+# Results at the head that differ from what the scripts expect, each by construction (findings-response.md,
+# "The reviewers' scripts"):
+#   R987-5's K1, K8, K10 and K12 are NOT APPLIED: their target lines were rewritten; mutants.py ports each
+#   (K1p, K8p, K10p, K12p), and each is killed.
+#   R988-5's own_mutants.py stops on virtual-test-guard's assertion: its target line was rewritten (row K1p).
+#   The .vt cases of both probes give rc=0 with the outside file untouched: the profile no longer uses those names.
+
+# ===== round 5's tree (451a8586b6d71aa798ad24b842518175a1990c1e)
+## R987-5 no_link_gap_probe.sh at 451a858
+control: rc=0 stderr=[] outside file untouched (mode 600, first line: outside-original)
+vt_early: rc=0 stderr=[] outside file CHANGED (mode 755, first line: #!/bin/sh)
+vt_profile: rc=0 stderr=[] outside file CHANGED (mode 600, first line: console: kernel messages kept off the console (dmesg -n 1), which the host types into)
+vt_ready: rc=0 stderr=[] outside file CHANGED (mode 755, first line: #!/bin/sh)
+inittab_vt: rc=0 stderr=[] outside file CHANGED (mode 600, first line: ::sysinit:/etc/virtual-test/early)
+fstab_vt: rc=0 stderr=[] outside file CHANGED (mode 600, first line: proc /proc proc defaults 0 0)
+## R988-5 profile_contract_probe.py (sh)
+{"case": "etc/virtual-test/profile.txt", "kind": "absolute", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/virtual-test/profile.txt", "kind": "relative", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/virtual-test/early", "kind": "absolute", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/virtual-test/early", "kind": "relative", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/virtual-test/ready", "kind": "absolute", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/virtual-test/ready", "kind": "relative", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/inittab.vt", "kind": "absolute", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/inittab.vt", "kind": "relative", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/fstab.vt", "kind": "absolute", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/fstab.vt", "kind": "relative", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "pin", "fields": "2\\nx 4", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '2\\nx' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2\\cx 4", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '2\\cx' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2 4\\nx", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '4\\nx' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2 4", "rc": 0, "stderr_lines": 0, "stderr": "", "service_changed": true, "mode": "0o750"}
+{"case": "pin", "fields": "2 7", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt: lines 2-7 of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa) are not its start()\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "0 4", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '0' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2 4 extra", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): 5 fields, not 4\n", "service_changed": false, "mode": "0o750"}
+## R988-5 profile_contract_probe.py (Debian dash 0.5.12-2, sha256 f5adb8bf...)
+{"case": "etc/virtual-test/profile.txt", "kind": "absolute", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/virtual-test/profile.txt", "kind": "relative", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/virtual-test/early", "kind": "absolute", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/virtual-test/early", "kind": "relative", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/virtual-test/ready", "kind": "absolute", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/virtual-test/ready", "kind": "relative", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/inittab.vt", "kind": "absolute", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/inittab.vt", "kind": "relative", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/fstab.vt", "kind": "absolute", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "etc/fstab.vt", "kind": "relative", "rc": 0, "outside_changed": true, "stderr": ""}
+{"case": "pin", "fields": "2\\nx 4", "rc": 1, "stderr_lines": 2, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '2\nx' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2\\cx 4", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '2", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2 4\\nx", "rc": 1, "stderr_lines": 2, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '4\nx' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2 4", "rc": 0, "stderr_lines": 0, "stderr": "", "service_changed": true, "mode": "0o750"}
+{"case": "pin", "fields": "2 7", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt: lines 2-7 of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa) are not its start()\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "0 4", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '0' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2 4 extra", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): 5 fields, not 4\n", "service_changed": false, "mode": "0o750"}
+## R987-5 own_mutants.py
+K1 no link check of etc/virtual-test: SURVIVED (rc 0; 0 failing: )
+K2 no_link checks the last component only: killed (rc 1; 2 failing: FAIL: test_no_path_is_edited_through_a_symbolic_link (__main__.Profile.test_no_path_is_edited_through_a_symbolic_link) (path='usr/sbin', target='/tmp/vt-profile-haq8rpfw/host-file'); FAIL: test_no_path_is_edited_through_a_symbolic_link (__main__.Profile.test_no_path_is_edited_through_a_symbolic_link) (path='usr/sbin', target='relative-target'))
+K3 leading zero accepted: killed (rc 1; 1 failing: FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='09 32'))
+K4 only the first number checked: killed (rc 1; 2 failing: FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 32x'); FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 -32'))
+K5 five fields accepted: killed (rc 1; 1 failing: FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 32 32'))
+K6 first line not checked: killed (rc 1; 1 failing: FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(10, 32)))
+K7 any closing brace after first accepted: killed (rc 1; 4 failing: FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(9, 31)); FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(9, 33)); FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(9, 36)))
+K8 chmod 755 back: killed (rc 1; 1 failing: FAIL: test_the_mode_is_kept (__main__.Profile.test_the_mode_is_kept))
+K9 version looked up by sha256 alone: killed (rc 1; 1 failing: FAIL: test_a_version_is_listed_for_its_own_name (__main__.Profile.test_a_version_is_listed_for_its_own_name))
+K10 skipped init scripts not link-checked: killed (rc 1; 2 failing: FAIL: test_no_path_is_edited_through_a_symbolic_link (__main__.Profile.test_no_path_is_edited_through_a_symbolic_link) (path='etc/init.d/S05growrootfs', target='/tmp/vt-profile-etoqk57t/host-file'); FAIL: test_no_path_is_edited_through_a_symbolic_link (__main__.Profile.test_no_path_is_edited_through_a_symbolic_link) (path='etc/init.d/S05growrootfs', target='relative-target'))
+K11 status read after stop: killed (rc 1; 1 failing: FAIL: test_smoke_exits_2_with_how_qemu_ended (__main__.StartFailure.test_smoke_exits_2_with_how_qemu_ended) (qemu='/tmp/vt-start-7jnjxlvk/silent'))
+K12 console wait message fixed at 10 s: killed (rc 1; 1 failing: FAIL: test_smoke_exits_2_with_how_qemu_ended (__main__.StartFailure.test_smoke_exits_2_with_how_qemu_ended) (qemu='/tmp/vt-start-nm50mm9n/silent'))
+K13 boot prints QEMU's reason for a signal too: killed (rc 1; 1 failing: FAIL: test_boot_exits_2_when_qemu_gives_no_guest (__main__.StartFailure.test_boot_exits_2_when_qemu_gives_no_guest) (qemu='/tmp/vt-start-r518a9an/killed-qemu'))
+K14 signal number not negated: killed (rc 1; 2 failing: FAIL: test_boot_exits_2_when_qemu_gives_no_guest (__main__.StartFailure.test_boot_exits_2_when_qemu_gives_no_guest) (qemu='/tmp/vt-start-c4by9fol/killed-qemu'); FAIL: test_smoke_exits_2_with_how_qemu_ended (__main__.StartFailure.test_smoke_exits_2_with_how_qemu_ended) (qemu='/tmp/vt-start-ld0v7_dv/killed'))
+K15 the stale-cache key ignores profile-pins.txt: killed (rc 1; 1 failing: FAIL: test_a_removed_pin_makes_the_guest_again (__main__.Prepare.test_a_removed_pin_makes_the_guest_again))
+K16 console wait unbounded by CONSOLE_WAIT: SURVIVED (rc 0; 0 failing: )
+14/16 killed
+## R988-5 own_mutants.py (run from a copy; it writes its logs beside itself)
+{"mutant": "name", "tests": ["Profile.test_a_version_is_listed_for_its_own_name"], "rc": 1, "verdict": "KILLED"}
+{"mutant": "cache-pin", "tests": ["Prepare.test_a_removed_pin_makes_the_guest_again"], "rc": 1, "verdict": "KILLED"}
+{"mutant": "link", "tests": ["Profile.test_no_path_is_edited_through_a_symbolic_link"], "rc": 1, "verdict": "KILLED"}
+{"mutant": "status", "tests": ["StartFailure.test_smoke_exits_2_with_how_qemu_ended"], "rc": 1, "verdict": "KILLED"}
+{"mutant": "virtual-test-guard", "tests": ["all 47"], "rc": 0, "verdict": "SURVIVED"}
+
+# ===== the head (cdc6bfdcccd74520c28beb48591f23f46e0ff064)
+## R987-5 no_link_gap_probe.sh at cdc6bfd
+control: rc=0 stderr=[] outside file untouched (mode 600, first line: outside-original)
+vt_early: rc=1 stderr=[guest-profile: /etc/virtual-test/early is a symbolic link; the profile reads and writes nothing through one|] outside file untouched (mode 600, first line: outside-original)
+vt_profile: rc=1 stderr=[guest-profile: /etc/virtual-test/profile.txt is a symbolic link; the profile reads and writes nothing through one|] outside file untouched (mode 600, first line: outside-original)
+vt_ready: rc=1 stderr=[guest-profile: /etc/virtual-test/ready is a symbolic link; the profile reads and writes nothing through one|] outside file untouched (mode 600, first line: outside-original)
+inittab_vt: rc=0 stderr=[] outside file untouched (mode 600, first line: outside-original)
+fstab_vt: rc=0 stderr=[] outside file untouched (mode 600, first line: outside-original)
+## R988-5 profile_contract_probe.py (sh)
+{"case": "etc/virtual-test/profile.txt", "kind": "absolute", "rc": 1, "outside_changed": false, "stderr": "guest-profile: /etc/virtual-test/profile.txt is a symbolic link; the profile reads and writes nothing through one\n"}
+{"case": "etc/virtual-test/profile.txt", "kind": "relative", "rc": 1, "outside_changed": false, "stderr": "guest-profile: /etc/virtual-test/profile.txt is a symbolic link; the profile reads and writes nothing through one\n"}
+{"case": "etc/virtual-test/early", "kind": "absolute", "rc": 1, "outside_changed": false, "stderr": "guest-profile: /etc/virtual-test/early is a symbolic link; the profile reads and writes nothing through one\n"}
+{"case": "etc/virtual-test/early", "kind": "relative", "rc": 1, "outside_changed": false, "stderr": "guest-profile: /etc/virtual-test/early is a symbolic link; the profile reads and writes nothing through one\n"}
+{"case": "etc/virtual-test/ready", "kind": "absolute", "rc": 1, "outside_changed": false, "stderr": "guest-profile: /etc/virtual-test/ready is a symbolic link; the profile reads and writes nothing through one\n"}
+{"case": "etc/virtual-test/ready", "kind": "relative", "rc": 1, "outside_changed": false, "stderr": "guest-profile: /etc/virtual-test/ready is a symbolic link; the profile reads and writes nothing through one\n"}
+{"case": "etc/inittab.vt", "kind": "absolute", "rc": 0, "outside_changed": false, "stderr": ""}
+{"case": "etc/inittab.vt", "kind": "relative", "rc": 0, "outside_changed": false, "stderr": ""}
+{"case": "etc/fstab.vt", "kind": "absolute", "rc": 0, "outside_changed": false, "stderr": ""}
+{"case": "etc/fstab.vt", "kind": "relative", "rc": 0, "outside_changed": false, "stderr": ""}
+{"case": "pin", "fields": "2\\nx 4", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '2\\nx' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2\\cx 4", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '2\\cx' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2 4\\nx", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '4\\nx' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2 4", "rc": 0, "stderr_lines": 0, "stderr": "", "service_changed": true, "mode": "0o750"}
+{"case": "pin", "fields": "2 7", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): lines 2-7 are not its start()\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "0 4", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '0' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2 4 extra", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): 5 fields, not 4\n", "service_changed": false, "mode": "0o750"}
+## R988-5 profile_contract_probe.py (Debian dash 0.5.12-2, sha256 f5adb8bf...)
+{"case": "etc/virtual-test/profile.txt", "kind": "absolute", "rc": 1, "outside_changed": false, "stderr": "guest-profile: /etc/virtual-test/profile.txt is a symbolic link; the profile reads and writes nothing through one\n"}
+{"case": "etc/virtual-test/profile.txt", "kind": "relative", "rc": 1, "outside_changed": false, "stderr": "guest-profile: /etc/virtual-test/profile.txt is a symbolic link; the profile reads and writes nothing through one\n"}
+{"case": "etc/virtual-test/early", "kind": "absolute", "rc": 1, "outside_changed": false, "stderr": "guest-profile: /etc/virtual-test/early is a symbolic link; the profile reads and writes nothing through one\n"}
+{"case": "etc/virtual-test/early", "kind": "relative", "rc": 1, "outside_changed": false, "stderr": "guest-profile: /etc/virtual-test/early is a symbolic link; the profile reads and writes nothing through one\n"}
+{"case": "etc/virtual-test/ready", "kind": "absolute", "rc": 1, "outside_changed": false, "stderr": "guest-profile: /etc/virtual-test/ready is a symbolic link; the profile reads and writes nothing through one\n"}
+{"case": "etc/virtual-test/ready", "kind": "relative", "rc": 1, "outside_changed": false, "stderr": "guest-profile: /etc/virtual-test/ready is a symbolic link; the profile reads and writes nothing through one\n"}
+{"case": "etc/inittab.vt", "kind": "absolute", "rc": 0, "outside_changed": false, "stderr": ""}
+{"case": "etc/inittab.vt", "kind": "relative", "rc": 0, "outside_changed": false, "stderr": ""}
+{"case": "etc/fstab.vt", "kind": "absolute", "rc": 0, "outside_changed": false, "stderr": ""}
+{"case": "etc/fstab.vt", "kind": "relative", "rc": 0, "outside_changed": false, "stderr": ""}
+{"case": "pin", "fields": "2\\nx 4", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '2\\nx' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2\\cx 4", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '2\\cx' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2 4\\nx", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '4\\nx' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2 4", "rc": 0, "stderr_lines": 0, "stderr": "", "service_changed": true, "mode": "0o750"}
+{"case": "pin", "fields": "2 7", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): lines 2-7 are not its start()\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "0 4", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): '0' is not a line number\n", "service_changed": false, "mode": "0o750"}
+{"case": "pin", "fields": "2 4 extra", "rc": 1, "stderr_lines": 1, "stderr": "guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b64ea7bef78ac2c25a8b9e5a218142898d4e619d3df0bb7968876bbf0c0f1efa): 5 fields, not 4\n", "service_changed": false, "mode": "0o750"}
+## R987-5 own_mutants.py
+K1 no link check of etc/virtual-test: NOT APPLIED (0 matches)
+K2 no_link checks the last component only: killed (rc 1; 20 failing: FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc', kind='absolute'); FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc', kind='relative out'); FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc', kind='relative inside'))
+K3 leading zero accepted: killed (rc 1; 3 failing: FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='09 32', shell='sh'); FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='09 32', shell='dash'); FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='09 32', shell='bash'))
+K4 only the first number checked: killed (rc 1; 12 failing: FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 32x', shell='sh'); FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 32x', shell='dash'); FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 32x', shell='bash'))
+K5 five fields accepted: killed (rc 1; 3 failing: FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 32 32', shell='sh'); FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 32 32', shell='dash'); FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 32 32', shell='bash'))
+K6 first line not checked: killed (rc 1; 1 failing: FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(10, 32)))
+K7 any closing brace after first accepted: killed (rc 1; 4 failing: FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(9, 31)); FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(9, 33)); FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(9, 36)))
+K8 chmod 755 back: NOT APPLIED (0 matches)
+K9 version looked up by sha256 alone: killed (rc 1; 1 failing: FAIL: test_a_version_is_listed_for_its_own_name (__main__.Profile.test_a_version_is_listed_for_its_own_name))
+K10 skipped init scripts not link-checked: NOT APPLIED (0 matches)
+K11 status read after stop: killed (rc 1; 1 failing: FAIL: test_smoke_exits_2_with_how_qemu_ended (__main__.StartFailure.test_smoke_exits_2_with_how_qemu_ended) (qemu='/tmp/vt-start-oz63znsc/silent'))
+K12 console wait message fixed at 10 s: NOT APPLIED (0 matches)
+K13 boot prints QEMU's reason for a signal too: killed (rc 1; 1 failing: FAIL: test_boot_exits_2_when_qemu_gives_no_guest (__main__.StartFailure.test_boot_exits_2_when_qemu_gives_no_guest) (qemu='/tmp/vt-start-t9wzbpts/killed-qemu'))
+K14 signal number not negated: killed (rc 1; 2 failing: FAIL: test_boot_exits_2_when_qemu_gives_no_guest (__main__.StartFailure.test_boot_exits_2_when_qemu_gives_no_guest) (qemu='/tmp/vt-start-hbxwlm_7/killed-qemu'); FAIL: test_smoke_exits_2_with_how_qemu_ended (__main__.StartFailure.test_smoke_exits_2_with_how_qemu_ended) (qemu='/tmp/vt-start-vmgkd47l/killed'))
+K15 the stale-cache key ignores profile-pins.txt: killed (rc 1; 1 failing: FAIL: test_a_removed_pin_makes_the_guest_again (__main__.Prepare.test_a_removed_pin_makes_the_guest_again))
+K16 console wait unbounded by CONSOLE_WAIT: killed (rc 1; 1 failing: FAIL: test_smoke_exits_2_with_how_qemu_ended (__main__.StartFailure.test_smoke_exits_2_with_how_qemu_ended) (qemu='/tmp/vt-start-nl8_3n3c/silent'))
+12/16 killed
+## R988-5 own_mutants.py (run from a copy; it writes its logs beside itself)
+{"mutant": "name", "tests": ["Profile.test_a_version_is_listed_for_its_own_name"], "rc": 1, "verdict": "KILLED"}
+{"mutant": "cache-pin", "tests": ["Prepare.test_a_removed_pin_makes_the_guest_again"], "rc": 1, "verdict": "KILLED"}
+{"mutant": "link", "tests": ["Profile.test_no_path_is_edited_through_a_symbolic_link"], "rc": 1, "verdict": "KILLED"}
+{"mutant": "status", "tests": ["StartFailure.test_smoke_exits_2_with_how_qemu_ended"], "rc": 1, "verdict": "KILLED"}
+Traceback (most recent call last):
+  File "<scratch>/r988/own_mutants.py", line 63, in <module>
+    for result in pool.map(probe, cases):
+                  ~~~~~~~~^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/concurrent/futures/_base.py", line 645, in result_iterator
+    yield _result_or_cancel(fs.pop())
+          ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  File "/usr/lib/python3.14/concurrent/futures/_base.py", line 312, in _result_or_cancel
+    return fut.result(timeout)
+           ~~~~~~~~~~^^^^^^^^^
+  File "/usr/lib/python3.14/concurrent/futures/_base.py", line 447, in result
+    return self.__get_result()
+           ~~~~~~~~~~~~~~~~~^^
+  File "/usr/lib/python3.14/concurrent/futures/_base.py", line 396, in __get_result
+    raise self._exception
+  File "/usr/lib/python3.14/concurrent/futures/thread.py", line 86, in run
+    result = ctx.run(self.task)
+  File "/usr/lib/python3.14/concurrent/futures/thread.py", line 73, in run
+    return fn(*args, **kwargs)
+  File "<scratch>/r988/own_mutants.py", line 51, in probe
+    assert original.count(before) == 1, (name, original.count(before))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: ('virtual-test-guard', 0)

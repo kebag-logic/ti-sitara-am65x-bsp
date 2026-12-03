@@ -1,0 +1,65 @@
+{"id": "M1", "verdict": "KILLED", "rc": 1, "meaning": "identify's FAIL path crashes instead of stating its reason", "tail": "FAILED (failures=1)"}
+{"id": "M2", "verdict": "KILLED", "rc": 1, "meaning": "error tail cut before redaction", "tail": "FAILED (failures=1)"}
+{"id": "M4", "verdict": "KILLED", "rc": 1, "meaning": "adp-discovery SKIP no longer names the daemon", "tail": "FAILED (failures=1)"}
+{"id": "M5", "verdict": "KILLED", "rc": 1, "meaning": "responses to another controller accepted", "tail": "FAILED (failures=1)"}
+{"id": "M6", "verdict": "KILLED", "rc": 1, "meaning": "control: ENTITY/ADP entity_id comparison removed", "tail": "FAILED (failures=2)"}
+{"id": "M7", "verdict": "KILLED", "rc": 1, "meaning": "a banner cut before its parenthesis is not withheld", "tail": "FAILED (failures=2)"}
+{"id": "M8", "verdict": "KILLED", "rc": 1, "meaning": "AEM target_entity_id unchecked", "tail": "FAILED (failures=1)"}
+{"id": "M9", "verdict": "KILLED", "rc": 1, "meaning": "AEM source MAC unchecked", "tail": "FAILED (failures=1)"}
+{"id": "M10", "verdict": "KILLED", "rc": 1, "meaning": "AEM destination unchecked", "tail": "FAILED (failures=1)"}
+{"id": "M11", "verdict": "KILLED", "rc": 1, "meaning": "AEM version bits unchecked", "tail": "FAILED (failures=4)"}
+{"id": "M12", "verdict": "KILLED", "rc": 1, "meaning": "ADP version bits unchecked", "tail": "FAILED (failures=1)"}
+{"id": "M13", "verdict": "KILLED", "rc": 1, "meaning": "READ_DESCRIPTOR response identity unchecked", "tail": "FAILED (failures=4)"}
+{"id": "M14", "verdict": "KILLED", "rc": 1, "meaning": "CONTROL read from configuration 0", "tail": "FAILED (failures=1)"}
+{"id": "M15", "verdict": "KILLED", "rc": 1, "meaning": "descriptor_counts may overlap the header", "tail": "FAILED (failures=3)"}
+{"id": "M16", "verdict": "KILLED", "rc": 1, "meaning": "short CONTROL accepted", "tail": "FAILED (failures=1, errors=1)"}
+{"id": "M17", "verdict": "KILLED", "rc": 1, "meaning": "CONTROL values_offset unchecked", "tail": "FAILED (failures=3)"}
+{"id": "M18", "verdict": "KILLED", "rc": 1, "meaning": "current_configuration unchecked", "tail": "FAILED (failures=1)"}
+{"id": "M19", "verdict": "KILLED", "rc": 1, "meaning": "ADP's identify_control_index not checked against the IDENTIFY controls", "tail": "FAILED (failures=1)"}
+{"id": "M20", "verdict": "KILLED", "rc": 1, "meaning": "ADP reply destination unchecked", "tail": "FAILED (failures=1)"}
+{"id": "M21", "verdict": "KILLED", "rc": 1, "meaning": "gadget-up failure not tied to the absent UDC", "tail": "FAILED (failures=1)"}
+{"id": "M22", "verdict": "KILLED", "rc": 1, "meaning": "missing gadget status lines unchecked", "tail": "FAILED (failures=1)"}
+{"id": "M23", "verdict": "KILLED", "rc": 1, "meaning": "failed teardown status unchecked", "tail": "FAILED (failures=1)"}
+{"id": "M24", "verdict": "KILLED", "rc": 1, "meaning": "dependent SKIP no longer names the piece", "tail": "FAILED (failures=2)"}
+{"id": "M26", "verdict": "KILLED", "rc": 1, "meaning": "gPTP keeps hardware timestamps", "tail": "FAILED (failures=2)"}
+{"id": "M27", "verdict": "KILLED", "rc": 1, "meaning": "the profiled bridge loses -S 0", "tail": "FAILED (failures=1)"}
+{"id": "M28", "verdict": "KILLED", "rc": 1, "meaning": "a failed staging tool escapes as a traceback", "tail": "FAILED (failures=2, errors=1)"}
+{"id": "M29", "verdict": "KILLED", "rc": 1, "meaning": "a QEMU start failure escapes run.smoke", "tail": "FAILED (errors=2)"}
+{"id": "M30", "verdict": "KILLED", "rc": 1, "meaning": "a failed start leaves its sockets behind", "tail": "FAILED (failures=7)"}
+{"id": "M31", "verdict": "KILLED", "rc": 1, "meaning": "an unbindable frame socket leaves its directory behind", "tail": "FAILED (failures=1)"}
+{"id": "M32", "verdict": "KILLED", "rc": 1, "meaning": "report details unredacted", "tail": "FAILED (failures=1)"}
+{"id": "M33", "verdict": "KILLED", "rc": 1, "meaning": "the tool's reason is dropped", "tail": "FAILED (failures=2)"}
+{"id": "N9", "verdict": "KILLED", "rc": 1, "meaning": "damaged compressed input escapes as a traceback", "tail": "FAILED (failures=1, errors=5)"}
+{"id": "N10", "verdict": "KILLED", "rc": 1, "meaning": "an unreadable cache record escapes", "tail": "FAILED (errors=2)"}
+{"id": "N11", "verdict": "KILLED", "rc": 1, "meaning": "a cache record of another shape is trusted", "tail": "FAILED (errors=1)"}
+{"id": "N12", "verdict": "KILLED", "rc": 1, "meaning": "R23: unknown --require names accepted", "tail": "FAILED (failures=1)"}
+{"id": "N13", "verdict": "KILLED", "rc": 1, "meaning": "boot passes QEMU's error status through", "tail": "FAILED (failures=2)"}
+{"id": "N14", "verdict": "KILLED", "rc": 1, "meaning": "several IDENTIFY controls with no valid index accepted", "tail": "FAILED (failures=1)"}
+{"id": "N15", "verdict": "KILLED", "rc": 1, "meaning": "ADP's valid index no longer picks among several", "tail": "FAILED (failures=3)"}
+{"id": "N16", "verdict": "KILLED", "rc": 1, "meaning": "R21: control_data_length below 12 accepted", "tail": "FAILED (failures=1)"}
+{"id": "N17", "verdict": "KILLED", "rc": 1, "meaning": "R22: IDENTIFY response with extra octets", "tail": "FAILED (failures=1, errors=1)"}
+{"id": "N18", "verdict": "KILLED", "rc": 1, "meaning": "R24: stale frames not drained before discovery", "tail": "FAILED (failures=1)"}
+{"id": "R1", "verdict": "KILLED", "rc": 1, "meaning": "a version with a listed name but another sha256 is edited", "tail": "FAILED (failures=146)"}
+{"id": "R2", "verdict": "KILLED", "rc": 1, "meaning": "an unlisted version is left as it is, not refused", "tail": "FAILED (failures=146)"}
+{"id": "R3", "verdict": "KILLED", "rc": 1, "meaning": "a pin naming other lines is applied", "tail": "FAILED (failures=3)"}
+{"id": "R4", "verdict": "KILLED", "rc": 1, "meaning": "a pin whose last line is not start()'s closing brace is applied", "tail": "FAILED (failures=2)"}
+{"id": "R5", "verdict": "KILLED", "rc": 1, "meaning": "a pin whose first line is not start() { is applied", "tail": "FAILED (failures=1)"}
+{"id": "R6", "verdict": "KILLED", "rc": 1, "meaning": "the board's start() { line is kept above the virtual one", "tail": "FAILED (failures=4)"}
+{"id": "R7", "verdict": "KILLED", "rc": 1, "meaning": "the board's closing brace is kept below the virtual start()", "tail": "FAILED (failures=4)"}
+{"id": "R8", "verdict": "KILLED", "rc": 1, "meaning": "the edit is never written", "tail": "FAILED (failures=3)"}
+{"id": "R9", "verdict": "KILLED", "rc": 1, "meaning": "profile.txt no longer names the version it edited", "tail": "FAILED (failures=3)"}
+{"id": "R10", "verdict": "KILLED", "rc": 1, "meaning": "the profiled bridge keeps AF_XDP (-x)", "tail": "FAILED (failures=1)"}
+{"id": "R11", "verdict": "KILLED", "rc": 1, "meaning": "the profiled shaper no longer makes the stream VLAN", "tail": "FAILED (failures=1)"}
+{"id": "R12", "verdict": "KILLED", "rc": 1, "meaning": "a QEMU a signal killed is reported as an exit status", "tail": "FAILED (failures=1)"}
+{"id": "R13", "verdict": "KILLED", "rc": 1, "meaning": "R987-3's U01: a QEMU a signal killed is exit 0", "tail": "FAILED (failures=1)"}
+{"id": "R14", "verdict": "KILLED", "rc": 1, "meaning": "the decompression error is not named by its module", "tail": "FAILED (failures=3)"}
+{"id": "R15", "verdict": "KILLED", "rc": 1, "meaning": "a QEMU that started and exited does not say where its reason is", "tail": "FAILED (failures=1)"}
+{"id": "R16", "verdict": "KILLED", "rc": 1, "meaning": "an image without /etc/inittab is refused for another reason", "tail": "FAILED (failures=1)"}
+{"id": "E1-equivalent", "verdict": "KILLED", "rc": 1, "meaning": "ignore sv bit", "tail": "FAILED (failures=3)"}
+{"id": "E2-equivalent", "verdict": "KILLED", "rc": 1, "meaning": "ignore command identity", "tail": "FAILED (failures=1)"}
+{"id": "E3-equivalent", "verdict": "KILLED", "rc": 1, "meaning": "ignore unsolicited response", "tail": "FAILED (failures=1)"}
+{"id": "E4-equivalent", "verdict": "KILLED", "rc": 1, "meaning": "ignore upper control offset", "tail": "FAILED (failures=1)"}
+{"id": "E5-equivalent", "verdict": "KILLED", "rc": 1, "meaning": "ignore leftover gadget", "tail": "FAILED (failures=1)"}
+{"id": "OWN-index", "verdict": "PATTERN_MISSING", "count": 0}
+{"id": "OWN-cache", "verdict": "PATTERN_MISSING", "count": 0}
+{"published_killed": 57, "published_total": 57, "own": [{"id": "E1-equivalent", "verdict": "KILLED", "rc": 1, "meaning": "ignore sv bit", "tail": "FAILED (failures=3)"}, {"id": "E2-equivalent", "verdict": "KILLED", "rc": 1, "meaning": "ignore command identity", "tail": "FAILED (failures=1)"}, {"id": "E3-equivalent", "verdict": "KILLED", "rc": 1, "meaning": "ignore unsolicited response", "tail": "FAILED (failures=1)"}, {"id": "E4-equivalent", "verdict": "KILLED", "rc": 1, "meaning": "ignore upper control offset", "tail": "FAILED (failures=1)"}, {"id": "E5-equivalent", "verdict": "KILLED", "rc": 1, "meaning": "ignore leftover gadget", "tail": "FAILED (failures=1)"}, {"id": "OWN-index", "verdict": "PATTERN_MISSING", "count": 0}, {"id": "OWN-cache", "verdict": "PATTERN_MISSING", "count": 0}]}

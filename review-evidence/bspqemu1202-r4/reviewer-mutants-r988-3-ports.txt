@@ -1,0 +1,2 @@
+OWN-index-p KILLED (FAILED (failures=3)): always choose the last IDENTIFY control, on the line that takes ADP's index
+OWN-cache probe: _recorded() on a record that is not UTF-8 returns None (None: prepare starts again)

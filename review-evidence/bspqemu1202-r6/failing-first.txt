@@ -1,0 +1,2073 @@
+# Failing first, PR #33 round 6: the round 6 tests/virtual/selftest.py (head cdc6bfdcccd74520c28beb48591f23f46e0ff064)
+# run against round 5's tests/virtual (451a858), with no shim, Debian's dash first on PATH.
+# Three errors show only an interface round 6 adds, not a behaviour:
+#   test_a_name_the_input_chose_stays_inside (2): round 5's image.py has no inside() (AttributeError), so the
+#   test cannot reach a name; S24 to S27 show the test holds the behaviour.
+#   test_checked_refuses_a_path_that_is_not_plain (1): the test drives checked() alone, cut from the profile at
+#   the comment before put(); round 5 has neither (ValueError: substring not found). Mutant S17 holds it.
+# The other errors are round 5's defects: a NUL in a boot partition's kernel name reaches subprocess
+# (ValueError: embedded null byte), and a FIFO at /etc/fstab or a service script is waited on until the test's
+# 60 s timeout (SG-A). Round 5 also prints a manifest's NUL raw in its own message; it is shown here as \x00.
+# Command: python3 -I selftest.py -v (in a copy of round 5's tests/virtual holding the head's selftest.py)
+
+## Failing tests: each test, with how many of its cases (subtests) fail; case parameters are left out
+ERROR __main__.Inputs.test_a_boot_partition_kernel_name_is_plain (1)
+ERROR __main__.Inputs.test_a_name_the_input_chose_stays_inside (2)
+ERROR __main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused (2)
+ERROR __main__.Profile.test_checked_refuses_a_path_that_is_not_plain (1)
+FAIL __main__.Inputs.test_a_boot_partition_kernel_name_is_plain (2)
+FAIL __main__.Inputs.test_a_bundle_names_its_rootfs_inside_itself (5)
+FAIL __main__.Prepare.test_a_kernel_link_out_of_the_root_is_refused (2)
+FAIL __main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused (3)
+FAIL __main__.Profile.test_a_pin_must_name_start (9)
+FAIL __main__.Profile.test_an_fstab_of_sd_card_lines_alone (1)
+FAIL __main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link (76)
+FAIL __main__.Profile.test_only_put_and_note_write_below_root (1)
+FAIL __main__.Profile.test_temporary_names_are_never_written (1)
+106 cases in 13 tests
+
+Ran 57 tests in 130.505s
+FAILED (failures=100, errors=6)
+
+## The run
+test_a_failed_check_blocks_the_ones_after_it (__main__.Checks.test_a_failed_check_blocks_the_ones_after_it) ... ok
+test_another_controllers_responses_are_ignored (__main__.Checks.test_another_controllers_responses_are_ignored) ... ok
+test_conforming_guest_passes (__main__.Checks.test_conforming_guest_passes) ... ok
+test_controls_are_read_in_the_current_configuration (__main__.Checks.test_controls_are_read_in_the_current_configuration) ... ok
+test_each_defect_fails_its_check_for_its_reason (__main__.Checks.test_each_defect_fails_its_check_for_its_reason) ... ok
+test_identify_control_boundaries (__main__.Checks.test_identify_control_boundaries)
+64 controls are scanned; ADP's index counts only when valid, and picks among several. ... ok
+test_public_image_skips_what_it_lacks (__main__.Checks.test_public_image_skips_what_it_lacks) ... ok
+test_stale_frames_do_not_answer_discovery (__main__.Checks.test_stale_frames_do_not_answer_discovery)
+An ENTITY_AVAILABLE queued before discovery starts is drained, not taken as the answer. ... ok
+test_aem_response (__main__.Codec.test_aem_response) ... ok
+test_descriptor_of_checks_what_was_asked (__main__.Codec.test_descriptor_of_checks_what_was_asked) ... ok
+test_descriptors (__main__.Codec.test_descriptors) ... ok
+test_discover_round_trip (__main__.Codec.test_discover_round_trip) ... ok
+test_identify_value_is_exactly_one_octet (__main__.Codec.test_identify_value_is_exactly_one_octet) ... ok
+test_malformed_adp_is_refused (__main__.Codec.test_malformed_adp_is_refused) ... ok
+test_tag_and_untag (__main__.Codec.test_tag_and_untag) ... ok
+test_wire_vectors (__main__.Codec.test_wire_vectors)
+Frames written out by hand from the clause 6.2 and 9.2 layouts, not by the codec. ... ok
+test_banner_cut_by_a_timeout_is_withheld (__main__.ConsoleLog.test_banner_cut_by_a_timeout_is_withheld) ... ok
+test_banner_cut_by_the_end_of_the_stream_is_withheld (__main__.ConsoleLog.test_banner_cut_by_the_end_of_the_stream_is_withheld) ... ok
+test_banner_split_across_reads_is_redacted (__main__.ConsoleLog.test_banner_split_across_reads_is_redacted) ... ok
+test_error_tail_cut_inside_the_banner (__main__.ConsoleLog.test_error_tail_cut_inside_the_banner)
+The tail is cut after redaction: a cut inside the raw banner leaks nothing. ... ok
+test_other_parentheses_are_kept (__main__.ConsoleLog.test_other_parentheses_are_kept) ... ok
+test_report_details_are_redacted (__main__.ConsoleLog.test_report_details_are_redacted) ... ok
+test_a_boot_partition_kernel_name_is_plain (__main__.Inputs.test_a_boot_partition_kernel_name_is_plain)
+The kernel an extlinux.conf names on a FAT partition: a ".." or NUL in it is an InputError before mcopy ... 
+  test_a_boot_partition_kernel_name_is_plain (__main__.Inputs.test_a_boot_partition_kernel_name_is_plain) (name='/../Image')
+The kernel an extlinux.conf names on a FAT partition: a ".." or NUL in it is an InputError before mcopy ... FAIL
+  test_a_boot_partition_kernel_name_is_plain (__main__.Inputs.test_a_boot_partition_kernel_name_is_plain) (name='/boot/../../Image')
+The kernel an extlinux.conf names on a FAT partition: a ".." or NUL in it is an InputError before mcopy ... FAIL
+  test_a_boot_partition_kernel_name_is_plain (__main__.Inputs.test_a_boot_partition_kernel_name_is_plain) (name='/Image\x00x')
+The kernel an extlinux.conf names on a FAT partition: a ".." or NUL in it is an InputError before mcopy ... ERROR
+test_a_bundle_names_its_rootfs_inside_itself (__main__.Inputs.test_a_bundle_names_its_rootfs_inside_itself)
+A RAUC manifest whose rootfs filename leaves the bundle (.., absolute, NUL, a link) is an InputError, ... 
+  test_a_bundle_names_its_rootfs_inside_itself (__main__.Inputs.test_a_bundle_names_its_rootfs_inside_itself) (filename='../../outside.tar', link=None)
+A RAUC manifest whose rootfs filename leaves the bundle (.., absolute, NUL, a link) is an InputError, ... FAIL
+  test_a_bundle_names_its_rootfs_inside_itself (__main__.Inputs.test_a_bundle_names_its_rootfs_inside_itself) (filename='/tmp/vt-selftest-j_z7fcxt/outside.tar', link=None)
+A RAUC manifest whose rootfs filename leaves the bundle (.., absolute, NUL, a link) is an InputError, ... FAIL
+  test_a_bundle_names_its_rootfs_inside_itself (__main__.Inputs.test_a_bundle_names_its_rootfs_inside_itself) (filename='rootfs.tar\x00x', link=None)
+A RAUC manifest whose rootfs filename leaves the bundle (.., absolute, NUL, a link) is an InputError, ... FAIL
+  test_a_bundle_names_its_rootfs_inside_itself (__main__.Inputs.test_a_bundle_names_its_rootfs_inside_itself) (filename='rootfs.tar', link='/tmp/vt-selftest-j_z7fcxt/outside.tar')
+A RAUC manifest whose rootfs filename leaves the bundle (.., absolute, NUL, a link) is an InputError, ... FAIL
+  test_a_bundle_names_its_rootfs_inside_itself (__main__.Inputs.test_a_bundle_names_its_rootfs_inside_itself) (filename='rootfs.tar', link='../../outside.tar')
+A RAUC manifest whose rootfs filename leaves the bundle (.., absolute, NUL, a link) is an InputError, ... FAIL
+test_a_name_the_input_chose_stays_inside (__main__.Inputs.test_a_name_the_input_chose_stays_inside)
+inside(): a name with "..", an absolute name, a NUL, and a link out of the root, absolute or relative, ... 
+  test_a_name_the_input_chose_stays_inside (__main__.Inputs.test_a_name_the_input_chose_stays_inside) (name='../outside')
+inside(): a name with "..", an absolute name, a NUL, and a link out of the root, absolute or relative, ... ERROR
+test_a_name_the_input_chose_stays_inside (__main__.Inputs.test_a_name_the_input_chose_stays_inside)
+inside(): a name with "..", an absolute name, a NUL, and a link out of the root, absolute or relative, ... ERROR
+test_damaged_compressed_input_is_an_input_error (__main__.Inputs.test_damaged_compressed_input_is_an_input_error)
+Truncated or corrupt gzip and xz data: one line of reason, from detect() and from decompression. ... ok
+test_detect (__main__.Inputs.test_detect) ... ok
+test_extlinux_default_label (__main__.Inputs.test_extlinux_default_label) ... ok
+test_kernel_config (__main__.Inputs.test_kernel_config) ... ok
+test_missing_tool_is_an_input_error (__main__.Inputs.test_missing_tool_is_an_input_error) ... ok
+test_unknown_required_check_is_a_usage_error (__main__.Inputs.test_unknown_required_check_is_a_usage_error)
+Exit 2 before preparing anything: the input does not even exist. ... ok
+test_a_kernel_link_out_of_the_root_is_refused (__main__.Prepare.test_a_kernel_link_out_of_the_root_is_refused)
+/boot/Image as a link out of the staged root, absolute or relative: an InputError, nothing copied. ... 
+  test_a_kernel_link_out_of_the_root_is_refused (__main__.Prepare.test_a_kernel_link_out_of_the_root_is_refused) (target='/tmp/vt-prepare-test-8gq01bqo/host-kernel')
+/boot/Image as a link out of the staged root, absolute or relative: an InputError, nothing copied. ... FAIL
+  test_a_kernel_link_out_of_the_root_is_refused (__main__.Prepare.test_a_kernel_link_out_of_the_root_is_refused) (target='../../../../../../../../../../../../tmp/vt-prepare-test-8gq01bqo/host-kernel')
+/boot/Image as a link out of the staged root, absolute or relative: an InputError, nothing copied. ... FAIL
+test_a_member_out_of_the_root_is_never_written (__main__.Prepare.test_a_member_out_of_the_root_is_never_written)
+Tar members named with "..", absolutely, or below a link out of the root: nothing is written outside the ... ok
+test_a_removed_pin_makes_the_guest_again (__main__.Prepare.test_a_removed_pin_makes_the_guest_again)
+A guest prepared under a pin is not reused once the pin is gone: the profile runs again, and refuses. ... ok
+test_corrupt_tarball_exits_2 (__main__.Prepare.test_corrupt_tarball_exits_2) ... ok
+test_profile_refusal_reaches_the_user (__main__.Prepare.test_profile_refusal_reaches_the_user) ... ok
+test_tarball_gives_a_guest_and_is_reused (__main__.Prepare.test_tarball_gives_a_guest_and_is_reused) ... ok
+test_a_listed_version_is_never_run (__main__.Profile.test_a_listed_version_is_never_run)
+A listed version is edited by its lines only: commands and functions in it never run on the host. ... ok
+test_a_path_that_is_not_a_file_or_directory_is_refused (__main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused)
+A FIFO where the profile reads is refused, not waited on; so is a file where it needs a directory, and a ... 
+  test_a_path_that_is_not_a_file_or_directory_is_refused (__main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused) (path='etc/fstab')
+A FIFO where the profile reads is refused, not waited on; so is a file where it needs a directory, and a ... ERROR
+  test_a_path_that_is_not_a_file_or_directory_is_refused (__main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused) (path='usr/sbin/avb-gptp.sh')
+A FIFO where the profile reads is refused, not waited on; so is a file where it needs a directory, and a ... ERROR
+  test_a_path_that_is_not_a_file_or_directory_is_refused (__main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused) (path='etc/virtual-test')
+A FIFO where the profile reads is refused, not waited on; so is a file where it needs a directory, and a ... FAIL
+  test_a_path_that_is_not_a_file_or_directory_is_refused (__main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused) (path='etc/init.d')
+A FIFO where the profile reads is refused, not waited on; so is a file where it needs a directory, and a ... FAIL
+  test_a_path_that_is_not_a_file_or_directory_is_refused (__main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused) (path='etc/network')
+A FIFO where the profile reads is refused, not waited on; so is a file where it needs a directory, and a ... FAIL
+test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start)
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged. ... 
+  test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(10, 32))
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged. ... FAIL
+  test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(9, 31))
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged. ... FAIL
+  test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(9, 33))
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged. ... FAIL
+  test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(9, 36))
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged. ... FAIL
+  test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-shaper.sh', lines=(28, 27))
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged. ... FAIL
+  test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9\\nx 32', shell='dash')
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged. ... FAIL
+  test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9\\cx 32', shell='dash')
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged. ... FAIL
+  test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 32\\nx', shell='dash')
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged. ... FAIL
+  test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 32\\c', shell='dash')
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged. ... FAIL
+test_a_version_is_listed_for_its_own_name (__main__.Profile.test_a_version_is_listed_for_its_own_name)
+A script's sha256 listed under another script's name only is not a listed version of it. ... ok
+test_an_fstab_of_sd_card_lines_alone (__main__.Profile.test_an_fstab_of_sd_card_lines_alone)
+An fstab whose every line is an SD card partition is emptied, not a failure without a reason. ... FAIL
+test_another_avb_stack_is_left_alone (__main__.Profile.test_another_avb_stack_is_left_alone)
+An avb.env without the Milan bridge's scripts (the myir board's) changes nothing. ... ok
+test_another_init_is_refused (__main__.Profile.test_another_init_is_refused)
+An image whose init is not the BSP's BusyBox init: an inittab that does not run rcS, or none. ... ok
+test_avb_stack (__main__.Profile.test_avb_stack) ... ok
+test_checked_refuses_a_path_that_is_not_plain (__main__.Profile.test_checked_refuses_a_path_that_is_not_plain)
+checked(), the profile's path check, refuses a path with ".", ".." or an empty part, before any link ... ERROR
+test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link)
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... 
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/inittab', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/inittab', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/inittab', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/inittab', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/profile.txt', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/profile.txt', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/profile.txt', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/profile.txt', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/early', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/early', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/early', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/early', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/ready', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/ready', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/ready', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/ready', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network/interfaces', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network/interfaces', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network/interfaces', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network/interfaces', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/fstab', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/fstab', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/fstab', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/fstab', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S04watchdog', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S04watchdog', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S04watchdog', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S04watchdog', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S05growrootfs', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S05growrootfs', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S05growrootfs', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S05growrootfs', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S41ptp0prio', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S41ptp0prio', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S41ptp0prio', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S41ptp0prio', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S99bootgood', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S99bootgood', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S99bootgood', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S99bootgood', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-shaper.sh', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-shaper.sh', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-shaper.sh', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-shaper.sh', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-gptp.sh', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-gptp.sh', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-gptp.sh', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-gptp.sh', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/milan-bridge.sh', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/milan-bridge.sh', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/milan-bridge.sh', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+  test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/milan-bridge.sh', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute, ... FAIL
+test_only_put_and_note_write_below_root (__main__.Profile.test_only_put_and_note_write_below_root)
+The construction behind VT-5: every write below ROOT goes through put() or note(), which check the ... FAIL
+test_profiled_shaper_makes_only_the_vlan (__main__.Profile.test_profiled_shaper_makes_only_the_vlan)
+The profiled avb-shaper.sh start: the board's vlan_up runs, ethtool and mqprio do not. ... ok
+test_public_image (__main__.Profile.test_public_image) ... ok
+test_shipped_pins (__main__.Profile.test_shipped_pins)
+The shipped list: well-formed lines, one per version, naming only the three scripts the profile edits. ... ok
+test_temporary_names_are_never_written (__main__.Profile.test_temporary_names_are_never_written)
+The names the profile once built files under (etc/inittab.vt, etc/fstab.vt) are not used: a link ... FAIL
+test_the_mode_is_kept (__main__.Profile.test_the_mode_is_kept)
+An edited script keeps the mode the image gave it. ... ok
+test_unlisted_versions_are_refused_unchanged (__main__.Profile.test_unlisted_versions_are_refused_unchanged)
+A version the pins do not list is refused before any change, with nothing of it run on the host. ... ok
+test_boot_exits_2_when_qemu_gives_no_guest (__main__.StartFailure.test_boot_exits_2_when_qemu_gives_no_guest)
+The interactive console: QEMU's error status is exit 2 with one line; a normal end is 0. ... ok
+test_smoke_exits_2_with_how_qemu_ended (__main__.StartFailure.test_smoke_exits_2_with_how_qemu_ended)
+smoke's one line for each way QEMU fails to give a console: never ran, exited, killed, still running. ... ok
+test_unbindable_frame_socket_exits_2 (__main__.StartFailure.test_unbindable_frame_socket_exits_2)
+A socket directory too deep for a Unix socket path: no machine, exit 2, nothing left. ... ok
+
+======================================================================
+ERROR: test_a_boot_partition_kernel_name_is_plain (__main__.Inputs.test_a_boot_partition_kernel_name_is_plain) (name='/Image\x00x')
+The kernel an extlinux.conf names on a FAT partition: a ".." or NUL in it is an InputError before mcopy
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 307, in test_a_boot_partition_kernel_name_is_plain
+    image._fat_kernel(disk, 0, self.dir / "kernel")
+    ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/image.py", line 165, in _fat_kernel
+    _run("mcopy", "-n", "-i", volume, f"::/{name.lstrip('/')}", str(into))
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/image.py", line 114, in _run
+    return subprocess.run(args, check=True, text=True, capture_output=True)
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 555, in run
+    with Popen(*popenargs, **kwargs) as process:
+         ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 1039, in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                        pass_fds, cwd, env,
+                        ^^^^^^^^^^^^^^^^^^^
+    ...<5 lines>...
+                        gid, gids, uid, umask,
+                        ^^^^^^^^^^^^^^^^^^^^^^
+                        start_new_session, process_group)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 1920, in _execute_child
+    self.pid = _fork_exec(
+               ~~~~~~~~~~^
+            args, executable_list,
+            ^^^^^^^^^^^^^^^^^^^^^^
+    ...<6 lines>...
+            process_group, gid, gids, uid, umask,
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+            preexec_fn)
+            ^^^^^^^^^^^
+ValueError: embedded null byte
+
+======================================================================
+ERROR: test_a_name_the_input_chose_stays_inside (__main__.Inputs.test_a_name_the_input_chose_stays_inside) (name='../outside')
+inside(): a name with "..", an absolute name, a NUL, and a link out of the root, absolute or relative,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 274, in test_a_name_the_input_chose_stays_inside
+    image.inside(root, name, "the name")
+    ^^^^^^^^^^^^
+AttributeError: module 'image' has no attribute 'inside'
+
+======================================================================
+ERROR: test_a_name_the_input_chose_stays_inside (__main__.Inputs.test_a_name_the_input_chose_stays_inside)
+inside(): a name with "..", an absolute name, a NUL, and a link out of the root, absolute or relative,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 275, in test_a_name_the_input_chose_stays_inside
+    self.assertEqual(str(raised.exception), f"the name {name!r} {why}")
+                         ^^^^^^^^^^^^^^^^
+AttributeError: '_AssertRaisesContext' object has no attribute 'exception'
+
+======================================================================
+ERROR: test_a_path_that_is_not_a_file_or_directory_is_refused (__main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused) (path='etc/fstab')
+A FIFO where the profile reads is refused, not waited on; so is a file where it needs a directory, and a
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1099, in test_a_path_that_is_not_a_file_or_directory_is_refused
+    self.refused(f"/{path} {why}")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 847, in refused
+    result = self.profile(shell)
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 834, in profile
+    return subprocess.run([shell, str(self.tools / "guest-profile.sh"), str(self.root),
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                           image.ETH_MAC, image.USB_MAC], capture_output=True, text=True, timeout=60)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 557, in run
+    stdout, stderr = process.communicate(input, timeout=timeout)
+                     ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 1221, in communicate
+    stdout, stderr = self._communicate(input, endtime, timeout)
+                     ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 2154, in _communicate
+    self._check_timeout(endtime, orig_timeout, stdout, stderr)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 1268, in _check_timeout
+    raise TimeoutExpired(
+    ...<2 lines>...
+            stderr=b''.join(stderr_seq) if stderr_seq else None)
+subprocess.TimeoutExpired: Command '['sh', '/tmp/vt-profile-xt8c6ejh/tools/guest-profile.sh', '/tmp/vt-profile-xt8c6ejh/root', '02:56:54:00:00:01', '02:56:54:00:01:01']' timed out after 60 seconds
+
+======================================================================
+ERROR: test_a_path_that_is_not_a_file_or_directory_is_refused (__main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused) (path='usr/sbin/avb-gptp.sh')
+A FIFO where the profile reads is refused, not waited on; so is a file where it needs a directory, and a
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1099, in test_a_path_that_is_not_a_file_or_directory_is_refused
+    self.refused(f"/{path} {why}")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 847, in refused
+    result = self.profile(shell)
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 834, in profile
+    return subprocess.run([shell, str(self.tools / "guest-profile.sh"), str(self.root),
+           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                           image.ETH_MAC, image.USB_MAC], capture_output=True, text=True, timeout=60)
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 557, in run
+    stdout, stderr = process.communicate(input, timeout=timeout)
+                     ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 1221, in communicate
+    stdout, stderr = self._communicate(input, endtime, timeout)
+                     ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 2154, in _communicate
+    self._check_timeout(endtime, orig_timeout, stdout, stderr)
+    ~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib/python3.14/subprocess.py", line 1268, in _check_timeout
+    raise TimeoutExpired(
+    ...<2 lines>...
+            stderr=b''.join(stderr_seq) if stderr_seq else None)
+subprocess.TimeoutExpired: Command '['sh', '/tmp/vt-profile-xt8c6ejh/tools/guest-profile.sh', '/tmp/vt-profile-xt8c6ejh/root', '02:56:54:00:00:01', '02:56:54:00:01:01']' timed out after 60 seconds
+
+======================================================================
+ERROR: test_checked_refuses_a_path_that_is_not_plain (__main__.Profile.test_checked_refuses_a_path_that_is_not_plain)
+checked(), the profile's path check, refuses a path with ".", ".." or an empty part, before any link
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1112, in test_checked_refuses_a_path_that_is_not_plain
+    functions = text[:text.index("# Write standard input to a checked path")]
+                      ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: substring not found
+
+======================================================================
+FAIL: test_a_boot_partition_kernel_name_is_plain (__main__.Inputs.test_a_boot_partition_kernel_name_is_plain) (name='/../Image')
+The kernel an extlinux.conf names on a FAT partition: a ".." or NUL in it is an InputError before mcopy
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 306, in test_a_boot_partition_kernel_name_is_plain
+    with self.assertRaises(image.InputError) as raised:
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+AssertionError: InputError not raised
+
+======================================================================
+FAIL: test_a_boot_partition_kernel_name_is_plain (__main__.Inputs.test_a_boot_partition_kernel_name_is_plain) (name='/boot/../../Image')
+The kernel an extlinux.conf names on a FAT partition: a ".." or NUL in it is an InputError before mcopy
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 306, in test_a_boot_partition_kernel_name_is_plain
+    with self.assertRaises(image.InputError) as raised:
+         ~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+AssertionError: InputError not raised
+
+======================================================================
+FAIL: test_a_bundle_names_its_rootfs_inside_itself (__main__.Inputs.test_a_bundle_names_its_rootfs_inside_itself) (filename='../../outside.tar', link=None)
+A RAUC manifest whose rootfs filename leaves the bundle (.., absolute, NUL, a link) is an InputError,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 336, in test_a_bundle_names_its_rootfs_inside_itself
+    self.assertRaisesRegex(image.InputError, "its rootfs filename"):
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: InputError not raised
+
+======================================================================
+FAIL: test_a_bundle_names_its_rootfs_inside_itself (__main__.Inputs.test_a_bundle_names_its_rootfs_inside_itself) (filename='/tmp/vt-selftest-j_z7fcxt/outside.tar', link=None)
+A RAUC manifest whose rootfs filename leaves the bundle (.., absolute, NUL, a link) is an InputError,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 336, in test_a_bundle_names_its_rootfs_inside_itself
+    self.assertRaisesRegex(image.InputError, "its rootfs filename"):
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: InputError not raised
+
+======================================================================
+FAIL: test_a_bundle_names_its_rootfs_inside_itself (__main__.Inputs.test_a_bundle_names_its_rootfs_inside_itself) (filename='rootfs.tar\x00x', link=None)
+A RAUC manifest whose rootfs filename leaves the bundle (.., absolute, NUL, a link) is an InputError,
+----------------------------------------------------------------------
+image.InputError: /tmp/vt-selftest-j_z7fcxt/bundle.raucb: its rootfs image rootfs.tar\x00x is not a tarball
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 336, in test_a_bundle_names_its_rootfs_inside_itself
+    self.assertRaisesRegex(image.InputError, "its rootfs filename"):
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "its rootfs filename" does not match "/tmp/vt-selftest-j_z7fcxt/bundle.raucb: its rootfs image rootfs.tar\x00x is not a tarball"
+
+======================================================================
+FAIL: test_a_bundle_names_its_rootfs_inside_itself (__main__.Inputs.test_a_bundle_names_its_rootfs_inside_itself) (filename='rootfs.tar', link='/tmp/vt-selftest-j_z7fcxt/outside.tar')
+A RAUC manifest whose rootfs filename leaves the bundle (.., absolute, NUL, a link) is an InputError,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 336, in test_a_bundle_names_its_rootfs_inside_itself
+    self.assertRaisesRegex(image.InputError, "its rootfs filename"):
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: InputError not raised
+
+======================================================================
+FAIL: test_a_bundle_names_its_rootfs_inside_itself (__main__.Inputs.test_a_bundle_names_its_rootfs_inside_itself) (filename='rootfs.tar', link='../../outside.tar')
+A RAUC manifest whose rootfs filename leaves the bundle (.., absolute, NUL, a link) is an InputError,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 336, in test_a_bundle_names_its_rootfs_inside_itself
+    self.assertRaisesRegex(image.InputError, "its rootfs filename"):
+    ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: InputError not raised
+
+======================================================================
+FAIL: test_a_kernel_link_out_of_the_root_is_refused (__main__.Prepare.test_a_kernel_link_out_of_the_root_is_refused) (target='/tmp/vt-prepare-test-8gq01bqo/host-kernel')
+/boot/Image as a link out of the staged root, absolute or relative: an InputError, nothing copied.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 495, in test_a_kernel_link_out_of_the_root_is_refused
+    with self.assertRaisesRegex(image.InputError, "its kernel 'boot/Image' leads outside the input"):
+         ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: InputError not raised
+
+======================================================================
+FAIL: test_a_kernel_link_out_of_the_root_is_refused (__main__.Prepare.test_a_kernel_link_out_of_the_root_is_refused) (target='../../../../../../../../../../../../tmp/vt-prepare-test-8gq01bqo/host-kernel')
+/boot/Image as a link out of the staged root, absolute or relative: an InputError, nothing copied.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 495, in test_a_kernel_link_out_of_the_root_is_refused
+    with self.assertRaisesRegex(image.InputError, "its kernel 'boot/Image' leads outside the input"):
+         ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: InputError not raised
+
+======================================================================
+FAIL: test_a_path_that_is_not_a_file_or_directory_is_refused (__main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused) (path='etc/virtual-test')
+A FIFO where the profile reads is refused, not waited on; so is a file where it needs a directory, and a
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1099, in test_a_path_that_is_not_a_file_or_directory_is_refused
+    self.refused(f"/{path} {why}")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'mkdir: cannot create directory ‘/tmp/vt-p[49 chars]ts\n' != 'guest-profile: /etc/virtual-test is not a directory\n'
+- mkdir: cannot create directory ‘/tmp/vt-profile-xt8c6ejh/root/etc/virtual-test’: File exists
++ guest-profile: /etc/virtual-test is not a directory
+
+
+======================================================================
+FAIL: test_a_path_that_is_not_a_file_or_directory_is_refused (__main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused) (path='etc/init.d')
+A FIFO where the profile reads is refused, not waited on; so is a file where it needs a directory, and a
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1099, in test_a_path_that_is_not_a_file_or_directory_is_refused
+    self.refused(f"/{path} {why}")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_a_path_that_is_not_a_file_or_directory_is_refused (__main__.Profile.test_a_path_that_is_not_a_file_or_directory_is_refused) (path='etc/network')
+A FIFO where the profile reads is refused, not waited on; so is a file where it needs a directory, and a
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1099, in test_a_path_that_is_not_a_file_or_directory_is_refused
+    self.refused(f"/{path} {why}")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: '/tmp/vt-profile-xt8c6ejh/tools/guest-prof[95 chars]ry\n' != 'guest-profile: /etc/network is not a directory\n'
+- /tmp/vt-profile-xt8c6ejh/tools/guest-profile.sh: line 111: /tmp/vt-profile-xt8c6ejh/root/etc/network/interfaces: No such file or directory
++ guest-profile: /etc/network is not a directory
+
+
+======================================================================
+FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(10, 32))
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 986, in test_a_pin_must_name_start
+    self.refused(f"tests/virtual/profile-pins.txt, the line of {name} (sha256 "
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                 f"{hashlib.sha256(script.encode()).hexdigest()}): lines {pin[0]}-{pin[1]} "
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                 "are not its start()")
+                 ^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[36 chars]s.txt: lines 10-32 of avb-gptp.sh (sha256 ea64[79 chars]()\n' != 'gues[36 chars]s.txt, the line of avb-gptp.sh (sha256 ea64daf[89 chars]()\n'
+- guest-profile: tests/virtual/profile-pins.txt: lines 10-32 of avb-gptp.sh (sha256 ea64dafb078139b1f8ee8c24cc5da4c5076180ff45ab0a582b3e037f92b16028) are not its start()
+?                                              ^     -------
++ guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 ea64dafb078139b1f8ee8c24cc5da4c5076180ff45ab0a582b3e037f92b16028): lines 10-32 are not its start()
+?                                              ^^^^^                                                                                              +++++++++++++
+
+
+======================================================================
+FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(9, 31))
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 986, in test_a_pin_must_name_start
+    self.refused(f"tests/virtual/profile-pins.txt, the line of {name} (sha256 "
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                 f"{hashlib.sha256(script.encode()).hexdigest()}): lines {pin[0]}-{pin[1]} "
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                 "are not its start()")
+                 ^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[36 chars]s.txt: lines 9-31 of avb-gptp.sh (sha256 ea64d[78 chars]()\n' != 'gues[36 chars]s.txt, the line of avb-gptp.sh (sha256 ea64daf[88 chars]()\n'
+- guest-profile: tests/virtual/profile-pins.txt: lines 9-31 of avb-gptp.sh (sha256 ea64dafb078139b1f8ee8c24cc5da4c5076180ff45ab0a582b3e037f92b16028) are not its start()
+?                                              ^     ------
++ guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 ea64dafb078139b1f8ee8c24cc5da4c5076180ff45ab0a582b3e037f92b16028): lines 9-31 are not its start()
+?                                              ^^^^^                                                                                              ++++++++++++
+
+
+======================================================================
+FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(9, 33))
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 986, in test_a_pin_must_name_start
+    self.refused(f"tests/virtual/profile-pins.txt, the line of {name} (sha256 "
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                 f"{hashlib.sha256(script.encode()).hexdigest()}): lines {pin[0]}-{pin[1]} "
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                 "are not its start()")
+                 ^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[36 chars]s.txt: lines 9-33 of avb-gptp.sh (sha256 ea64d[78 chars]()\n' != 'gues[36 chars]s.txt, the line of avb-gptp.sh (sha256 ea64daf[88 chars]()\n'
+- guest-profile: tests/virtual/profile-pins.txt: lines 9-33 of avb-gptp.sh (sha256 ea64dafb078139b1f8ee8c24cc5da4c5076180ff45ab0a582b3e037f92b16028) are not its start()
+?                                              ^     ------
++ guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 ea64dafb078139b1f8ee8c24cc5da4c5076180ff45ab0a582b3e037f92b16028): lines 9-33 are not its start()
+?                                              ^^^^^                                                                                              ++++++++++++
+
+
+======================================================================
+FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-gptp.sh', lines=(9, 36))
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 986, in test_a_pin_must_name_start
+    self.refused(f"tests/virtual/profile-pins.txt, the line of {name} (sha256 "
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                 f"{hashlib.sha256(script.encode()).hexdigest()}): lines {pin[0]}-{pin[1]} "
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                 "are not its start()")
+                 ^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[36 chars]s.txt: lines 9-36 of avb-gptp.sh (sha256 ea64d[78 chars]()\n' != 'gues[36 chars]s.txt, the line of avb-gptp.sh (sha256 ea64daf[88 chars]()\n'
+- guest-profile: tests/virtual/profile-pins.txt: lines 9-36 of avb-gptp.sh (sha256 ea64dafb078139b1f8ee8c24cc5da4c5076180ff45ab0a582b3e037f92b16028) are not its start()
+?                                              ^     ------
++ guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 ea64dafb078139b1f8ee8c24cc5da4c5076180ff45ab0a582b3e037f92b16028): lines 9-36 are not its start()
+?                                              ^^^^^                                                                                              ++++++++++++
+
+
+======================================================================
+FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (name='avb-shaper.sh', lines=(28, 27))
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 986, in test_a_pin_must_name_start
+    self.refused(f"tests/virtual/profile-pins.txt, the line of {name} (sha256 "
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                 f"{hashlib.sha256(script.encode()).hexdigest()}): lines {pin[0]}-{pin[1]} "
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                 "are not its start()")
+                 ^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[36 chars]s.txt: lines 28-27 of avb-shaper.sh (sha256 ff[81 chars]()\n' != 'gues[36 chars]s.txt, the line of avb-shaper.sh (sha256 ff11d[91 chars]()\n'
+- guest-profile: tests/virtual/profile-pins.txt: lines 28-27 of avb-shaper.sh (sha256 ff11d20ea7f2961d1b11df17463b9896c079462d19fe5525d767f909fb16490d) are not its start()
+?                                              ^     -------
++ guest-profile: tests/virtual/profile-pins.txt, the line of avb-shaper.sh (sha256 ff11d20ea7f2961d1b11df17463b9896c079462d19fe5525d767f909fb16490d): lines 28-27 are not its start()
+?                                              ^^^^^                                                                                                +++++++++++++
+
+
+======================================================================
+FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9\\nx 32', shell='dash')
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1008, in test_a_pin_must_name_start
+    self.refused(f"{where}: {why}", shell)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "gues[110 chars]c273920b226de8f7bb90955aaf765): '9\nx' is not a line number\n" != "gues[110 chars]c273920b226de8f7bb90955aaf765): '9\\nx' is not a line number\n"
+- guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): '9
++ guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): '9\nx' is not a line number
+?                                                                                                                                                     +++++++++++++++++++++++++
+- x' is not a line number
+
+
+======================================================================
+FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9\\cx 32', shell='dash')
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1008, in test_a_pin_must_name_start
+    self.refused(f"{where}: {why}", shell)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "gues[110 chars]c273920b226de8f7bb90955aaf765): '9" != "gues[110 chars]c273920b226de8f7bb90955aaf765): '9\\cx' is not a line number\n"
+- guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): '9
++ guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): '9\cx' is not a line number
+?                                                                                                                                                     +++++++++++++++++++++++++
++ 
+
+
+======================================================================
+FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 32\\nx', shell='dash')
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1008, in test_a_pin_must_name_start
+    self.refused(f"{where}: {why}", shell)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "gues[111 chars]273920b226de8f7bb90955aaf765): '32\nx' is not a line number\n" != "gues[111 chars]273920b226de8f7bb90955aaf765): '32\\nx' is not a line number\n"
+- guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): '32
++ guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): '32\nx' is not a line number
+?                                                                                                                                                      +++++++++++++++++++++++++
+- x' is not a line number
+
+
+======================================================================
+FAIL: test_a_pin_must_name_start (__main__.Profile.test_a_pin_must_name_start) (fields='9 32\\c', shell='dash')
+A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1008, in test_a_pin_must_name_start
+    self.refused(f"{where}: {why}", shell)
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: "gues[110 chars]c273920b226de8f7bb90955aaf765): '32" != "gues[110 chars]c273920b226de8f7bb90955aaf765): '32\\c' is not a line number\n"
+- guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): '32
++ guest-profile: tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 b3cca018b1941bb207383787bc60984cd2cc273920b226de8f7bb90955aaf765): '32\c' is not a line number
+?                                                                                                                                                      ++++++++++++++++++++++++
++ 
+
+
+======================================================================
+FAIL: test_an_fstab_of_sd_card_lines_alone (__main__.Profile.test_an_fstab_of_sd_card_lines_alone)
+An fstab whose every line is an SD card partition is emptied, not a failure without a reason.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1105, in test_an_fstab_of_sd_card_lines_alone
+    self.assertEqual(result.returncode, 0, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 1 != 0 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[24 chars]bolic link; the profile edits nothing through one\n' != 'gues[24 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc is a symbolic link; the profile reads and writes nothing through one
+?                                                     + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[24 chars]bolic link; the profile edits nothing through one\n' != 'gues[24 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc is a symbolic link; the profile reads and writes nothing through one
+?                                                     + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[24 chars]bolic link; the profile edits nothing through one\n' != 'gues[24 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc is a symbolic link; the profile reads and writes nothing through one
+?                                                     + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[24 chars]bolic link; the profile edits nothing through one\n' != 'gues[24 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc is a symbolic link; the profile reads and writes nothing through one
+?                                                     + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/inittab', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[32 chars]bolic link; the profile edits nothing through one\n' != 'gues[32 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/inittab is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/inittab is a symbolic link; the profile reads and writes nothing through one
+?                                                             + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/inittab', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[32 chars]bolic link; the profile edits nothing through one\n' != 'gues[32 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/inittab is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/inittab is a symbolic link; the profile reads and writes nothing through one
+?                                                             + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/inittab', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[32 chars]bolic link; the profile edits nothing through one\n' != 'gues[32 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/inittab is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/inittab is a symbolic link; the profile reads and writes nothing through one
+?                                                             + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/inittab', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[32 chars]bolic link; the profile edits nothing through one\n' != 'gues[32 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/inittab is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/inittab is a symbolic link; the profile reads and writes nothing through one
+?                                                             + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[37 chars]bolic link; the profile edits nothing through one\n' != 'gues[37 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/virtual-test is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/virtual-test is a symbolic link; the profile reads and writes nothing through one
+?                                                                  + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[37 chars]bolic link; the profile edits nothing through one\n' != 'gues[37 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/virtual-test is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/virtual-test is a symbolic link; the profile reads and writes nothing through one
+?                                                                  + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[37 chars]bolic link; the profile edits nothing through one\n' != 'gues[37 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/virtual-test is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/virtual-test is a symbolic link; the profile reads and writes nothing through one
+?                                                                  + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[37 chars]bolic link; the profile edits nothing through one\n' != 'gues[37 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/virtual-test is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/virtual-test is a symbolic link; the profile reads and writes nothing through one
+?                                                                  + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/profile.txt', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/profile.txt', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/profile.txt', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/profile.txt', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/early', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/early', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/early', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/early', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/ready', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/ready', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/ready', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/virtual-test/ready', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 848, in refused
+    self.assertEqual(result.returncode, 1, result.stderr)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : 
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[32 chars]bolic link; the profile edits nothing through one\n' != 'gues[32 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/network is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/network is a symbolic link; the profile reads and writes nothing through one
+?                                                             + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[32 chars]bolic link; the profile edits nothing through one\n' != 'gues[32 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/network is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/network is a symbolic link; the profile reads and writes nothing through one
+?                                                             + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[32 chars]bolic link; the profile edits nothing through one\n' != 'gues[32 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/network is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/network is a symbolic link; the profile reads and writes nothing through one
+?                                                             + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[32 chars]bolic link; the profile edits nothing through one\n' != 'gues[32 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/network is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/network is a symbolic link; the profile reads and writes nothing through one
+?                                                             + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network/interfaces', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/network/interfaces is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/network/interfaces is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network/interfaces', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/network/interfaces is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/network/interfaces is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network/interfaces', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/network/interfaces is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/network/interfaces is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/network/interfaces', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/network/interfaces is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/network/interfaces is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/fstab', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[30 chars]bolic link; the profile edits nothing through one\n' != 'gues[30 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/fstab is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/fstab is a symbolic link; the profile reads and writes nothing through one
+?                                                           + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/fstab', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[30 chars]bolic link; the profile edits nothing through one\n' != 'gues[30 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/fstab is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/fstab is a symbolic link; the profile reads and writes nothing through one
+?                                                           + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/fstab', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[30 chars]bolic link; the profile edits nothing through one\n' != 'gues[30 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/fstab is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/fstab is a symbolic link; the profile reads and writes nothing through one
+?                                                           + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/fstab', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[30 chars]bolic link; the profile edits nothing through one\n' != 'gues[30 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/fstab is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/fstab is a symbolic link; the profile reads and writes nothing through one
+?                                                           + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[31 chars]bolic link; the profile edits nothing through one\n' != 'gues[31 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d is a symbolic link; the profile reads and writes nothing through one
+?                                                            + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[31 chars]bolic link; the profile edits nothing through one\n' != 'gues[31 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d is a symbolic link; the profile reads and writes nothing through one
+?                                                            + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[31 chars]bolic link; the profile edits nothing through one\n' != 'gues[31 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d is a symbolic link; the profile reads and writes nothing through one
+?                                                            + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[31 chars]bolic link; the profile edits nothing through one\n' != 'gues[31 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d is a symbolic link; the profile reads and writes nothing through one
+?                                                            + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S04watchdog', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S04watchdog is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S04watchdog is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S04watchdog', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S04watchdog is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S04watchdog is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S04watchdog', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S04watchdog is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S04watchdog is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S04watchdog', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S04watchdog is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S04watchdog is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S05growrootfs', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[45 chars]bolic link; the profile edits nothing through one\n' != 'gues[45 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S05growrootfs is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S05growrootfs is a symbolic link; the profile reads and writes nothing through one
+?                                                                          + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S05growrootfs', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[45 chars]bolic link; the profile edits nothing through one\n' != 'gues[45 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S05growrootfs is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S05growrootfs is a symbolic link; the profile reads and writes nothing through one
+?                                                                          + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S05growrootfs', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[45 chars]bolic link; the profile edits nothing through one\n' != 'gues[45 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S05growrootfs is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S05growrootfs is a symbolic link; the profile reads and writes nothing through one
+?                                                                          + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S05growrootfs', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[45 chars]bolic link; the profile edits nothing through one\n' != 'gues[45 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S05growrootfs is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S05growrootfs is a symbolic link; the profile reads and writes nothing through one
+?                                                                          + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S41ptp0prio', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S41ptp0prio is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S41ptp0prio is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S41ptp0prio', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S41ptp0prio is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S41ptp0prio is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S41ptp0prio', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S41ptp0prio is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S41ptp0prio is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S41ptp0prio', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S41ptp0prio is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S41ptp0prio is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S99bootgood', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S99bootgood is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S99bootgood is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S99bootgood', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S99bootgood is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S99bootgood is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S99bootgood', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S99bootgood is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S99bootgood is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='etc/init.d/S99bootgood', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /etc/init.d/S99bootgood is a symbolic link; the profile edits nothing through one
++ guest-profile: /etc/init.d/S99bootgood is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[24 chars]bolic link; the profile edits nothing through one\n' != 'gues[24 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr is a symbolic link; the profile reads and writes nothing through one
+?                                                     + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[24 chars]bolic link; the profile edits nothing through one\n' != 'gues[24 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr is a symbolic link; the profile reads and writes nothing through one
+?                                                     + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[24 chars]bolic link; the profile edits nothing through one\n' != 'gues[24 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr is a symbolic link; the profile reads and writes nothing through one
+?                                                     + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[24 chars]bolic link; the profile edits nothing through one\n' != 'gues[24 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr is a symbolic link; the profile reads and writes nothing through one
+?                                                     + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[29 chars]bolic link; the profile edits nothing through one\n' != 'gues[29 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin is a symbolic link; the profile reads and writes nothing through one
+?                                                          + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[29 chars]bolic link; the profile edits nothing through one\n' != 'gues[29 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin is a symbolic link; the profile reads and writes nothing through one
+?                                                          + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[29 chars]bolic link; the profile edits nothing through one\n' != 'gues[29 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin is a symbolic link; the profile reads and writes nothing through one
+?                                                          + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[29 chars]bolic link; the profile edits nothing through one\n' != 'gues[29 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin is a symbolic link; the profile reads and writes nothing through one
+?                                                          + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-shaper.sh', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin/avb-shaper.sh is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin/avb-shaper.sh is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-shaper.sh', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin/avb-shaper.sh is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin/avb-shaper.sh is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-shaper.sh', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin/avb-shaper.sh is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin/avb-shaper.sh is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-shaper.sh', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[43 chars]bolic link; the profile edits nothing through one\n' != 'gues[43 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin/avb-shaper.sh is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin/avb-shaper.sh is a symbolic link; the profile reads and writes nothing through one
+?                                                                        + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-gptp.sh', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[41 chars]bolic link; the profile edits nothing through one\n' != 'gues[41 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin/avb-gptp.sh is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin/avb-gptp.sh is a symbolic link; the profile reads and writes nothing through one
+?                                                                      + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-gptp.sh', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[41 chars]bolic link; the profile edits nothing through one\n' != 'gues[41 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin/avb-gptp.sh is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin/avb-gptp.sh is a symbolic link; the profile reads and writes nothing through one
+?                                                                      + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-gptp.sh', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[41 chars]bolic link; the profile edits nothing through one\n' != 'gues[41 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin/avb-gptp.sh is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin/avb-gptp.sh is a symbolic link; the profile reads and writes nothing through one
+?                                                                      + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/avb-gptp.sh', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[41 chars]bolic link; the profile edits nothing through one\n' != 'gues[41 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin/avb-gptp.sh is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin/avb-gptp.sh is a symbolic link; the profile reads and writes nothing through one
+?                                                                      + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/milan-bridge.sh', kind='absolute')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[45 chars]bolic link; the profile edits nothing through one\n' != 'gues[45 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin/milan-bridge.sh is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin/milan-bridge.sh is a symbolic link; the profile reads and writes nothing through one
+?                                                                          + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/milan-bridge.sh', kind='relative out')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[45 chars]bolic link; the profile edits nothing through one\n' != 'gues[45 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin/milan-bridge.sh is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin/milan-bridge.sh is a symbolic link; the profile reads and writes nothing through one
+?                                                                          + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/milan-bridge.sh', kind='relative inside')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[45 chars]bolic link; the profile edits nothing through one\n' != 'gues[45 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin/milan-bridge.sh is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin/milan-bridge.sh is a symbolic link; the profile reads and writes nothing through one
+?                                                                          + + ++++++++  +
+
+
+======================================================================
+FAIL: test_no_path_is_read_or_written_through_a_symbolic_link (__main__.Profile.test_no_path_is_read_or_written_through_a_symbolic_link) (path='usr/sbin/milan-bridge.sh', kind='dangling')
+Each path the profile reads or writes, and each directory on the way, as a symbolic link: absolute,
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1071, in test_no_path_is_read_or_written_through_a_symbolic_link
+    self.refused(f"/{path} is a symbolic link; the profile reads and writes nothing through one")
+    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 849, in refused
+    self.assertEqual(result.stderr, f"guest-profile: {why}\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'gues[45 chars]bolic link; the profile edits nothing through one\n' != 'gues[45 chars]bolic link; the profile reads and writes nothing through one\n'
+- guest-profile: /usr/sbin/milan-bridge.sh is a symbolic link; the profile edits nothing through one
++ guest-profile: /usr/sbin/milan-bridge.sh is a symbolic link; the profile reads and writes nothing through one
+?                                                                          + + ++++++++  +
+
+
+======================================================================
+FAIL: test_only_put_and_note_write_below_root (__main__.Profile.test_only_put_and_note_write_below_root)
+The construction behind VT-5: every write below ROOT goes through put() or note(), which check the
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1140, in test_only_put_and_note_write_below_root
+    self.assertEqual(changes, ['cat > "$root/$1"',
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                               'note() { printf \'%s\\n\' "$*" >> "$vt/profile.txt"; }',
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                               'chmod 755 "$root/etc/init.d/$1"',
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                               'mkdir -p "$vt"',
+                               ^^^^^^^^^^^^^^^^^
+                               'chmod 755 "$vt/early" "$vt/ready"'])
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: ['note() { echo "$*" >> "$vt/profile.txt"; [465 chars]pt"'] != ['cat > "$root/$1"', 'note() { printf \'%s\[120 chars]dy"']
+
+First differing element 0:
+'note() { echo "$*" >> "$vt/profile.txt"; }'
+'cat > "$root/$1"'
+
+First list contains 9 additional elements.
+First extra element 5:
+'cat > "$vt/early" <<EOF'
+
+Diff is 811 characters long. Set self.maxDiff to None to see it.
+
+======================================================================
+FAIL: test_temporary_names_are_never_written (__main__.Profile.test_temporary_names_are_never_written)
+The names the profile once built files under (etc/inittab.vt, etc/fstab.vt) are not used: a link
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<work>/scratch/ff-r6-33/virtual/selftest.py", line 1084, in test_temporary_names_are_never_written
+    self.assertEqual(outside.read_text(), "outside\n")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'proc /proc proc defaults 0 0\n' != 'outside\n'
+- proc /proc proc defaults 0 0
++ outside
+
+
+----------------------------------------------------------------------
+Ran 57 tests in 130.505s
+
+FAILED (failures=100, errors=6)

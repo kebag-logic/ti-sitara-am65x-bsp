@@ -1,0 +1,64 @@
+# Static checks at head 015799d4887b0737b50a2a5c6feaf909d3eec438
+
+## Privacy check of every added line (7791ccc923a98c70d86637df26a0a0ee7677bf16..head), run bare
+push-privacy-check: 0 private line(s) in 7791ccc923a98c70d86637df26a0a0ee7677bf16..HEAD
+
+## Added lines whose own text starts with '++' (a '+++'-skipping scan would miss them)
+0
+
+## git diff --check 7791ccc923a98c70d86637df26a0a0ee7677bf16..head (trailing whitespace)
+clean
+
+## Shell syntax at the head: sh scripts under dash (the act image's sh) and bash --posix, the bash one under bash
+ok (dash -n, bash --posix -n) tests/virtual/guest-profile.sh
+ok (dash -n, bash --posix -n) tests/virtual/host-deps.sh
+ok (dash -n, bash --posix -n) tests/virtual/public-image.sh
+ok (dash -n, bash --posix -n) tests/virtual/stage-root.sh
+ok (bash -n) tests/virtual/shell-functions.sh
+
+## R987-2's scripts/undocumented.py on tests/virtual/*.py, test methods left out
+tests/virtual/checks.py:91 def __init__
+tests/virtual/machine.py:66 def __init__
+tests/virtual/machine.py:120 def __init__
+tests/virtual/machine.py:215 def __init__
+tests/virtual/selftest.py:209 def setUp
+tests/virtual/selftest.py:212 def tearDown
+tests/virtual/selftest.py:298 def setUp
+tests/virtual/selftest.py:301 def tearDown
+tests/virtual/selftest.py:560 def setUp
+tests/virtual/selftest.py:568 def tearDown
+tests/virtual/selftest.py:800 def __init__
+tests/virtual/selftest.py:834 def __init__
+tests/virtual/selftest.py:1037 def setUp
+tests/virtual/selftest.py:1045 def tearDown
+(left: constructors and unittest's setUp and tearDown; each class has its docstring)
+
+## R987-2's scripts/doc_paragraph_words.py on docs/virtual-testing.md
+0 paragraph(s) over 30 words
+
+## Commit messages: one line, no trailers
+3b72340997a6265f18a4d844014de9c1dc646a4b (80 characters, 1 line): tests/virtual: boot a built image under QEMU and run the control-plane smoke set
+b45eb5cf099600cdc7d89e6262edd9f1e4a14b02 (100 characters, 1 line): tests/virtual: check AEM replies and profile drift exactly, redact cut banners, exit 2 when no guest
+015799d4887b0737b50a2a5c6feaf909d3eec438 (69 characters, 1 line): tests/virtual: profile functions as bash parses them; name bad inputs
+Rounds 1 and 2 predate PR #34's 72-character rule; a squash merge keeps only the pull request's one-line title.
+
+## With PR #34 (head 93dba0f41617878c242e6f934aa629b73ee56266): the trial merge, then #34's checks on it
+git merge-tree --write-tree 93dba0f 015799d: clean, no conflict, tree 8df40948a1ef85aef0926da893d37932b0867bae
+### tools/check_public_text.py (#34) on this pull request's range
+public text: OK (7791ccc923a9..015799d4887b, 0 findings)
+### PR #32's documentation checkers on the merge (markdown-it-py from tools/requirements.txt, in a virtual environment)
+documentation style: OK (26 documents, 0 findings; markdown-it-py 4.0.0)
+documentation links: OK (26 documents, 0 findings; markdown-it-py 4.0.0)
+### tools/run_host_tests.sh (#34) on the merge (this host: sh is bash)
+shell syntax: 22 bash and 24 sh scripts (sh is /usr/bin/bash)
+python syntax: 15 files, python 3.14.10
+Ran 52 tests in 2.081s
+OK
+host tests: OK (0 failed)
+
+## Real images at this head (run.py smoke, from a clean export of the head)
+public release image pb2-ethcap-2026.10.07-r2 (--require guest,configfs-gadget): exit 0; guest PASS, configfs-gadget PASS, the other four SKIP
+three unreleased Milan bridge RAUC bundles (--require all):
+  two current builds: exit 0; all six checks PASS
+  the earlier build with the known control-relay defect: exit 1; relay-untag FAIL, the other five PASS
+Those bundles and their reports are not public.
