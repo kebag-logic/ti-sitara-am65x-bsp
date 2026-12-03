@@ -1,0 +1,22 @@
+R989-2's reviewer_mutants.py, run as published against head 93dba0f41617878c242e6f934aa629b73ee56266.
+PATTERN: the mutated text no longer exists; mutants.py (set B) ports each such mutant to the code that now holds its behaviour.
+
+C1 KILLED (FAILED (failures=1)): control: HOME look-behind removed (must be KILLED)
+C2 PATTERN 0x in run_host_tests.sh: control: dash and ash skipped (must be KILLED)
+R1 PATTERN 0x in run_host_tests.sh: sh scripts no longer parsed by bash --posix
+R2 PATTERN 0x in run_host_tests.sh: ksh shebangs pass silently
+R3 PATTERN 0x in run_host_tests.sh: only zsh fails
+R4 PATTERN 0x in run_host_tests.sh: a CRLF shebang is no longer recognised
+R5 PATTERN 0x in run_host_tests.sh: python3.12 shebangs skipped
+R6 PATTERN 0x in check_public_text.py: a rename to a bytecode or private name passes
+R7 PATTERN 0x in check_public_text.py: a two-line message passes
+R8 PATTERN 0x in check_public_text.py: an empty message passes
+R9 PATTERN 0x in check_public_text.py: octal escapes in a quoted header path not decoded
+R10 PATTERN 0x in check_public_text.py: the file name is not reset at a new diff header
+R11 KILLED (FAILED (failures=1)): a last line without a newline is not checked
+R12 KILLED (FAILED (failures=1)): comment lines are checked as values
+R13 KILLED (FAILED (failures=1)): blank lines are checked as values
+R14 PATTERN 0x in check_defconfigs.sh: symbols of Config.in.host and other Kconfig files are unknown
+R15 PATTERN 0x in check_defconfigs.sh: an unset line overridden by a string or numeric value passes
+R16 KILLED (FAILED (failures=1)): the documentation checkers' tests run in host-tests again
+5/18 killed

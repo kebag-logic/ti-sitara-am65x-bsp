@@ -1,0 +1,65 @@
+# Static checks at head 7c1521007db5a496b32089e331dfa82df4e26419
+
+## Privacy check of every added line (ed7e72b9fe73dc2b30f2003b82fb0f1c9c658f2d..head), run bare
+push-privacy-check: 0 private line(s) in ed7e72b9fe73dc2b30f2003b82fb0f1c9c658f2d..HEAD
+
+## Added lines whose own text starts with '++' (a '+++'-skipping scan would miss them)
+0
+
+## tools/check_public_text.py against the base
+public text: OK (ed7e72b9fe73..HEAD, 0 findings)
+
+## git diff --check ed7e72b9fe73dc2b30f2003b82fb0f1c9c658f2d..head (trailing whitespace)
+clean
+
+## Documentation checkers of PR #32 at this head (markdown-it-py from tools/requirements.txt, in a virtual environment)
+documentation style: OK (25 documents, 0 findings; markdown-it-py 4.0.0)
+documentation links: OK (25 documents, 0 findings; markdown-it-py 4.0.0)
+Ran 59 tests in 0.032s
+OK
+
+## tools/run_host_tests.sh (this host: sh is bash; the act run used dash)
+syntax: 21 bash, 20 sh and 10 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+Ran 67 tests in 2.813s
+OK
+host tests: OK (0 failed)
+
+## The ruleset proposal: valid JSON, and each required context is a job id (workflows read with PyYAML)
+json: OK
+required contexts: buildroot-defconfigs, host-tests, docs, public-text, virtual-smoke
+job ids here: build.yml buildroot-defconfigs, docs.yml docs, host-tests.yml host-tests, privacy.yml public-text
+virtual-smoke: the job id of .github/workflows/virtual-smoke.yml in PR #33, not on this branch
+
+## Each workflow's action: checkout, pinned by commit
+      4       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0, pinned by commit
+
+## Commit messages: one line, no trailers, at most 72 characters
+7c1521007db5a496b32089e331dfa82df4e26419 (72 characters, 1 line): Parse by an exact shebang table; read types from trees; refuse every MAC
+e9d774ce689a579d961f6ccba1bc6a4a095e4046 (69 characters, 1 line): Build the checks on git, Kconfig and file(1); test each reviewed case
+8705dae5f9ce1ea35f5a3a2e3fd7ccd634a29a75 (70 characters, 1 line): Install the documentation parser in the docs job; keep its tests there
+faac57b57f1d8e28f419df9f8157ce9c93f536c5 (69 characters, 1 line): Tighten the defconfig, shell syntax and public text checks; test them
+d83632bc11d0eadc7c9fbf13c38e07659f1e2cfa (72 characters, 1 line): Add the contribution workflow, CI checks and a ruleset proposal for main
+
+## With PR #33 (head a2a386255666f128bbe793fe1ce32ba8adc563f6): the trial merge
+git merge-tree --write-tree a2a3862 7c15210: clean, no conflict, tree ac251fda7d0dfd4e2bd11a92e8b65a99eefceee9
+tools/run_host_tests.sh on the merge: syntax: 21 bash, 24 sh and 16 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+  host tests: OK (0 failed); #33's four tests/virtual/*.sh start with #!/bin/sh, in the table
+tools/check_public_text.py over #32's head..merge: public text: OK (ed7e72b9fe73..HEAD, 0 findings)
+tools/check_public_text.py over main..merge: 9 findings, every one a multi-line message of a #32 commit (PR #32's own range,
+  which its squash merge replaces with one line); none in #33 or #34
+
+## tools/check_defconfigs.sh against Buildroot 2026.05, with five unset lines added to a disposable copy of ti_sk_am62b_avb_defconfig
+## (an unknown symbol, a renamed option kept in the legacy menu, a symbol a select forces, a promptless symbol, a host option a select forces)
+head 7c1521007db5a496b32089e331dfa82df4e26419, ti_sk_am62b_avb_defconfig with five unset lines added; BUILDROOT set to a clone of 2026.05
+defconfigs: Buildroot 2026.05; fetch.sh pins 2026.05
+bb_pocketbeagle2_avb_defconfig: OK (41 lines resolved)
+myir_am62x_avb_defconfig: OK (37 lines resolved)
+ti_sk_am62b_avb_defconfig: FAIL (42 lines; findings: 5)
+  dropped: # BR2_R3_UNKNOWN_SYMBOL is not set (no line for BR2_R3_UNKNOWN_SYMBOL: unknown, hidden by a dependency, or no prompt)
+  dropped: # BR2_TOOLCHAIN_HAS_THREADS is not set (BR2_TOOLCHAIN_HAS_THREADS is set: a select or a default overrides it)
+  dropped: # BR2_SKIP_LEGACY is not set (no line for BR2_SKIP_LEGACY: unknown, hidden by a dependency, or no prompt)
+  dropped: # BR2_PACKAGE_HOST_PATCHELF is not set (BR2_PACKAGE_HOST_PATCHELF is set: a select or a default overrides it)
+  legacy: # BR2_PACKAGE_PTPD2 is not set (BR2_PACKAGE_PTPD2 is a removed or renamed option: it selects BR2_LEGACY)
+defconfigs: FAIL (3 defconfigs, 1 failed)
+exit 1
+The act run (act/steps.txt) cloned 2026.05 itself, without BUILDROOT, and read its tag back with git describe.

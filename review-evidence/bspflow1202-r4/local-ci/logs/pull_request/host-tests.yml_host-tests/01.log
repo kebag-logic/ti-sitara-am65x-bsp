@@ -1,0 +1,7 @@
+syntax: 21 bash, 20 sh and 10 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+...................................................................
+----------------------------------------------------------------------
+Ran 67 tests in 2.707s
+
+OK
+host tests: OK (0 failed)

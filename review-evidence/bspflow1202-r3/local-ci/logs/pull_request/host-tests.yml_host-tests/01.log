@@ -1,0 +1,8 @@
+shell syntax: 21 bash and 20 sh scripts (sh is /usr/bin/bash)
+python syntax: 9 files, python 3.14.10
+....................................................
+----------------------------------------------------------------------
+Ran 52 tests in 2.056s
+
+OK
+host tests: OK (0 failed)

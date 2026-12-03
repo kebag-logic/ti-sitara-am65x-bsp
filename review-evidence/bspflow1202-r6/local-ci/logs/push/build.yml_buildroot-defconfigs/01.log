@@ -1,0 +1,6 @@
+defconfigs: cloning Buildroot 2026.05
+defconfigs: Buildroot 2026.05; fetch.sh pins 2026.05
+bb_pocketbeagle2_avb_defconfig: OK (41 lines resolved)
+myir_am62x_avb_defconfig: OK (37 lines resolved)
+ti_sk_am62b_avb_defconfig: OK (37 lines resolved)
+defconfigs: OK (3 defconfigs, 0 failed)

@@ -1,0 +1,128 @@
+test_addresses_that_pass (test_public_text.Lines.test_addresses_that_pass) ... ok
+test_allow_file (test_public_text.Lines.test_allow_file) ... ok
+test_allow_file_that_cannot_be_read (test_public_text.Lines.test_allow_file_that_cannot_be_read)
+An allow list that is a directory, so open() fails: one InputError line, not a traceback. ... ok
+test_allow_file_that_is_not_utf8 (test_public_text.Lines.test_allow_file_that_is_not_utf8) ... ok
+test_home_paths (test_public_text.Lines.test_home_paths) ... ok
+test_mac_wherever_it_stands (test_public_text.Lines.test_mac_wherever_it_stands)
+What surrounds six pairs never hides them: every reviewed prefix, suffix and longer run. ... ok
+test_macs (test_public_text.Lines.test_macs) ... ok
+test_malformed_allow_entry (test_public_text.Lines.test_malformed_allow_entry) ... ok
+test_private_addresses (test_public_text.Lines.test_private_addresses) ... ok
+test_serial_paths (test_public_text.Lines.test_serial_paths) ... ok
+test_shipped_allow_file_parses (test_public_text.Lines.test_shipped_allow_file_parses) ... ok
+test_a_locale_that_is_not_utf8 (test_public_text.Range.test_a_locale_that_is_not_utf8)
+In an ASCII locale, git's message about a base named with U+20AC prints with an escape: exit 2, the ... ok
+test_added_line_and_file (test_public_text.Range.test_added_line_and_file) ... ok
+test_added_line_that_looks_like_a_header (test_public_text.Range.test_added_line_that_looks_like_a_header) ... ok
+test_base_that_moved_after_the_fork (test_public_text.Range.test_base_that_moved_after_the_fork) ... ok
+test_bytecode_by_content (test_public_text.Range.test_bytecode_by_content) ... ok
+test_clean_change (test_public_text.Range.test_clean_change) ... ok
+test_commit_messages (test_public_text.Range.test_commit_messages) ... ok
+test_deleted_file_passes (test_public_text.Range.test_deleted_file_passes) ... ok
+test_every_line_break_ends_a_line (test_public_text.Range.test_every_line_break_ends_a_line)
+A CR, VT, FF, NEL or LS before a trailer starts a second line, as a newline does. ... ok
+test_file_git_calls_binary_is_read (test_public_text.Range.test_file_git_calls_binary_is_read) ... ok
+test_file_names_and_commit_messages_are_scanned (test_public_text.Range.test_file_names_and_commit_messages_are_scanned) ... ok
+test_git_that_cannot_run_or_fails (test_public_text.Range.test_git_that_cannot_run_or_fails) ... ok
+test_glob_characters_in_names (test_public_text.Range.test_glob_characters_in_names) ... ok
+test_local_signature_display_is_not_used (test_public_text.Range.test_local_signature_display_is_not_used)
+log.showSignature in this clone's configuration adds a verifier's output to what git log prints. ... ok
+test_local_text_conversion_is_not_used (test_public_text.Range.test_local_text_conversion_is_not_used)
+A text conversion filter in this clone's configuration would rewrite the added lines before they are read. ... ok
+test_merge_commit_is_skipped (test_public_text.Range.test_merge_commit_is_skipped) ... ok
+test_merge_message_is_scanned (test_public_text.Range.test_merge_message_is_scanned) ... ok
+test_name_that_is_not_utf8 (test_public_text.Range.test_name_that_is_not_utf8)
+A name git stores in another encoding goes back to git intact: a finding, not a git error. ... ok
+test_name_with_a_space (test_public_text.Range.test_name_with_a_space) ... ok
+test_no_base (test_public_text.Range.test_no_base) ... ok
+test_quoted_and_unusual_file_names (test_public_text.Range.test_quoted_and_unusual_file_names) ... ok
+test_removed_line_passes (test_public_text.Range.test_removed_line_passes) ... ok
+test_rename_to_a_refused_name (test_public_text.Range.test_rename_to_a_refused_name) ... ok
+test_renamed_file_counts_as_added (test_public_text.Range.test_renamed_file_counts_as_added) ... ok
+test_run_from_a_subdirectory (test_public_text.Range.test_run_from_a_subdirectory)
+git names files from the top of the clone: a run from any directory in it reads the same lines. ... ok
+test_submodule_is_not_read (test_public_text.Range.test_submodule_is_not_read) ... ok
+test_submodule_whose_commit_is_absent (test_public_text.Range.test_submodule_whose_commit_is_absent)
+A submodule's commit lives elsewhere, so this repository need not hold it: added, then updated. ... ok
+test_tool_errors_exit_2 (test_public_text.Range.test_tool_errors_exit_2) ... ok
+test_unknown_base (test_public_text.Range.test_unknown_base) ... ok
+test_wide_text_is_refused (test_public_text.Range.test_wide_text_is_refused)
+UTF-16 and UTF-32 text hides every shape from a UTF-8 reader, so it is refused, clean or not. ... ok
+test_a_copy_that_fails_exits_2 (test_host_scripts.Defconfigs.test_a_copy_that_fails_exits_2)
+WORK_DIR's output directory that cannot be written: the copy of the defconfig fails, which is the ... ok
+test_a_defconfig_that_cannot_be_read (test_host_scripts.Defconfigs.test_a_defconfig_that_cannot_be_read)
+A defconfig that is a directory, or a file that cannot be read, is that defconfig's failure, with one ... ok
+test_an_undecided_failure_exits_2 (test_host_scripts.Defconfigs.test_an_undecided_failure_exits_2)
+A command whose failure nothing decides (here, a write to a full standard output) stops the run with ... ok
+test_clone (test_host_scripts.Defconfigs.test_clone)
+No BUILDROOT: the release fetch.sh pins is cloned into WORK_DIR, and a clone there is reused. ... ok
+test_clone_failure (test_host_scripts.Defconfigs.test_clone_failure) ... ok
+test_comments_and_blank_lines_are_not_settings (test_host_scripts.Defconfigs.test_comments_and_blank_lines_are_not_settings) ... ok
+test_dropped_value (test_host_scripts.Defconfigs.test_dropped_value) ... ok
+test_every_line_resolved (test_host_scripts.Defconfigs.test_every_line_resolved) ... ok
+test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection)
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... ok
+test_failed_pin_read (test_host_scripts.Defconfigs.test_failed_pin_read)
+A sed that fails reading fetch.sh, whatever it printed first, stops the run with exit 2 and one line, ... ok
+test_last_line_without_newline (test_host_scripts.Defconfigs.test_last_line_without_newline) ... ok
+test_legacy_enabled (test_host_scripts.Defconfigs.test_legacy_enabled) ... ok
+test_make_failure (test_host_scripts.Defconfigs.test_make_failure) ... ok
+test_malformed_symbol (test_host_scripts.Defconfigs.test_malformed_symbol)
+A "# X is not set" line whose X is not a Kconfig symbol is that line's finding, never grep's pattern: the ... ok
+test_no_defconfigs (test_host_scripts.Defconfigs.test_no_defconfigs) ... ok
+test_probe_failure (test_host_scripts.Defconfigs.test_probe_failure)
+make olddefconfig failing on a probe, after the defconfig resolved: a finding, not a pass. ... ok
+test_reused_clone_at_another_release (test_host_scripts.Defconfigs.test_reused_clone_at_another_release) ... ok
+test_unset_legacy (test_host_scripts.Defconfigs.test_unset_legacy) ... ok
+test_unset_overridden (test_host_scripts.Defconfigs.test_unset_overridden) ... ok
+test_unset_overridden_by_a_value (test_host_scripts.Defconfigs.test_unset_overridden_by_a_value) ... ok
+test_unset_unknown_or_hidden (test_host_scripts.Defconfigs.test_unset_unknown_or_hidden) ... ok
+test_usage_errors (test_host_scripts.Defconfigs.test_usage_errors) ... ok
+test_work_dir_that_cannot_be_made (test_host_scripts.Defconfigs.test_work_dir_that_cannot_be_made)
+A WORK_DIR below a regular file: exit 2, the environment's status, with one defconfigs line. ... ok
+test_a_locale_that_is_not_utf8 (test_host_scripts.HostTests.test_a_locale_that_is_not_utf8)
+In an ASCII locale, a parser message holding U+20AC prints with an escape: one line, no traceback. ... ok
+test_a_parser_error_without_a_message (test_host_scripts.HostTests.test_a_parser_error_without_a_message)
+A MemoryError without a message (Python 3.11's, for a deep source) adds no empty ": " to the line. ... ok
+test_a_parser_message_stays_one_printable_line (test_host_scripts.HostTests.test_a_parser_message_stays_one_printable_line)
+Of a parser's error output, its first line is kept, with each control character as its escape. ... ok
+test_a_python_warning_is_not_printed (test_host_scripts.HostTests.test_a_python_warning_is_not_printed)
+A SyntaxWarning (an invalid escape) in a file whose name holds a newline: no line but the check's own, ... ok
+test_a_top_directory_that_is_not_there (test_host_scripts.HostTests.test_a_top_directory_that_is_not_there)
+git naming a top directory that is not there: one line each, the right cause, no traceback. ... ok
+test_documentation_tests_are_left_to_docs (test_host_scripts.HostTests.test_documentation_tests_are_left_to_docs) ... ok
+test_git_that_fails (test_host_scripts.HostTests.test_git_that_fails)
+A failed listing is a failure, with one line, even after partial output: never an empty, passing list. ... ok
+test_names_and_shebangs_must_agree (test_host_scripts.HostTests.test_names_and_shebangs_must_agree) ... ok
+test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line)
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... ok
+test_no_helper_program_names_the_suites (test_host_scripts.HostTests.test_no_helper_program_names_the_suites)
+The shell names the unit test modules itself: a failing helper program, basename say, changes nothing. ... ok
+test_no_repository (test_host_scripts.HostTests.test_no_repository) ... ok
+test_no_unit_tests (test_host_scripts.HostTests.test_no_unit_tests) ... ok
+test_other_files_are_not_sources (test_host_scripts.HostTests.test_other_files_are_not_sources) ... ok
+test_parser_that_cannot_run (test_host_scripts.HostTests.test_parser_that_cannot_run)
+A PATH without sh: the syntax check says so in one line instead of skipping sh scripts. ... ok
+test_python_syntax (test_host_scripts.HostTests.test_python_syntax) ... ok
+test_repository_under_a_name_that_is_not_utf8 (test_host_scripts.HostTests.test_repository_under_a_name_that_is_not_utf8)
+The repository's own directory name is kept by its bytes too: the check runs, and parses. ... ok
+test_sh_name_without_shebang (test_host_scripts.HostTests.test_sh_name_without_shebang) ... ok
+test_shebang_after_other_bytes (test_host_scripts.HostTests.test_shebang_after_other_bytes) ... ok
+test_source_too_deep_to_parse (test_host_scripts.HostTests.test_source_too_deep_to_parse)
+A source nested deeper than Python's parser goes is that file's failure, not a traceback: unary minus ... ok
+test_submodule_and_link_are_skipped_by_mode (test_host_scripts.HostTests.test_submodule_and_link_are_skipped_by_mode)
+A gitlink's directory and a link's target need not exist: git's index says what they are. ... ok
+test_table_shebangs_are_parsed (test_host_scripts.HostTests.test_table_shebangs_are_parsed) ... ok
+test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax) ... ok
+test_the_shell_path_prints_on_one_line (test_host_scripts.HostTests.test_the_shell_path_prints_on_one_line)
+The summary names the shell's path through shown(): a newline in it stays one printable line. ... ok
+test_tracked_file_missing_from_the_work_tree (test_host_scripts.HostTests.test_tracked_file_missing_from_the_work_tree) ... ok
+test_unlisted_shebangs_fail_by_name (test_host_scripts.HostTests.test_unlisted_shebangs_fail_by_name)
+No option, setting or path in a shebang chooses a parser: a line not in the table fails, naming it. ... ok
+test_each_check_inspects_its_own_tree (test_host_scripts.TopDirectory.test_each_check_inspects_its_own_tree) ... ok
+
+----------------------------------------------------------------------
+Ran 90 tests in 5.218s
+
+OK

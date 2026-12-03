@@ -1,0 +1,3153 @@
+# The round 5 reviewers' own probe and mutant scripts, run at the head b106ff04d767d87981ce8369f260836a13a939f4, then at round 5's head 0aa7ad6
+# R989-5: probes_r989_5.sh (with Buildroot 2026.05 for N1-real) and mutants_r989_5.py; R990-5: probes.py and mutations.py.
+# Scratch paths are shown as <scratch>, this lane's directory as <work>, a reviewer's packet as <key packet>.
+# Three results at the head differ from what the scripts expect, each by construction (findings-response.md,
+# "The reviewers' scripts"):
+#   R989-5's S-M10 and P-M1 are STALE: their target lines were rewritten (S-M10 is the reviewer's own fix, now
+#   held; P-M1 is row T3 of mutants.py, killed).
+#   R990-5's probes.py stops at its first assert, at P1: P1 no longer gives a traceback. A copy with its asserts
+#   made into no-ops prints every case (below, with its diff).
+#   R990-5's mutations.py stops at M06: its target line was rewritten (row T3). A copy that reports a missing
+#   target as STALE and goes on kills M07 to M10 too (below, with its diff).
+
+# ===== At the head b106ff04d767d87981ce8369f260836a13a939f4
+
+## R989-5 probes_r989_5.sh at b106ff0, with Buildroot 2026.05 for N1-real
+--- N1 stub: directory b_defconfig/ after a normal a_defconfig
+    defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+    a_defconfig: OK (1 lines resolved)
+    b_defconfig: FAIL (cannot read it: not a regular file)
+    defconfigs: FAIL (2 defconfigs, 1 failed)
+    [exit 1]
+--- N1-real: the same against Buildroot at BUILDROOT_TREE, beside the three tracked defconfigs
+    defconfigs: Buildroot 2026.05; fetch.sh not read: BUILDROOT is given
+    bb_pocketbeagle2_avb_defconfig: OK (41 lines resolved)
+    myir_am62x_avb_defconfig: OK (37 lines resolved)
+    ti_sk_am62b_avb_defconfig: OK (37 lines resolved)
+    zz_board_defconfig: FAIL (cannot read it: not a regular file)
+    defconfigs: FAIL (4 defconfigs, 1 failed)
+    [exit 1]
+--- N6: WORK_DIR below a regular file
+    defconfigs: cannot use WORK_DIR <scratch>/n6-file/work: mkdir: cannot create directory ‘<scratch>/n6-file’: Not a directory
+    [exit 2]
+--- N7: '# BR2_[ is not set' in a_defconfig, a clean b_defconfig
+    defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+    a_defconfig: FAIL (1 lines; findings: 1)
+      malformed: # BR2_[ is not set (BR2_[ is not a Kconfig symbol)
+    b_defconfig: OK (1 lines resolved)
+    defconfigs: FAIL (2 defconfigs, 1 failed)
+    [exit 1]
+--- N2: a tracked warn<LF>name.py holding an invalid escape (stderr included)
+    syntax: 2 bash, 0 sh and 9 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+    [exit 0]
+--- N3a: check_syntax.py in <scratch>/n3/repo<LF>
+    syntax: 2 bash, 0 sh and 8 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+    [exit 0]
+--- N3b: check_public_text.py HEAD in <scratch>/n3/repo<LF>
+    public text: OK (HEAD..HEAD, 0 findings)
+    [exit 0]
+--- N4a: check_syntax.py, euro.py holds U+20AC outside a string
+    syntax: 2 bash, 0 sh and 9 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (1 failed)
+    [exit 1]
+--- N4b: check_public_text.py with a base git cannot resolve, named with U+20AC
+    public text: git failed: fatal: ambiguous argument '\u20ac..HEAD': unknown revision or path not in the working tree.
+    [exit 2]
+--- N4c: the same in C.UTF-8 (exit 2, one line)
+    public text: git failed: fatal: ambiguous argument '€..HEAD': unknown revision or path not in the working tree.
+    [exit 2]
+--- N5: cd tools && python3 -I -m unittest test_public_text (first error lines)
+    ImportError: Failed to import test module: test_public_text
+    ModuleNotFoundError: No module named 'test_public_text'
+    [exit 0]
+## R989-5 mutants_r989_5.py
+D-M1 KILLED - check_defconfigs.sh: status 2 reads as no match [FAILED (failures=15)]
+D-M2 KILLED - check_defconfigs.sh: has() returns 2 instead of stopping [FAILED (failures=15)]
+D-M3 KILLED - check_defconfigs.sh: grep's message is no longer cut to its first line [FAILED (failures=5)]
+D-M4 KILLED - check_defconfigs.sh: no fallback when grep prints nothing [FAILED (failures=5)]
+D-M5 KILLED - check_defconfigs.sh: site 1 bypasses has() [FAILED (failures=3)]
+D-M6 KILLED - check_defconfigs.sh: site 2 bypasses has() [FAILED (failures=3)]
+D-M7 KILLED - check_defconfigs.sh: site 3 bypasses has() [FAILED (failures=3)]
+D-M8 KILLED - check_defconfigs.sh: site 4 bypasses has() [FAILED (failures=3)]
+D-M9 KILLED - check_defconfigs.sh: site 5 bypasses has() [FAILED (failures=3)]
+D-M10 KILLED - check_defconfigs.sh: exit class 2, not 1 [FAILED (failures=15)]
+S-M1 KILLED - check_syntax.py: names print raw [FAILED (failures=17)]
+S-M2 KILLED - check_syntax.py: every name quoted [FAILED (failures=45)]
+S-M3 KILLED - check_syntax.py: parser message keeps control characters [FAILED (failures=1)]
+S-M4 KILLED - check_syntax.py: deep source is a traceback [FAILED (failures=1, errors=1)]
+S-M5 KILLED - check_syntax.py: RecursionError (deep attribute, call or subscript chains) is a traceback [FAILED (failures=1)]
+S-M6 KILLED - check_syntax.py: MemoryError (parser stack overflow) is a traceback [FAILED (failures=1, errors=1)]
+S-M7 KILLED - check_syntax.py: shell parsers read no source [FAILED (failures=10)]
+S-M8 KILLED - check_syntax.py: top directory decoded as strict UTF-8 [FAILED (failures=1)]
+S-M9 KILLED - check_syntax.py: #!/usr/bin/python3 leaves the table [FAILED (failures=2)]
+S-M10 STALE (0 matches) - EQUIVALENT-IN-TESTS: the correct strip
+H-M1 KILLED - run_host_tests.sh: a helper names the suites again [FAILED (failures=1)]
+P-M1 STALE (0 matches) - git runs from the current directory
+P-M2 KILLED - check_public_text.py: only LF ends a message line [FAILED (failures=1)]
+P-M3 KILLED - check_public_text.py: /var/home is not a home path [FAILED (failures=1)]
+P-M4 KILLED - check_public_text.py: allow list that is not UTF-8 is a traceback [FAILED (errors=1)]
+P-M5 KILLED - check_public_text.py: unreadable allow list (directory, permission) is a traceback [FAILED (errors=1)]
+P-M6 KILLED - check_public_text.py: UTF-32 BE mark not refused [FAILED (failures=1)]
+25/27 killed
+## R990-5 probes.py (run from a copy; it writes below itself)
+P1 repository name ending in LF, public-text: exit=0, lines=1
+'public text: OK (713052e605cc..HEAD, 0 findings)\n'
+Traceback (most recent call last):
+  File "<scratch>/r990p/probes.py", line 59, in <module>
+    assert result.returncode != 0 and b"Traceback" in result.stdout
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError
+## R990-5 mutations.py (run from a copy; it asserts each target matches once)
+=== M01: test_host_scripts.Defconfigs.test_failed_inspection, exit=1 ===
+test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection)
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... 
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[117 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpdcb3y2xd/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[117 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpdcb3y2xd/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[121 chars]s 2)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpdcb3y2xd/work/out/test_defconfig.config: grep exit status 2)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[117 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpdcb3y2xd/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[117 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpdcb3y2xd/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[121 chars]s 2)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpdcb3y2xd/work/out/test_defconfig.config: grep exit status 2)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[117 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpdcb3y2xd/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[117 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpdcb3y2xd/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[121 chars]s 2)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpdcb3y2xd/work/out/test_defconfig.config: grep exit status 2)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 180, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 180, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 180, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 180, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 180, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 180, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.597s
+
+FAILED (failures=15)
+
+=== M02: test_host_scripts.Defconfigs.test_dropped_value, exit=1 ===
+test_dropped_value (test_host_scripts.Defconfigs.test_dropped_value) ... FAIL
+
+======================================================================
+FAIL: test_dropped_value (test_host_scripts.Defconfigs.test_dropped_value)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 94, in test_dropped_value
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (2 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.036s
+
+FAILED (failures=1)
+
+=== M03: test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax, exit=1 ===
+test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax) ... FAIL
+
+======================================================================
+FAIL: test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 402, in test_table_shebangs_fail_on_bad_syntax
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: 3 bash, 2 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: OK (0 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.118s
+
+FAILED (failures=1)
+
+=== M04: test_host_scripts.HostTests.test_names_print_on_one_line, exit=1 ===
+test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line)
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... 
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line)
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line)
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 550, in test_names_print_on_one_line
+    self.assertEqual(line.count("zq"), 1, line)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+
+----------------------------------------------------------------------
+Ran 1 test in 0.124s
+
+FAILED (failures=16)
+
+=== M05: test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax, exit=1 ===
+test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax) ... FAIL
+
+======================================================================
+FAIL: test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 402, in test_table_shebangs_fail_on_bad_syntax
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: 3 bash, 2 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: OK (0 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.120s
+
+FAILED (failures=1)
+
+Traceback (most recent call last):
+  File "<scratch>/r990m/mutations.py", line 46, in <module>
+    assert text.count(old) == 1, (ident, text.count(old))
+           ^^^^^^^^^^^^^^^^^^^^
+AssertionError: ('M06', 0)
+
+## R990-5 probes.py, a copy with its asserts made into no-ops (lines 59 to 119: assert X becomes pass), at the head
+P1 repository name ending in LF, public-text: exit=0, lines=1
+'public text: OK (4cc133f2a8f8..HEAD, 0 findings)\n'
+P2 repository name ending in LF, syntax: exit=0, lines=1
+'syntax: 2 bash, 0 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)\n'
+P1b wrong sibling, public-text: exit=1, lines=2
+'notes.txt: home directory path /home/<fixture>\npublic text: FAIL (4cc133f2a8f8..HEAD, 1 findings)\n'
+P2b wrong sibling, syntax: exit=1, lines=2
+'syntax: broken.py:1: python: invalid syntax\nsyntax: 2 bash, 0 sh and 3 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (1 failed)\n'
+P2c wrong sibling, complete host wrapper: exit=1, lines=4
+"syntax: broken.py:1: python: invalid syntax\nsyntax: 2 bash, 0 sh and 3 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (1 failed)\nunit tests: none (no tools/test_*.py besides the documentation checkers')\nhost tests: FAIL (1 failed)\n"
+P1 control ordinary root, public-text: exit=1, lines=2
+'notes.txt: home directory path /home/<fixture>\npublic text: FAIL (4cc133f2a8f8..HEAD, 1 findings)\n'
+P2 control ordinary root, syntax: exit=1, lines=2
+'syntax: broken.py:1: python: invalid syntax\nsyntax: 2 bash, 0 sh and 3 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (1 failed)\n'
+P3 shell executable name containing LF: exit=0, lines=1
+"syntax: 2 bash, 0 sh and 2 Python sources (sh is '<scratch>/shell\\npath/sh', python 3.14.10): OK (0 failed)\n"
+P4 sed emits pin then fails: exit=2, lines=1
+'defconfigs: cannot read fetch.sh: sed: injected read failure\n'
+Seven defect observations and two positive controls reproduced; source checkout was read only.
+(The last line above is the script's fixed closing print; with its asserts off it is not a verdict.)
+
+## R990-5 mutations.py, a copy that reports a missing target as STALE, at the head; its diff:
+46c46,48
+<         assert text.count(old) == 1, (ident, text.count(old))
+---
+>         if text.count(old) != 1:  # changed in this copy: report a rewritten target and go on
+>             print(f"=== {ident}: STALE: its target text is found {text.count(old)} times at this head ===")
+>             continue
+59c61
+< print("10/10 independent mutations killed: nine assertion failures, one raw-name decoding error.")
+---
+> print("(the closing line of the original is left out of this copy)")
+
+=== M01: test_host_scripts.Defconfigs.test_failed_inspection, exit=1 ===
+test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection)
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... 
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[123 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpvx_24yiu/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[123 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpvx_24yiu/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[127 chars]s 2)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpvx_24yiu/work/out/test_defconfig.config: grep exit status 2)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[123 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpvx_24yiu/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[123 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpvx_24yiu/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[127 chars]s 2)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpvx_24yiu/work/out/test_defconfig.config: grep exit status 2)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[123 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpvx_24yiu/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[123 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpvx_24yiu/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 181, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[127 chars]s 2)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmpvx_24yiu/work/out/test_defconfig.config: grep exit status 2)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 180, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 180, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 180, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe] (says='grep: injected\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 180, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe] (says='grep: injected\\nsecond line\\n')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 180, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe] (says='')
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 180, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.431s
+
+FAILED (failures=15)
+
+=== M02: test_host_scripts.Defconfigs.test_dropped_value, exit=1 ===
+test_dropped_value (test_host_scripts.Defconfigs.test_dropped_value) ... FAIL
+
+======================================================================
+FAIL: test_dropped_value (test_host_scripts.Defconfigs.test_dropped_value)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 94, in test_dropped_value
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh not read: BUILDROOT is given
+test_defconfig: OK (2 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.026s
+
+FAILED (failures=1)
+
+=== M03: test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax, exit=1 ===
+test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax) ... FAIL
+
+======================================================================
+FAIL: test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 402, in test_table_shebangs_fail_on_bad_syntax
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: 3 bash, 2 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: OK (0 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.104s
+
+FAILED (failures=1)
+
+=== M04: test_host_scripts.HostTests.test_names_print_on_one_line, exit=1 ===
+test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line)
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... 
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line)
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 545, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: latin\udce9-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: latin\udce9-zq.py:1: python: invalid syntax
+syntax: latin\udce9-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: latin\udce9-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: new
+line-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: new
+line-zq.py:1: python: invalid syntax
+syntax: new
+line-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: new
+line-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+syntax: 1 bash, 3 sh and 5 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (15 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line)
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 550, in test_names_print_on_one_line
+    self.assertEqual(line.count("zq"), 1, line)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+
+----------------------------------------------------------------------
+Ran 1 test in 0.109s
+
+FAILED (failures=16)
+
+=== M05: test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax, exit=1 ===
+test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax) ... FAIL
+
+======================================================================
+FAIL: test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 402, in test_table_shebangs_fail_on_bad_syntax
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: 3 bash, 2 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: OK (0 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.103s
+
+FAILED (failures=1)
+
+=== M06: STALE: its target text is found 0 times at this head ===
+=== M07: test_public_text.Range.test_every_line_break_ends_a_line, exit=1 ===
+test_every_line_break_ends_a_line (test_public_text.Range.test_every_line_break_ends_a_line)
+A CR, VT, FF, NEL or LS before a trailer starts a second line, as a newline does. ... FAIL
+
+======================================================================
+FAIL: test_every_line_break_ends_a_line (test_public_text.Range.test_every_line_break_ends_a_line)
+A CR, VT, FF, NEL or LS before a trailer starts a second line, as a newline does.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_public_text.py", line 210, in test_every_line_break_ends_a_line
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : public text: OK (214f21103055..HEAD, 0 findings)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.064s
+
+FAILED (failures=1)
+
+=== M08: test_public_text.Lines.test_home_paths, exit=1 ===
+test_home_paths (test_public_text.Lines.test_home_paths) ... FAIL
+
+======================================================================
+FAIL: test_home_paths (test_public_text.Lines.test_home_paths)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_public_text.py", line 51, in test_home_paths
+    self.assertEqual(self.found(f"cd /var{HOME}alice/src"), [f"home directory path /var{HOME}alice"])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != ['home directory path /var/home/<user>']
+
+Second list contains 1 additional elements.
+First extra element 0:
+'home directory path /var/home/<user>'
+
+- []
++ ['home directory path /var/home/<user>']
+
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+FAILED (failures=1)
+
+=== M09: test_public_text.Range.test_wide_text_is_refused, exit=1 ===
+test_wide_text_is_refused (test_public_text.Range.test_wide_text_is_refused)
+UTF-16 and UTF-32 text hides every shape from a UTF-8 reader, so it is refused, clean or not. ... FAIL
+
+======================================================================
+FAIL: test_wide_text_is_refused (test_public_text.Range.test_wide_text_is_refused)
+UTF-16 and UTF-32 text hides every shape from a UTF-8 reader, so it is refused, clean or not.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_public_text.py", line 387, in test_wide_text_is_refused
+    self.assertIn(f"{name}: {encoding} text (a byte-order mark), which this check cannot read: "
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                  "convert it to UTF-8", out.splitlines())
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'utf32be.log: UTF-32 text (a byte-order mark), which this check cannot read: convert it to UTF-8' not found in ['clean16.log: UTF-16 text (a byte-order mark), which this check cannot read: convert it to UTF-8', 'utf16be.log: UTF-16 text (a byte-order mark), which this check cannot read: convert it to UTF-8', 'utf16le.log: UTF-16 text (a byte-order mark), which this check cannot read: convert it to UTF-8', 'utf32.log: UTF-32 text (a byte-order mark), which this check cannot read: convert it to UTF-8', 'public text: FAIL (214f21103055..HEAD, 4 findings)']
+
+----------------------------------------------------------------------
+Ran 1 test in 0.047s
+
+FAILED (failures=1)
+
+=== M10: test_host_scripts.HostTests.test_no_helper_program_names_the_suites, exit=1 ===
+test_no_helper_program_names_the_suites (test_host_scripts.HostTests.test_no_helper_program_names_the_suites)
+The shell names the unit test modules itself: a failing helper program, basename say, changes nothing. ... FAIL
+
+======================================================================
+FAIL: test_no_helper_program_names_the_suites (test_host_scripts.HostTests.test_no_helper_program_names_the_suites)
+The shell names the unit test modules itself: a failing helper program, basename say, changes nothing.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 656, in test_no_helper_program_names_the_suites
+    self.assertEqual(code, 0, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 97 != 0 : syntax: 1 bash, 0 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+basename: injected
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.052s
+
+FAILED (failures=1)
+
+(the closing line of the original is left out of this copy)
+
+# ===== At round 5's head 0aa7ad6ad23d2ed566e0213d3d0a88980e3aa942, for comparison
+
+## R989-5 probes_r989_5.sh at 0aa7ad6, with Buildroot 2026.05 for N1-real
+--- N1 stub: directory b_defconfig/ after a normal a_defconfig
+    defconfigs: Buildroot without git metadata; fetch.sh pins no readable release
+    a_defconfig: OK (1 lines resolved)
+    <scratch>/n1/tools/check_defconfigs.sh: line 110: read: 0: read error: Is a directory
+    b_defconfig: OK (0 lines resolved)
+    defconfigs: OK (2 defconfigs, 0 failed)
+    [exit 0]
+--- N1-real: the same against Buildroot at BUILDROOT_TREE, beside the three tracked defconfigs
+    defconfigs: Buildroot 2026.05; fetch.sh pins 2026.05
+    bb_pocketbeagle2_avb_defconfig: OK (41 lines resolved)
+    myir_am62x_avb_defconfig: OK (37 lines resolved)
+    ti_sk_am62b_avb_defconfig: OK (37 lines resolved)
+    <scratch>/n1real/tools/check_defconfigs.sh: line 110: read: 0: read error: Is a directory
+    zz_board_defconfig: OK (0 lines resolved)
+    defconfigs: OK (4 defconfigs, 0 failed)
+    [exit 0]
+--- N6: WORK_DIR below a regular file
+    mkdir: cannot create directory ‘<scratch>/n6-file’: Not a directory
+    [exit 1]
+--- N7: '# BR2_[ is not set' in a_defconfig, a clean b_defconfig
+    defconfigs: Buildroot without git metadata; fetch.sh pins no readable release
+    defconfigs: FAIL (cannot inspect <scratch>/n7/work/out/a_defconfig.config: grep: Unmatched [, [^, [:, [., or [=)
+    [exit 1]
+--- N2: a tracked warn<LF>name.py holding an invalid escape (stderr included)
+    warn
+    name.py:1: SyntaxWarning: "\d" is an invalid escape sequence. Such sequences will not work in the future. Did you mean "\\d"? A raw string is also an option.
+    syntax: 2 bash, 0 sh and 9 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+    [exit 0]
+--- N3a: check_syntax.py in <scratch>/n3/repo<LF>
+    syntax: FAIL (git cannot run: No such file or directory)
+    [exit 1]
+--- N3b: check_public_text.py HEAD in <scratch>/n3/repo<LF>
+    FileNotFoundError: [Errno 2] No such file or directory: '<scratch>/n3/repo'
+    [exit 1]
+--- N4a: check_syntax.py, euro.py holds U+20AC outside a string
+    UnicodeEncodeError: 'latin-1' codec can't encode character '\u20ac' in position 46: ordinal not in range(256)
+    [exit 1]
+--- N4b: check_public_text.py with a base git cannot resolve, named with U+20AC
+    UnicodeEncodeError: 'latin-1' codec can't encode character '\u20ac' in position 52: ordinal not in range(256)
+    [exit 1]
+--- N4c: the same in C.UTF-8 (exit 2, one line)
+    public text: git failed: fatal: ambiguous argument '€..HEAD': unknown revision or path not in the working tree.
+    [exit 2]
+--- N5: cd tools && python3 -I -m unittest test_public_text (first error lines)
+    ImportError: Failed to import test module: test_public_text
+    ModuleNotFoundError: No module named 'test_public_text'
+    [exit 0]
+## R989-5 mutants_r989_5.py
+D-M1 KILLED - check_defconfigs.sh: status 2 reads as no match [FAILED (failures=5)]
+D-M2 KILLED - check_defconfigs.sh: has() returns 2 instead of stopping [FAILED (failures=5)]
+D-M3 SURVIVED - check_defconfigs.sh: grep's message is no longer cut to its first line [OK]
+D-M4 SURVIVED - check_defconfigs.sh: no fallback when grep prints nothing [OK]
+D-M5 KILLED - check_defconfigs.sh: site 1 bypasses has() [FAILED (failures=1)]
+D-M6 KILLED - check_defconfigs.sh: site 2 bypasses has() [FAILED (failures=1)]
+D-M7 KILLED - check_defconfigs.sh: site 3 bypasses has() [FAILED (failures=1)]
+D-M8 KILLED - check_defconfigs.sh: site 4 bypasses has() [FAILED (failures=1)]
+D-M9 KILLED - check_defconfigs.sh: site 5 bypasses has() [FAILED (failures=1)]
+D-M10 KILLED - check_defconfigs.sh: exit class 2, not 1 [FAILED (failures=5)]
+S-M1 KILLED - check_syntax.py: names print raw [FAILED (failures=16)]
+S-M2 KILLED - check_syntax.py: every name quoted [FAILED (failures=38)]
+S-M3 KILLED - check_syntax.py: parser message keeps control characters [FAILED (failures=1)]
+S-M4 KILLED - check_syntax.py: deep source is a traceback [FAILED (failures=1)]
+S-M5 SURVIVED - check_syntax.py: RecursionError (deep attribute, call or subscript chains) is a traceback [OK]
+S-M6 KILLED - check_syntax.py: MemoryError (parser stack overflow) is a traceback [FAILED (failures=1)]
+S-M7 KILLED - check_syntax.py: shell parsers read no source [FAILED (failures=10)]
+S-M8 KILLED - check_syntax.py: top directory decoded as strict UTF-8 [FAILED (failures=1)]
+S-M9 KILLED - check_syntax.py: #!/usr/bin/python3 leaves the table [FAILED (failures=2)]
+S-M10 SURVIVED - check_syntax.py: EQUIVALENT-IN-TESTS: the correct strip [OK]
+H-M1 KILLED - run_host_tests.sh: a helper names the suites again [FAILED (failures=1)]
+P-M1 KILLED - check_public_text.py: git runs from the current directory [FAILED (failures=2)]
+P-M2 KILLED - check_public_text.py: only LF ends a message line [FAILED (failures=1)]
+P-M3 KILLED - check_public_text.py: /var/home is not a home path [FAILED (failures=1)]
+P-M4 KILLED - check_public_text.py: allow list that is not UTF-8 is a traceback [FAILED (errors=1)]
+P-M5 SURVIVED - check_public_text.py: unreadable allow list (directory, permission) is a traceback [OK]
+P-M6 KILLED - check_public_text.py: UTF-32 BE mark not refused [FAILED (failures=1)]
+22/27 killed
+## R990-5 probes.py (run from a copy; it writes below itself)
+P1 repository name ending in LF, public-text: exit=1, lines=10
+'Traceback (most recent call last):\n  File "<scratch>/repo\n/tools/check_public_text.py", line 282, in <module>\n    raise SystemExit(main(sys.argv[1:]))\n                     ~~~~^^^^^^^^^^^^^^\n  File "<scratch>/repo\n/tools/check_public_text.py", line 269, in main\n    os.chdir(os.fsdecode(git_bytes("rev-parse", "--show-toplevel").rstrip(b"\\n")))\n    ~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nFileNotFoundError: [Errno 2] No such file or directory: \'<scratch>/repo\'\n'
+P2 repository name ending in LF, syntax: exit=1, lines=1
+'syntax: FAIL (git cannot run: No such file or directory)\n'
+P1b wrong sibling, public-text: exit=0, lines=1
+'public text: OK (5c492ec80fe1..HEAD, 0 findings)\n'
+P2b wrong sibling, syntax: exit=0, lines=1
+'syntax: 2 bash, 0 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)\n'
+P2c wrong sibling, complete host wrapper: exit=0, lines=3
+"syntax: 2 bash, 0 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)\nunit tests: none (no tools/test_*.py besides the documentation checkers')\nhost tests: OK (0 failed)\n"
+P1 control ordinary root, public-text: exit=1, lines=2
+'notes.txt: home directory path /home/<fixture>\npublic text: FAIL (5c492ec80fe1..HEAD, 1 findings)\n'
+P2 control ordinary root, syntax: exit=1, lines=2
+'syntax: broken.py:1: python: invalid syntax\nsyntax: 2 bash, 0 sh and 3 Python sources (sh is /usr/bin/bash, python 3.14.10): FAIL (1 failed)\n'
+P3 shell executable name containing LF: exit=0, lines=2
+'syntax: 2 bash, 0 sh and 2 Python sources (sh is <scratch>/shell\npath/sh, python 3.14.10): OK (0 failed)\n'
+P4 sed emits pin then fails: exit=0, lines=4
+'defconfigs: cloning Buildroot 2026.05\ndefconfigs: Buildroot 2026.05; fetch.sh pins 2026.05\ntest_defconfig: OK (1 lines resolved)\ndefconfigs: OK (1 defconfigs, 0 failed)\n'
+Seven defect observations and two positive controls reproduced; source checkout was read only.
+## R990-5 mutations.py (run from a copy; it asserts each target matches once)
+=== M01: test_host_scripts.Defconfigs.test_failed_inspection, exit=1 ===
+test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection)
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... 
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line]
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line]
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value]
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY]
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+  test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe]
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails ... FAIL
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [a set line]
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 175, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: grep: injected)")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[115 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmprt0ra74k/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line]
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 175, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: grep: injected)")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[115 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmprt0ra74k/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [an unset line's value]
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 175, in test_failed_inspection
+    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: grep: injected)")
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'defconfigs: FAIL (1 defconfigs, 1 failed)' != 'defconfigs: FAIL (cannot inspect <scratch>[115 chars]ted)'
+- defconfigs: FAIL (1 defconfigs, 1 failed)
++ defconfigs: FAIL (cannot inspect <scratch>/tmprt0ra74k/work/out/test_defconfig.config: grep: injected)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY]
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 174, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh pins no readable release
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+======================================================================
+FAIL: test_failed_inspection (test_host_scripts.Defconfigs.test_failed_inspection) [BR2_LEGACY after a probe]
+A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 174, in test_failed_inspection
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh pins no readable release
+test_defconfig: OK (1 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.200s
+
+FAILED (failures=5)
+
+=== M02: test_host_scripts.Defconfigs.test_dropped_value, exit=1 ===
+test_dropped_value (test_host_scripts.Defconfigs.test_dropped_value) ... FAIL
+
+======================================================================
+FAIL: test_dropped_value (test_host_scripts.Defconfigs.test_dropped_value)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 93, in test_dropped_value
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : defconfigs: Buildroot without git metadata; fetch.sh pins no readable release
+test_defconfig: OK (2 lines resolved)
+defconfigs: OK (1 defconfigs, 0 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.034s
+
+FAILED (failures=1)
+
+=== M03: test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax, exit=1 ===
+test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax) ... FAIL
+
+======================================================================
+FAIL: test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 295, in test_table_shebangs_fail_on_bad_syntax
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: 3 bash, 2 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: OK (0 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.132s
+
+FAILED (failures=1)
+
+=== M04: test_host_scripts.HostTests.test_names_print_on_one_line, exit=1 ===
+test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line)
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... 
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+  test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line)
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure ... FAIL
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': sh -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.sh': bash --posix -n: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq.py':1: python: ")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq-ksh': its shebang b'#!/bin/ksh' is not in the table")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'new\\nline-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'carriage\\rreturn-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line) (start="syntax: 'latin\\udce9-zq-gone': tracked, but cannot be read: No such file or directory")
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 390, in test_names_print_on_one_line
+    self.assertEqual(sum(line.startswith(start) for line in lines), 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+======================================================================
+FAIL: test_names_print_on_one_line (test_host_scripts.HostTests.test_names_print_on_one_line)
+A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 393, in test_names_print_on_one_line
+    self.assertEqual(len(lines), len(expected) + 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 5 != 16 : syntax: carriage
+return-zq-gone: tracked, but cannot be read: No such file or directory
+syntax: carriage
+return-zq-ksh: its shebang b'#!/bin/ksh' is not in the table of tools/check_syntax.py
+syntax: carriage
+return-zq.py:1: python: invalid syntax
+syntax: carriage
+return-zq.sh: sh -n: sh: line 1: syntax error near unexpected token `then'
+syntax: carriage
+return-zq.sh: bash --posix -n: bash: line 1: syntax error near unexpected token `then'
+Traceback (most recent call last):
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 165, in <module>
+    raise SystemExit(main())
+                     ~~~~^^
+  File "<scratch>/tmpccn09jy_/repo/tools/check_syntax.py", line 156, in main
+    print(f"syntax: {failure}")
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^
+UnicodeEncodeError: 'utf-8' codec can't encode character '\udce9' in position 13: surrogates not allowed
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: FAIL (1 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.142s
+
+FAILED (failures=16)
+
+=== M05: test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax, exit=1 ===
+test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax) ... FAIL
+
+======================================================================
+FAIL: test_table_shebangs_fail_on_bad_syntax (test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 295, in test_table_shebangs_fail_on_bad_syntax
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : syntax: 3 bash, 2 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.000s
+
+OK
+host tests: OK (0 failed)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.115s
+
+FAILED (failures=1)
+
+=== M06: test_public_text.Range.test_run_from_a_subdirectory, exit=1 ===
+test_run_from_a_subdirectory (test_public_text.Range.test_run_from_a_subdirectory)
+git names files from the top of the clone: a run from any directory in it reads the same lines. ... 
+  test_run_from_a_subdirectory (test_public_text.Range.test_run_from_a_subdirectory) (where='tools')
+git names files from the top of the clone: a run from any directory in it reads the same lines. ... FAIL
+  test_run_from_a_subdirectory (test_public_text.Range.test_run_from_a_subdirectory) (where='docs')
+git names files from the top of the clone: a run from any directory in it reads the same lines. ... FAIL
+
+======================================================================
+FAIL: test_run_from_a_subdirectory (test_public_text.Range.test_run_from_a_subdirectory) (where='tools')
+git names files from the top of the clone: a run from any directory in it reads the same lines.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_public_text.py", line 214, in test_run_from_a_subdirectory
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : public text: OK (978bf658335f..HEAD, 0 findings)
+
+
+======================================================================
+FAIL: test_run_from_a_subdirectory (test_public_text.Range.test_run_from_a_subdirectory) (where='docs')
+git names files from the top of the clone: a run from any directory in it reads the same lines.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_public_text.py", line 214, in test_run_from_a_subdirectory
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : public text: OK (978bf658335f..HEAD, 0 findings)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.073s
+
+FAILED (failures=2)
+
+=== M07: test_public_text.Range.test_every_line_break_ends_a_line, exit=1 ===
+test_every_line_break_ends_a_line (test_public_text.Range.test_every_line_break_ends_a_line)
+A CR, VT, FF, NEL or LS before a trailer starts a second line, as a newline does. ... FAIL
+
+======================================================================
+FAIL: test_every_line_break_ends_a_line (test_public_text.Range.test_every_line_break_ends_a_line)
+A CR, VT, FF, NEL or LS before a trailer starts a second line, as a newline does.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_public_text.py", line 202, in test_every_line_break_ends_a_line
+    self.assertEqual(code, 1, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 0 != 1 : public text: OK (b7e5edf5026c..HEAD, 0 findings)
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.081s
+
+FAILED (failures=1)
+
+=== M08: test_public_text.Lines.test_home_paths, exit=1 ===
+test_home_paths (test_public_text.Lines.test_home_paths) ... FAIL
+
+======================================================================
+FAIL: test_home_paths (test_public_text.Lines.test_home_paths)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_public_text.py", line 51, in test_home_paths
+    self.assertEqual(self.found(f"cd /var{HOME}alice/src"), [f"home directory path /var{HOME}alice"])
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: Lists differ: [] != ['home directory path /var/home/<user>']
+
+Second list contains 1 additional elements.
+First extra element 0:
+'home directory path /var/home/<user>'
+
+- []
++ ['home directory path /var/home/<user>']
+
+----------------------------------------------------------------------
+Ran 1 test in 0.001s
+
+FAILED (failures=1)
+
+=== M09: test_public_text.Range.test_wide_text_is_refused, exit=1 ===
+test_wide_text_is_refused (test_public_text.Range.test_wide_text_is_refused)
+UTF-16 and UTF-32 text hides every shape from a UTF-8 reader, so it is refused, clean or not. ... FAIL
+
+======================================================================
+FAIL: test_wide_text_is_refused (test_public_text.Range.test_wide_text_is_refused)
+UTF-16 and UTF-32 text hides every shape from a UTF-8 reader, so it is refused, clean or not.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_public_text.py", line 369, in test_wide_text_is_refused
+    self.assertIn(f"{name}: {encoding} text (a byte-order mark), which this check cannot read: "
+    ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                  "convert it to UTF-8", out.splitlines())
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 'utf32be.log: UTF-32 text (a byte-order mark), which this check cannot read: convert it to UTF-8' not found in ['clean16.log: UTF-16 text (a byte-order mark), which this check cannot read: convert it to UTF-8', 'utf16be.log: UTF-16 text (a byte-order mark), which this check cannot read: convert it to UTF-8', 'utf16le.log: UTF-16 text (a byte-order mark), which this check cannot read: convert it to UTF-8', 'utf32.log: UTF-32 text (a byte-order mark), which this check cannot read: convert it to UTF-8', 'public text: FAIL (b7e5edf5026c..HEAD, 4 findings)']
+
+----------------------------------------------------------------------
+Ran 1 test in 0.063s
+
+FAILED (failures=1)
+
+=== M10: test_host_scripts.HostTests.test_no_helper_program_names_the_suites, exit=1 ===
+test_no_helper_program_names_the_suites (test_host_scripts.HostTests.test_no_helper_program_names_the_suites)
+The shell names the unit test modules itself: a failing helper program, basename say, changes nothing. ... FAIL
+
+======================================================================
+FAIL: test_no_helper_program_names_the_suites (test_host_scripts.HostTests.test_no_helper_program_names_the_suites)
+The shell names the unit test modules itself: a failing helper program, basename say, changes nothing.
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "<scratch>/tools/test_host_scripts.py", line 486, in test_no_helper_program_names_the_suites
+    self.assertEqual(code, 0, out)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+AssertionError: 97 != 0 : syntax: 1 bash, 0 sh and 2 Python sources (sh is /usr/bin/bash, python 3.14.10): OK (0 failed)
+basename: injected
+
+
+----------------------------------------------------------------------
+Ran 1 test in 0.063s
+
+FAILED (failures=1)
+
+10/10 independent mutations killed: nine assertion failures, one raw-name decoding error.

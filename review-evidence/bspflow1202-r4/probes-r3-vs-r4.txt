@@ -1,0 +1,20 @@
+finding | counter-example | expected | round 3 | round 4
+R990-3-F1 | env -S MARK=bash sh, a bash-only body | 1 | 0 | 1
+R990-3-F1 | env -S -u bash sh, a bash-only body | 1 | 0 | 1
+R990-3-F1 | env -S -C /tmp/bash sh, a bash-only body | 1 | 0 | 1
+R990-3-F1 | env -S MARK=sh python3, a shell body | 1 | 0 | 1
+R989-3-F5 | report.sh naming python3 | 1 | 0 | 1
+R989-3-S1 | a CRLF bash shebang | 1 | 0 | 1
+R989-3-F1 | git ls-files fails (corrupt index), a bad script tracked | 1 | 0 | 1
+R990-3-F2 | file(1) fails, an ae script tracked | 1 | 0 | 1
+R989-3-F4 M1 | a gitlink with no directory | 0 | 0 | 0
+R989-3-F2 | pxelinux.cfg/01-<mac> | 1 | 0 | 1
+R989-3-F2 | <mac>: written at the factory | 1 | 0 | 1
+R989-3-F2 | <mac>-eeprom.bin | 1 | 0 | 1
+R989-3-F2 | port A-<mac> | 1 | 0 | 1
+R990-3-F3 | MAC--<mac> | 1 | 0 | 1
+R990-3-F3 | --<mac> | 1 | 0 | 1
+R989-3-F3 | UTF-16 log holding a MAC | 1 | 0 | 1
+R990-3-F4 | an added gitlink whose commit is absent | 0 | 2 | 0
+R989-3-S2 | a Latin-1 name holding a MAC | 1 | 2 | 1
+summary: 18 rows; wrong exit status: round 3 17, round 4 0
