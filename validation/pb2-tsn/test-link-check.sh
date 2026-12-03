@@ -1,0 +1,198 @@
+#!/bin/sh
+
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+
+# Host test of avb-link.sh check and status, the link policy's boot check (no
+# flow control, no EEE; docs/link-policy.md), with ethtool, milan-phyreg and
+# logger faked and a sysfs tree of its own. Each case gives the PHY's
+# registers and ethtool's answers as a board would, and wants the verdict, the
+# exit code and the item that fails:
+#
+#   - the policy held: PASS, exit 0, the verdict kept, nothing in the kernel log;
+#   - the 7i board as read 12-03 06:40 (pause autonegotiated): FAIL;
+#   - PAUSE or ASYM_PAUSE advertised (register 4, ethtool's line): FAIL;
+#   - EEE advertised in MMD 7.60, the partner's 7.61 too: FAIL, EEE negotiated;
+#   - Low Power Idle seen in MMD 3.1 (latched or now): FAIL, EEE active;
+#   - ethtool --show-eee enabled: FAIL;
+#   - a PAUSE frame counted either way: FAIL;
+#   - the registers unreadable: FAIL (the policy is then not shown);
+#   - the link down: the partner's registers not read, the rest graded;
+#   - no interface: exit 2, nothing kept;
+#   - a FAIL goes to syslog (daemon.err) and the kernel log; status keeps and
+#     logs nothing.
+#
+# usage: test-link-check.sh [path to avb-link.sh]
+# Exit 0 = pass, 1 = fail.
+
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+CHECK=${1:-$HERE/../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-link.sh}
+T=$(mktemp -d) && [ -n "$T" ] && [ -d "$T" ] || { echo "$0: no temporary directory (mktemp): not run" >&2; exit 1; }
+trap 'rm -rf "$T"' EXIT INT TERM
+mkdir -p "$T/bin" "$T/state"
+
+cat > "$T/bin/ethtool" <<'FAKE'
+#!/bin/sh
+S=$FAKE_STATE
+case "$1" in
+-a)
+	set -- $(cat "$S/pause")
+	printf 'Pause parameters for %s:\nAutonegotiate:\t%s\nRX:\t\t%s\nTX:\t\t%s\n' eth0 "$1" "$2" "$3"
+	[ "$1" = on ] && printf 'RX negotiated: off\nTX negotiated: off\n'
+	;;
+--show-eee) cat "$S/eee"; [ -e "$S/eee-rc" ] && exit "$(cat "$S/eee-rc")" ;;
+-S) echo "NIC statistics:"; sed 's/^/     /' "$S/stats" ;;
+-*) ;;
+*)
+	printf 'Settings for %s:\n\tAdvertised link modes:  100baseT/Full \n\t                        1000baseT/Full \n' "$1"
+	printf '\tAdvertised pause frame use: %s\n\tSpeed: 1000Mb/s\n' "$(cat "$S/padv")"
+	;;
+esac
+FAKE
+cat > "$T/bin/milan-phyreg" <<'FAKE'
+#!/bin/sh
+echo "milan-phyreg $*" >> "$FAKE_LOG"
+if [ -e "$FAKE_STATE/phyreg-fail" ]; then
+	echo "milan-phyreg: $1 4: Invalid argument" >&2
+	exit 1
+fi
+i=$1; shift
+for r in "$@"; do
+	awk -v r="$r" '$1 == r' "$FAKE_STATE/regs"
+done
+FAKE
+printf '#!/bin/sh\necho "logger $*" >> "$FAKE_LOG"\n' > "$T/bin/logger"
+chmod +x "$T/bin/"*
+
+NOT_SUPPORTED='netlink error: Operation not supported'
+OK_STATS='p0_rx_pause_frames: 7
+rx_pause_frames: 0
+tx_pause_frames: 0
+rx_crc_errors: 0'
+
+rc=0
+# set the board: <pause "an rx tx"> <pause advertised> <reg 4> <7.60> <reg 5> <7.61> <show-eee text> <stats> <carrier>
+# (MMD 3.1, the PCS status: PCS=..., default 0x0040 as the board read it 12-03 06:50: no LPI)
+board() {
+	rm -rf "$T/state" "$T/sys" "$T/run"; mkdir -p "$T/state" "$T/sys/class/net/eth0"
+	: > "$T/log"; : > "$T/kmsg"
+	echo "$1" > "$T/state/pause"; echo "$2" > "$T/state/padv"
+	printf '4 %s\n7.60 %s\n3.1 %s\n5 %s\n7.61 %s\n' "$3" "$4" "${PCS:-0x0040}" "$5" "$6" > "$T/state/regs"
+	printf '%s\n' "$7" > "$T/state/eee"; printf '%s\n' "$8" > "$T/state/stats"
+	echo "$9" > "$T/sys/class/net/eth0/carrier"; echo 1000 > "$T/sys/class/net/eth0/speed"
+	echo full > "$T/sys/class/net/eth0/duplex"
+}
+go() { # <check|status> [interface]
+	env PATH="$T/bin:$PATH" FAKE_STATE="$T/state" FAKE_LOG="$T/log" AVB_ENV=/nonexistent AVB_SYSFS="$T/sys" \
+		AVB_RUN_DIR="$T/run" AVB_KMSG="$T/kmsg" AVB_INTERFACE="${2:-eth0}" sh "$CHECK" "$1" > "$T/out" 2>&1
+}
+# <name> <want exit> <want: a line of the output, fixed string> [<another>...]
+want() {
+	name=$1 w=$2; shift 2
+	miss=""
+	for l in "$@"; do grep -qF -- "$l" "$T/out" || miss="$miss [$l]"; done
+	if [ "$r" -eq "$w" ] && [ -z "$miss" ]; then
+		echo "PASS $name: exit $r, $(grep RESULT "$T/out" | sed 's/^avb-link: //')"
+	else
+		echo "FAIL $name: exit $r (want $w); missing:${miss:- none}"; sed 's/^/    /' "$T/out"; rc=1
+	fi
+}
+also() { # <name> <condition as a shell command>
+	if sh -c "$2"; then echo "PASS $1"; else echo "FAIL $1"; sed 's/^/    /' "$T/log" "$T/kmsg"; rc=1; fi
+}
+
+GOOD_LP="0xcde1"
+board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
+go check; r=$?
+want "the policy held" 0 "pause settings: autonegotiate off, rx off, tx off: PASS" \
+	"PHY register 4: 0x0101: neither PAUSE nor ASYM_PAUSE advertised: PASS" "PHY MMD 7.60: 0x0000: no EEE advertised: PASS" \
+	"PHY MMD 3.1: 0x0040: no Low Power Idle sent or received: PASS" \
+	"the partner's MMD 7.61: 0x0006: its EEE 100BASE-TX 1 1000BASE-T 1: INFO" \
+	"PAUSE frames: rx_pause_frames=0 tx_pause_frames=0: PASS" "RESULT: PASS"
+also "the policy held: verdict kept, no kernel log line, syslog info" \
+	"grep -q 'RESULT: PASS' '$T/run/link-check' && [ ! -s '$T/kmsg' ] && grep -q 'daemon.info' '$T/log' && ! grep -q 'daemon.err' '$T/log'"
+also "the registers read: 4, 7.60 and 3.1, and the partner's 5 and 7.61 with the link up" \
+	"grep -qx 'milan-phyreg eth0 4 7.60 3.1 5 7.61' '$T/log'"
+
+board "on off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
+go check; r=$?
+want "the 7i board of 12-03 06:40: pause autonegotiated" 1 \
+	"pause settings: autonegotiate rx tx = on off off, want off off off (avb-shaper.sh start): FAIL" "RESULT: FAIL (1)"
+also "a FAIL: each failed item in syslog (daemon.err) and the kernel log, the verdict kept" \
+	"grep -q 'logger -t avb-link -p daemon.err avb-link: pause settings' '$T/log' && grep -q '^<3>avb-link: pause settings' '$T/kmsg' && grep -q '^<3>avb-link: RESULT: FAIL' '$T/kmsg' && grep -q 'RESULT: FAIL' '$T/run/link-check'"
+
+board "on on on" "Symmetric Receive-only" 0x0d01 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
+go check; r=$?
+want "PAUSE and ASYM_PAUSE advertised, flow control on" 1 "pause advertised (ethtool): Symmetric Receive-only, want No: FAIL" \
+	"PHY register 4: 0x0d01: PAUSE 1 ASYM_PAUSE 1 advertised: FAIL" "RESULT: FAIL (3)"
+
+board "off off off" No 0x0501 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
+go check; r=$?
+want "PAUSE in register 4 though ethtool says No" 1 "PHY register 4: 0x0501: PAUSE 1 ASYM_PAUSE 0 advertised: FAIL" \
+	"RESULT: FAIL (1)"
+
+board "off off off" No 0x0101 0x0006 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
+go check; r=$?
+want "EEE advertised (a driver without phy_disable_eee), the partner's too" 1 \
+	"PHY MMD 7.60: 0x0006: EEE advertised (bit 1 100BASE-TX 1, bit 2 1000BASE-T 1): FAIL" \
+	"EEE: both ends advertise 0x0006: EEE negotiated: FAIL" "RESULT: FAIL (2)"
+
+board "off off off" No 0x0101 0x0004 "$GOOD_LP" 0x0000 "$NOT_SUPPORTED" "$OK_STATS" 1
+go check; r=$?
+want "EEE advertised, not the partner" 1 "PHY MMD 7.60: 0x0004: EEE advertised (bit 1 100BASE-TX 0, bit 2 1000BASE-T 1): FAIL" \
+	"RESULT: FAIL (1)"
+
+PCS=0x0c40 board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
+go check; r=$?
+want "LPI received both ways since the last read (EEE was active)" 1 \
+	"PHY MMD 3.1: 0x0c40: Low Power Idle on the line (received Tx 1 Rx 1, now Tx 0 Rx 0): EEE active: FAIL" "RESULT: FAIL (1)"
+
+PCS=0x0140 board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
+go check; r=$?
+want "Rx LPI indicated now" 1 "PHY MMD 3.1: 0x0140: Low Power Idle on the line (received Tx 0 Rx 0, now Tx 0 Rx 1): EEE active: FAIL"
+
+board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "EEE settings for eth0:
+	EEE status: enabled - active
+	Tx LPI: 17 (us)" "$OK_STATS" 1
+go check; r=$?
+want "ethtool --show-eee enabled - active" 1 "ethtool --show-eee: 	EEE status: enabled - active: FAIL" "RESULT: FAIL (1)"
+
+board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "p0_rx_pause_frames: 0
+rx_pause_frames: 0
+tx_pause_frames: 3" 1
+go check; r=$?
+want "the bridge sent PAUSE frames" 1 "PAUSE frames: rx_pause_frames=0 tx_pause_frames=3 (tx_: the bridge sent them; rx_: the partner did): FAIL"
+
+board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "rx_pause_frames: 2
+tx_pause_frames: 0" 1
+go check; r=$?
+want "the partner sent PAUSE frames" 1 "PAUSE frames: rx_pause_frames=2 tx_pause_frames=0"
+
+board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "rx_crc_errors: 0" 1
+go check; r=$?
+want "no pause counter to read" 1 "PAUSE frames: no pause counter in ethtool -S eth0: FAIL"
+
+board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
+touch "$T/state/phyreg-fail"
+go check; r=$?
+want "the PHY's registers unreadable" 1 "PHY register 4: unreadable (milan-phyreg: eth0 4: Invalid argument): FAIL" \
+	"PHY MMD 7.60: unreadable" "PHY MMD 3.1: unreadable" "RESULT: FAIL (3)"
+
+board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
+go check; r=$?
+want "the link down: graded without the partner" 0 "link: down: the partner's registers are not read: INFO" "RESULT: PASS"
+also "the link down: only 4, 7.60 and 3.1 read" "grep -qx 'milan-phyreg eth0 4 7.60 3.1' '$T/log'"
+
+board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
+go check eth9; r=$?
+want "no such interface" 2 "no eth9 (not the ethcap label?): nothing to check"
+also "no such interface: nothing kept or logged" "[ ! -e '$T/run/link-check' ] && ! grep -q logger '$T/log'"
+
+board "on off off" No 0x0101 0x0006 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
+go status; r=$?
+want "status: the same lines and verdict" 1 "pause settings: autonegotiate rx tx = on off off" "RESULT: FAIL (3)"
+also "status: nothing kept or logged" "[ ! -e '$T/run/link-check' ] && ! grep -q logger '$T/log' && [ ! -s '$T/kmsg' ]"
+
+exit "$rc"

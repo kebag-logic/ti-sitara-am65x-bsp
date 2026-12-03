@@ -1,0 +1,638 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+// SPDX-License-Identifier: Apache-2.0
+//
+// test_listener_rx.c - the AAF inputs' receive path through listener.c's own
+// code: the frames of a bound stream go through dispatch(), the inputs through
+// follow(), interruptions() and the report, and their frames into a playout
+// ring that a writer here takes on the board's media clock, as playout.c does.
+// The writer checks every USB channel bit-exact: each sample of a stream
+// carries its stream, channel and sample number, so a lost, repeated or
+// misplaced frame shows. The streams are replays of the reference switch test of 12-02
+// 19:52 (validation receiver regression): the REFERENCE's AAF stream, 4 channels
+// at 48 kHz (0205022001006000), 6 samples a PDU, stamped 2 ms ahead, its media
+// clock 11.7 ppm slow against gPTP (the bridge's CRF input measured +11 703 ppb, a
+// slower clock positive, and its media clock following it -11 706 ppb, round4
+// o1-o6), through a switch that delays each PDU by 150 to 280 us.
+//
+//   1. Several STREAM_INPUTs bound to one stream (the board at 19:57: sinks 0
+//      to 3 on the REFERENCE's stream): each receives and plays every PDU of it,
+//      none interrupted. Also when they start listening one after another,
+//      as at boot.
+//   2. The REFERENCE's stream on CLOCK_SOURCE INTERNAL, gPTP's own 48 kHz: the
+//      two media clocks part by a frame every 1.8 s, and the input slips: one
+//      STREAM_INTERRUPTED for each slip (Milan v1.2 Table 5.6, "wrong
+//      timestamps, buffer overrun/underrun"), about 17 a minute.
+//   3. The same stream with the board's media clock following it, as Milan's
+//      clock recovery sets the DUT (SET_CLOCK_SOURCE to the input before it
+//      demands STREAM_INTERRUPTED 0): through the input's own clock, or
+//      through the REFERENCE's CRF on the CRF input. No slip, bit-exact, on all
+//      four inputs.
+//   4. A narrowed format: the 4-channel stream into an 8-channel input
+//      adapted to 4 channels (Hive's adapt, Milan v1.2 5.4.2.7) plays its 4
+//      channels and leaves the other 4 silent; into the input left at 8
+//      channels it is UNSUPPORTED_FORMAT and plays nothing, without an
+//      interruption; a stream narrowed while it plays interrupts it once.
+//   5. The input's stream ID also sent by a second talker to another
+//      destination (the bench at 12-03 00:11): the input takes its binding's
+//      destination's PDUs only, each once, bit-exact.
+
+#include "../src/listener.c"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#define T0 1700000000000000000ll        // gPTP ns, a multiple of 125 us
+#define TICK 125000ll                   // the listener's AF_XDP tick
+#define PTO_NS 2000000ll
+#define USB_CH 24u
+#define RING_FRAMES 4096u
+#define TAKE_AHEAD_NS 1000000ll         // the playout's USB IN pipeline plus its queue (milan-mediad's defaults)
+#define FMT_4CH 0x0205022001006000ull   // Milan v1.2 Table 6.2
+#define FMT_8CH 0x0205022002006000ull
+#define REFERENCE_SID 0x0200000000120000ull // the REFERENCE's AAF stream on the reference switch (board test, 19:57)
+#define REFERENCE_DMAC 0x91e0f0000012ull
+#define REFERENCE_PPM -11.703               // its media clock against gPTP, a faster one positive
+
+static int failures;
+
+static void check(const char *what, int ok, const char *detail)
+{
+	printf("[%s] %s: %s\n", ok ? "PASS" : "FAIL", what, detail);
+	if (!ok) {
+		failures++;
+	}
+}
+
+// ---- the board: the listener, its datapath block, the playout ring, the media clock
+
+static struct listener ls;
+static struct state st;
+static struct milan_dp dpb;
+static struct playout pob;
+static struct media_ref refs[1 + MILAN_MEDIA_MAX_AAF]; // [0] the CRF input's, [1 + k] AAF input k's
+static struct media_clock mc;
+static unsigned clock_source;
+static int64_t now_ns;
+
+// The writer's view of each USB channel: what it should carry, what it took
+struct usb_ch {
+	int tag;                        // the stream it plays, -1 for none
+	unsigned chan;                  // that stream's channel
+	bool started;
+	uint32_t last;                  // the last sample number taken
+	uint64_t frames;                // non-silent frames taken
+	uint64_t holes;                 // silent frames after the first sample
+	uint64_t slips;                 // sample numbers out of sequence
+	uint64_t wrong;                 // a sample of another stream or channel
+};
+static struct usb_ch usb[USB_CH];
+static int64_t wpos;
+static bool wrun;
+
+// inputs with these runs of USB channels, as listener_main sets them up
+static void setup(unsigned n, const unsigned *runs)
+{
+	free(pob.ring);
+	memset(&ls, 0, sizeof ls);
+	memset(&st, 0, sizeof st);
+	memset(&dpb, 0, sizeof dpb);
+	memset(&pob, 0, sizeof pob);
+	memset(refs, 0, sizeof refs);
+	memset(usb, 0, sizeof usb);
+	for (unsigned u = 0; u < USB_CH; ++u) {
+		usb[u].tag = -1;
+	}
+	pob.cfg.channels = USB_CH;
+	pob.ring_frames = RING_FRAMES;
+	pob.ring = calloc((size_t)RING_FRAMES * USB_CH, sizeof(int32_t));
+	// the USB host settled: the playout's servo holds
+	shmblk_begin(&pob.live);
+	pob.live.p.active = 1;
+	pob.live.p.locked = 1;
+	shmblk_end(&pob.live);
+	ls.cfg.n_streams = n;
+	ls.cfg.pto_ns = (uint32_t)PTO_NS;
+	ls.cfg.interrupt_ns = 10000000;
+	ls.cfg.cpu = -1;
+	ls.cfg.xsk_queue = -1;
+	ls.cfg.out = &pob;
+	ls.cfg.dp = &dpb;
+	ls.cfg.refs = &refs[1];
+	ls.cfg.mc = &mc;
+	media_clock_init(&mc);
+	media_clock_init(&ls.clock);
+	clock_source = MEDIA_CLOCK_INTERNAL;
+	for (unsigned i = 0, off = 0; i < n; ++i) {
+		ls.cfg.channels[i] = runs[i];
+		st.in[i].offset = off;
+		st.in[i].ch_now = runs[i];
+		st.in[i].ref = &refs[1 + i];
+		for (unsigned j = 0; j < runs[i]; ++j) {
+			add_route(&st.in[i], j, off + j);
+		}
+		off += runs[i];
+		st.in[i].rep.pitch = 1000000;
+		milan_counters_zero(&st.in[i].rep.milan, &st.in[i].obs, 0, MILAN_OBS_CLASS_A_NS);
+		st.in[i].rep.milan.valid = MILAN_SI_VALID;
+	}
+	dpb.n_sinks = n + 1;            // the CRF input after the AAF inputs
+	now_ns = T0;
+	wrun = false;
+}
+
+static void sink_set(unsigned k, uint64_t sid, uint64_t dmac, uint64_t format)
+{
+	dpb.sinks[k] = (struct milan_dp_sink){.stream_id = sid, .dest_mac = dmac, .vlan_id = 2, .listening = 1,
+					      .bound = 1, .binds = dpb.sinks[k].binds + 1, .format = format, .started = 1};
+	follow(&ls, &st, -1, 0);
+}
+
+// USB channels off..off+n-1 carry channels 0..n-1 of the stream tagged `tag`
+static void expect_usb(unsigned off, unsigned n, int tag)
+{
+	for (unsigned j = 0; j < n; ++j) {
+		usb[off + j] = (struct usb_ch){.tag = tag, .chan = j};
+	}
+}
+
+// ---- the talkers
+
+// a sample: its stream's tag, its channel, its sample number (24 bits, from 1)
+static int32_t sample_of(int tag, unsigned chan, uint64_t s)
+{
+	return (int32_t)((((uint32_t)(s + 1u) & 0xFFFFFFu) << 8) | ((uint32_t)tag & 0xFu) << 4 | (chan & 0xFu));
+}
+
+struct talker {
+	bool on;
+	int tag;
+	uint64_t sid;
+	uint64_t dmac;
+	unsigned ch;
+	uint8_t seq;
+	bool mr;
+	int64_t t0;                     // the presentation time of sample 0
+	long double period;             // ns a sample, on the talker's media clock
+	uint64_t s;                     // the next PDU's first sample
+	uint64_t sent;
+	uint64_t tu_from, tu_to;        // PDUs [tu_from, tu_to) carry tu (the REFERENCE's, around a GM change)
+	int64_t last_arrival;
+	uint32_t rng;
+};
+
+static struct talker tk[2];
+
+// a talker whose first PDU leaves now, its media clock `ppm` off gPTP
+static void talker_start(struct talker *t, int tag, uint64_t sid, uint64_t dmac, unsigned ch, double ppm)
+{
+	*t = (struct talker){.on = true, .tag = tag, .sid = sid, .dmac = dmac, .ch = ch, .t0 = now_ns + PTO_NS,
+			     .period = 1e9L / 48000.0L / (1.0L + (long double)ppm * 1e-6L), .rng = 12345u + (unsigned)tag};
+}
+
+static int64_t pres_of(const struct talker *t, uint64_t s)
+{
+	return t->t0 + (int64_t)llroundl((long double)s * t->period);
+}
+
+// the switch's delay: 150 to 280 us, a stream's PDUs kept in their order
+static int64_t arrival_of(struct talker *t)
+{
+	t->rng = t->rng * 1103515245u + 12345u;
+	int64_t a = pres_of(t, t->s) - PTO_NS + 150000 + (int64_t)((t->rng >> 8) % 130000u);
+	return a > t->last_arrival ? a : t->last_arrival + 1;
+}
+
+// the talker's PDUs that reach the board by now, through dispatch()
+static void talker_send(struct talker *t, int64_t now)
+{
+	while (t->on) {
+		uint32_t keep = t->rng;
+		int64_t a = arrival_of(t);
+		if (a > now) {
+			t->rng = keep;
+			return;
+		}
+		t->last_arrival = a;
+		int32_t samples[6 * 8];
+		for (unsigned i = 0; i < 6; ++i) {
+			for (unsigned j = 0; j < t->ch; ++j) {
+				samples[i * t->ch + j] = sample_of(t->tag, j, t->s + i);
+			}
+		}
+		struct aaf_params p = {.stream_id = t->sid, .vlan_tci = (3u << 13) | 2u, .mr = t->mr,
+				       .tu = t->sent >= t->tu_from && t->sent < t->tu_to, .channels = t->ch, .frames = 6};
+		for (int b = 5; b >= 0; --b) {
+			p.dst[5 - b] = (uint8_t)(t->dmac >> (8 * b));
+		}
+		p.src[0] = 0x3c;
+		uint8_t frame[1600];
+		size_t len = aaf_build(frame, sizeof frame, &p, t->seq, true, (uint32_t)pres_of(t, t->s), samples);
+		dispatch(&ls, &st, frame, len, now, true);
+		t->seq++;
+		t->s += 6;
+		t->sent++;
+	}
+}
+
+// The REFERENCE's CRF, as the CRF input's receive path publishes it (crf_rx.c
+// ref_point): one point every 96 samples of its media clock, locked after 25
+struct crf_ref {
+	bool on;
+	struct talker *of;              // the AAF talker whose media clock it carries
+	uint64_t events;
+};
+static struct crf_ref crf;
+
+static void crf_send(int64_t now)
+{
+	while (crf.on) {
+		int64_t ts = pres_of(crf.of, crf.events * 96u);
+		if (ts - PTO_NS + 200000 > now) {
+			return;
+		}
+		media_ref_point(&refs[0], crf.events == 0u, crf.events >= 25u, ts, crf.events * 96u);
+		crf.events++;
+	}
+}
+
+// ---- the playout's writer, as playout.c takes the ring
+
+static void take_cell(const int32_t *cell)
+{
+	for (unsigned u = 0; u < USB_CH; ++u) {
+		struct usb_ch *c = &usb[u];
+		uint32_t v = (uint32_t)cell[u];
+		if (v == 0u) {
+			c->holes += c->started ? 1u : 0u;
+			continue;
+		}
+		if (c->tag < 0 || (int)((v >> 4) & 0xFu) != c->tag || (v & 0xFu) != c->chan) {
+			c->wrong++;
+			continue;
+		}
+		uint32_t s = v >> 8;
+		if (c->started && s != ((c->last + 1u) & 0xFFFFFFu)) {
+			c->slips++;
+		}
+		c->started = true;
+		c->last = s;
+		c->frames++;
+	}
+}
+
+static void writer(int64_t now)
+{
+	if (!wrun) {
+		wpos = media_clock_frame_at(&ls.clock, now + TAKE_AHEAD_NS) + 1;
+		atomic_store(&pob.next, wpos);
+		atomic_store(&pob.running, true);
+		wrun = true;
+		return;
+	}
+	int64_t end = media_clock_frame_at(&ls.clock, now + TAKE_AHEAD_NS);
+	for (; wpos < end; ++wpos) {
+		int32_t *cell = &pob.ring[(size_t)((uint64_t)wpos & (RING_FRAMES - 1u)) * USB_CH];
+		take_cell(cell);
+		memset(cell, 0, sizeof(int32_t) * USB_CH);
+		atomic_store(&pob.next, wpos + 1);
+	}
+}
+
+// ---- the board's threads, tick by tick
+
+static void run_ms(unsigned ms)
+{
+	for (unsigned n = 0; n < ms * 8u; ++n) {
+		now_ns += TICK;
+		media_clock_read(&mc, &ls.clock);
+		crf_send(now_ns);
+		for (unsigned i = 0; i < 2; ++i) {
+			talker_send(&tk[i], now_ns);
+		}
+		interruptions(&ls, &st, now_ns);
+		writer(now_ns);
+		if ((now_ns - T0) % 10000000 == 0) {
+			follow(&ls, &st, -1, 0);
+		}
+		if ((now_ns - T0) % 50000000 == 0) {
+			for (unsigned i = 0; i < ls.cfg.n_streams; ++i) {
+				milan_obs_close(&st.in[i].obs, &st.in[i].rep.milan, -1);
+			}
+			report_interval(&ls, &st);
+		}
+		if ((now_ns - T0) % 100000000 == 0) {
+			// milan-mediad's main loop (follow_clock_source)
+			const struct media_ref *ref = clock_source == MEDIA_CLOCK_CRF ? &refs[0]
+						      : clock_source >= MEDIA_CLOCK_AAF0 ? &refs[1 + clock_source - MEDIA_CLOCK_AAF0]
+						      : NULL;
+			media_clock_follow(&mc, clock_source, ref, now_ns);
+		}
+	}
+}
+
+static uint32_t q(unsigned k, unsigned quadlet)
+{
+	return st.in[k].rep.milan.value[quadlet];
+}
+
+static void reset_talkers(void)
+{
+	memset(tk, 0, sizeof tk);
+	memset(&crf, 0, sizeof crf);
+}
+
+// ---- 1. several inputs bound to one stream
+
+static void test_fanout(void)
+{
+	const unsigned runs[4] = {8, 8, 4, 4};
+	setup(4, runs);
+	reset_talkers();
+	// the board at 19:57: sinks 0 to 3 adapted to 4 channels, all on the REFERENCE's stream
+	for (unsigned k = 0; k < 4; ++k) {
+		sink_set(k, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);
+		expect_usb(st.in[k].offset, 4, 1);
+	}
+	// on the board's media clock, as the peer's stream is: only the fan-out is tested here
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, 0.0);
+	run_ms(10000);
+	char d[256];
+	for (unsigned k = 0; k < 4; ++k) {
+		const struct usb_ch *c = &usb[st.in[k].offset];
+		snprintf(d, sizeof d,
+			 "input %u: FRAMES_RX %u of %llu PDUs sent, STREAM_INTERRUPTED %u, active %u, USB ch %u: %llu frames, "
+			 "%llu slips, %llu holes",
+			 k, q(k, MILAN_SI_FRAMES_RX), (unsigned long long)tk[0].sent, q(k, MILAN_SI_STREAM_INTERRUPTED),
+			 st.in[k].rep.active, st.in[k].offset, (unsigned long long)c->frames,
+			 (unsigned long long)c->slips, (unsigned long long)c->holes);
+		check("one stream bound to four inputs: each receives every PDU and plays it, bit-exact",
+		      q(k, MILAN_SI_FRAMES_RX) == tk[0].sent && q(k, MILAN_SI_STREAM_INTERRUPTED) == 0u &&
+			      st.in[k].rep.active == 1u && c->frames > 470000u && c->slips == 0u && c->holes == 0u &&
+			      c->wrong == 0u,
+		      d);
+	}
+	uint64_t silent = 0;
+	for (unsigned u = 4; u < 8; ++u) {
+		silent += usb[u].frames + usb[u].wrong + usb[8 + u].frames + usb[8 + u].wrong;
+	}
+	snprintf(d, sizeof d, "%llu samples on USB 4-7 and 12-15", (unsigned long long)silent);
+	check("a 4-channel stream on the two 8-channel inputs: their channels 4-7 silent", silent == 0u, d);
+
+	// as at boot: sink 1 listens first, sink 0 a second later, on the same stream
+	setup(2, runs);
+	reset_talkers();
+	sink_set(1, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);
+	expect_usb(st.in[1].offset, 4, 1);
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, 0.0);
+	run_ms(1000);
+	uint64_t before = tk[0].sent;
+	sink_set(0, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);
+	expect_usb(0, 4, 1);
+	run_ms(2000);
+	snprintf(d, sizeof d,
+		 "input 1: STREAM_INTERRUPTED %u, FRAMES_RX %u of %llu; input 0: FRAMES_RX %u of %llu, STREAM_INTERRUPTED %u; "
+		 "USB 4: %llu slips %llu holes",
+		 q(1, MILAN_SI_STREAM_INTERRUPTED), q(1, MILAN_SI_FRAMES_RX), (unsigned long long)tk[0].sent,
+		 q(0, MILAN_SI_FRAMES_RX), (unsigned long long)(tk[0].sent - before), q(0, MILAN_SI_STREAM_INTERRUPTED),
+		 (unsigned long long)usb[8].slips, (unsigned long long)usb[8].holes);
+	check("a second input binding the same stream later: the first plays on, not interrupted",
+	      q(1, MILAN_SI_STREAM_INTERRUPTED) == 0u && q(1, MILAN_SI_FRAMES_RX) == tk[0].sent &&
+		      q(0, MILAN_SI_STREAM_INTERRUPTED) == 0u && usb[8].slips == 0u && usb[8].holes == 0u,
+	      d);
+
+	// a PDU of the stream in another subtype reaches both inputs (UNSUPPORTED_FORMAT on each)
+	uint8_t other[64] = {0};
+	for (int b = 5; b >= 0; --b) {
+		other[5 - b] = (uint8_t)(REFERENCE_DMAC >> (8 * b));
+	}
+	other[12] = 0x22;
+	other[13] = 0xF0;
+	other[14] = 0x04;               // CRF
+	other[15] = 0x80;               // sv
+	for (int b = 7; b >= 0; --b) {
+		other[18 + 7 - b] = (uint8_t)(REFERENCE_SID >> (8 * b));
+	}
+	uint64_t u0 = st.in[0].rep.unsupported_format, u1 = st.in[1].rep.unsupported_format;
+	dispatch(&ls, &st, other, sizeof other, now_ns, true);
+	snprintf(d, sizeof d, "unsupported_format: input 0 +%llu, input 1 +%llu",
+		 (unsigned long long)(st.in[0].rep.unsupported_format - u0),
+		 (unsigned long long)(st.in[1].rep.unsupported_format - u1));
+	check("a PDU of the stream in another subtype: counted by both inputs bound to it",
+	      st.in[0].rep.unsupported_format == u0 + 1u && st.in[1].rep.unsupported_format == u1 + 1u, d);
+
+	// the CRF input bound to the same AAF stream: it receives its PDUs too (crf_rx.h,
+	// crf_rx_others), in another format than its own
+	static struct crf_rx_others others;
+	memset(&others, 0, sizeof others);
+	atomic_store(&others.dest_mac, REFERENCE_DMAC);
+	atomic_store(&others.stream_id, REFERENCE_SID);
+	ls.cfg.crf_others = &others;
+	uint64_t sent = tk[0].sent, a0 = st.in[0].rep.frames_rx;
+	run_ms(1);
+	snprintf(d, sizeof d, "%llu AAF PDUs: input 0 took %llu, the CRF input was posted %u",
+		 (unsigned long long)(tk[0].sent - sent), (unsigned long long)(st.in[0].rep.frames_rx - a0),
+		 atomic_load(&others.head));
+	check("an AAF PDU of the stream the CRF input is bound to, an AAF input bound to it too: both receive it",
+	      tk[0].sent > sent && st.in[0].rep.frames_rx - a0 == tk[0].sent - sent &&
+		      atomic_load(&others.head) == (unsigned)(tk[0].sent - sent),
+	      d);
+	ls.cfg.crf_others = NULL;
+}
+
+// ---- 2 and 3. the REFERENCE's stream, on INTERNAL and following its clock
+
+static void reference_run(unsigned n_inputs, unsigned source, unsigned secs, const char *what, bool expect_slips)
+{
+	const unsigned runs[4] = {8, 8, 4, 4};
+	setup(4, runs);
+	reset_talkers();
+	// clock recovery's order: SET_CLOCK_SOURCE, then the bind
+	clock_source = source;
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, REFERENCE_PPM);
+	// tu on 8 PDUs at 30 s, as the REFERENCE set it on its CRF around a gPTP event (77 in 843 291)
+	tk[0].tu_from = 240000;
+	tk[0].tu_to = 240008;
+	if (source == MEDIA_CLOCK_CRF) {
+		crf = (struct crf_ref){.on = true, .of = &tk[0]};
+	}
+	for (unsigned k = 4 - n_inputs; k < 4; ++k) {
+		sink_set(k, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);
+		expect_usb(st.in[k].offset, 4, 1);
+	}
+	run_ms(secs * 1000u);
+	char d[320];
+	for (unsigned k = 4 - n_inputs; k < 4; ++k) {
+		const struct usb_ch *c = &usb[st.in[k].offset];
+		uint32_t si = q(k, MILAN_SI_STREAM_INTERRUPTED);
+		snprintf(d, sizeof d,
+			 "input %u: STREAM_INTERRUPTED %u, jumps %llu, FRAMES_RX %u of %llu, MEDIA_LOCKED %u MEDIA_UNLOCKED %u, "
+			 "USB ch %u: %llu frames %llu slips %llu holes; media clock rate %lld ppb, locked %u, restarts %llu",
+			 k, si, (unsigned long long)st.in[k].rep.jumps, q(k, MILAN_SI_FRAMES_RX),
+			 (unsigned long long)tk[0].sent, q(k, MILAN_SI_MEDIA_LOCKED), q(k, MILAN_SI_MEDIA_UNLOCKED),
+			 st.in[k].offset, (unsigned long long)c->frames, (unsigned long long)c->slips,
+			 (unsigned long long)c->holes, (long long)media_clock_rate_ppb(&ls.clock), ls.clock.locked,
+			 (unsigned long long)mc.restarts);
+		if (expect_slips) {
+			// 11.7 ppm: a frame of drift every 1.78 s; a slip once the PDU lands
+			// two frames off, every 1.5 to 2.5 frames: 13 to 22 in 60 s
+			double drift = secs * 48000.0 * fabs(REFERENCE_PPM) * 1e-6; // frames in the run
+			uint32_t lo = (uint32_t)(drift / 2.5), hi = (uint32_t)(drift / 1.5) + 1u;
+			// each one shows on the USB channel: samples out of sequence (a talker
+			// faster than the media clock, an overrun) or a gap (a slower one, the
+			// REFERENCE's, an underrun)
+			check(what, si >= lo && si <= hi && si == st.in[k].rep.jumps && c->slips + c->holes >= si && c->wrong == 0u,
+			      d);
+		} else {
+			// and synchronized on the media clock at the end (Milan v1.2 Table 5.6)
+			check(what,
+			      si == 0u && st.in[k].rep.jumps == 0u && q(k, MILAN_SI_FRAMES_RX) == tk[0].sent && c->slips == 0u &&
+				      c->holes == 0u && c->wrong == 0u && c->frames > (uint64_t)secs * 47000u &&
+				      ls.clock.locked == 1u && st.in[k].rep.locked == 1u &&
+				      q(k, MILAN_SI_MEDIA_LOCKED) == q(k, MILAN_SI_MEDIA_UNLOCKED) + 1u,
+			      d);
+		}
+	}
+}
+
+// ---- 4. a narrowed format
+
+static void test_narrowed(void)
+{
+	const unsigned runs[4] = {8, 8, 4, 4};
+	char d[256];
+
+	// a. input 0 (8 channels) adapted to 4, its dynamic map pruned to channels 0-3
+	setup(4, runs);
+	reset_talkers();
+	dpb.n_ports = 4;
+	for (unsigned p = 0; p < 4; ++p) {
+		unsigned rows = p == 0 ? 4u : runs[p];
+		dpb.input_maps[p].count = (uint16_t)rows;
+		for (unsigned r = 0; r < rows; ++r) {
+			dpb.input_maps[p].rows[r] = (struct milan_dp_mapping){(uint16_t)p, (uint16_t)r, (uint16_t)r, 0};
+		}
+	}
+	sink_set(0, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);
+	expect_usb(0, 4, 1);
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, 0.0);
+	run_ms(5000);
+	uint64_t leak = 0;
+	for (unsigned u = 4; u < USB_CH; ++u) {
+		leak += usb[u].frames + usb[u].wrong;
+	}
+	snprintf(d, sizeof d,
+		 "USB 0: %llu frames %llu slips %llu holes; USB 4-23: %llu samples; STREAM_INTERRUPTED %u, UNSUPPORTED_FORMAT %u",
+		 (unsigned long long)usb[0].frames, (unsigned long long)usb[0].slips, (unsigned long long)usb[0].holes,
+		 (unsigned long long)leak, q(0, MILAN_SI_STREAM_INTERRUPTED), q(0, MILAN_SI_UNSUPPORTED_FORMAT));
+	check("a 4-channel stream into an 8-channel input adapted to 4: channels 0-3 bit-exact, 4-7 silent",
+	      usb[0].frames > 230000u && usb[3].frames == usb[0].frames && usb[0].slips == 0u && usb[0].holes == 0u &&
+		      leak == 0u && q(0, MILAN_SI_STREAM_INTERRUPTED) == 0u && q(0, MILAN_SI_UNSUPPORTED_FORMAT) == 0u,
+	      d);
+
+	// b. the input left at 8 channels: another format, nothing played, no interruption
+	setup(4, runs);
+	reset_talkers();
+	sink_set(0, REFERENCE_SID, REFERENCE_DMAC, FMT_8CH);
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, 0.0);
+	run_ms(2000);
+	leak = 0;
+	for (unsigned u = 0; u < USB_CH; ++u) {
+		leak += usb[u].frames + usb[u].wrong;
+	}
+	snprintf(d, sizeof d, "FRAMES_RX %u of %llu, UNSUPPORTED_FORMAT %u, STREAM_INTERRUPTED %u, active %u, played %llu",
+		 q(0, MILAN_SI_FRAMES_RX), (unsigned long long)tk[0].sent, q(0, MILAN_SI_UNSUPPORTED_FORMAT),
+		 q(0, MILAN_SI_STREAM_INTERRUPTED), st.in[0].rep.active, (unsigned long long)leak);
+	check("a 4-channel stream into an input at 8 channels: UNSUPPORTED_FORMAT, nothing played, not interrupted",
+	      q(0, MILAN_SI_FRAMES_RX) == tk[0].sent && q(0, MILAN_SI_UNSUPPORTED_FORMAT) > 1000u &&
+		      q(0, MILAN_SI_STREAM_INTERRUPTED) == 0u && st.in[0].rep.active == 0u && leak == 0u,
+	      d);
+
+	// c. an 8-channel stream playing, then narrowed to 4 by its talker: one interruption
+	setup(4, runs);
+	reset_talkers();
+	sink_set(0, REFERENCE_SID, REFERENCE_DMAC, FMT_8CH);
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 8, 0.0);
+	run_ms(1000);
+	uint32_t si1 = q(0, MILAN_SI_STREAM_INTERRUPTED);
+	tk[0].ch = 4;
+	run_ms(3000);
+	snprintf(d, sizeof d, "STREAM_INTERRUPTED %u before, %u after 3 s of 4-channel PDUs; active %u", si1,
+		 q(0, MILAN_SI_STREAM_INTERRUPTED), st.in[0].rep.active);
+	check("a stream narrowed under an 8-channel input that plays it: interrupted once, then not again",
+	      si1 == 0u && q(0, MILAN_SI_STREAM_INTERRUPTED) == 1u && st.in[0].rep.active == 0u, d);
+}
+
+// ---- 5. a second talker of the same stream ID, to another destination
+//
+// Two talkers use the same synthetic stream ID with different destinations
+// and channel counts. The bridge's Ethernet interface is
+// promiscuous (the control relay), and the AF_XDP steering takes every AAF PDU
+// on its queue whatever its destination, so both reached dispatch(): FRAMES_RX
+// doubled, with SEQ_NUM_MISMATCH and UNSUPPORTED_FORMAT once a PDU. Stream IDs
+// are unique on a correct network (IEEE 1722-2016 4.4.4.2), but an input
+// takes its binding's stream: the stream ID and the destination the binding
+// named, as the packet socket's filter already does on its path.
+
+#define ROGUE_DMAC 0x91e0f0000013ull
+
+static void test_destination(void)
+{
+	const unsigned runs[4] = {8, 8, 4, 4};
+	setup(1, runs);
+	reset_talkers();
+	sink_set(0, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);
+	expect_usb(0, 4, 1);
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, 0.0);
+	talker_start(&tk[1], 2, REFERENCE_SID, ROGUE_DMAC, 8, 0.0);
+	run_ms(3000);
+	char d[256];
+	snprintf(d, sizeof d,
+		 "FRAMES_RX %u for %llu sent to the bound destination (%llu to the other), SEQ_NUM_MISMATCH %u, "
+		 "UNSUPPORTED_FORMAT %u, STREAM_INTERRUPTED %u; USB 0: %llu frames, %llu slips, %llu holes, %llu wrong",
+		 q(0, MILAN_SI_FRAMES_RX), (unsigned long long)tk[0].sent, (unsigned long long)tk[1].sent,
+		 q(0, MILAN_SI_SEQ_NUM_MISMATCH), q(0, MILAN_SI_UNSUPPORTED_FORMAT), q(0, MILAN_SI_STREAM_INTERRUPTED),
+		 (unsigned long long)usb[0].frames, (unsigned long long)usb[0].slips, (unsigned long long)usb[0].holes,
+		 (unsigned long long)usb[0].wrong);
+	check("the input's stream ID also sent to another destination: the input takes only its binding's "
+	      "destination's PDUs, each once, and plays them bit-exact",
+	      q(0, MILAN_SI_FRAMES_RX) == tk[0].sent && tk[1].sent > 20000u && q(0, MILAN_SI_SEQ_NUM_MISMATCH) == 0u &&
+		      q(0, MILAN_SI_UNSUPPORTED_FORMAT) == 0u && q(0, MILAN_SI_STREAM_INTERRUPTED) == 0u &&
+		      usb[0].frames > 140000u && usb[0].slips == 0u && usb[0].holes == 0u && usb[0].wrong == 0u,
+	      d);
+
+	// the CRF input bound to the stream at the first destination: only its PDUs are posted to it
+	static struct crf_rx_others others;
+	memset(&others, 0, sizeof others);
+	atomic_store(&others.dest_mac, REFERENCE_DMAC);
+	atomic_store(&others.stream_id, REFERENCE_SID);
+	ls.cfg.crf_others = &others;
+	uint64_t sent0 = tk[0].sent, sent1 = tk[1].sent;
+	run_ms(2);
+	snprintf(d, sizeof d, "posted %u for %llu PDUs to its destination and %llu to the other",
+		 atomic_load(&others.head), (unsigned long long)(tk[0].sent - sent0),
+		 (unsigned long long)(tk[1].sent - sent1));
+	check("the CRF input bound to the stream ID at one destination: the AAF PDUs to it posted, those to the other "
+	      "not", tk[1].sent > sent1 && atomic_load(&others.head) == (unsigned)(tk[0].sent - sent0), d);
+	ls.cfg.crf_others = NULL;
+}
+
+int main(void)
+{
+	test_fanout();
+	reference_run(1, MEDIA_CLOCK_INTERNAL, 60,
+		  "the REFERENCE's stream on CLOCK_SOURCE INTERNAL: it slips, one STREAM_INTERRUPTED each, 13 to 22 a minute",
+		  true);
+	reference_run(1, MEDIA_CLOCK_AAF0 + 3, 60,
+		  "the REFERENCE's stream, CLOCK_SOURCE its own input (clock recovery's setup): no slip, bit-exact, 60 s", false);
+	reference_run(4, MEDIA_CLOCK_AAF0 + 0, 60,
+		  "the REFERENCE's stream on four inputs, CLOCK_SOURCE input 0: none slips, all bit-exact, 60 s", false);
+	reference_run(4, MEDIA_CLOCK_CRF, 60,
+		  "the REFERENCE's stream on four inputs, CLOCK_SOURCE the CRF input on the REFERENCE's CRF: none slips, 60 s",
+		  false);
+	test_narrowed();
+	test_destination();
+	free(pob.ring);
+	printf("test_listener_rx: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
+	return failures == 0 ? 0 : 1;
+}

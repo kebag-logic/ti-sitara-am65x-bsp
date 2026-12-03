@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+# Production builder regression using fake configfs, without device access.
+# Usage: BSP_ROOT=/path/to/bsp python3 test-gadget.py --out NEW_DIRECTORY
+# Requires Python and sh; retains builder.sh, operations.log, configfs.json
+# and the two fresh-image runs (fresh-1, fresh-2, fresh-state).
+# Only scratch files are changed; no root privileges are needed.
+
+"""Unprivileged regression: run the production builder against a fake configfs, never /sys.
+Scratch output is retained for review; no privileged commands or cleanup.
+"""
+import argparse
+import json
+import os
+import re
+from pathlib import Path
+import subprocess
+
+
+PROFILE = "br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/uac2-milan.env"
+PROVISIONED = dict(TDM8_SERIAL="fixture-device", TDM8_USB0_IP="192.0.2.2/24",
+                   TDM8_ECM_DEV_ADDR="02:00:00:00:00:01", TDM8_ECM_HOST_ADDR="02:00:00:00:00:02")
+
+
+def run_builder(bsp_root, out, identity, stderr=None):
+    """Run gadget-up against a fake configfs in OUT; return the gadget, its files, the log and the env."""
+    out.mkdir(parents=True)
+    script = (bsp_root / "br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh").read_text()
+    # Replace every kernel/runtime path before execution. Only regular files exist.
+    script = script.replace("/sys/", str(out / "sys") + "/")
+    script = script.replace("/proc/", str(out / "proc") + "/")
+    script = script.replace("/run/", str(out / "run") + "/")
+    assert "/sys/" not in script.replace(str(out / "sys") + "/", "")
+    prelude = r'''
+    # configfs creates attributes automatically; emulate only those used here.
+    mkdir() {
+        command mkdir "$@"
+        for arg do
+            case "$arg" in
+            */usb_gadget/g)
+                command mkdir -p "$arg/os_desc"
+                : > "$arg/os_desc/use_ms_os_20" ;;
+            */functions/ncm.usb0)
+                command mkdir -p "$arg/os_desc/interface.ncm"
+                : > "$arg/ifname"
+                # a kernel without the NCM interface string patch lacks if_ctrl_name
+                [ -n "${FAKE_NO_IF_CTRL_NAME:-}" ] || : > "$arg/if_ctrl_name" ;;
+            */functions/uac2.0)
+                for attr in c_sync fb_max req_number p_hs_bint c_hs_bint function_name \
+                            c_terminal_type p_terminal_type; do
+                    : > "$arg/$attr"
+                done
+                # a kernel without the capture request count patch lacks c_req_number
+                [ -n "${FAKE_NO_C_REQ_NUMBER:-}" ] || : > "$arg/c_req_number" ;;
+            esac
+        done
+    }
+    echo() {
+        if [ "$*" = fixture-udc ] && [ -f "$G/functions/ncm.usb0/ifname" ]; then
+            # u_ether requires exactly one %d in a requested name template.
+            [ "$(cat "$G/functions/ncm.usb0/ifname")" = 'usb%d' ] || exit 77
+            printf 'usb0\n' > "$G/functions/ncm.usb0/ifname"
+        fi
+        command echo "$@"
+    }
+    ln() { echo "$*" >> "$TEST_LOG"; command ln "$@"; }
+    ip() { echo "ip $*" >> "$TEST_LOG"; }
+    modprobe() { :; }
+    mount() { :; }
+    udevadm() { :; }
+    gadget_down() { :; }
+    card_rename() { :; }
+    '''
+    # Override helpers immediately before dispatch; no gadget teardown is executed.
+    script = script.replace('case "${1:-status}" in', prelude + '\ncase "${1:-status}" in')
+    (out / "proc").mkdir()
+    (out / "proc/mounts").write_text("")
+    (out / "builder.sh").write_text(script)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("TDM8_")}
+    env.update(identity, TDM8_ENV=str(bsp_root / PROFILE), TDM8_UDC="fixture-udc",
+               TEST_LOG=str(out / "operations.log"))
+    subprocess.run(["sh", str(out / "builder.sh"), "gadget-up"], env=env, check=True, stderr=stderr, text=True)
+    gadget_dir = out / "sys/kernel/config/usb_gadget/g"
+    files = {str(p.relative_to(gadget_dir)): p.read_text().strip() for p in gadget_dir.rglob("*")
+             if p.is_file() and not p.is_symlink()}
+    return gadget_dir, files, (out / "operations.log").read_text(), env
+
+
+def check_fresh(bsp_root, out):
+    """The shipped profile alone: a generated serial, kept across runs; stable derived MACs; usb0 up."""
+    state = out / "fresh-state"
+    state.mkdir()
+    # the image's layout: the state directory is a link into a data partition not yet holding it
+    link = state / "milan"
+    link.symlink_to(state / "data" / "milan")
+    runs = []
+    for k in (1, 2):
+        _, files, log, _ = run_builder(bsp_root, out / f"fresh-{k}", dict(TDM8_STATE_DIR=str(link)))
+        runs.append((files, log))
+    serials = [f["strings/0x409/serialnumber"] for f, _ in runs]
+    assert re.fullmatch(r"[0-9A-F]{12}", serials[0]), serials[0]
+    assert serials[0] == serials[1], serials
+    for role in ("dev_addr", "host_addr"):
+        macs = [f["functions/ncm.usb0/" + role] for f, _ in runs]
+        assert re.fullmatch(r"02(:[0-9a-f]{2}){5}", macs[0]), macs[0]
+        assert macs[0] == macs[1], macs
+    assert runs[0][0]["functions/ncm.usb0/dev_addr"] != runs[0][0]["functions/ncm.usb0/host_addr"]
+    for _, log in runs:
+        assert "ip link set usb0 up" in log, log
+        assert "ip addr add" not in log, log
+    print("PASS: the shipped profile alone enumerates, with a kept serial, stable MACs and usb0 up")
+
+
+def check_unnamed_kernel(bsp_root, out):
+    """A kernel without the NCM interface string attribute: the builder stops before it binds the gadget."""
+    run = out / "no-if-ctrl-name"
+    try:
+        run_builder(bsp_root, run, dict(PROVISIONED, FAKE_NO_IF_CTRL_NAME="1"), stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        assert "if_ctrl_name" in error.stderr, error.stderr
+        assert not (run / "sys/kernel/config/usb_gadget/g/UDC").exists()
+        print("PASS: a kernel without the NCM interface string attribute stops the builder before it binds")
+        return
+    raise AssertionError("the gadget was bound with the kernel's default NCM interface string")
+
+
+def check_out_requests_kernel(bsp_root, out):
+    """A kernel without f_uac2's c_req_number: the builder stops before it binds the gadget."""
+    run = out / "no-c-req-number"
+    try:
+        run_builder(bsp_root, run, dict(PROVISIONED, FAKE_NO_C_REQ_NUMBER="1"), stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        assert "c_req_number" in error.stderr, error.stderr
+        assert not (run / "sys/kernel/config/usb_gadget/g/UDC").exists()
+        print("PASS: a kernel without f_uac2's capture request count stops the builder before it binds")
+        return
+    raise AssertionError("the gadget was bound with the OUT endpoint's requests at req_number")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    args.out = args.out.resolve()
+    bsp_root = Path(os.environ.get("BSP_ROOT", str(Path(__file__).resolve().parents[2])))
+    profile = bsp_root / PROFILE
+    gadget_dir, files, _, env = run_builder(bsp_root, args.out, PROVISIONED)
+    links = [line.split()[-2].split("/functions/")[-1] for line in
+             (args.out / "operations.log").read_text().splitlines() if "/functions/" in line]
+    # Independently verify the existing profile policy survived the function swap.
+    policy = subprocess.check_output([
+        "sh", "-c", '. "$1"; printf "%s\\n" "$TDM8_ECM_DEV_ADDR" "$TDM8_ECM_HOST_ADDR" "$TDM8_USB0_IP" "$TDM8_SERIAL"',
+        "policy", str(profile)
+    ], text=True, env=env).splitlines()
+    network_function = links[-1]
+    assert files["functions/" + network_function + "/dev_addr"] == policy[0]
+    assert files["functions/" + network_function + "/host_addr"] == policy[1]
+    assert files["strings/0x409/serialnumber"] == policy[3]
+    assert "ip addr add " + policy[2] + " dev usb0" in (args.out / "operations.log").read_text()
+    # Avoid publishing provisioned identity values in the fixture.
+    for key in list(files):
+        if key.endswith(("dev_addr", "host_addr", "serialnumber")):
+            files[key] = "<provisioned>"
+    dump = dict(files=files, function_order=links)
+    (args.out / "configfs.json").write_text(json.dumps(dump, indent=2) + "\n")
+    assert links == ["uac2.0", "ncm.usb0"], links
+    assert files["functions/ncm.usb0/ifname"] == "usb0"
+    assert files["functions/ncm.usb0/if_ctrl_name"] == "KL-Bosphorus Usb Ethernet"
+    assert files["os_desc/use"] == "1"
+    assert files["os_desc/use_ms_os_20"] == "1"
+    assert files["os_desc/qw_sign"] == "MSFT100"
+    assert int(files["os_desc/b_vendor_code"], 0) == 0xbc
+    assert files["functions/ncm.usb0/os_desc/interface.ncm/compatible_id"] == "WINNCM"
+    assert files["functions/ncm.usb0/os_desc/interface.ncm/sub_compatible_id"] == ""
+    assert (gadget_dir / "os_desc/c.1").resolve() == (gadget_dir / "configs/c.1").resolve()
+    assert int(files["bcdUSB"], 0) >= 0x0201
+    assert files["strings/0x409/product"] == "Kebag-logic - Bosphorus bridge"
+    for attr, value in dict(p_chmask="0xffffff", c_chmask="0xffffff", p_srate="48000",
+                            c_srate="48000", p_ssize="4", c_ssize="4",
+                            p_hs_bint="1", c_hs_bint="1", req_number="4").items():
+        assert files["functions/uac2.0/" + attr] == value, attr
+    # the host -> board endpoint queues 2 ms of requests, the board -> host one stays at 500 us
+    assert files.get("functions/uac2.0/c_req_number") == "16", files.get("functions/uac2.0/c_req_number")
+    # the board -> host terminal a line input (0x0603), so Windows does not make it a
+    # microphone; host -> board keeps f_uac2's default Speaker
+    assert int(files["functions/uac2.0/c_terminal_type"] or "0", 0) == 0x0603, files["functions/uac2.0/c_terminal_type"]
+    assert files["functions/uac2.0/p_terminal_type"] == "", files["functions/uac2.0/p_terminal_type"]
+    print("PASS: configfs NCM + MS OS 2.0 opt-in, usb0, its interface named, UAC2 first and unchanged,"
+          " its capture terminal a line input")
+    check_fresh(bsp_root, args.out)
+    check_unnamed_kernel(bsp_root, args.out)
+    check_out_requests_kernel(bsp_root, args.out)
+
+
+if __name__ == "__main__":
+    main()

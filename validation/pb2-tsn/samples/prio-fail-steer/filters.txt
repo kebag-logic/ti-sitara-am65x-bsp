@@ -1,0 +1,31 @@
+filter protocol all pref 48001 bpf chain 0 
+filter protocol all pref 48001 bpf chain 0 handle 0x1 not_in_hw bytecode '...'
+	action order 1: skbedit  priority none continue
+	 index 1 ref 1 bind 1 installed 600 sec used 0 sec
+	Action statistics:
+	Sent 73080000 bytes 812000 pkt (dropped 0, overlimits 0 requeues 0) 
+	backlog 0b 0p requeues 0
+
+filter protocol all pref 48002 bpf chain 0 
+filter protocol all pref 48002 bpf chain 0 handle 0x1 not_in_hw bytecode '...'
+	action order 1: skbedit  priority none continue
+	 index 2 ref 1 bind 1 installed 600 sec used 0 sec
+	Action statistics:
+	Sent 0 bytes 0 pkt (dropped 0, overlimits 0 requeues 0) 
+	backlog 0b 0p requeues 0
+
+filter protocol all pref 48003 bpf chain 0 
+filter protocol all pref 48003 bpf chain 0 handle 0x1 not_in_hw bytecode '...'
+	action order 1: skbedit  priority :7 continue
+	 index 3 ref 1 bind 1 installed 600 sec used 0 sec
+	Action statistics:
+	Sent 164700 bytes 1830 pkt (dropped 0, overlimits 0 requeues 0) 
+	backlog 0b 0p requeues 0
+
+filter protocol all pref 48004 bpf chain 0 
+filter protocol all pref 48004 bpf chain 0 handle 0x1 not_in_hw bytecode '...'
+	action order 1: skbedit  priority :6 continue
+	 index 4 ref 1 bind 1 installed 600 sec used 0 sec
+	Action statistics:
+	Sent 37080 bytes 412 pkt (dropped 0, overlimits 0 requeues 0) 
+	backlog 0b 0p requeues 0

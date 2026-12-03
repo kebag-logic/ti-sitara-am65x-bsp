@@ -1,0 +1,30 @@
+6 RX rings available
+Total 4 rules
+
+Filter: 18
+	Flow Type: Raw Ethernet
+	Src MAC addr: 00:00:00:00:00:00 mask: FF:FF:FF:FF:FF:FF
+	Dest MAC addr: 01:80:C2:00:00:0E mask: 00:00:00:00:00:00
+	Ethertype: 0x0 mask: 0xFFFF
+	Action: Direct to queue 5
+
+Filter: 19
+	Flow Type: Raw Ethernet
+	Src MAC addr: 00:00:00:00:00:00 mask: FF:FF:FF:FF:FF:FF
+	Dest MAC addr: 01:80:C2:00:00:21 mask: 00:00:00:00:00:00
+	Ethertype: 0x0 mask: 0xFFFF
+	Action: Direct to queue 5
+
+Filter: 20
+	Flow Type: Raw Ethernet
+	Src MAC addr: 00:00:00:00:00:00 mask: FF:FF:FF:FF:FF:FF
+	Dest MAC addr: 91:E0:F0:01:00:00 mask: 00:00:00:00:00:00
+	Ethertype: 0x0 mask: 0xFFFF
+	Action: Direct to queue 4
+
+Filter: 21
+	Flow Type: Raw Ethernet
+	Src MAC addr: 00:00:00:00:00:00 mask: FF:FF:FF:FF:FF:FF
+	Dest MAC addr: 91:E0:F0:00:FF:00 mask: 00:00:00:00:00:00
+	Ethertype: 0x0 mask: 0xFFFF
+	Action: Direct to queue 4
