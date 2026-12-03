@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# Every br2-external defconfig resolved against the Buildroot release fetch.sh
-# pins, on every pull request and every push to main. Kconfig silently drops a
-# line whose symbol is unknown or whose dependencies are unmet; this job fails
-# instead, and on a line that names a removed or renamed option
-# (tools/check_defconfigs.sh). It builds Kconfig only, never an image: a full
-# image build is the Build section of docs/build/buildroot.md.
+# Every br2-external defconfig resolved against the Buildroot release fetch.sh pins, on every pull
+# request and every push to main. Kconfig silently drops a line whose symbol is unknown or whose
+# dependencies are unmet; this job fails instead, and on a line that names a removed or renamed option
+# (tools/check_defconfigs.sh). It builds Kconfig only, never an image: a full image build is the Build
+# section of docs/build/buildroot.md.
 #
 # Runs as it is under act: no `if:`, no cache, and checkout as its only action, within the subset
 # of CONTRIBUTING.md section 2. Requirement WF-2 of pull request #34.

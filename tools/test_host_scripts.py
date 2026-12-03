@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Tests for check_defconfigs.sh and run_host_tests.sh, each run on a copy in a disposable repository.
+"""Tests for check_defconfigs.sh, run_host_tests.sh and check_syntax.py, run on copies in disposable repositories.
 
 Run this suite alone with the standard library only: cd tools && python3 -m unittest test_host_scripts
 (tools/run_host_tests.sh runs it with the other host suites). It exits 0 when every test passes and 1 otherwise.
-Needs git (2.28 or later, for init -b), bash, sh, file, make and python3. No network and no Buildroot: a stub
+Needs git (2.28 or later, for init -b), bash, sh, make and python3. No network and no Buildroot: a stub
 Makefile stands in for Buildroot's Kconfig. Its defconfig target writes the resolved .config each case
-prepares; its olddefconfig target sets BR2_LEGACY when the legacy option BR2_RENAMED_OLD is set.
+prepares; its olddefconfig target sets BR2_LEGACY when the legacy option BR2_RENAMED_OLD is set, and fails
+when BR2_PROBE_FAILS is set. The clone tests clone a local repository, never the network.
 
-Requirements WF-2 and WF-8 of pull request #34, the scope record of both scripts.
+Requirements WF-2 and WF-8 of pull request #34, the scope record of the three scripts.
 """
 
 from __future__ import annotations
@@ -29,7 +30,11 @@ STUB_MAKEFILE = """\
 %_defconfig:
 \t@mkdir -p $(O) && cp $(CURDIR)/canned/$@ $(O)/.config
 olddefconfig:
+\t@if grep -qx BR2_PROBE_FAILS=y $(O)/.config; then echo "olddefconfig: cannot resolve" >&2; exit 3; fi
 \t@if grep -qx BR2_RENAMED_OLD=y $(O)/.config; then echo BR2_LEGACY=y >>$(O)/.config; fi
+"""
+FETCH_SH = """BUILDROOT_REPO={url}
+git clone -b 2026.05 $BUILDROOT_REPO $BUILDROOT_PATH
 """
 
 
@@ -82,13 +87,13 @@ class Defconfigs(unittest.TestCase):
     def test_dropped_value(self):
         code, out = self.check("BR2_KNOWN_ON=y\nBR2_UNKNOWN=y\n", "BR2_KNOWN_ON=y\n")
         self.assertEqual(code, 1, out)
-        self.assertIn("test_defconfig: FAIL (1 findings in 2 lines)", out)
+        self.assertIn("test_defconfig: FAIL (2 lines; findings: 1)", out)
         self.assertIn("dropped: BR2_UNKNOWN=y (not in the resolved .config)", out)
 
     def test_last_line_without_newline(self):
         code, out = self.check("BR2_KNOWN_ON=y\nBR2_UNKNOWN=y", "BR2_KNOWN_ON=y\n")
         self.assertEqual(code, 1, out)
-        self.assertIn("test_defconfig: FAIL (1 findings in 2 lines)", out)
+        self.assertIn("test_defconfig: FAIL (2 lines; findings: 1)", out)
         self.assertIn("dropped: BR2_UNKNOWN=y (not in the resolved .config)", out)
 
     def test_comments_and_blank_lines_are_not_settings(self):
@@ -131,6 +136,59 @@ class Defconfigs(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("legacy: the resolved .config sets BR2_LEGACY: a line enables a removed or renamed option", out)
 
+    def test_probe_failure(self):
+        """make olddefconfig failing on a probe, after the defconfig resolved: a finding, not a pass."""
+        defconfig = "# BR2_PROBE_FAILS is not set\n"
+        code, out = self.check(defconfig, defconfig)
+        self.assertEqual(code, 1, out)
+        self.assertIn("probe: make olddefconfig failed with BR2_PROBE_FAILS=y", out)
+
+    def clone_source(self, tag: str) -> Path:
+        """A local git repository holding the stub Buildroot, tagged as this release."""
+        source = Path(self.tmp.name, "source")
+        shutil.copytree(self.buildroot, source)
+        for args in (["init", "-q", "-b", "main"], ["add", "-A"],
+                     ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "stub"],
+                     ["tag", tag]):
+            subprocess.run(["git", *args], cwd=source, env={**os.environ, **GIT_ENV}, check=True)
+        return source
+
+    def test_clone(self):
+        """No BUILDROOT: the release fetch.sh pins is cloned into WORK_DIR, and a clone there is reused."""
+        defconfig = "BR2_KNOWN_ON=y\n"
+        (self.buildroot / "canned" / "test_defconfig").write_text(defconfig)
+        source = self.clone_source("2026.05")
+        (self.repo / "fetch.sh").write_text(FETCH_SH.format(url=source.as_uri()))
+        (self.repo / "br2-external" / "configs" / "test_defconfig").write_text(defconfig)
+        work = Path(self.tmp.name, "work")
+        for attempt in ("clone", "reuse"):
+            with self.subTest(attempt):
+                code, out = run(["bash", "tools/check_defconfigs.sh", str(work)], self.repo)
+                self.assertEqual(code, 0, out)
+                self.assertIn("defconfigs: Buildroot 2026.05; fetch.sh pins 2026.05", out)
+        self.assertNotIn("cloning", out)
+
+    def test_clone_failure(self):
+        (self.repo / "fetch.sh").write_text(FETCH_SH.format(url=Path(self.tmp.name, "absent").as_uri()))
+        (self.repo / "br2-external" / "configs" / "test_defconfig").write_text("BR2_KNOWN_ON=y\n")
+        code, out = run(["bash", "tools/check_defconfigs.sh", str(Path(self.tmp.name, "work"))], self.repo)
+        self.assertEqual(code, 2, out)
+        self.assertEqual(out.splitlines()[0], "defconfigs: cloning Buildroot 2026.05")
+        self.assertTrue(out.splitlines()[1].startswith("defconfigs: cannot clone Buildroot 2026.05 from file:"), out)
+        self.assertEqual(len(out.splitlines()), 2, out)
+
+    def test_reused_clone_at_another_release(self):
+        source = self.clone_source("2025.02")
+        (self.repo / "fetch.sh").write_text(FETCH_SH.format(url=source.as_uri()))
+        (self.repo / "br2-external" / "configs" / "test_defconfig").write_text("BR2_KNOWN_ON=y\n")
+        work = Path(self.tmp.name, "work")
+        work.mkdir()
+        shutil.copytree(source, work / "buildroot-2026.05")  # as an earlier run, or another release, left it
+        code, out = run(["bash", "tools/check_defconfigs.sh", str(work)], self.repo)
+        self.assertEqual(code, 2, out)
+        self.assertEqual(out, f"defconfigs: {work}/buildroot-2026.05 is at 2025.02, but fetch.sh pins 2026.05: "
+                              "remove it to clone again\n")
+
     def test_make_failure(self):
         code, out = self.check("BR2_KNOWN_ON=y\n", None)
         self.assertEqual(code, 1, out)
@@ -143,113 +201,190 @@ class Defconfigs(unittest.TestCase):
 
     def test_usage_errors(self):
         self.assertEqual(run(["bash", "tools/check_defconfigs.sh"], self.repo)[0], 2)
+        self.assertEqual(run(["bash", "tools/check_defconfigs.sh", ""], self.repo),
+                         (2, "usage: tools/check_defconfigs.sh WORK_DIR\n"))
         code, out = self.check("BR2_KNOWN_ON=y\n", "BR2_KNOWN_ON=y\n", BUILDROOT=self.tmp.name)
         self.assertEqual(code, 2, out)
         self.assertIn("is not a Buildroot tree", out)
 
 
 GOOD, BAD = "true\n", "if then\n"
-# env with options, option arguments and settings, a setting holding a path, and a CRLF line end.
-BASH_SHEBANGS = ("#!/bin/bash", "#!/usr/bin/bash", "#!/usr/bin/env bash", "#!/usr/bin/env -S bash -e",
-                 "#!/usr/bin/env -S MARK=/tmp bash", "#!/usr/bin/env -S -u MARK bash", "#!/usr/bin/env -S -C /tmp bash",
-                 "#!/usr/bin/env -S --chdir=/tmp bash", "#!/usr/bin/env -u PAGER bash", "#!/bin/bash\r")
-SH_SHEBANGS = ("#!/bin/sh", "#!/usr/bin/sh", "#!/bin/sh -e", "#! /bin/sh", "#!/bin/busybox sh", "#!/usr/bin/dash",
-               "#!/bin/ash", "#!/usr/bin/env -C / sh", "#!/usr/bin/env -S PATH=/usr/bin:/bin sh", "#!/bin/sh\r")
-OTHER_SHELLS = ("ksh", "mksh", "zsh", "csh", "tcsh", "fish", "rbash", "posh")
+TABLE = {"#!/bin/sh": "sh", "#!/usr/bin/env sh": "sh", "#!/bin/bash": "bash", "#!/usr/bin/env bash": "bash"}
+# Shebangs outside the table: options, settings, paths, other shells, a CR line end. Each fails by name. With
+# the first four, a pattern over the line would pick a parser the kernel does not run.
+UNLISTED = ("#!/usr/bin/env -S MARK=bash sh", "#!/usr/bin/env -S -u bash sh", "#!/usr/bin/env -S -C /tmp/bash sh",
+            "#!/usr/bin/env -S MARK=sh python3", "#!/usr/bin/bash", "#!/usr/bin/env -S bash -e",
+            "#!/usr/bin/env -u PAGER bash", "#!/bin/bash\r", "#!/bin/sh\r", "#!/usr/bin/sh", "#!/bin/sh -e",
+            "#! /bin/sh", "#!/bin/busybox sh", "#!/usr/bin/dash", "#!/bin/ash", "#!/bin/ksh", "#!/bin/zsh",
+            "#!/bin/rbash", "#!/bin/bash5", "#!/usr/bin/shx", "#!/usr/local/bin/ae", "#!/usr/bin/python3.12",
+            "#!/usr/bin/python", "#!/usr/bin/env -S python3 -I", "#!/usr/bin/perl")
 
 
 class HostTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = repository(self.tmp.name, "run_host_tests.sh")
+        shutil.copy2(TOOLS / "check_syntax.py", self.repo / "tools")
         (self.repo / "tools" / "test_ok.py").write_text("import unittest\n\n\nclass Ok(unittest.TestCase):\n"
                                                         "    def test_ok(self):\n        pass\n")
 
     def tearDown(self):
         self.tmp.cleanup()
 
+    def write(self, path: str, data: str | bytes) -> None:
+        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / path).write_bytes(data.encode() if isinstance(data, str) else data)
+
     def scripts(self, body: str) -> dict[str, str]:
-        """One tracked script per shebang, each holding `body`; returns path -> shebang."""
+        """One tracked script per table shebang, each holding `body`; returns path -> shebang."""
         paths = {}
-        for number, shebang in enumerate(BASH_SHEBANGS + SH_SHEBANGS):
-            path = f"scripts/s{number}"
-            (self.repo / "scripts").mkdir(exist_ok=True)
-            (self.repo / path).write_text(f"{shebang}\n{body}")
-            paths[path] = shebang
+        for number, shebang in enumerate(TABLE):
+            self.write(f"scripts/s{number}", f"{shebang}\n{body}")
+            paths[f"scripts/s{number}"] = shebang
         return paths
 
-    def host_tests(self) -> tuple[int, str]:
+    def host_tests(self, **env: str) -> tuple[int, str]:
         run(["git", "add", "-A"], self.repo)
-        return run(["bash", "tools/run_host_tests.sh"], self.repo)
+        return run(["bash", "tools/run_host_tests.sh"], self.repo, **env)
 
-    def test_every_shebang_form_is_parsed(self):
+    def test_table_shebangs_are_parsed(self):
         self.scripts(GOOD)
+        self.write("tool", "#!/usr/bin/env python3\nprint(1)\n")
+        self.write("tool3", "#!/usr/bin/python3\nprint(1)\n")
         code, out = self.host_tests()
         self.assertEqual(code, 0, out)
-        self.assertIn(f"shell syntax: {len(BASH_SHEBANGS) + 1} bash and {len(SH_SHEBANGS)} sh scripts", out)
+        # Besides these, the copies of run_host_tests.sh (bash), check_syntax.py and test_ok.py (Python).
+        self.assertIn("syntax: 3 bash, 2 sh and 4 Python sources", out)
         self.assertIn("host tests: OK (0 failed)", out)
 
-    def test_every_shebang_form_fails_on_bad_syntax(self):
+    def test_table_shebangs_fail_on_bad_syntax(self):
         paths = self.scripts(BAD)
         code, out = self.host_tests()
         self.assertEqual(code, 1, out)
         for path, shebang in paths.items():
-            parsers = ("bash -n",) if shebang in BASH_SHEBANGS else ("sh -n", "bash --posix -n")
+            parsers = ("bash -n",) if TABLE[shebang] == "bash" else ("sh -n", "bash --posix -n")
             for parser in parsers:
                 with self.subTest(shebang=shebang, parser=parser):
-                    self.assertIn(f"shell syntax: {path} ({parser})", out)
+                    self.assertIn(f"syntax: {path}: {parser}: ", out)
+        self.assertIn("host tests: FAIL (1 failed)", out)
+
+    def test_unlisted_shebangs_fail_by_name(self):
+        """No option, setting or path in a shebang chooses a parser: a line not in the table fails, naming it."""
+        for number, shebang in enumerate(UNLISTED):
+            self.write(f"scripts/u{number}", f"{shebang}\na=(one two)\necho hello\n")
+        code, out = self.host_tests()
+        self.assertEqual(code, 1, out)
+        for number, shebang in enumerate(UNLISTED):
+            with self.subTest(shebang=shebang):
+                self.assertIn(f"syntax: scripts/u{number}: its shebang {shebang.encode()!r} is not in the table of "
+                              "tools/check_syntax.py", out.splitlines())
+        self.assertIn("syntax: 1 bash, 0 sh and 2 Python sources", out)
+
+    def test_shebang_after_other_bytes(self):
+        for name, first in (("bom", b"\xef\xbb\xbf#!/bin/sh"), ("nul", b"\0#!/bin/sh"), ("space", b" #!/bin/sh")):
+            self.write(name, first + b"\ntrue\n")
+        self.write("notes.txt", "Run it with #!/bin/sh in mind\n")  # #! after words: not a shebang's place
+        code, out = self.host_tests()
+        self.assertEqual(code, 1, out)
+        for name in ("bom", "nul", "space"):
+            self.assertIn(f"syntax: {name}: its first line holds #! after other bytes, which the kernel does not read "
+                          "as a shebang", out)
+        self.assertNotIn("notes.txt", out)
 
     def test_sh_name_without_shebang(self):
-        (self.repo / "good.sh").write_text("echo > /dev/null\n")
-        (self.repo / "bad.sh").write_text(BAD)
+        self.write("good.sh", "echo > /dev/null\n")
+        self.write("-dash.sh", "echo > /dev/null\n")  # a name that starts with - is still a name to the parser
+        self.write("bad.sh", BAD)
         code, out = self.host_tests()
         self.assertEqual(code, 1, out)
-        self.assertIn("shell syntax: 1 bash and 2 sh scripts", out)
-        self.assertIn("shell syntax: bad.sh (sh -n)", out)
-        self.assertIn("shell syntax: bad.sh (bash --posix -n)", out)
+        self.assertIn("syntax: 1 bash, 3 sh and 2 Python sources", out)
+        self.assertIn("syntax: bad.sh: sh -n: ", out)
+        self.assertIn("syntax: bad.sh: bash --posix -n: ", out)
         self.assertNotIn("good.sh", out)
+        self.assertNotIn("-dash.sh", out)
 
-    def test_sh_name_with_another_program(self):
-        (self.repo / "report.sh").write_text("#!/usr/bin/perl\nprint 1;\n")
+    def test_names_and_shebangs_must_agree(self):
+        self.write("report.sh", "#!/usr/bin/env python3\nprint(1)\n")
+        self.write("lib.py", "#!/bin/sh\ntrue\n")
+        self.write("bash.sh", "#!/bin/bash\ntrue\n")  # a shell either way: parsed with bash
         code, out = self.host_tests()
         self.assertEqual(code, 1, out)
-        self.assertIn("shell syntax: report.sh (named .sh, but its shebang names no shell parsed here)", out)
-
-    def test_unparsed_shells_fail(self):
-        for shell in OTHER_SHELLS:
-            (self.repo / f"run-{shell}").write_text(f"#!/bin/{shell}\ntrue\n")
-        (self.repo / "run-env").write_text("#!/usr/bin/env -S LANG=C zsh -f\ntrue\n")
-        code, out = self.host_tests()
-        self.assertEqual(code, 1, out)
-        for shell in OTHER_SHELLS:
-            with self.subTest(shell=shell):
-                self.assertIn(f"shell syntax: run-{shell} (no parser here for {shell})", out)
-        self.assertIn("shell syntax: run-env (no parser here for zsh)", out)
-
-    def test_file_calls_it_a_shell_script(self):
-        # libmagic lists Neil Brown's ae among shell interpreters; no word of its shebang ends in sh.
-        (self.repo / "edit").write_text("#!/usr/local/bin/ae\ntrue\n")
-        code, out = self.host_tests()
-        self.assertEqual(code, 1, out)
-        self.assertIn("shell syntax: edit (file(1) calls it a shell script, but its first line names no shell parsed "
-                      "here)", out)
+        self.assertIn("syntax: report.sh: named .sh, but its shebang names python", out.splitlines())
+        self.assertIn("syntax: lib.py: named .py, but its shebang names sh", out.splitlines())
+        self.assertIn("syntax: 2 bash, 0 sh and 2 Python sources", out)
 
     def test_python_syntax(self):
-        for name, shebang in (("tool", "#!/usr/bin/env -S python3 -I"), ("tool312", "#!/usr/bin/python3.12"),
-                              ("tool-any", "#!/usr/bin/python")):
-            (self.repo / name).write_text(f"{shebang}\ndef broken(:\n")
-        (self.repo / "lib.py").write_text("def broken(:\n")
+        self.write("tool", "#!/usr/bin/env python3\ndef broken(:\n")
+        self.write("lib.py", "def broken(:\n")
+        self.write("nul.py", "x = 1\0\n")
         code, out = self.host_tests()
         self.assertEqual(code, 1, out)
-        for line in ("python syntax: tool:2:", "python syntax: tool312:2:", "python syntax: tool-any:2:",
-                     "python syntax: lib.py:1:"):
+        for line in ("syntax: tool:2: python: ", "syntax: lib.py:1: python: ", "syntax: nul.py:"):
             self.assertIn(line, out)
 
-    def test_other_programs_are_not_shell(self):
-        (self.repo / "report.pl").write_text("#!/usr/bin/perl\nif then\n")
-        (self.repo / "notes.txt").write_text("if then\n")
+    def test_other_files_are_not_sources(self):
+        self.write("notes.txt", "if then\n")
+        self.write("data.bin", bytes(range(256)))
         code, out = self.host_tests()
         self.assertEqual(code, 0, out)
+
+    def test_submodule_and_link_are_skipped_by_mode(self):
+        """A gitlink's directory and a link's target need not exist: git's index says what they are."""
+        run(["git", "update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},linux"], self.repo)
+        (self.repo / "dangling.sh").symlink_to("nowhere.sh")
+        code, out = self.host_tests()
+        self.assertEqual(code, 0, out)
+        self.assertIn("syntax: 1 bash, 0 sh and 2 Python sources", out)
+
+    def test_tracked_file_missing_from_the_work_tree(self):
+        self.write("gone.sh", "true\n")
+        run(["git", "add", "-A"], self.repo)
+        (self.repo / "gone.sh").unlink()
+        code, out = run(["bash", "tools/run_host_tests.sh"], self.repo)
+        self.assertEqual(code, 1, out)
+        self.assertIn("syntax: gone.sh: tracked, but cannot be read: No such file or directory", out)
+
+    def test_git_that_fails(self):
+        """A failed listing is a failure, with one line, even after partial output: never an empty, passing list."""
+        self.write("bad.sh", BAD)
+        run(["git", "add", "-A"], self.repo)
+        index = self.repo / ".git" / "index"
+        saved = index.read_bytes()
+        index.write_bytes(b"corrupt")  # git rev-parse still finds the repository; git ls-files fails
+        code, out = run(["bash", "tools/run_host_tests.sh"], self.repo)
+        self.assertEqual(code, 1, out)
+        self.assertIn("syntax: FAIL (git ls-files failed: ", out)
+        self.assertIn("host tests: FAIL (1 failed)", out)
+        index.write_bytes(saved)
+        # A git that prints part of a listing, then fails.
+        bin_dir = Path(self.tmp.name, "bin")
+        bin_dir.mkdir()
+        (bin_dir / "git").write_text(f"#!/bin/sh\ncase \"$*\" in *ls-files*) printf 'bad.sh\\0'; "
+                                     "echo 'fatal: cut short' >&2; exit 97 ;; esac\n"
+                                     f"exec {shutil.which('git')} \"$@\"\n")
+        (bin_dir / "git").chmod(0o755)
+        code, out = run(["bash", "tools/run_host_tests.sh"], self.repo, PATH=f"{bin_dir}:{os.environ['PATH']}")
+        self.assertEqual(code, 1, out)
+        self.assertIn("syntax: FAIL (git ls-files failed: fatal: cut short)", out.splitlines())
+
+    def test_no_repository(self):
+        outside = Path(self.tmp.name, "outside")
+        outside.mkdir()
+        shutil.copy2(TOOLS / "run_host_tests.sh", outside)
+        code, out = run(["bash", str(outside / "run_host_tests.sh")], outside, GIT_CEILING_DIRECTORIES=self.tmp.name)
+        self.assertEqual(code, 1, out)
+        self.assertTrue(out.endswith("host tests: FAIL (git cannot find the repository)\n"), out)
+
+    def test_parser_that_cannot_run(self):
+        """A PATH without sh: the syntax check says so in one line instead of skipping sh scripts."""
+        self.write("a.sh", GOOD)
+        run(["git", "add", "-A"], self.repo)
+        bin_dir = Path(self.tmp.name, "bin")
+        bin_dir.mkdir()
+        for program in ("git", "python3"):
+            (bin_dir / program).symlink_to(shutil.which(program))
+        code, out = run([shutil.which("python3"), "-I", "tools/check_syntax.py"], self.repo, PATH=str(bin_dir))
+        self.assertEqual((code, out), (1, "syntax: FAIL (sh cannot run: No such file or directory)\n"))
 
     def test_no_unit_tests(self):
         (self.repo / "tools" / "test_ok.py").unlink()
@@ -263,16 +398,6 @@ class HostTests(unittest.TestCase):
         code, out = self.host_tests()
         self.assertEqual(code, 0, out)
         self.assertIn("Ran 1 test", out)
-
-    def test_missing_file_tool(self):
-        # A PATH with every program the script calls but file(1).
-        bin_dir = Path(self.tmp.name, "bin")
-        bin_dir.mkdir()
-        for program in ("git", "bash", "sh", "head", "tr", "readlink", "dirname", "basename", "python3"):
-            (bin_dir / program).symlink_to(shutil.which(program))
-        run(["git", "add", "-A"], self.repo)
-        code, out = run(["bash", "tools/run_host_tests.sh"], self.repo, PATH=str(bin_dir))
-        self.assertEqual((code, out), (1, "host tests: FAIL (file(1) is missing: install the file package)\n"))
 
 
 if __name__ == "__main__":

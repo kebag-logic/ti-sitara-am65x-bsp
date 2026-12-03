@@ -85,17 +85,28 @@ class Lines(unittest.TestCase):
                        (0, 0, 0, 0, 0, 0)):
             self.assertEqual(self.found(f"mac {mac(*octets)}"), [], octets)
         self.assertEqual(self.found("time 12:34:56"), [])
-        self.assertEqual(self.found("fe80::" + mac(0x00, 0x1b, 0x21, 0x3a, 0x4b, 0x5c)[3:]), [])
-        # Six pairs inside a longer run are an IPv6 address or a hash, not a device's MAC.
+        self.assertEqual(self.found("five pairs " + mac(0x00, 0x1b, 0x21, 0x3a, 0x4b, 0x5c)[3:]), [])
+
+    def test_mac_wherever_it_stands(self):
+        """What surrounds six pairs never hides them: every reviewed prefix, suffix and longer run."""
         real = mac(0x00, 0x1b, 0x21, 0x3a, 0x4b, 0x5c)
-        for text in ("fe80::" + real, "a" + real, real + ":ff", "1-" + real.replace(":", "-"), "fe80:" + real,
-                     "2001:db8:" + real):
-            self.assertEqual(self.found(f"value {text}"), [], text)
-        # After a label and a separator, or after a separator that follows no hex word, the six pairs stand alone.
-        for before in ("MAC:", "eth0-", "hwaddr=", ":", "--mac -"):
-            self.assertEqual(self.found(before + real), [f"universally administered MAC address {real}"], before)
         hyphens = real.replace(":", "-")
-        self.assertEqual(self.found("mac-" + hyphens), [f"universally administered MAC address {hyphens}"])
+        for text, shape in (
+                (f"board MAC {real}: written at the factory", real), (f"{hyphens}-eeprom.bin", hyphens),
+                (f"pxelinux.cfg/01-{hyphens}", hyphens), (f"port A-{hyphens}", hyphens),
+                (f"MAC--{real}", real), (f"--{real}", real), (f"MAC:{real}", real), (f"eth0-{hyphens}", hyphens),
+                (f":{real}", real), (f"--mac -{real}", real), (f"{real}:", real), (f"{hyphens}-", hyphens),
+                (f"1-{hyphens}", hyphens), (f"a{real}", real), (f"fe80:{real}", real), (f"fe80::{real}", real),
+                (f"2001:db8:{real}", real), (f"{real}:ff", real)):
+            with self.subTest(text=text):
+                self.assertIn(f"universally administered MAC address {shape}", self.found(text))
+        # A key fingerprint in pairs holds many six-pair windows; each universally administered one is refused.
+        # 16 and 27 have the locally administered bit set, ac does not.
+        fingerprint = ":".join(f"{n:02x}" for n in (0x16, 0x27, 0xac, 0xa5, 0x76, 0x28, 0x2d, 0x36))
+        window = mac(0xac, 0xa5, 0x76, 0x28, 0x2d, 0x36)
+        self.assertEqual(self.found(fingerprint), [f"universally administered MAC address {window}"])
+        # One finding per address in a line, however often it appears there.
+        self.assertEqual(self.found(f"{real} {real}"), [f"universally administered MAC address {real}"])
 
     def test_serial_paths(self):
         self.assertTrue(self.found("/dev/serial/by-id/" + "usb-FTDI_FT232R_A1B2C3-if00-port0"))
@@ -291,6 +302,90 @@ class Range(unittest.TestCase):
         self.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},vendor/lib")
         self.git("commit", "-q", "-m", "Add a submodule")
         self.assertEqual(self.run_main(self.base)[0], 0)
+
+    def test_submodule_whose_commit_is_absent(self):
+        """A submodule's commit lives elsewhere, so this repository need not hold it: added, then updated."""
+        absent, other = "1" * 40, "2" * 40
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{absent},linux")
+        self.git("commit", "-q", "-m", "Add the kernel")
+        self.assertEqual(self.run_main(self.base), (0, f"public text: OK ({self.base[:12]}..HEAD, 0 findings)\n"))
+        added = self.git("rev-parse", "HEAD")
+        self.git("update-index", "--cacheinfo", f"160000,{other},linux")
+        self.git("commit", "-q", "-m", "Update the kernel")
+        self.assertEqual(self.run_main(added)[0], 0)
+        # Its name is still checked.
+        named = "fw-" + mac(0x00, 0x1b, 0x21, 0x3a, 0x4b, 0x5c).replace(":", "-")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{absent},{named}")
+        self.git("commit", "-q", "-m", "Add a submodule named after a device")
+        code, out = self.run_main(added)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"file name {named}: universally administered MAC address", out)
+
+    def test_wide_text_is_refused(self):
+        """UTF-16 and UTF-32 text hides every shape from a UTF-8 reader, so it is refused, clean or not."""
+        text = f"ip {address(10, 1, 1, 1)}\n"
+        for name, data in (("utf16le.log", "\ufeff".encode("utf-16-le") + text.encode("utf-16-le")),
+                           ("utf16be.log", "\ufeff".encode("utf-16-be") + text.encode("utf-16-be")),
+                           ("utf32.log", "\ufeff".encode("utf-32-le") + text.encode("utf-32-le")),
+                           ("clean16.log", "\ufeffclean\n".encode("utf-16-le"))):
+            (self.repo / name).write_bytes(data)
+            self.git("add", name)
+        self.git("commit", "-q", "-m", "Add logs a Windows shell wrote")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1, out)
+        for name, encoding in (("utf16le.log", "UTF-16"), ("utf16be.log", "UTF-16"), ("utf32.log", "UTF-32"),
+                               ("clean16.log", "UTF-16")):
+            self.assertIn(f"{name}: {encoding} text (a byte-order mark), which this check cannot read: "
+                          "convert it to UTF-8", out.splitlines())
+
+    def test_name_that_is_not_utf8(self):
+        """A name git stores in another encoding goes back to git intact: a finding, not a git error."""
+        name = os.fsdecode(b"caf\xe9.txt")
+        (self.repo / name).write_text(f"address {address(10, 3, 3, 3)}\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "Add a Latin-1 name")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"'caf\\udce9.txt': private-network address {address(10, 3, 3, 3)}", out)
+
+    def test_deleted_file_passes(self):
+        self.commit("old.txt", "clean\n", "Add old")
+        base = self.git("rev-parse", "HEAD")
+        self.git("rm", "-q", "old.txt")
+        self.git("commit", "-q", "-m", "Remove old")
+        self.assertEqual(self.run_main(base), (0, f"public text: OK ({base[:12]}..HEAD, 0 findings)\n"))
+
+    def test_local_text_conversion_is_not_used(self):
+        """A text conversion filter in this clone's configuration would rewrite the added lines before they are read."""
+        self.git("config", "diff.hide.textconv", "true")  # prints nothing: every added line would vanish
+        (self.repo / ".git" / "info" / "attributes").write_text("*.txt diff=hide\n")
+        self.commit("a.txt", f"address {address(10, 4, 4, 4)}\n", "Add a")
+        code, out = self.run_main(self.base)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"a.txt: private-network address {address(10, 4, 4, 4)}", out)
+
+    def test_local_signature_display_is_not_used(self):
+        """log.showSignature in this clone's configuration adds a verifier's output to what git log prints."""
+        verifier = Path(self.tmp.name, "verifier")
+        verifier.write_text("#!/bin/sh\necho 'gpg: Good signature from a verifier' >&2\n")
+        verifier.chmod(0o755)
+        self.git("config", "log.showSignature", "true")
+        self.git("config", "gpg.program", str(verifier))
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        signed = (f"tree {tree}\nparent {self.base}\nauthor t <t@example.invalid> 1700000000 +0000\n"
+                  "committer t <t@example.invalid> 1700000000 +0000\n"
+                  "gpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n -----END PGP SIGNATURE-----\n\n"
+                  f"A signed commit\nfrom {HOME}alice\n")
+        commit = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=self.repo, env=self.env,
+                                input=signed, text=True, capture_output=True, check=True).stdout.strip()
+        # The control: this clone's git log prints the verifier's line ahead of the commit's own fields.
+        self.assertIn("gpg: Good signature from a verifier", self.git("log", "--format=%H", f"{self.base}..{commit}"))
+        shown = commit[:12]
+        self.assertEqual(self.run_main(self.base, commit), (1, f"commit {shown}: home directory path {HOME}alice\n"
+                                                                f"commit {shown}: the message has 2 lines; one line, "
+                                                                "no trailers\n"
+                                                                f"public text: FAIL ({self.base[:12]}..{shown}, "
+                                                                "2 findings)\n"))
 
     def test_renamed_file_counts_as_added(self):
         self.commit("old.txt", f"address {address(10, 7, 7, 7)}\n", "Add old")

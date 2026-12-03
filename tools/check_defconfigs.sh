@@ -16,8 +16,10 @@
 # its option set, `make olddefconfig` must not set BR2_LEGACY either.
 #
 # Needs bash, make, a host C compiler (it builds Kconfig only, never an image), and git with network access
-# for the clone. Exits 0 when every defconfig resolves, 1 when one does not or none exists, and 2 on a usage
-# error, an unreadable pin in fetch.sh, or a BUILDROOT that is not a Buildroot tree.
+# for the clone. A clone already in WORK_DIR is reused only when it is at the pinned release's tag. Exits 0
+# when every defconfig resolves, 1 when one does not or none exists, and 2, with one line saying why, on a
+# usage error, a repository git cannot find, an unreadable pin in fetch.sh, a failed clone, a reused clone at
+# another release, or a BUILDROOT that is not a Buildroot tree.
 #
 # Requirements WF-2 and WF-8 of pull request #34, this check's scope record.
 set -euo pipefail
@@ -26,7 +28,8 @@ if [ $# -ne 1 ] || [ -z "$1" ]; then
     echo "usage: tools/check_defconfigs.sh WORK_DIR" >&2
     exit 2
 fi
-repo=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
+repo=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel) ||
+    { echo "defconfigs: git cannot find the repository" >&2; exit 2; }
 external=$repo/br2-external
 
 # Fail before any clone when there is nothing to check. nullglob makes an empty match an empty list, not the
@@ -54,7 +57,17 @@ if [ -z "${BUILDROOT:-}" ]; then
     BUILDROOT=$work/buildroot-$version
     if [ ! -d "$BUILDROOT/.git" ]; then
         echo "defconfigs: cloning Buildroot $version"
-        git -c advice.detachedHead=false clone -q --depth 1 -b "$version" "$url" "$BUILDROOT"
+        if ! git -c advice.detachedHead=false clone -q --depth 1 -b "$version" "$url" "$BUILDROOT" \
+            2>"$work/clone.log"; then
+            echo "defconfigs: cannot clone Buildroot $version from $url: $(head -n 1 "$work/clone.log")" >&2
+            exit 2
+        fi
+    fi
+    # A clone left by an earlier run, or by an interrupted one, must still be the pinned release.
+    cloned=$(git -C "$BUILDROOT" describe --tags --exact-match 2>/dev/null) || cloned="no release tag"
+    if [ "$cloned" != "$version" ]; then
+        echo "defconfigs: $BUILDROOT is at $cloned, but fetch.sh pins $version: remove it to clone again" >&2
+        exit 2
     fi
 fi
 if [ ! -f "$BUILDROOT/Makefile" ] || [ ! -f "$BUILDROOT/Config.in" ]; then
@@ -119,7 +132,7 @@ for defconfig in "${defconfigs[@]}"; do
     if [ "${#findings[@]}" -eq 0 ]; then
         echo "$name: OK ($lines lines resolved)"
     else
-        echo "$name: FAIL (${#findings[@]} findings in $lines lines)"
+        echo "$name: FAIL ($lines lines; findings: ${#findings[@]})"
         printf '  %s\n' "${findings[@]}"
         failed=$((failed + 1))
     fi

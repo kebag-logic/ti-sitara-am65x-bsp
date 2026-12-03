@@ -38,7 +38,7 @@ Each workflow runs one job, and the job id is the check's name. Keep job ids sta
 | workflow | check | what it proves | local command |
 |---|---|---|---|
 | `.github/workflows/build.yml` | `buildroot-defconfigs` | every `br2-external/configs/*_defconfig` resolves against the Buildroot release `fetch.sh` pins: Kconfig keeps every line, and no line names a removed or renamed option | `tools/check_defconfigs.sh /tmp/defconfigs` |
-| `.github/workflows/host-tests.yml` | `host-tests` | every tracked shell and Python file parses, found by shebang, `file(1)` and name, and a shell with no parser here fails; the unit tests of `tools/` pass, except the documentation checkers', which `docs` runs | `tools/run_host_tests.sh` |
+| `.github/workflows/host-tests.yml` | `host-tests` | every tracked shell and Python file parses, found by an exact table of shebang lines, then by name; any other shebang fails; the unit tests of `tools/` pass, except the documentation checkers', which `docs` runs | `tools/run_host_tests.sh` |
 | `.github/workflows/docs.yml` | `docs` | local links resolve; prose paragraphs stay within 30 words | the commands in [documentation checks](docs/testing/documentation.md) |
 | `.github/workflows/privacy.yml` | `public-text` | the lines, file names and commit messages a pull request adds carry no private shapes | `python3 -I tools/check_public_text.py origin/main` |
 | `.github/workflows/virtual-smoke.yml` | `virtual-smoke` | a built image boots under QEMU and passes the control-plane smoke set | `docs/virtual-testing.md`, added with the QEMU virtual testing change |
@@ -103,11 +103,17 @@ Release kernels are built with neutral `KBUILD_BUILD_USER` and `KBUILD_BUILD_HOS
 
 The `public-text` check scans added lines, file names and commit messages for home paths, private-network addresses, real MACs and by-id device paths. It also refuses bytecode and multi-line commit messages.
 
-It takes file names and added lines from git, never from patch text, so a renamed file counts as added in full.
+It takes file names, file types and added lines from git, never from patch text, so a renamed file counts as added in full.
 
-It reads every added file as text, also one git calls binary, such as a log with a stray NUL byte.
+It reads commit messages from the commit objects, so no `log` setting of your clone, such as `log.showSignature`, changes what it sees.
 
-It does not see a MAC written without separators or in dotted triples, nor one right after a hex word and a separator, as in `fe80:`.
+It reads every added file as UTF-8 text, also one git calls binary, such as a log with a stray NUL byte.
+
+A file that starts with a UTF-16 or UTF-32 byte-order mark is refused: convert it to UTF-8.
+
+Six colon- or hyphen-joined pairs count as a MAC wherever they stand. So a key fingerprint or an IPv6 address written in pairs is refused too: use a placeholder.
+
+It does not see a MAC written without separators or in dotted triples, nor text in another encoding without a byte-order mark.
 
 Nor does it see any name: reading the change remains the real check.
 

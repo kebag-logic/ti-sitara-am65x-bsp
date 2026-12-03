@@ -8,8 +8,10 @@
 #
 # Pull requests only: the subject is the change under review, from its base.
 # Under act, pass an event file that names the base:
-# {"pull_request": {"base": {"sha": "<full sha>"}}} (CONTRIBUTING.md section 2).
-# Requirements WF-9 and WF-10 of pull request #34.
+# {"pull_request": {"base": {"sha": "<full sha>"}}}.
+#
+# Runs as it is under act: no `if:`, no cache, and checkout as its only action, within the subset
+# of CONTRIBUTING.md section 2. Requirements WF-9 and WF-10 of pull request #34.
 name: privacy
 on:
   pull_request:
