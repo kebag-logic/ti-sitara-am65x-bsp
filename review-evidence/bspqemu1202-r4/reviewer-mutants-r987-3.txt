@@ -1,0 +1,35 @@
+P21 KILLED   AEM control_data_length shorter than the header accepted
+P23 KILLED   unknown --require names accepted
+S01 DELETED  a second definition of NAME() accepted
+S02 DELETED  a definition that is not a whole top-level command accepted
+S03 DELETED  the dispatch check before the replacement dropped
+S04 DELETED  the other functions are no longer compared after the replacement
+S05 DELETED  the top-level commands are no longer compared after the replacement
+S06 DELETED  the reader runs every command of the script
+S07 DELETED  a script's own declare/printf/echo/read functions run in the reader's table
+S08 DELETED  the reader leaves POSIX mode: special built-ins no longer come first
+S09 DELETED  a start() other than the board's accepted
+S10 DELETED  a missing helper the replacement calls accepted
+S11 DELETED  a script that only bash parses accepted (no sh -n)
+S12 DELETED  the result no longer has to parse or define the profiled NAME()
+S13 DELETED  the dispatch check after the replacement dropped
+S14 DELETED  a reader timeout is reported as a generic read failure
+S15 DELETED  a script with a top-level loop holds the profile for 10 minutes
+S16 DELETED  the dispatch is taken to start at the first command, not at the case
+S17 DELETED  the definition's end is the first line that defines any NAME()
+S18 DELETED  a relative script path is sourced through PATH
+C01 INVALID  ADP's valid index no longer picks among several IDENTIFY controls
+C02 INVALID  two IDENTIFY controls without a valid index accepted
+C03 INVALID  several IDENTIFY controls without a valid index accepted
+I01 KILLED   truncated gzip is a traceback
+I02 KILLED   corrupt xz is a traceback
+I03 KILLED   corrupt deflate data is a traceback
+I04 KILLED   a bad gzip header or CRC is a traceback
+I05 KILLED   a cache record that is not an object is a traceback
+I06 INVALID  a cache record that is not UTF-8 is a traceback
+U01 KILLED   QEMU killed by a signal (negative status) is exit 0
+C01p KILLED   ADP's valid index no longer picks among several IDENTIFY controls
+C02p KILLED   two IDENTIFY controls without a valid index accepted
+C03p KILLED   several IDENTIFY controls without a valid index accepted
+I06p KILLED   a cache record that is not UTF-8 is a traceback
+12/12 killed, 18 deleted with their file, 4 invalid (re-pointed as the p rows)

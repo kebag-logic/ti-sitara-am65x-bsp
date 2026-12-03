@@ -1,0 +1,35 @@
+# Failure probes at head b45eb5cf0996
+
+The two QEMU probes boot the public release image. The two prepare probes use small synthetic tarballs:
+`drift.tar` carries an `avb-gptp.sh` whose flexptpd line differs, `corrupt.tar` is not a tar archive.
+Paths are relative to the working directory the probes ran in.
+
+## QEMU_SYSTEM_AARCH64=/nonexistent/qemu-system-aarch64 run.py smoke
+smoke: QEMU did not start: [Errno 2] No such file or directory: '/nonexistent/qemu-system-aarch64'; see work/r2/probes/rep/qemu.log
+staging the root file system (img)
+guest: work/09b268fbc71c09e9/root.ext4 with kernel boot partition /Image-7.1.0-tdm8-pb2.gz
+exit=2
+leftover socket dirs: 0
+## QEMU_SYSTEM_AARCH64=/bin/false run.py smoke
+smoke: QEMU did not start: QEMU exited before it opened its console socket (QEMU exit status 1); see work/r2/probes/rep/qemu.log
+reusing work/09b268fbc71c09e9 (prepared from this input before)
+guest: work/09b268fbc71c09e9/root.ext4 with kernel boot partition /Image-7.1.0-tdm8-pb2.gz
+exit=2
+leftover socket dirs: 0
+
+## run.py prepare drift.tar
+staging the root file system (tar)
+prepare: stage-root.sh failed (exit status 1):
+guest-profile: avb-gptp.sh does not start flexptpd with the line this profile adapts: update this profile
+exit=2
+traceback=False
+
+## run.py prepare corrupt.tar
+staging the root file system (tar)
+prepare: stage-root.sh failed (exit status 2):
+tar: This does not look like a tar archive
+tar: Skipping to next header
+tar: Exiting with failure status due to previous errors
+exit=2
+traceback=False
+

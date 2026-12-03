@@ -1,0 +1,55 @@
+{
+ "input": "pocketbeagle2-ethcap-2026.10.07-r2.img.xz",
+ "input_sha256": "09b268fbc71c09e9afb0b4cf233531dc33219b9c954937a416c1162316d13882",
+ "kind": "img",
+ "kernel_source": "boot partition /Image-7.1.0-tdm8-pb2.gz",
+ "release": "7.1.0-tdm8-pb2",
+ "results": [
+  {
+   "name": "guest",
+   "verdict": "PASS",
+   "detail": "7.1.0-tdm8-pb2 (non-RT), 4 CPUs, eth0 and usb0",
+   "data": {
+    "release": "7.1.0-tdm8-pb2",
+    "preempt_rt": false,
+    "cpus": "4"
+   }
+  },
+  {
+   "name": "configfs-gadget",
+   "verdict": "PASS",
+   "detail": "ecm.usb0 + uac2.0 linked, binding refused, torn down",
+   "data": {
+    "profile": "/etc/tdm8/tdm8.env",
+    "functions": [
+     "ecm.usb0",
+     "uac2.0"
+    ]
+   }
+  },
+  {
+   "name": "adp-discovery",
+   "verdict": "SKIP",
+   "detail": "the image has no AVDECC entity daemon (milan-ctrld)",
+   "data": {}
+  },
+  {
+   "name": "aecp-descriptors",
+   "verdict": "SKIP",
+   "detail": "no entity was discovered",
+   "data": {}
+  },
+  {
+   "name": "identify",
+   "verdict": "SKIP",
+   "detail": "no entity descriptors were read",
+   "data": {}
+  },
+  {
+   "name": "relay-untag",
+   "verdict": "SKIP",
+   "detail": "the image has no USB control relay (control-relay.sh)",
+   "data": {}
+  }
+ ]
+}

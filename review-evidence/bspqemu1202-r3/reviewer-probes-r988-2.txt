@@ -1,0 +1,33 @@
+PASS AEM refuses sv: TimeoutError: no valid AEM response to command 0x0004
+PASS AEM refuses version: TimeoutError: no valid AEM response to command 0x0004
+PASS AEM refuses command: TimeoutError: no valid AEM response to command 0x0004; a response was rejected: command_type 0x0019 is not the response to 0x0004
+PASS AEM refuses unsolicited: TimeoutError: no valid AEM response to command 0x0004; a response was rejected: command_type 0x0004 (unsolicited) is not the response to 0x0004
+PASS AEM refuses sequence: TimeoutError: no valid AEM response to command 0x0004
+PASS AEM refuses controller: TimeoutError: no valid AEM response to command 0x0004
+PASS AEM refuses descriptor configuration: ValueError: READ_DESCRIPTOR for 0x0000/0 in configuration 0 answered with 0x0000/0 in configuration 1
+PASS AEM refuses descriptor type: ValueError: READ_DESCRIPTOR for 0x0000/0 in configuration 0 answered with 0x0001/0 in configuration 0
+PASS CONTROL fixed bounds 90..103 and values offsets below/above descriptor
+PASS all incomplete identity cuts withheld by redactor, timeout and report
+PASS profile refuses usr/sbin/avb-gptp.sh: absent
+PASS profile refuses usr/sbin/avb-gptp.sh: duplicated
+PASS profile refuses usr/sbin/avb-gptp.sh: commented
+PASS profile refuses usr/sbin/avb-gptp.sh: changed
+PASS profile refuses usr/sbin/milan-bridge.sh: absent
+PASS profile refuses usr/sbin/milan-bridge.sh: duplicated
+PASS profile refuses usr/sbin/milan-bridge.sh: commented
+PASS profile refuses usr/sbin/milan-bridge.sh: changed
+PASS profile refuses usr/sbin/avb-shaper.sh: absent
+PASS profile refuses usr/sbin/avb-shaper.sh: duplicated
+PASS profile refuses usr/sbin/avb-shaper.sh: commented
+PASS profile refuses usr/sbin/avb-shaper.sh: changed
+PASS profile keeps etc/avb/avb.env as the image has it: absent
+PASS profile keeps etc/avb/avb.env as the image has it: duplicated
+PASS profile keeps etc/avb/avb.env as the image has it: commented
+PASS profile keeps etc/avb/avb.env as the image has it: changed
+PASS gadget refuses every missing status key, unrelated error and independent teardown defects
+OBSERVED truncated gzip: exit=2; traceback=False; last=prepare: <scratch>/truncated.gzip: its compressed data is damaged (EOFError: Compressed file ended before the end-of-stream marker was reached)
+OBSERVED truncated xz: exit=2; traceback=False; last=prepare: <scratch>/truncated.xz: its compressed data is damaged (EOFError: Compressed file ended before the end-of-stream marker was reached)
+OBSERVED compound AVB assignment: exit=0; unrelated setting retained=True
+OBSERVED disabled quoted block avb-gptp.sh: exit=1
+OBSERVED disabled quoted block milan-bridge.sh: exit=1
+Independent boundary probes completed
