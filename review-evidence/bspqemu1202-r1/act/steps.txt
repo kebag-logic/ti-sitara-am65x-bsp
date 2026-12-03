@@ -1,0 +1,16 @@
+✅  Success - Set up job
+✅  Success - Main actions/checkout@v4 [649.52214ms]
+✅  Success - Main Host tools (installs only what is missing) [19.299562178s]
+✅  Success - Main Self-tests (no QEMU) [277.970984ms]
+| | check | verdict | detail |
+| | guest | PASS | 7.1.0-tdm8-pb2 (non-RT), 4 CPUs, eth0 and usb0 |
+| | configfs-gadget | PASS | ecm.usb0 + uac2.0 linked, binding refused, torn down |
+| | adp-discovery | SKIP | the image has no AVDECC entity daemon (milan-ctrld) |
+| | aecp-descriptors | SKIP | no entity was discovered |
+| | identify | SKIP | no entity descriptors were read |
+| | relay-untag | SKIP | the image has no USB control relay (control-relay.sh) |
+✅  Success - Main Smoke set on the public release image [37.732065321s]
+✅  Success - Main actions/upload-artifact@v4 [924.94183ms]
+✅  Success - Main Verdict (0 PASS or SKIP only, 1 a check FAILed, 2 no guest) [92.854792ms]
+✅  Success - Complete job
+🏁  Job succeeded

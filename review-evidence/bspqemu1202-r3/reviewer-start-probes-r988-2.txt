@@ -1,0 +1,6 @@
+smoke with /nonexistent/qemu-system-aarch64: exit=2; stderr lines=1; traceback=False; leftover socket dirs=0
+smoke: QEMU did not start: [Errno 2] No such file or directory: '/nonexistent/qemu-system-aarch64'; see <scratch>/report/qemu.log
+smoke with /bin/false: exit=2; stderr lines=1; traceback=False; leftover socket dirs=0
+smoke: QEMU did not start: QEMU exited before it opened its console socket (QEMU exit status 1); see <scratch>/report/qemu.log
+boot with /bin/false: exit=2; stderr lines=1; traceback=False; leftover socket dirs=0
+boot: QEMU exited with status 1: no guest (QEMU's reason is above)

@@ -1,0 +1,60 @@
+test_a_failed_check_blocks_the_ones_after_it (__main__.Checks.test_a_failed_check_blocks_the_ones_after_it) ... ok
+test_another_controllers_responses_are_ignored (__main__.Checks.test_another_controllers_responses_are_ignored) ... ok
+test_conforming_guest_passes (__main__.Checks.test_conforming_guest_passes) ... ok
+test_controls_are_read_in_the_current_configuration (__main__.Checks.test_controls_are_read_in_the_current_configuration) ... ok
+test_each_defect_fails_its_check_for_its_reason (__main__.Checks.test_each_defect_fails_its_check_for_its_reason) ... ok
+test_identify_control_boundaries (__main__.Checks.test_identify_control_boundaries)
+64 controls are scanned; ADP's index counts only when valid, and picks among several. ... ok
+test_public_image_skips_what_it_lacks (__main__.Checks.test_public_image_skips_what_it_lacks) ... ok
+test_stale_frames_do_not_answer_discovery (__main__.Checks.test_stale_frames_do_not_answer_discovery)
+An ENTITY_AVAILABLE queued before discovery starts is drained, not taken as the answer. ... ok
+test_aem_response (__main__.Codec.test_aem_response) ... ok
+test_descriptor_of_checks_what_was_asked (__main__.Codec.test_descriptor_of_checks_what_was_asked) ... ok
+test_descriptors (__main__.Codec.test_descriptors) ... ok
+test_discover_round_trip (__main__.Codec.test_discover_round_trip) ... ok
+test_identify_value_is_exactly_one_octet (__main__.Codec.test_identify_value_is_exactly_one_octet) ... ok
+test_malformed_adp_is_refused (__main__.Codec.test_malformed_adp_is_refused) ... ok
+test_tag_and_untag (__main__.Codec.test_tag_and_untag) ... ok
+test_wire_vectors (__main__.Codec.test_wire_vectors)
+Frames written out by hand from the clause 6.2 and 9.2 layouts, not by the codec. ... ok
+test_banner_cut_by_a_timeout_is_withheld (__main__.ConsoleLog.test_banner_cut_by_a_timeout_is_withheld) ... ok
+test_banner_cut_by_the_end_of_the_stream_is_withheld (__main__.ConsoleLog.test_banner_cut_by_the_end_of_the_stream_is_withheld) ... ok
+test_banner_split_across_reads_is_redacted (__main__.ConsoleLog.test_banner_split_across_reads_is_redacted) ... ok
+test_error_tail_cut_inside_the_banner (__main__.ConsoleLog.test_error_tail_cut_inside_the_banner)
+The tail is cut after redaction: a cut inside the raw banner leaks nothing. ... ok
+test_other_parentheses_are_kept (__main__.ConsoleLog.test_other_parentheses_are_kept) ... ok
+test_report_details_are_redacted (__main__.ConsoleLog.test_report_details_are_redacted) ... ok
+test_damaged_compressed_input_is_an_input_error (__main__.Inputs.test_damaged_compressed_input_is_an_input_error)
+Truncated or corrupt gzip and xz data: one line of reason, from detect() and from decompression. ... ok
+test_detect (__main__.Inputs.test_detect) ... ok
+test_extlinux_default_label (__main__.Inputs.test_extlinux_default_label) ... ok
+test_kernel_config (__main__.Inputs.test_kernel_config) ... ok
+test_missing_tool_is_an_input_error (__main__.Inputs.test_missing_tool_is_an_input_error) ... ok
+test_unknown_required_check_is_a_usage_error (__main__.Inputs.test_unknown_required_check_is_a_usage_error)
+Exit 2 before preparing anything: the input does not even exist. ... ok
+test_corrupt_tarball_exits_2 (__main__.Prepare.test_corrupt_tarball_exits_2) ... ok
+test_profile_refusal_reaches_the_user (__main__.Prepare.test_profile_refusal_reaches_the_user) ... ok
+test_tarball_gives_a_guest_and_is_reused (__main__.Prepare.test_tarball_gives_a_guest_and_is_reused) ... ok
+test_another_avb_stack_is_left_alone (__main__.Profile.test_another_avb_stack_is_left_alone)
+An avb.env without the Milan bridge's scripts (the myir board's) changes nothing. ... ok
+test_avb_stack (__main__.Profile.test_avb_stack) ... ok
+test_board_layout_is_accepted (__main__.Profile.test_board_layout_is_accepted)
+Comments, blank lines and a "start()" line apart from its "{" are layout, not change. ... ok
+test_profiled_shaper_makes_only_the_vlan (__main__.Profile.test_profiled_shaper_makes_only_the_vlan)
+The profiled avb-shaper.sh start: the board's vlan_up runs, ethtool and mqprio do not. ... ok
+test_public_image (__main__.Profile.test_public_image) ... ok
+test_refusals (__main__.Profile.test_refusals)
+Each AVB change refuses a script whose parsed, active start() is not the board's one. ... ok
+test_the_reader_runs_no_command (__main__.Profile.test_the_reader_runs_no_command)
+shell-functions.sh reads a script's functions without running any of its commands. ... ok
+test_boot_exits_2_when_qemu_gives_no_guest (__main__.StartFailure.test_boot_exits_2_when_qemu_gives_no_guest)
+The interactive console: QEMU's error status is exit 2 with one line; a normal end is 0. ... ok
+test_missing_and_failing_qemu (__main__.StartFailure.test_missing_and_failing_qemu) ... ok
+test_smoke_exits_2 (__main__.StartFailure.test_smoke_exits_2) ... ok
+test_unbindable_frame_socket_exits_2 (__main__.StartFailure.test_unbindable_frame_socket_exits_2)
+A socket directory too deep for a Unix socket path: no machine, exit 2, nothing left. ... ok
+
+----------------------------------------------------------------------
+Ran 42 tests in 5.252s
+
+OK

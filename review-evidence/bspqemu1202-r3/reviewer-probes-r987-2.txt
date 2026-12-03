@@ -1,0 +1,34 @@
+== P1 truncated gzip input: exit 2
+prepare: <scratch>/truncated.img.gz: its compressed data is damaged (EOFError: Compressed file ended before the end-of-stream marker was reached)
+
+== P2 corrupt xz input: exit 2
+prepare: <scratch>/corrupt.img.xz: its compressed data is damaged (LZMAError: Corrupt input data)
+
+== P3 gzip image cut in half: exit 2
+prepare: <scratch>/cut.img.gz: its compressed data is damaged (EOFError: Compressed file ended before the end-of-stream marker was reached)
+
+== P4 corrupt prepared.json: exit 0
+
+== P5 --require with a mistyped check, after 0 s: exit 2
+usage: run.py [-h] [--work WORK] [--report REPORT]
+              [--boot-timeout BOOT_TIMEOUT] [--require REQUIRE]
+
+== P6 QEMU exits at once: exit 2
+smoke: QEMU did not start: QEMU exited before it opened its console socket (QEMU exit status 1); see <scratch>/r6/qemu.log
+
+   stderr lines: 1; socket dirs left: 0
+
+== P7 myir-am62x avb.env: exit 0
+
+== P8 AVB_XSK comment: exit 0
+
+== P8 AVB_XSK twice: exit 0
+
+P10 ok   b'Linux version 7.1 (' -> b'Linux version 7.1 (<build user>@<build host>'
+P10 ok   b'Linux version 7.1 (u' -> b'Linux version 7.1 (<build user>@<build host>'
+P10 ok   b'Linux version 7.1 (user@ho' -> b'Linux version 7.1 (<build user>@<build host>'
+P10 ok   b'Linux version 7.1 (user@host\r\n' -> b'Linux version 7.1 (<build user>@<build host>\r\n'
+P10 ok   b'Linux version 7.1 (user@host\rnext' -> b'Linux version 7.1 (<build user>@<build host>\rnext'
+P10 ok   b'Linux version 7.1 (user@host) (gcc (GCC' -> b'Linux version 7.1 (<build user>@<build host>) (gcc (GCC'
+P10 ok   b'Linux version 7.1 (user@host) (gcc) #1\r\n' -> b'Linux version 7.1 (<build user>@<build host>) (gcc) #1\r\n'
+P10 ok   b'x Linux version 7.1 (user@host' -> b'x Linux version 7.1 (<build user>@<build host>'

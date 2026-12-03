@@ -1,0 +1,5 @@
+E1 KILLED: sv bit
+E2 KILLED: command match
+E3 KILLED: unsolicited bit
+E4 KILLED: CONTROL upper offset
+E5 KILLED: teardown removal

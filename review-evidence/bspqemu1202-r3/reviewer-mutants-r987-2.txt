@@ -1,0 +1,24 @@
+R01 KILLED   sv bit no longer refused (ADP and AEM)
+R02 KILLED   unsolicited AEM response accepted
+R03 KILLED   response to another command type accepted
+R04 KILLED   response with another sequence_id accepted
+R05 KILLED   CONFIGURATION fixed part 72 instead of 74
+R06 KILLED   CONTROL fixed part 100 instead of 104
+R07 KILLED   values_offset past the descriptor accepted
+R08 KILLED   exactly MAX_CONTROLS controls refused
+R09 KILLED   identify_control_index compared even when ADP marks it invalid
+R10 KILLED   gadget left behind after teardown not detected
+R11 KILLED   failed gadget-down status not detected
+R12 INVALID  duplicated AVB_XSK accepted
+R13 INVALID  a fourth hw:CARD device elsewhere in milan-bridge.sh accepted
+R14 INVALID  avb-shaper.sh without vlan_up() accepted
+R15 INVALID  avb-shaper.sh without (or with two) dispatch accepted
+R16 KILLED   cut banner before a line end not withheld
+R18 KILLED   gadget without a UAC2 function accepted
+R19 KILLED   NCM without the WINNCM compatible ID accepted
+R20 KILLED   a bound UDC attribute accepted
+R21 INVALID  AEM control_data_length shorter than the header accepted
+R22 KILLED   IDENTIFY response with extra octets accepted
+R23 INVALID  unknown --require names accepted
+R24 KILLED   stale frames not drained before discovery
+17/17 killed, 6 invalid
