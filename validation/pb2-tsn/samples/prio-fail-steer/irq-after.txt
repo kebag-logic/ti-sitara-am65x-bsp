@@ -1,0 +1,7 @@
+           CPU0       CPU1       CPU2       CPU3       
+ 423:          4          0          0          0  MSI-INTA 1971731 Level     8000000.ethernet-rx0
+ 424:     902000          0          0          0  MSI-INTA 1971732 Level     8000000.ethernet-rx1
+ 425:          0          0    2080000          0  MSI-INTA 1971733 Level     8000000.ethernet-rx2
+ 426:          0          0          0          0  MSI-INTA 1971734 Level     8000000.ethernet-rx3
+ 427:       3400          0          0          0  MSI-INTA 1971735 Level     8000000.ethernet-rx4
+ 428:      10800          0          0          0  MSI-INTA 1971736 Level     8000000.ethernet-rx5

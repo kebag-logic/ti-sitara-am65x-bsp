@@ -1,0 +1,10 @@
+qdisc mqprio 100: root refcnt 9 offloaded tc 4 map 0 0 0 3 0 0 1 2 0 0 0 0 0 0 0 0 
+             queues:(0:0) (1:1) (2:2) (3:3) 
+             mode:dcb
+             shaper:dcb
+
+qdisc cbs 8001: parent 100:4 hicredit 30 locredit -1470 sendslope -980000 idleslope 20000 offload 1 
+qdisc pfifo_fast 0: parent 100:3 bands 3 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+qdisc pfifo_fast 0: parent 100:2 bands 3 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+qdisc pfifo_fast 0: parent 100:1 bands 3 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+qdisc clsact ffff: parent ffff:fff1 

@@ -1,0 +1,39 @@
+{
+  "files": {
+    "idVendor": "0x1d6b",
+    "idProduct": "0x0104",
+    "bcdDevice": "0x0100",
+    "bcdUSB": "0x0200",
+    "bDeviceClass": "0xef",
+    "bDeviceSubClass": "0x02",
+    "bDeviceProtocol": "0x01",
+    "UDC": "fixture-udc",
+    "os_desc/use_ms_os_20": "",
+    "configs/c.1/MaxPower": "250",
+    "configs/c.1/strings/0x409/configuration": "Milan bridge 24ch @ 48000 Hz",
+    "functions/uac2.0/c_sync": "async",
+    "functions/uac2.0/fb_max": "5",
+    "functions/uac2.0/req_number": "4",
+    "functions/uac2.0/p_hs_bint": "1",
+    "functions/uac2.0/c_hs_bint": "1",
+    "functions/uac2.0/function_name": "KL Milan bridge 24x24",
+    "functions/uac2.0/p_chmask": "0xffffff",
+    "functions/uac2.0/c_chmask": "0xffffff",
+    "functions/uac2.0/p_srate": "48000",
+    "functions/uac2.0/c_srate": "48000",
+    "functions/uac2.0/p_ssize": "4",
+    "functions/uac2.0/c_ssize": "4",
+    "functions/ecm.usb0/dev_addr": "<provisioned>",
+    "functions/ecm.usb0/host_addr": "<provisioned>",
+    "strings/0x409/manufacturer": "Kebag-Logic",
+    "strings/0x409/product": "Kebag-logic - Bosphorus bridge",
+    "strings/0x409/serialnumber": "<provisioned>"
+  },
+  "function_order": [
+    "uac2.0",
+    "ecm.usb0"
+  ],
+  "bos_hex": "",
+  "ms_os_20_hex": "",
+  "setup_hex": ""
+}
