@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Host-only checks on every pull request and every push to main: the syntax of
+# every tracked shell and Python file, then the unit tests of tools/
+# (tools/run_host_tests.sh). No board, root or network is involved.
+#
+# Runs as it is under act: no `if:`, no cache, and checkout as its only action, within the subset
+# of CONTRIBUTING.md section 2. Requirements WF-2 and WF-8 of pull request #34.
+name: host-tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  host-tests:  # the job id is the required check's name: keep it stable
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0, pinned by commit
+        with:
+          persist-credentials: false
+      - name: Shell and Python syntax, unit tests of tools/
+        run: tools/run_host_tests.sh

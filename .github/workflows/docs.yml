@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# The documentation checks of docs/testing/documentation.md on every pull
+# request and every push to main: local links and heading fragments, prose
+# paragraphs of at most 30 words, and the checkers' own tests. They read the
+# root Markdown files and docs/, and change nothing.
+#
+# The checkers parse Markdown with markdown-it-py. The first step installs it
+# from PyPI, pinned with hashes in tools/requirements.txt, into a virtual
+# environment under the runner's temporary directory; the other steps use that
+# environment's python. The checkers import their shared module from tools/,
+# so they run without python3 -I.
+#
+# Runs as it is under act: no `if:`, no cache, and checkout as its only action, within the subset
+# of CONTRIBUTING.md section 2. Requirement WF-7 of pull request #34.
+name: docs
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  docs:  # the job id is the required check's name: keep it stable
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0, pinned by commit
+        with:
+          persist-credentials: false
+      - name: The checkers' parser, pinned with hashes
+        run: |
+          python3 -m venv "$RUNNER_TEMP/docs-venv"
+          "$RUNNER_TEMP/docs-venv/bin/python" -m pip install --quiet --disable-pip-version-check --require-hashes -r tools/requirements.txt
+      - name: Links
+        run: '"$RUNNER_TEMP/docs-venv/bin/python" tools/check_doc_links.py'
+      - name: Style
+        run: '"$RUNNER_TEMP/docs-venv/bin/python" tools/check_doc_style.py'
+      - name: The checkers' tests
+        run: '"$RUNNER_TEMP/docs-venv/bin/python" -m unittest discover -s tools -p ''test_doc_checks.py'''
