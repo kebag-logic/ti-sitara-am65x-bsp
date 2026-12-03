@@ -100,11 +100,23 @@ Each pin names the script, the sha256 of the whole file, and the first and last 
 
 A maintainer adds a pin after reading that exact file. Those lines are its one top-level `start()`, and its dispatch runs `start()` alone for `start`.
 
-The profile replaces exactly those lines with its own `start()`. Every other byte stays as the image has it, and the report records the version's sha256.
+The profile replaces exactly those lines with its own `start()`. Every other byte and the file's mode stay as the image has them. The report records the version's sha256.
 
 Any other version is refused, with one line naming the script and its sha256. So a changed script is read again before the profile edits it.
 
-Of the pin itself, the profile checks only that its lines open with `start() {` and close with `}`. That catches a mistyped pin; it is not a parser.
+Before any change, the profile checks the pin itself. It must hold two line numbers of at least 1.
+
+The first line must be `start() {`. The second must be the first line after it that is exactly `}`.
+
+That check refuses a pin ending on another function's closing brace. It is not a parser, so a `start()` holding a line that is exactly `}` cannot be pinned.
+
+A path the profile edits, or a directory on its way, may not be a symbolic link. The host would resolve it outside the image, so the profile refuses it.
+
+To add a pin for a new version:
+
+1. Take the script out of the input, for example with `unsquashfs -cat`, `tar -xOf` or `debugfs -R "cat <path>"`.
+2. Read all of it, and note its `sha256sum`.
+3. Take the line numbers from `grep -n '^start() {$'` and the first `grep -n '^}$'` line after it.
 
 ## The checks
 
@@ -173,7 +185,7 @@ CI boots the pinned public release image from `tests/virtual/public-image.sh`. I
 
 That image has no AVB stack and no real-time kernel. So CI requires `guest` and `configfs-gadget`, and the AVDECC and relay checks SKIP, saying why.
 
-When a public release carries the Milan bridge, the pin moves to it and CI requires every check.
+When a public release carries the Milan bridge, `tests/virtual/public-image.sh` moves to it and CI requires every check.
 
 The workflow uses no `if:`, no cache and no action beyond checkout and upload-artifact. So `act` and a plain bash runner reproduce it locally.
 

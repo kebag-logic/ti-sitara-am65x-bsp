@@ -4,16 +4,19 @@
 
 usage: python3 -I tests/virtual/selftest.py [-v]
 
-What it pins, each with a failing case:
+What it covers, each with a failing case:
 - the AVDECC frame codec, against hand-written wire vectors and each length
   and offset boundary;
 - input detection, kernel-configuration reading, and preparation's refusals:
   truncated, corrupt and damaged gzip and xz data, a missing tool, a
-  profile refusal, a corrupt tarball and a stale cache record;
-- run.py's usage errors and exit statuses, QEMU failing to start or killed
-  by a signal, and the one-line reason each mode prints;
+  profile refusal, a corrupt tarball, a stale cache record and a guest
+  prepared under a pin since removed;
+- run.py's usage errors and exit statuses; a QEMU that is missing, exits,
+  is killed by a signal, or runs without opening its console socket, with
+  the one line smoke prints for each; and boot's line for each way QEMU ends;
 - guest-profile.sh on synthetic root trees: each change it makes, each of
-  its refusals, the bytes it keeps, and that no image script runs on the host;
+  its refusals, the bytes and modes it keeps, and that no image script runs
+  on the host;
 - the console log's redaction;
 - every smoke check against a simulated guest that either conforms or
   carries the defect the check exists to catch, its FAIL checked for its
@@ -351,6 +354,33 @@ class Prepare(unittest.TestCase):
                 self.assertEqual(image.prepare(source, self.dir / "work", logged.append), guest)
                 self.assertFalse(any(line.startswith("reusing ") for line in logged), logged)
 
+    def test_a_removed_pin_makes_the_guest_again(self):
+        """A guest prepared under a pin is not reused once the pin is gone: the profile runs again, and refuses."""
+        tools = self.dir / "tools"
+        (tools / "kernel").mkdir(parents=True)
+        for name in ("guest-profile.sh", "stage-root.sh", "image.py", "kernel/virt.config"):
+            shutil.copy2(HERE / name, tools / name)
+        (tools / "profile-pins.txt").write_text(pin_line("avb-gptp.sh", GPTP))
+        config = "".join(f"{name}={value}\n" for name, value in image.required_options().items())
+        kernel = gzip.compress(b"Image IKCFG_ST" + gzip.compress(config.encode()) + b"IKCFG_ED")
+        source = self.tarball({"boot/Image.gz": kernel, "usr/sbin/avb-gptp.sh": GPTP})
+        saved = image.HERE
+        image.HERE = tools
+        try:
+            logged = []
+            image.prepare(source, self.dir / "work", logged.append)
+            image.prepare(source, self.dir / "work", logged.append)
+            self.assertTrue(logged[-1].startswith("reusing "), logged)
+            (tools / "profile-pins.txt").write_text("# no version listed\n")
+            logged.clear()
+            with self.assertRaises(image.InputError) as raised:
+                image.prepare(source, self.dir / "work", logged.append)
+            self.assertFalse(any(line.startswith("reusing ") for line in logged), logged)
+            self.assertIn(f"guest-profile: avb-gptp.sh (sha256 {hashlib.sha256(GPTP.encode()).hexdigest()}) "
+                          "is not a version tests/virtual/profile-pins.txt lists", str(raised.exception))
+        finally:
+            image.HERE = saved
+
     def test_profile_refusal_reaches_the_user(self):
         source = self.tarball({"etc/avb/avb.env": "AVB_XSK=1,2\n",
                                "usr/sbin/avb-gptp.sh": GPTP.replace("-i $IF", "-I $IF")})
@@ -405,7 +435,6 @@ GPTP_START = r'''start() {
 	echo "avb-gptp: flexptpd pid $(cat "$PIDF") on $IF, SCHED_FIFO $PRIO"
 }
 '''
-GPTP_EXEC = '\t\t"exec /usr/sbin/flexptpd -i $IF -c $CONF -P $PRIO -q >> $LOG 2>&1"\n'
 GPTP = r'''#!/bin/sh
 # exec /usr/sbin/flexptpd -i $IF in a comment is no command
 set -e
@@ -580,7 +609,7 @@ def pin_line(name: str, text: str, lines: tuple[int, int] | None = None) -> str:
     return f"{name} {hashlib.sha256(text.encode()).hexdigest()} {first} {last}\n"
 
 
-# What the reviewers' probes add to a pinned script. Each is a version the pins do not list, so the profile
+# Constructs that change what a pinned script runs, each added to it. Each is a version the pins do not list, so the profile
 # refuses it before changing anything. The marker probes would run code on the host if anything read the
 # script by running a shell on it.
 VERSION_PROBES = (
@@ -596,7 +625,7 @@ VERSION_PROBES = (
     ("a loop before the dispatch", "while false; do :; done\n"),
     ("printf defined", 'printf() { touch "{marker}"; }\n'),
     ("echo defined", 'echo() { touch "{marker}"; }\n'),
-    ("the old reader's trap name defined", '__vt_debug() { touch "{marker}"; return 0; }\n'),
+    ("a function named __vt_debug defined", '__vt_debug() { touch "{marker}"; return 0; }\n'),
     ("[ defined", '[() { touch "{marker}"; }\n'),
     ("set defined", "set() { :; }\n"),
     ("a command that would run", 'touch "{marker}"\n'),
@@ -616,11 +645,7 @@ class Profile(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="vt-profile-"))
         self.root = self.dir / "root"
-        for sub in ("etc/init.d", "etc/network", "etc/avb", "usr/sbin"):
-            (self.root / sub).mkdir(parents=True)
-        (self.root / "etc/inittab").write_text(BUSYBOX_INITTAB)
-        (self.root / "etc/fstab").write_text("proc /proc proc defaults 0 0\n/dev/mmcblk1p4 /mnt/sd ext4 defaults 0 2\n")
-        (self.root / "etc/init.d/S05growrootfs").write_text("#!/bin/sh\nresize\n")
+        self.make_root()
         self.tools = self.dir / "tools"
         self.tools.mkdir()
         for script in HERE.glob("*.sh"):
@@ -630,6 +655,15 @@ class Profile(unittest.TestCase):
 
     def tearDown(self):
         shutil.rmtree(self.dir)
+
+    def make_root(self) -> None:
+        """The test's root: a BusyBox inittab, an fstab with an SD card line, one init script."""
+        for sub in ("etc/init.d", "etc/network", "etc/avb", "usr/sbin"):
+            (self.root / sub).mkdir(parents=True)
+        (self.root / "etc/inittab").write_text(BUSYBOX_INITTAB)
+        (self.root / "etc/network/interfaces").write_text("auto eth0\niface eth0 inet dhcp\n")
+        (self.root / "etc/fstab").write_text("proc /proc proc defaults 0 0\n/dev/mmcblk1p4 /mnt/sd ext4 defaults 0 2\n")
+        (self.root / "etc/init.d/S05growrootfs").write_text("#!/bin/sh\nresize\n")
 
     def pins(self, text: str) -> None:
         """The profile-pins.txt the copied profile reads."""
@@ -646,6 +680,7 @@ class Profile(unittest.TestCase):
                  **{f"usr/sbin/{name}": text for name, text in self.BOARD.items()}}
         for path, text in {**files, **(changed or {})}.items():
             (self.root / path).write_text(text)
+            (self.root / path).chmod(0o755)
 
     def refused(self, why: str) -> None:
         """The profile exits 1 with this reason as its one line of error output."""
@@ -772,15 +807,89 @@ class Profile(unittest.TestCase):
         self.assertFalse(self.marker.exists())
 
     def test_a_pin_must_name_start(self):
-        """A pin whose lines do not open and close start() is refused: a mistyped pin, not a script defect."""
+        """A pin must give start()'s "start() {" line and the first "}" line after it, or it is refused unchanged."""
+        # A stop() over several lines puts another "}" line after start()'s own.
+        text = GPTP.replace('stop() { start-stop-daemon -K -q -p "$PIDF" || true; }\n',
+                            'stop() {\n\tstart-stop-daemon -K -q -p "$PIDF" || true\n}\n')
+        lines = text.splitlines()
+        first, last = start_lines(text)
+        stop_end = lines.index("}", last) + 1
+        # The "}" of vlan_up(), the last "}" line before the shaper's start().
+        before = max(number for number, line in enumerate(SHAPER.splitlines()[:start_lines(SHAPER)[0] - 1], 1)
+                     if line == "}")
+        for name, script, pin in (("avb-gptp.sh", text, (first + 1, last)), ("avb-gptp.sh", text, (first, last - 1)),
+                                  ("avb-gptp.sh", text, (first, last + 1)), ("avb-gptp.sh", text, (first, stop_end)),
+                                  ("avb-shaper.sh", SHAPER, (start_lines(SHAPER)[0], before))):
+            with self.subTest(name=name, lines=pin):
+                self.only_script(name, script)
+                self.pins(pin_line(name, script, pin))
+                self.refused(f"tests/virtual/profile-pins.txt: lines {pin[0]}-{pin[1]} of {name} (sha256 "
+                             f"{hashlib.sha256(script.encode()).hexdigest()}) are not its start()")
+                self.assertEqual((self.root / "usr/sbin" / name).read_text(), script)
+        digest = hashlib.sha256(GPTP.encode()).hexdigest()
+        where = f"tests/virtual/profile-pins.txt, the line of avb-gptp.sh (sha256 {digest})"
         first, last = start_lines(GPTP)
-        for lines in ((first + 1, last), (first, last - 1), (first, last + 1)):
-            with self.subTest(lines=lines):
-                self.pins(pin_line("avb-gptp.sh", GPTP, lines))
-                (self.root / "usr/sbin/avb-gptp.sh").write_text(GPTP)
-                self.refused(f"tests/virtual/profile-pins.txt: lines {lines[0]}-{lines[1]} of avb-gptp.sh (sha256 "
-                             f"{hashlib.sha256(GPTP.encode()).hexdigest()}) are not its start()")
+        for fields, why in ((f"0 {last}", "'0' is not a line number"),
+                            (f"{first} {last}x", f"'{last}x' is not a line number"),
+                            (f"0{first} {last}", f"'0{first}' is not a line number"),
+                            (f"{first} -{last}", f"'-{last}' is not a line number"),
+                            (f"{first}", "3 fields, not 4"),
+                            (f"{first} {last} {last}", "5 fields, not 4")):
+            with self.subTest(fields=fields):
+                self.only_script("avb-gptp.sh", GPTP)
+                self.pins(f"avb-gptp.sh {digest} {fields}\n")
+                self.refused(f"{where}: {why}")
                 self.assertEqual((self.root / "usr/sbin/avb-gptp.sh").read_text(), GPTP)
+
+    def only_script(self, name: str, text: str) -> None:
+        """Make this text the root's one AVB script, whatever an earlier subtest left."""
+        for other in self.BOARD:
+            (self.root / "usr/sbin" / other).unlink(missing_ok=True)
+        (self.root / "usr/sbin" / name).write_text(text)
+
+    def test_a_version_is_listed_for_its_own_name(self):
+        """A script's sha256 listed under another script's name only is not a listed version of it."""
+        self.pins(pin_line("milan-bridge.sh", GPTP, start_lines(GPTP)))
+        (self.root / "usr/sbin/avb-gptp.sh").write_text(GPTP)
+        self.refused(f"avb-gptp.sh (sha256 {hashlib.sha256(GPTP.encode()).hexdigest()}) is not a version "
+                     "tests/virtual/profile-pins.txt lists; read its start() before listing it")
+        self.assertEqual((self.root / "usr/sbin/avb-gptp.sh").read_text(), GPTP)
+
+    def test_the_mode_is_kept(self):
+        """An edited script keeps the mode the image gave it."""
+        self.avb_stack()
+        (self.root / "usr/sbin/avb-gptp.sh").chmod(0o750)
+        self.assertEqual(self.profile().returncode, 0)
+        self.assertEqual((self.root / "usr/sbin/avb-gptp.sh").stat().st_mode & 0o777, 0o750)
+
+    def test_no_path_is_edited_through_a_symbolic_link(self):
+        """A symbolic link where the profile would read or write, absolute or relative, is refused, and its
+        target, on the host or in the image, is left as it was."""
+        host = self.dir / "host-file"
+        for path in ("usr/sbin/avb-gptp.sh", "etc/init.d/S05growrootfs", "etc/inittab",
+                     "etc/network/interfaces", "etc/fstab", "usr/sbin"):
+            for target in (str(host), "relative-target"):
+                with self.subTest(path=path, target=target):
+                    for old in (self.root, host):  # whatever an earlier subtest left
+                        shutil.rmtree(old) if old.is_dir() else old.unlink(missing_ok=True)
+                    self.make_root()
+                    self.avb_stack()
+                    link = self.root / path
+                    original = link.read_bytes() if link.is_file() else None
+                    if link.is_dir():
+                        shutil.copytree(link, host)
+                    else:
+                        shutil.copyfile(link, host)
+                    if target == "relative-target":
+                        os.rename(link, link.parent / target)
+                    else:
+                        shutil.rmtree(link) if link.is_dir() else link.unlink()
+                    link.symlink_to(target)
+                    self.refused(f"/{path} is a symbolic link; the profile edits nothing through one")
+                    self.assertEqual(os.readlink(link), target)
+                    if original is not None:
+                        self.assertEqual(host.read_bytes(), original)
+                        self.assertEqual((link.parent / target).read_bytes(), original)
 
     def test_another_init_is_refused(self):
         """An image whose init is not the BSP's BusyBox init: an inittab that does not run rcS, or none."""
@@ -1118,32 +1227,44 @@ class StartFailure(unittest.TestCase):
             os.environ["XDG_RUNTIME_DIR"] = self.saved[1]
         shutil.rmtree(self.dir)
 
-    def test_missing_and_failing_qemu(self):
-        """The whole message: a QEMU that ran and exited names its status and qemu.log; one that never ran, neither."""
-        missing, log = "/nonexistent/qemu-system-aarch64", self.dir / "report" / "qemu.log"
-        for qemu, message in (
-                (missing, f"QEMU did not start: [Errno 2] No such file or directory: '{missing}'"),
-                (shutil.which("false"), "QEMU did not start: QEMU exited before it opened its console socket "
-                                        f"(QEMU exit status 1; see {log})")):
-            with self.subTest(qemu=qemu):
-                machine.QEMU = qemu
-                with self.assertRaises(machine.MachineError) as raised:
-                    machine.Machine(self.guest, self.dir / "report").start()
-                self.assertEqual(str(raised.exception), message)
-                self.assertEqual(list(self.sockets.iterdir()), [])
+    def stand_in(self, name: str, body: str) -> str:
+        """A stand-in QEMU: a shell script with this body."""
+        path = self.dir / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+        return str(path)
 
-    def smoke(self) -> int:
-        """run.smoke on the test's guest, quietly; its exit status."""
+    def smoke(self) -> tuple[int, str]:
+        """run.smoke on the test's guest; its exit status and its error output."""
         (self.dir / "input").write_bytes(b"input")
         args = argparse.Namespace(report=str(self.dir / "report"), input=str(self.dir / "input"),
                                   append=machine.DEFAULT_APPEND, require=set(), boot_timeout=1.0)
-        with contextlib.redirect_stderr(io.StringIO()):
-            return run.smoke(args, self.guest)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            return run.smoke(args, self.guest), errors.getvalue()
 
-    def test_smoke_exits_2(self):
-        machine.QEMU = "/nonexistent/qemu-system-aarch64"
-        self.assertEqual(self.smoke(), 2)
-        self.assertEqual(list(self.sockets.iterdir()), [])
+    def test_smoke_exits_2_with_how_qemu_ended(self):
+        """smoke's one line for each way QEMU fails to give a console: never ran, exited, killed, still running."""
+        missing, log = "/nonexistent/qemu-system-aarch64", self.dir / "report" / "qemu.log"
+        saved = machine.CONSOLE_WAIT
+        machine.CONSOLE_WAIT = 1.0
+        try:
+            for qemu, line in (
+                    (missing, f"QEMU did not start: [Errno 2] No such file or directory: '{missing}'"),
+                    (shutil.which("false"), "QEMU did not start: QEMU exited before it opened its console socket "
+                                            f"(QEMU exited with status 1; see {log})"),
+                    (self.stand_in("killed", "kill -KILL $$"),
+                     "QEMU did not start: QEMU exited before it opened its console socket "
+                     f"(QEMU was killed by signal 9; see {log})"),
+                    (self.stand_in("silent", "exec sleep 60"),
+                     "QEMU did not start: QEMU did not open its console socket within 1 s "
+                     f"(QEMU was still running, and was stopped; see {log})")):
+                with self.subTest(qemu=qemu):
+                    machine.QEMU = qemu
+                    self.assertEqual(self.smoke(), (2, f"smoke: {line}\n"))
+                    self.assertEqual(list(self.sockets.iterdir()), [])
+        finally:
+            machine.CONSOLE_WAIT = saved
 
     def test_boot_exits_2_when_qemu_gives_no_guest(self):
         """The interactive console: QEMU's error status is exit 2 with one line; a normal end is 0."""
@@ -1176,7 +1297,7 @@ class StartFailure(unittest.TestCase):
         deep = self.sockets / ("d" * 120)
         deep.mkdir()
         os.environ["XDG_RUNTIME_DIR"] = str(deep)
-        self.assertEqual(self.smoke(), 2)
+        self.assertEqual(self.smoke()[0], 2)
         self.assertEqual(list(deep.iterdir()), [])
 
 

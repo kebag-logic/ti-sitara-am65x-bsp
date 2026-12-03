@@ -12,9 +12,9 @@ input or QEMU cannot give a guest; prepare exits 2 the same way. boot exits
 0 when QEMU ends normally (Ctrl-A X, or the guest powers off) and 2 when it
 cannot start, exits with an error status or is killed by a signal. Every
 exit 2 prints one line of reason; a usage error, an unknown --require name
-included, exits 2 before anything is prepared. A SKIP names what the image lacks, or the earlier check
-whose FAIL it waits on; --require turns the named checks' SKIP into FAIL (all:
-every check).
+included, exits 2 before anything is prepared. A SKIP names what the image
+lacks, or the earlier check whose FAIL it waits on; --require turns the
+named checks' SKIP into FAIL (all: every check).
 docs/virtual-testing.md says what a PASS here proves and what it cannot
 (requirements VT-1 and VT-2 there).
 """
@@ -134,11 +134,10 @@ def main() -> int:
             return 2
         with vm:
             status = vm.process.wait()
-        # Popen's status is negative for a process a signal ended.
         if status:
-            ended = (f"was killed by signal {-status}" if status < 0
-                     else f"exited with status {status} ({vm.qemu_output()})")
-            print(f"boot: QEMU {ended}", file=sys.stderr)
+            # QEMU's own reason is printed above only when it exits; a signal leaves none.
+            where = f" ({vm.qemu_output()})" if status > 0 else ""
+            print(f"boot: {machine.qemu_end(status)}{where}", file=sys.stderr)
             return 2
         return 0
     return smoke(args, guest)

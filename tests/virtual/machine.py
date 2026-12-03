@@ -45,6 +45,16 @@ BUILD_IDENTITY = re.compile(rb"(Linux version \S+ )\([^()\r\n]*@[^()\r\n]*\)")
 UNFINISHED_IDENTITY = re.compile(rb"(Linux version \S+ )\([^()\r\n]*(?=[\r\n]|\Z)")
 WITHHELD = b"(<build user>@<build host>)"
 ERROR_TAIL = 3000  # characters of console output an error message quotes
+CONSOLE_WAIT = 10.0  # seconds QEMU has, once started, to open its console socket
+
+
+def qemu_end(status: int | None) -> str:
+    """How QEMU ended, from Popen's status: None while it still runs, negative for a signal."""
+    if status is None:
+        return "QEMU was still running, and was stopped"
+    if status < 0:
+        return f"QEMU was killed by signal {-status}"
+    return f"QEMU exited with status {status}"
 
 
 def redact(data: bytes) -> bytes:
@@ -119,7 +129,8 @@ class Console:
 
     def __init__(self, path: Path, log: Path, alive=lambda: True):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        for _ in range(100):  # QEMU creates the socket just after it starts
+        deadline = time.monotonic() + CONSOLE_WAIT  # QEMU creates the socket just after it starts
+        while True:
             try:
                 self.sock.connect(str(path))
                 break
@@ -127,10 +138,10 @@ class Console:
                 if not alive():
                     self.sock.close()
                     raise MachineError("QEMU exited before it opened its console socket")
+                if time.monotonic() > deadline:
+                    self.sock.close()
+                    raise MachineError(f"QEMU did not open its console socket within {CONSOLE_WAIT:.0f} s")
                 time.sleep(0.1)
-        else:
-            self.sock.close()
-            raise MachineError("QEMU never opened its console socket")
         self.buffer = bytearray()
         self.changed = threading.Condition()
         self.log = log.open("ab")
@@ -262,7 +273,8 @@ class Machine:
             self.console = Console(self.sockets / "console", self.out / "console.log", self.alive)
         except (OSError, MachineError) as error:
             # QEMU's own messages exist only once it ran; a program that cannot start has none.
-            ran = "" if self.process is None else f" (QEMU exit status {self.process.poll()}; {self.qemu_output()})"
+            # Its status is read before stop(), which would end a QEMU still running.
+            ran = "" if self.process is None else f" ({qemu_end(self.process.poll())}; {self.qemu_output()})"
             self.stop()
             raise MachineError(f"QEMU did not start: {error}{ran}") from None
 

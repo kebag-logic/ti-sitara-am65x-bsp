@@ -7,8 +7,9 @@
 # Every change is listed in ROOT/etc/virtual-test/profile.txt, which the guest
 # prints when it is ready, and in docs/virtual-testing.md (requirement VT-5).
 # Refuses, with one line on stderr and exit 1, an image without the BSP's
-# BusyBox init, and an AVB service script whose version (its sha256) is not
-# listed in profile-pins.txt. Needs sha256sum, awk, sed, head and tail.
+# BusyBox init, a path it would edit that is or passes through a symbolic link,
+# an AVB service script whose version (its sha256) is not listed in
+# profile-pins.txt, and a malformed pin. Needs sha256sum, awk, head and tail.
 
 set -eu
 
@@ -20,8 +21,23 @@ vt=$root/etc/virtual-test
 die() { echo "guest-profile: $*" >&2; exit 1; }
 note() { echo "$*" >> "$vt/profile.txt"; }
 
+# Refuse a path below ROOT that is, or passes through, a symbolic link. The
+# host would resolve it outside ROOT, where the guest would not, so the profile
+# would read or write the wrong file. The images' own /etc, /etc/init.d,
+# /etc/network and /usr/sbin are directories, and the files it edits regular.
+no_link() { # <path below ROOT, without a leading />
+	at=$root
+	rest=$1
+	while [ -n "$rest" ]; do
+		at=$at/${rest%%/*}
+		case $rest in */*) rest=${rest#*/} ;; *) rest= ;; esac
+		[ ! -L "$at" ] || die "/${at#"$root"/} is a symbolic link; the profile edits nothing through one"
+	done
+}
+
 # Replace a script with one that only says why it does not run here.
 skip_service() { # <init script> <reason>
+	no_link "etc/init.d/$1"
 	[ -e "$root/etc/init.d/$1" ] || return 0
 	cat > "$root/etc/init.d/$1" <<-EOF
 	#!/bin/sh
@@ -32,6 +48,9 @@ skip_service() { # <init script> <reason>
 	note "skipped /etc/init.d/$1: $2"
 }
 
+for path in etc/inittab etc/virtual-test etc/network/interfaces etc/fstab; do
+	no_link "$path"
+done
 inittab=$root/etc/inittab
 [ -f "$inittab" ] || die "no /etc/inittab: not a BusyBox init image"
 grep -qx '::sysinit:/etc/init.d/rcS' "$inittab" ||
@@ -123,20 +142,34 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # Replace the start() of SCRIPT, at the lines profile-pins.txt lists for this
-# exact version, with the file VIRTUAL. Every other byte is kept.
-replace_start() { # <script> <virtual start()> <what changes>
-	script=$1
+# exact version, with the file VIRTUAL. Every other byte is kept, and so is
+# the script's mode: the file is rewritten in place, not replaced.
+replace_start() { # <script below ROOT> <virtual start()> <what changes>
+	script=$root/$1
 	virtual=$2
 	name=${script##*/}
 	sum=$(sha256sum < "$script")
 	sum=${sum%% *}
-	pin=$(awk -v name="$name" -v sum="$sum" '$1 == name && $2 == sum { print $3, $4; exit }' "$pins")
+	pin=$(awk -v name="$name" -v sum="$sum" '$1 == name && $2 == sum { print NF, $3, $4; exit }' "$pins")
 	[ -n "$pin" ] ||
 		die "$name (sha256 $sum) is not a version tests/virtual/profile-pins.txt lists; read its start() before listing it"
-	first=${pin% *}
-	last=${pin#* }
-	# A check of the pin line, not of the script: its lines open and close start().
-	[ "$(sed -n "${first}p" "$script")" = "start() {" ] && [ "$(sed -n "${last}p" "$script")" = "}" ] ||
+	read -r fields first last <<-EOF
+	$pin
+	EOF
+	# A check of the pin, not a parser, before any change: two line numbers;
+	# the first is "start() {" and the second the first line after it that is
+	# exactly "}". A start() holding such a line cannot be pinned.
+	where="tests/virtual/profile-pins.txt, the line of $name (sha256 $sum)"
+	[ "$fields" = 4 ] || die "$where: $fields fields, not 4"
+	for number in "$first" "$last"; do
+		case $number in
+		'' | 0* | *[!0-9]*) die "$where: '$number' is not a line number" ;;
+		esac
+	done
+	end=$(awk -v first="$first" '
+		NR == first && $0 != "start() {" { exit }
+		NR > first && $0 == "}" { print NR; exit }' "$script")
+	[ "$end" = "$last" ] ||
 		die "tests/virtual/profile-pins.txt: lines $first-$last of $name (sha256 $sum) are not its start()"
 	{
 		head -n "$((first - 1))" "$script"
@@ -144,8 +177,14 @@ replace_start() { # <script> <virtual start()> <what changes>
 		tail -n "+$((last + 1))" "$script"
 	} > "$work/new"
 	cat "$work/new" > "$script"
-	chmod 755 "$script"
 	note "$name (sha256 $sum): start(), lines $first-$last, replaced: $3"
+}
+
+# Edit one of the three scripts if the image has it: never through a link.
+adapt() { # <script below ROOT> <virtual start()> <what changes>
+	no_link "$1"
+	[ -e "$root/$1" ] || return 0
+	replace_start "$@"
 }
 
 # 1. avb-shaper.sh: start() keeps the board's vlan_up and its qdisc and class
@@ -162,10 +201,7 @@ start() {
 	echo "avb-shaper: virtual: VLAN $VID on $VIF, no hardware shaper"
 }
 EOF
-shaper=$root/usr/sbin/avb-shaper.sh
-if [ -e "$shaper" ]; then
-	replace_start "$shaper" "$work/shaper" "the stream VLAN only (virtio has no TX channels, PHY, mqprio or cbs)"
-fi
+adapt usr/sbin/avb-shaper.sh "$work/shaper" "the stream VLAN only (virtio has no TX channels, PHY, mqprio or cbs)"
 
 # 2. avb-gptp.sh: the board's start(), with flexptpd taking software
 # timestamps (-s), as virtio has no PHC.
@@ -188,10 +224,7 @@ start() {
 	echo "avb-gptp: flexptpd pid $(cat "$PIDF") on $IF, SCHED_FIFO $PRIO"
 }
 EOF
-gptp=$root/usr/sbin/avb-gptp.sh
-if [ -e "$gptp" ]; then
-	replace_start "$gptp" "$work/gptp" "flexptpd -s (software timestamps; virtio has no PHC)"
-fi
+adapt usr/sbin/avb-gptp.sh "$work/gptp" "flexptpd -s (software timestamps; virtio has no PHC)"
 
 # 3. milan-bridge.sh: the board's start(), with the media daemon given -S 0,
 # its simulated USB host at 0 ppm from gPTP, in place of the gadget's three
@@ -250,8 +283,5 @@ start() {
 	     "($TCH) SCHED_FIFO $MPRIO on CPU $CPU, listeners ($LCH) on CPU $RXCPU, playout on CPU $PLAYCPU"
 }
 EOF
-bridge=$root/usr/sbin/milan-bridge.sh
-if [ -e "$bridge" ]; then
-	replace_start "$bridge" "$work/bridge" \
-		"milan-mediad -S 0 (simulated USB host; QEMU has no UDC), no -x (packet sockets)"
-fi
+adapt usr/sbin/milan-bridge.sh "$work/bridge" \
+	"milan-mediad -S 0 (simulated USB host; QEMU has no UDC), no -x (packet sockets)"
