@@ -1,0 +1,58 @@
+# Static checks at head ebd7f92af06a7245abe6d4e2c0f5682c09fe8cbb
+
+## Privacy check of every added line (a60a3c2e082a5421c6a6c61928a1a4212ec6f1cb..head), run bare
+push-privacy-check: 0 private line(s) in a60a3c2e082a5421c6a6c61928a1a4212ec6f1cb..HEAD
+
+## tools/check_public_text.py against the base
+public text: OK (a60a3c2e082a..ebd7f92af06a, 0 findings)
+
+## Documentation checkers of PR #32 at this head
+documentation style: OK (25 documents, 0 findings)
+documentation links: OK (25 documents, 0 findings)
+
+## tools/run_host_tests.sh (this host: sh is bash; the act run above used dash)
+shell syntax: 21 bash and 19 sh scripts (sh is /usr/bin/bash)
+python syntax: 8 files, python 3.14.10
+Ran 35 tests in 0.177s
+OK
+host tests: OK (0 failed)
+
+## The ruleset proposal: valid JSON, and each required context is a job id
+json: OK
+required contexts: buildroot-defconfigs, host-tests, docs, public-text, virtual-smoke
+job ids here: build.yml buildroot-defconfigs, host-tests.yml host-tests, docs.yml docs, privacy.yml public-text
+virtual-smoke: the job id of .github/workflows/virtual-smoke.yml in PR #33, not on this branch
+
+## Commit message: one line, no trailers
+line 1: Add the contribution workflow, CI checks and a ruleset proposal for main
+1 line(s)
+
+# Failing-first runs
+
+## tools/check_defconfigs.sh with two lines added to ti_sk_am62b_avb_defconfig: an unknown symbol, and an unset the init system overrides
+defconfigs: Buildroot 2026.05
+bb_pocketbeagle2_avb_defconfig: OK (41 lines resolved)
+myir_am62x_avb_defconfig: OK (37 lines resolved)
+ti_sk_am62b_avb_defconfig: FAIL (2 of 39 lines are not in the resolved .config)
+  dropped: BR2_THIS_SYMBOL_DOES_NOT_EXIST=y
+  dropped: # BR2_PACKAGE_BUSYBOX is not set
+defconfigs: FAIL (3 defconfigs, 1 failed)
+exit 1
+
+## tools/check_public_text.py and tools/run_host_tests.sh on a disposable commit above this head
+(the sample address and MAC are replaced by placeholders here, so this file passes the same checks)
+$ python3 -I tools/check_public_text.py a60a3c2e082a5421c6a6c61928a1a4212ec6f1cb
+commit <sample>: the message has 3 lines; one line, no trailers
+neg.txt: private-network address <the sample 10.x address>
+neg.txt: universally administered MAC address <the sample universal MAC>
+public text: FAIL (a60a3c2e082a..HEAD, 3 findings)
+exit 1
+
+$ tools/run_host_tests.sh
+tools/neg.sh: line 2: syntax error near unexpected token `then'
+tools/neg.sh: line 2: `if then'
+shell syntax: tools/neg.sh (bash -n)
+shell syntax: 22 bash and 19 sh scripts (sh is /usr/bin/bash)
+python syntax: 8 files, python 3.14.10
+host tests: FAIL (1 failed)
+exit 1

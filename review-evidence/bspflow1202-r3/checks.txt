@@ -1,0 +1,60 @@
+# Static checks at head 93dba0f41617878c242e6f934aa629b73ee56266
+
+## Privacy check of every added line (06de6d6738c45329ac37208e006464b1df76a0ce..head), run bare
+push-privacy-check: 0 private line(s) in 06de6d6738c45329ac37208e006464b1df76a0ce..HEAD
+
+## Added lines whose own text starts with '++' (a '+++'-skipping scan would miss them)
+0
+
+## tools/check_public_text.py against the base
+public text: OK (06de6d6738c4..HEAD, 0 findings)
+
+## git diff --check 06de6d6738c45329ac37208e006464b1df76a0ce..head (trailing whitespace, R990-2-D1)
+clean
+
+## Documentation checkers of PR #32 at this head (markdown-it-py from tools/requirements.txt, in a virtual environment)
+documentation style: OK (25 documents, 0 findings; markdown-it-py 4.0.0)
+documentation links: OK (25 documents, 0 findings; markdown-it-py 4.0.0)
+Ran 57 tests in 0.031s
+OK
+
+## tools/run_host_tests.sh (this host: sh is bash; the act run used dash)
+shell syntax: 21 bash and 20 sh scripts (sh is /usr/bin/bash)
+python syntax: 9 files, python 3.14.10
+Ran 52 tests in 2.087s
+OK
+host tests: OK (0 failed)
+
+## The ruleset proposal: valid JSON, and each required context is a job id
+json: OK
+required contexts: buildroot-defconfigs, host-tests, docs, public-text, virtual-smoke
+job ids here: build.yml buildroot-defconfigs, docs.yml docs, host-tests.yml host-tests, privacy.yml public-text
+virtual-smoke: the job id of .github/workflows/virtual-smoke.yml in PR #33, not on this branch
+
+## Each workflow's action: checkout, pinned by commit (R989-2-S3)
+      4       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0, pinned by commit
+
+## Commit messages: one line, no trailers, at most 72 characters
+93dba0f41617878c242e6f934aa629b73ee56266 (69 characters, 1 line): Build the checks on git, Kconfig and file(1); test each reviewed case
+13a6bcea473f97add72be04ad8263e9233f96447 (70 characters, 1 line): Install the documentation parser in the docs job; keep its tests there
+357a6b61b84b29809a6678b7db4b526988a2e84d (69 characters, 1 line): Tighten the defconfig, shell syntax and public text checks; test them
+8b3c18277c9742cbee56a63df8570b8ad9a6b26e (72 characters, 1 line): Add the contribution workflow, CI checks and a ruleset proposal for main
+
+## The candidate merge with #32's newer head 21f788b6fc8a9e2035a341d48dbf183843da3ea5
+git merge-tree --write-tree 21f788b HEAD: clean, no conflict
+git merge-tree --write-tree ed7e72b HEAD: clean, no conflict (ed7e72b is #32's head at push time; its two commits after 06de6d6 change only tools/test_doc_checks.py)
+
+## tools/check_defconfigs.sh against Buildroot 2026.05, with five unset lines added to a disposable copy of ti_sk_am62b_avb_defconfig
+## (an unknown symbol, a renamed option kept in the legacy menu, a symbol a select forces, a promptless symbol, a host option a select forces)
+head 93dba0f41617878c242e6f934aa629b73ee56266, ti_sk_am62b_avb_defconfig with five unset lines added; BUILDROOT set to a clone of 2026.05
+defconfigs: Buildroot 2026.05; fetch.sh pins 2026.05
+bb_pocketbeagle2_avb_defconfig: OK (41 lines resolved)
+myir_am62x_avb_defconfig: OK (37 lines resolved)
+ti_sk_am62b_avb_defconfig: FAIL (5 findings in 42 lines)
+  dropped: # BR2_R3_UNKNOWN_SYMBOL is not set (no line for BR2_R3_UNKNOWN_SYMBOL: unknown, hidden by a dependency, or no prompt)
+  dropped: # BR2_TOOLCHAIN_HAS_THREADS is not set (BR2_TOOLCHAIN_HAS_THREADS is set: a select or a default overrides it)
+  dropped: # BR2_SKIP_LEGACY is not set (no line for BR2_SKIP_LEGACY: unknown, hidden by a dependency, or no prompt)
+  dropped: # BR2_PACKAGE_HOST_PATCHELF is not set (BR2_PACKAGE_HOST_PATCHELF is set: a select or a default overrides it)
+  legacy: # BR2_PACKAGE_PTPD2 is not set (BR2_PACKAGE_PTPD2 is a removed or renamed option: it selects BR2_LEGACY)
+defconfigs: FAIL (3 defconfigs, 1 failed)
+exit 1

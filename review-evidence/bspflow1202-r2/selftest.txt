@@ -1,0 +1,39 @@
+test_addresses_that_pass (test_public_text.Lines.test_addresses_that_pass) ... ok
+test_allow_file (test_public_text.Lines.test_allow_file) ... ok
+test_home_paths (test_public_text.Lines.test_home_paths) ... ok
+test_macs (test_public_text.Lines.test_macs) ... ok
+test_malformed_allow_entry (test_public_text.Lines.test_malformed_allow_entry) ... ok
+test_private_addresses (test_public_text.Lines.test_private_addresses) ... ok
+test_serial_paths (test_public_text.Lines.test_serial_paths) ... ok
+test_shipped_allow_file_parses (test_public_text.Lines.test_shipped_allow_file_parses) ... ok
+test_added_line_and_file (test_public_text.Range.test_added_line_and_file) ... ok
+test_added_line_that_looks_like_a_header (test_public_text.Range.test_added_line_that_looks_like_a_header) ... ok
+test_base_that_moved_after_the_fork (test_public_text.Range.test_base_that_moved_after_the_fork) ... ok
+test_clean_change (test_public_text.Range.test_clean_change) ... ok
+test_commit_messages (test_public_text.Range.test_commit_messages) ... ok
+test_file_names_and_commit_messages_are_scanned (test_public_text.Range.test_file_names_and_commit_messages_are_scanned) ... ok
+test_merge_commit_is_skipped (test_public_text.Range.test_merge_commit_is_skipped) ... ok
+test_merge_message_is_scanned (test_public_text.Range.test_merge_message_is_scanned) ... ok
+test_no_base (test_public_text.Range.test_no_base) ... ok
+test_quoted_and_unusual_file_names (test_public_text.Range.test_quoted_and_unusual_file_names) ... ok
+test_removed_line_passes (test_public_text.Range.test_removed_line_passes) ... ok
+test_tool_errors_exit_2 (test_public_text.Range.test_tool_errors_exit_2) ... ok
+test_unknown_base (test_public_text.Range.test_unknown_base) ... ok
+test_dropped_value (test_host_scripts.Defconfigs.test_dropped_value) ... ok
+test_every_line_resolved (test_host_scripts.Defconfigs.test_every_line_resolved) ... ok
+test_make_failure (test_host_scripts.Defconfigs.test_make_failure) ... ok
+test_no_defconfigs (test_host_scripts.Defconfigs.test_no_defconfigs) ... ok
+test_unset_legacy (test_host_scripts.Defconfigs.test_unset_legacy) ... ok
+test_unset_overridden (test_host_scripts.Defconfigs.test_unset_overridden) ... ok
+test_unset_unknown (test_host_scripts.Defconfigs.test_unset_unknown) ... ok
+test_usage_errors (test_host_scripts.Defconfigs.test_usage_errors) ... ok
+test_every_shebang_form_fails_on_bad_syntax (test_host_scripts.HostTests.test_every_shebang_form_fails_on_bad_syntax) ... ok
+test_every_shebang_form_is_parsed (test_host_scripts.HostTests.test_every_shebang_form_is_parsed) ... ok
+test_other_programs_are_not_shell (test_host_scripts.HostTests.test_other_programs_are_not_shell) ... ok
+test_python_syntax (test_host_scripts.HostTests.test_python_syntax) ... ok
+test_unparsed_shell_fails (test_host_scripts.HostTests.test_unparsed_shell_fails) ... ok
+
+----------------------------------------------------------------------
+Ran 34 tests in 1.007s
+
+OK

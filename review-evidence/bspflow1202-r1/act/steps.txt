@@ -1,0 +1,48 @@
+act 0.2.89 pull_request, catthehacker/ubuntu:full-latest (Ubuntu 24.04), fresh clone at head ebd7f92af06a7245abe6d4e2c0f5682c09fe8cbb,
+event file naming base a60a3c2e082a5421c6a6c61928a1a4212ec6f1cb; wall time 10 s for the four jobs
+
+## build/buildroot-defconfigs
+✅  Success - Set up job
+✅  Success - Main actions/checkout@v4 [495.517788ms]
+| defconfigs: cloning Buildroot 2026.05
+| defconfigs: Buildroot 2026.05
+| bb_pocketbeagle2_avb_defconfig: OK (41 lines resolved)
+| myir_am62x_avb_defconfig: OK (37 lines resolved)
+| ti_sk_am62b_avb_defconfig: OK (37 lines resolved)
+| defconfigs: OK (3 defconfigs, 0 failed)
+✅  Success - Main Resolve each defconfig against the pinned Buildroot release [6.801626554s]
+✅  Success - Complete job
+🏁  Job succeeded
+
+## host-tests/host-tests
+✅  Success - Set up job
+✅  Success - Main actions/checkout@v4 [401.446378ms]
+| shell syntax: 21 bash and 19 sh scripts (sh is /usr/bin/dash)
+| python syntax: 8 files, python 3.12.3
+| Ran 35 tests in 1.597s
+| OK
+| host tests: OK (0 failed)
+✅  Success - Main Shell and Python syntax, unit tests of tools/ [2.148082941s]
+✅  Success - Complete job
+🏁  Job succeeded
+
+## docs/docs
+✅  Success - Set up job
+✅  Success - Main actions/checkout@v4 [466.14308ms]
+| documentation links: OK (25 documents, 0 findings)
+✅  Success - Main Links [182.51151ms]
+| documentation style: OK (25 documents, 0 findings)
+✅  Success - Main Style [137.683461ms]
+| Ran 21 tests in 1.219s
+| OK
+✅  Success - Main The checkers' tests [1.340332336s]
+✅  Success - Complete job
+🏁  Job succeeded
+
+## privacy/public-text
+✅  Success - Set up job
+✅  Success - Main actions/checkout@v4 [476.745511ms]
+| public text: OK (a60a3c2e082a..HEAD, 0 findings)
+✅  Success - Main Added lines, added files and commit messages since the base [104.615114ms]
+✅  Success - Complete job
+🏁  Job succeeded

@@ -1,0 +1,18 @@
+{
+ "base": "a60a3c2e082a5421c6a6c61928a1a4212ec6f1cb",
+ "branch": "bsp-workflow",
+ "files": {
+  "README.md": "94aec39cbfb1bb83b8006bbc0b6fe8606e6ddbbd80a59cbb8edfbe90a82dffe4",
+  "act/steps.txt": "eaca4fcb21a0219cc4c97f688c0b3c214eef165431734d1ba3f5d9e523a86cfa",
+  "checks.txt": "f8206eecbe723705f943728e2b736628df28f1d849bd0d70b2ff1a4e36abd79f",
+  "local-ci/allowed_signers": "4b2a05d33e8008bad44f87e796955c644329b53c8c16055b59624a356a46a24d",
+  "local-ci/manifest.json": "6b7e41b21b1d9d22fbe8b861525a2c283ed8cca659f5f349831ce4e06fe0ded6",
+  "local-ci/manifest.json.sig": "19da198f78c2c6272cf3ede2976568c776ff7d42de1672e0b74ee8386c29a8d4"
+ },
+ "head": "ebd7f92af06a7245abe6d4e2c0f5682c09fe8cbb",
+ "lane": "bspflow1202",
+ "local_ci_manifest_sha256": "6b7e41b21b1d9d22fbe8b861525a2c283ed8cca659f5f349831ce4e06fe0ded6",
+ "repository": "kebag-logic/ti-sitara-am65x-bsp",
+ "round": 1,
+ "tree": "f19464718b5777a730a158f3f0e4181a23ebb5e7"
+}
