@@ -1,12 +1,11 @@
-# Build-host prerequisites — MYIR AM6254 BSP
+# Build-host prerequisites ;  MYIR AM6254 BSP
 
 What the build host needs, grouped by what you are actually trying to do. Nothing
-here is needed on the **board** — this is all host side.
+here is needed on the **board** ;  this is all host side.
 
-Package names are given for Arch (the host this tree is developed on) and Debian/
-Ubuntu. Tools marked **verified** were checked against the scripts in this repo;
-tools marked *(upstream)* come from TI's / the project's own documented lists and
-are needed only when you rebuild that component.
+Package names are given for Arch (the host this tree is developed on) and Debian/ Ubuntu.
+
+**Verified** tools were checked against repository scripts. **Upstream** tools come from TI or project dependency lists and are required only when rebuilding their component.
 
 ---
 
@@ -43,7 +42,7 @@ sudo pacman -S --needed mtools e2fsprogs util-linux
 sudo pacman -S --needed squashfs-tools
 #   rauc itself is AUR (`rauc`), or build Buildroot's:  make -C ../buildroot host-rauc
 
-# bootloaders (build.sh) — the 32-bit R5/OP-TEE half
+# bootloaders (build.sh) ;  the 32-bit R5/OP-TEE half
 #   arm-none-linux-gnueabihf- is not in the Arch repos; use the Arm GNU toolchain
 #   tarball from developer.arm.com and put its bin/ on PATH, or AUR arm-linux-gnueabihf-gcc
 sudo pacman -S --needed swig yamllint python-jsonschema gnutls
@@ -91,7 +90,7 @@ sudo apt install dfu-util
 | `aarch64-linux-gnu-` | kernel, TF-A (BL31), U-Boot A53, OP-TEE 64-bit core | gcc 14/15/16 all work. Build **out-of-tree modules with the same gcc as the kernel**. |
 | `arm-none-linux-gnueabihf-` | U-Boot R5 (`tiboot3`), OP-TEE 32-bit | Only needed by `build.sh`. The exact prefix is hard-coded as `CC32` in `build.sh`; change it there if your toolchain is named differently (e.g. `arm-linux-gnueabihf-`). |
 
-Buildroot builds its own target toolchain — you do **not** need a cross toolchain
+Buildroot builds its own target toolchain ;  you do **not** need a cross toolchain
 installed for the rootfs, only for the kernel and bootloaders.
 
 If you have the Buildroot tree built, its toolchain works for the kernel too:
@@ -114,12 +113,13 @@ looks like a compiler problem rather than a missing package:
 | `yamllint` / `yamllint` | `yamllint` | U-Boot **binman**'s `ti-board-config` entry type, which every K3 `tiboot3.bin` uses. Note the Arch package is plain `yamllint`, not `python-yamllint`. |
 | `python-jsonschema` / `python3-jsonschema` | `jsonschema` | binman, same path. |
 
-**`setuptools` being installed is not enough on its own.** U-Boot's binman up to
-**v2025.07** opens its package data with `pkg_resources`, a setuptools module
-that was deprecated for years and **removed in setuptools 81**. On a current
-host (Arch ships setuptools 84 against Python 3.14) the import fails even though
-`setuptools` is there, and because `build.sh` has no `set -e` the build then
-finishes with an empty output directory rather than stopping:
+Installing setuptools alone is insufficient. U-Boot binman through v2025.07 uses `pkg_resources` for package data.
+
+That deprecated module was removed in setuptools 81.
+
+On the recorded host, Arch supplied setuptools 84 with Python 3.14. Import fails despite setuptools being installed.
+
+Without `set -e`, `build.sh` continues and leaves an empty output directory:
 
 ```
 File ".../tools/binman/control.py", line 16, in <module>
@@ -135,17 +135,21 @@ Upstream moved those call sites to `importlib.resources` in **v2025.10**, so:
 | ≤ v2025.07 | uses `pkg_resources` | needs `res/uboot/fix-binman-pkg-resources.sh` |
 | ≥ v2025.10 | uses `importlib.resources` | clean |
 
-`u-boot-official` is v2026.04 and needs nothing. Only `u-boot-pb`, BeagleBoard's
-PocketBeagle 2 fork pinned at `v2025.04-rc4-pocketbeagle2`, is old enough to hit
-it — `build.sh` runs the fix for whichever tree the board selects, and it is a
-no-op on a tree that does not need it. Downgrading to `setuptools<81` host-wide
-would also work, but that is a big hammer for one old tree.
+`u-boot-official` is v2026.04 and needs nothing.
 
-Careful with the pycryptodome pair: `pycryptodome` imports as `Crypto`,
-`pycryptodomex` imports as `Cryptodome`. U-Boot's `tools/binman/requirements.txt`
-asks for **`pycryptodomex`**, and only its `pre-load` entry type uses it, which
-the K3 images do not. OP-TEE's signing step wants `Crypto`. `swig` is needed by
-any U-Boot config with `CONFIG_BINMAN` — see §5.
+Only the pinned PocketBeagle 2 fork, `u-boot-pb` at `v2025.04-rc4-pocketbeagle2`, is old enough to need this repair.
+
+`build.sh` checks whichever tree the board selects; unaffected trees remain unchanged.
+
+Downgrading to `setuptools<81` host-wide would also work, but that is a big hammer for one old tree.
+
+Careful with the pycryptodome pair: `pycryptodome` imports as `Crypto`, `pycryptodomex` imports as `Cryptodome`.
+
+U-Boot's `tools/binman/requirements.txt` asks for **`pycryptodomex`**, and only its `pre-load` entry type uses it, which the K3 images do not.
+
+OP-TEE's signing step wants `Crypto`.
+
+`swig` is needed by any U-Boot config with `CONFIG_BINMAN` ;  see §5.
 
 Check them the way the build does:
 
@@ -158,7 +162,7 @@ python3 -c 'import pkg_resources' 2>&1 | tail -1   # ModuleNotFoundError = apply
 
 ### 3.3 Kernel
 
-`bc` and `dtc` are the two that are easy to forget. **`pahole` is not needed** —
+`bc` and `dtc` are the two that are easy to forget. **`pahole` is not needed** ;
 the board config has no `CONFIG_DEBUG_INFO_BTF`, so do not install `dwarves`
 expecting it to matter.
 
@@ -166,22 +170,25 @@ expecting it to matter.
 
 `dtc` (package `dtc` on Arch, `device-tree-compiler` on Debian) provides `dtc`,
 `fdtget`, `fdtput` and `fdtoverlay`. `res/tdm8/mk-tdm8-dtb.py` shells out to
-`dtc` twice and needs nothing from PyPI — plain `python3` is enough.
+`dtc` twice and needs nothing from PyPI ;  plain `python3` is enough.
 
-### 3.5 SD / eMMC images — the fiddly one
+### 3.5 SD / eMMC images ;  the fiddly one
 
 `build-spare-sd.sh` and `build-spare-sd-ab.sh` partition a file through a loop
 device, so they need **all** of:
 
-* **`sudo`** — they call `losetup`, `mkfs.ext4`, `mount`, `tar`, `umount` as root.
+* **`sudo`** ;  they call `losetup`, `mkfs.ext4`, `mount`, `tar`, `umount` as root.
   Passwordless sudo makes the run unattended; otherwise expect several prompts.
-* **A loadable `loop` module.** See the gotcha in §5 — this is the most common
+* **A loadable `loop` module.** See the gotcha in §5 ;  this is the most common
   failure and it produces a very unhelpful error.
-* **`mtools` (`mformat`) — required, not optional.** The scripts deliberately do
-  *not* use `mkfs.vfat`: dosfstools 4.2 aligns the FAT and shrinks the
-  total-sector count at offset `0x20` (614400 → 614376), which the K3 boot ROM
-  silently rejects — the board hangs with no output, although U-Boot reads the
-  card fine. `mformat -R 6` keeps the full count. See dosfstools issue #165.
+* **mtools (`mformat`) is required.** dosfstools 4.2 aligns FAT and changes the total-sector field at `0x20` from 614400 to 614376.
+
+  K3 ROM silently rejects that filesystem, hanging without output even though U-Boot can read it. The scripts therefore avoid `mkfs.vfat`.
+
+  `mformat -R 6` keeps the full count.
+
+  See dosfstools issue #165.
+
   Installing `dosfstools` does no harm, but nothing in this repo calls it.
 * **`e2fsprogs`** for `mkfs.ext4`, **`util-linux`** for `sfdisk`/`losetup`.
 * **`mkimage`** for `build-spare-sd-ab.sh` only, which compiles `res/ab/boot.cmd`
@@ -205,7 +212,7 @@ make -C ../buildroot host-rauc
 ```
 
 It also needs a signing key and certificate at `res/rauc/rauc-dev.{key,cert}.pem`.
-**The key is gitignored and not in the repo — provide your own** (see
+**The key is gitignored and not in the repo ;  provide your own** (see
 `README.safe-update.md`).
 
 ### 3.7 Board access
@@ -215,7 +222,7 @@ through the jump host, so `~/.ssh/config` wants something like:
 
 ```
 Host board
-    HostName 192.168.1.10
+    HostName ${DEVICE_CONTROL_IP}
     User root
     ProxyJump jump-host
 ```
@@ -253,8 +260,8 @@ printf '%-32s %s\n' 'passwordless sudo' \
 ```
 
 Everything reported `MISSING` only matters for the tasks listed against it in §1.
-A host that can build the kernel, the device tree and an SD image does **not**
-need `rauc`, `dfu-util`, `snagrecover` or the arm32 toolchain.
+
+A host that can build the kernel, the device tree and an SD image does **not** need `rauc`, `dfu-util`, `snagrecover` or the arm32 toolchain.
 
 ---
 
@@ -262,18 +269,18 @@ need `rauc`, `dfu-util`, `snagrecover` or the arm32 toolchain.
 
 ### `failed to set up loop device: No such file or directory`
 
-The image scripts stop here when the `loop` module cannot be loaded. On a rolling
-distro the cause is almost always **a kernel upgrade with no reboot**: the package
-manager removed `/lib/modules/$(uname -r)`, so *nothing* can be modprobed.
+The image scripts stop here when the `loop` module cannot be loaded.
+
+On a rolling distro the cause is almost always **a kernel upgrade with no reboot**: the package manager removed `/lib/modules/$(uname -r)`, so *nothing* can be modprobed.
 
 ```sh
 uname -r                 # 7.2.4-arch1-2
 ls -d /lib/modules/*/    # 7.2.6-arch2-1   <- mismatch
 ```
 
-**Fix: reboot.** If you cannot reboot, the module that matches the *running*
-kernel can be recovered from the package cache and loaded directly — do not force
-the new kernel's module in, the vermagic will not match:
+**Reboot to load matching modules.** If reboot is unavailable, recover the running kernel’s module from the package cache and load it directly.
+
+Do not force a new kernel’s module into the running kernel; vermagic differs.
 
 ```sh
 # Arch: pull the exact module out of the cached package for the running kernel
@@ -289,7 +296,7 @@ sudo insmod /tmp/k/loop.ko
 Undo with `sudo rmmod loop`; it does not survive a reboot, which is fine, because
 after the reboot the packaged module is there normally.
 
-Check whether the filesystems are also affected — `ext4` and `vfat` are needed to
+Check whether the filesystems are also affected ;  `ext4` and `vfat` are needed to
 populate the image:
 
 ```sh
@@ -300,7 +307,7 @@ If they are absent too, there is no workaround short of rebooting.
 
 ### `mformat: command not found`
 
-`mtools` is not installed. It is required — see §3.5 for why `mkfs.vfat` is not a
+`mtools` is not installed. It is required ;  see §3.5 for why `mkfs.vfat` is not a
 substitute on this SoC.
 
 ### `ModuleNotFoundError: No module named 'setuptools'` / `'elftools'`
@@ -316,10 +323,10 @@ scripts/dtc/pylibfdt/libfdt_wrap.c:5618:20: error: implicit declaration of
   function 'PyInt_AsLong'; did you mean 'PyLong_AsLong'?
 ```
 
-Your `swig` is 4.3 or newer (Arch ships 4.5.x) and U-Boot's vendored
-`scripts/dtc/pylibfdt/libfdt.i_shipped` is older than that. Two of its typemaps
-use the Python 2 spellings `PyInt_AsLong()` / `PyString_FromString()`, which
-compiled under Python 3 only because SWIG's runtime header defined them away.
+Your `swig` is 4.3 or newer (Arch ships 4.5.x) and U-Boot's vendored `scripts/dtc/pylibfdt/libfdt.i_shipped` is older than that.
+
+Two of its typemaps use the Python 2 spellings `PyInt_AsLong()` / `PyString_FromString()`, which compiled under Python 3 only because SWIG's runtime header defined them away.
+
 SWIG 4.3 removed that Python 2 compatibility layer.
 
 `build.sh` patches this automatically via `res/uboot/fix-pylibfdt-swig.sh`
@@ -330,12 +337,13 @@ SWIG 4.3 removed that Python 2 compatibility layer.
 ./res/uboot/fix-pylibfdt-swig.sh u-boot-official
 ```
 
-**Do not** try to dodge it with `DTC=/usr/bin/dtc`. That does skip the swig step
-— U-Boot then assumes the distro's pylibfdt — but U-Boot passes
-`-Wno-graph_child_address` (`scripts/Makefile.lib:366`), a check name upstream
-dtc 1.8.x does not have, so the DTB rules fail instead with
-`FATAL ERROR: Unrecognized check name "graph_child_address"`. U-Boot needs its
-own dtc, so its own pylibfdt has to build.
+**Do not** try to dodge it with `DTC=/usr/bin/dtc`.
+
+Skipping swig makes U-Boot use the distribution’s pylibfdt. However, `scripts/Makefile.lib:366` passes `-Wno-graph_child_address`.
+
+Upstream dtc 1.8.x lacks that check, so DTB generation fails with an unrecognized-check error.
+
+U-Boot needs its own dtc, so its own pylibfdt has to build.
 
 ### `Unknown entry type 'ti-board-config' ... No module named 'yamllint'`
 
@@ -344,10 +352,9 @@ own dtc, so its own pylibfdt has to build.
 binman: Unknown entry type 'ti-board-config' in node '/binman/board-cfg/ti-board-config'
 ```
 
-Install `yamllint` — on Arch the package is plain `yamllint`, **not**
-`python-yamllint`, which does not exist. binman's `ti-board-config` entry type
-imports it, and every K3 `tiboot3.bin` is built from those entries, so the build
-gets all the way through the SPL link and then stops here.
+Install `yamllint` ;  on Arch the package is plain `yamllint`, **not** `python-yamllint`, which does not exist.
+
+binman's `ti-board-config` entry type imports it, and every K3 `tiboot3.bin` is built from those entries, so the build gets all the way through the SPL link and then stops here.
 
 ### `pahole` / BTF
 

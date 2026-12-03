@@ -71,7 +71,7 @@ if applied; then
 	exit 0
 fi
 
-# Safe incremental transition from a verified complete 7l series: never
+# Safe incremental transition from a verified complete preceding series: never
 # mistake one matching hunk for a fully applied prefix.
 q8="$PATCHES/0014-am65-cpsw-q8-dma-priority.patch"
 if applied through13 && patch_fits "$q8"; then

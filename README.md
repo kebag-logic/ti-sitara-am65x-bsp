@@ -1,8 +1,8 @@
 #PocketBeagle 2 sources to build from scratch
 
-This is the repository base used to work with the pocketbeagle 2(PB2). The goal
-of this repository is to track the list of information and repository that make
-the PB2 work.
+This is the repository base used to work with the pocketbeagle 2(PB2).
+
+The goal of this repository is to track the list of information and repository that make the PB2 work.
 
 Additionally, it will provide the support for the caps PB ethernet cap.
 The first main supported cap for this repository will be the 
@@ -55,35 +55,34 @@ If no parameter is passed, `build.sh` selects MYIR.
 
 ## Guides
 
-* `README.prereq.md` — **build-host prerequisites**: toolchains, `dtc`/`bc`,
+* `README.prereq.md` ;  **build-host prerequisites**: toolchains, `dtc`/`bc`,
   `mtools` for the SD images, RAUC/DFU extras, and the loop-module gotcha
-* `README.board-facts.md` — the MYIR MYD-YM62X / MYC-YM62X hardware fact sheet
-* `README.uboot.md` / `README.sd-card.md` — bootloaders and SD layout
-* `README.silcons` — **GP vs HS-FS vs HS-SE**: which `tiboot3` / `tispl.bin` /
-  `u-boot.img` each board takes, why HS-FS is secure boot with no encryption and
-  no keys of yours, and `res/uboot/check-bootloader.sh` to prove a built chain
-  before it reaches a card
+* `README.board-facts.md` ;  the MYIR MYD-YM62X / MYC-YM62X hardware fact sheet
+* `README.uboot.md` / `README.sd-card.md` ;  bootloaders and SD layout
+* `README.silcons` explains GP, HS-FS and HS-SE bootloader selection for `tiboot3`, `tispl.bin` and `u-boot.img`.
+
+  It explains HS-FS secure boot without encryption or customer keys, and `res/uboot/check-bootloader.sh` verification before writing a card.
 * `README.install-kernel.md` - build + deploy a mainline kernel, with a fallback;
   also how this BSP's kernel patch series (`res/tdm8/patches/`) is staged into
   `linux/` by `res/tdm8/apply-tdm8-kernel.sh`, which every kernel build runs
-* `README.avb-am62x.md` — PipeWire AVB / Milan bring-up over `eth1`
-* `README.safe-update.md` — A/B, RAUC and the USB-C DFU brick-net
-* `README.tdm8-uac2.md` — **TDM8 8×8 on McASP1/J11 → USB Audio Class 2.0 gadget**:
-  the J11 pinout and cable, the FPGA clock/framing contract, the codec shim,
-  the device tree, the alsaloop bridge, and how to build it all into an image
-  (rootfs, spare SD, A/B SD, RAUC bundle)
-* `README.tdm8-sk-am62b.md` — **the same TDM8 → UAC2 function on the TI
-  SK-AM62B-P1**: why that board needs two device trees (McASP1 8×8 vs McASP0 on
-  the 40-pin header J3, capture only), the connector tables, and its build path
-* `README.tdm8-pb2.md` — **the same TDM8 → UAC2 function on the PocketBeagle 2**
-  (AM6254, quad A53): the board that brings a whole McASP0 out to P1/P2, so the
-  8×8 duplex link is four jumper wires and no soldering — header/ball/pad
-  tables, the two-balls-per-header-pin trap, and its build path
-* `README.pb2-ethcap.md` — **the PocketBeagle 2 with the Kebag-Logic Ethernet
-  Cap rev B**: DP83867IR on CPSW3G port 2 (RGMII2) as `eth0`, with the CPTS PTP
-  clock and the TSN qdiscs; the header-pin map, the device tree, and the
-  `ethcap` image
-* `README.tdm8-validation.md` — bench log of the FPGA ↔ McASP1 link: what is
+* `README.avb-am62x.md` ;  PipeWire AVB / Milan bring-up over `eth1`
+* `README.safe-update.md` ;  A/B, RAUC and the USB-C DFU brick-net
+* `README.tdm8-uac2.md` describes TDM8 8×8 on McASP1/J11 to UAC2: pinout, cable, FPGA clock/framing, codec shim, device tree and alsaloop bridge.
+
+  It covers rootfs, spare-SD, A/B-SD and RAUC-bundle builds.
+* `README.tdm8-sk-am62b.md` covers TDM8/UAC2 on TI SK-AM62B-P1, connector tables and builds.
+
+  It distinguishes McASP1 8×8 from capture-only McASP0 on J3, requiring separate device trees.
+* `README.tdm8-pb2.md` covers TDM8/UAC2 on PocketBeagle 2 (AM6254, quad A53). Complete McASP0 exposure on P1/P2 enables four-wire 8×8 duplex without soldering.
+
+  It includes header/ball/pad tables, paired header-pin hazards and build steps.
+* `README.pb2-ethcap.md` describes Ethernet Cap rev B: DP83867IR on CPSW3G port 2/RGMII2 as eth0, CPTS, and TSN qdiscs.
+
+  It includes pin mapping, device tree and ethcap image builds.
+* `README.pb2-tsn.md` covers the USB-to-Milan foundation: PREEMPT_RT, isolated CPUs, CPTS gPTP, VLAN and CPSW class A/B shaping.
+
+  It documents S95avb, the UAC2 profile and `validation/pb2-tsn/`.
+* `README.tdm8-validation.md` ;  bench log of the FPGA ↔ McASP1 link: what is
   proven, what is not, and the reproducible procedure
 
 # License
@@ -103,13 +102,13 @@ Unless a file says otherwise, this repository is licensed under the
 Third-party material in this repository is **not** covered by the Apache
 license and keeps its own terms:
 
-* `res/ethernetgadget.pdf` — *USB Ethernet Gadget: A Beginner's Guide*,
+* `res/ethernetgadget.pdf` ;  *USB Ethernet Gadget: A Beginner's Guide*,
   copyright 2021-2024 its author, CC BY-NC-SA 4.0
-* `res/bootprocess.png`, `sram_layout_R5.png` — screenshots of the U-Boot K3
+* `res/bootprocess.png`, `sram_layout_R5.png` ;  screenshots of the U-Boot K3
   and TI Processor SDK documentation, copyright their owners
-* `res/k3-am625x-myd-6254.dts` — decompiled from MYIR's MYD-YM62X vendor
+* `res/k3-am625x-myd-6254.dts` ;  decompiled from MYIR's MYD-YM62X vendor
   device tree
 
-The `linux` submodule, and the U-Boot, TF-A, OP-TEE, TI firmware and Buildroot
-trees that `fetch.sh` clones, keep their own licenses. So does everything a
-release image is built from; each release's notes list those sources.
+The `linux` submodule, and the U-Boot, TF-A, OP-TEE, TI firmware and Buildroot trees that `fetch.sh` clones, keep their own licenses.
+
+So does everything a release image is built from; each release's notes list those sources.

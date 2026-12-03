@@ -1,6 +1,6 @@
 # PB2 TSN validation kit
 
-The checks every ticket of the PocketBeagle 2 Ethernet Cap TSN work closes on (issue #1).
+The checks every change of the PocketBeagle 2 Ethernet Cap TSN work closes on (issue #1).
 
 Each script prints the measured values. Exit status is 0 for pass, 1 for failure and 2 for usage errors. Each check needs one command.
 
@@ -52,7 +52,7 @@ taken on the I210 peer.
 
 ## Recording evidence
 
-For every check, post on its ticket:
+For every check, post on the change report:
 
 1. the check ID (`F2.3`, `A3.5`, ...);
 2. the exact command;
