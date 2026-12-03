@@ -1,0 +1,827 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+// SPDX-License-Identifier: Apache-2.0
+//
+// milan_mediad.c - the media plane of the PocketBeagle 2 USB-to-Milan bridge:
+// the AAF outputs and the CRF output (USB to Milan) and the media clock servo
+// (talker.h, issues #10, #11), the AAF inputs (listener.h, #12) and their
+// playout to the host (playout.h), and the CRF input's receive path
+// (crf_rx.h).
+//
+// The gadget's channels are split into runs, one per stream: -t for the
+// outputs, -l for the inputs (8,8,4,4: 24 channels as 4 streams each way).
+// Output k is STREAM_OUTPUT k and the CRF output the one after them; input k
+// is STREAM_INPUT k and the CRF input the one after them.
+//
+// It takes its streams from the datapath block milan-ctrld publishes, its
+// time from gPTP (gptp_time.h), its frames from the UAC2 gadget's capture PCM,
+// and reports in the media block (media.h, printed by milan-dp). Each thread
+// is SCHED_FIFO on its own core of the ones the "ethcap" label isolates: the
+// talker (-a), the inputs and the CRF input (-b), the playout (-A). This
+// thread recalibrates gPTP time once a second, and at once after a step of the
+// PHC flexptpd counts (gptp_time.h); once a second it follows the link's rate
+// for the talker's pace (talker.h); and it publishes the reports.
+
+#define _GNU_SOURCE
+#include <errno.h>
+#include <getopt.h>
+#include <limits.h>
+#include <linux/ethtool.h>
+#include <linux/sockios.h>
+#include <net/if.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <syslog.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "audio_src.h"
+#include "cbs_qdisc.h"
+#include "datapath.h"
+#include "gptp_time.h"
+#include "crf_rx.h"
+#include "cushion.h"
+#include "media.h"
+#include "media_clock.h"
+#include "listener.h"
+#include "playout.h"
+#include "talker.h"
+
+static struct {
+	const char *ifname;
+	const char *vlan_ifname;
+	const char *pcm;
+	const char *ctl;
+	const char *dp_name;
+	const char *gptp_shm;           // -g: flexptpd's status block, for its count of the PHC's steps
+	const char *media_name;
+	const char *sim;                // simulated host's ppm, NULL for the gadget
+	const char *sim_wav;            // the simulated host's recording of the listener's stream
+	const char *playback;
+	bool talker, listener, crf, crf_out;
+	const char *talker_runs;        // -t: channels per AAF output
+	const char *listener_runs;      // -l: channels per AAF input
+	int64_t in_flight_ns;
+	int64_t queue_ns;
+	int64_t interrupt_ns;
+	unsigned channels;
+	uint32_t pto_ns;
+	uint32_t fixed_delay_ns;        // -F: added to every PDU's presentation time with its PTO
+	unsigned level_target;
+	unsigned level_max;
+	int rt_priority;
+	int cpu;
+	int rx_cpu;
+	int playout_cpu;
+	bool self_loop;
+	bool sim_loop;                  // -K: the simulated host plays back what it records
+	unsigned sim_loop_ms;           // -k: its record-to-playback delay (audio_src.h audio_sim_loop)
+	int64_t pace_ns;                // -G: the talker's pace, instead of the link's (talker.h); -1 for the link's
+	unsigned link_mbps;             // -B: the link rate the pace is from, 0 for the interface's
+	int64_t lead_ns;                // -w: each slot's PDUs go this long before its time
+	int xsk_tx, xsk_rx;             // -x: AF_XDP queues, -1 for the packet sockets
+	bool use_syslog;
+} opt = {
+	.ifname = "eth0",
+	.vlan_ifname = NULL,
+	.pcm = "hw:CARD=UAC2Gadget,DEV=0",
+	.playback = "hw:CARD=UAC2Gadget,DEV=0",
+	.ctl = "hw:CARD=UAC2Gadget",
+	.talker = true,
+	.listener = true,
+	.crf = true,
+	.crf_out = true,
+	.in_flight_ns = 500000,
+	.queue_ns = 500000,
+	.interrupt_ns = 10000000,
+	.dp_name = MILAN_DP_NAME,
+	.media_name = MILAN_MEDIA_NAME,
+	.channels = 8,
+	.pto_ns = 2000000,
+	.fixed_delay_ns = 125000,
+	.level_target = 48,
+	.level_max = 192,
+	.pace_ns = -1,
+	.lead_ns = 125000,
+	.rt_priority = 70,
+	.cpu = -1,
+	.rx_cpu = -2,
+	.playout_cpu = -2,
+	.xsk_tx = -1,
+	.xsk_rx = -1,
+};
+
+// -X's source MAC, locally administered
+#define SELF_LOOP_MAC 0x02005E0A8650ull
+#define SELF_LOOP_MAC_TEXT "02:00:5e:0a:86:50"
+
+static volatile sig_atomic_t stop_requested;
+static volatile sig_atomic_t dump_requested;
+
+static void say(int level, const char *fmt, ...)
+{
+	va_list ap;
+	va_start(ap, fmt);
+	if (opt.use_syslog) {
+		vsyslog(level, fmt, ap);
+	} else {
+		vfprintf(stderr, fmt, ap);
+		fputc('\n', stderr);
+	}
+	va_end(ap);
+}
+
+// The interface's link rate in b/s, as ethtool reads it (ETHTOOL_GLINKSETTINGS),
+// 0 when it reports none: no link yet, or no such interface
+static uint64_t link_bps(const char *ifname)
+{
+	int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	if (fd < 0) {
+		return 0;
+	}
+	// as ethtool asks: a request with no link mode words is answered with how
+	// many the kernel has, negated, and one with that many in full
+	struct {
+		struct ethtool_link_settings s;
+		uint32_t modes[3 * SCHAR_MAX];
+	} req;
+	memset(&req, 0, sizeof req);
+	req.s.cmd = ETHTOOL_GLINKSETTINGS;
+	struct ifreq ifr;
+	memset(&ifr, 0, sizeof ifr);
+	snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "%s", ifname);
+	ifr.ifr_data = (char *)&req;
+	int rc = ioctl(fd, SIOCETHTOOL, &ifr);
+	if (rc == 0 && req.s.link_mode_masks_nwords < 0) {
+		req.s.cmd = ETHTOOL_GLINKSETTINGS;
+		req.s.link_mode_masks_nwords = (int8_t)-req.s.link_mode_masks_nwords;
+		rc = ioctl(fd, SIOCETHTOOL, &ifr);
+	}
+	close(fd);
+	if (rc != 0 || req.s.speed == 0u || req.s.speed == (uint32_t)SPEED_UNKNOWN) {
+		return 0;
+	}
+	return (uint64_t)req.s.speed * 1000000u;
+}
+
+static uint64_t pace_bps;               // the link rate the talker's pace is from, 0 before the first
+
+// The talker's pace from the AVB interface's link rate (talker.h), when that
+// rate is new: true, with the pace. A link that reports none keeps the last
+// rate, or is taken at 1 Gb/s before any, as milan-ctrld and avb-shaper.sh
+// take it: a pace no longer than a slower link's.
+static bool pace_from_link(int64_t *pace)
+{
+	uint64_t bps = opt.link_mbps != 0u ? opt.link_mbps * 1000000ull : link_bps(opt.ifname);
+	bool reported = bps != 0u;
+	if (!reported) {
+		bps = pace_bps != 0u ? pace_bps : 1000000000u;
+	}
+	if (bps == pace_bps) {
+		return false;
+	}
+	pace_bps = bps;
+	*pace = talker_pace_ns(bps);
+	say(LOG_INFO, "talker: paced at %lld ns, a %u-octet frame's time at %s's %llu Mb/s%s (IEEE 802.1Q-2018 "
+	    "34.6.1, Annex L)", (long long)*pace, (unsigned)MAX_FRAME_OCTETS, opt.ifname,
+	    (unsigned long long)(bps / 1000000u), opt.link_mbps != 0u ? " (-B)" : reported ? "" : ", none reported");
+	return true;
+}
+
+static void on_signal(int sig)
+{
+	if (sig == SIGUSR1) {
+		dump_requested = 1;
+	} else {
+		stop_requested = 1;
+	}
+}
+
+static void usage(FILE *to)
+{
+	fprintf(to,
+		"usage: milan-mediad [options]\n"
+		"  -i IFACE    AVB interface, for its PTP clock (eth0)\n"
+		"  -I IFACE    where the PDUs go, tagged with the stream's VLAN (the -i interface)\n"
+		"  -D PCM      the gadget's capture PCM (hw:CARD=UAC2Gadget,DEV=0)\n"
+		"  -E PCM      the gadget's playback PCM (hw:CARD=UAC2Gadget,DEV=0)\n"
+		"  -C CTL      its control device, for the two pitches (hw:CARD=UAC2Gadget)\n"
+		"  -r ROLES    any of talker, listener (AAF), crf (the CRF input) and crfout\n"
+		"              (talker,listener,crf,crfout)\n"
+		"  -t LIST     channels of each AAF output, in order (-c: one output)\n"
+		"  -l LIST     channels of each AAF input, in order (-c: one input)\n"
+		"  -R NS       the USB IN requests already filled, for the playout (500000: 4 x 125 us)\n"
+		"  -Q NS       frames the playout keeps queued beyond them (500000)\n"
+		"  -T NS       no PDU for this long is STREAM_INTERRUPTED (10000000)\n"
+		"  -S PPM      instead of the gadget, a simulated USB host PPM off gPTP (tests)\n"
+		"  -W FILE     with -S, the WAV the simulated host records the listener's stream into\n"
+		"  -K          with -S, the simulated host plays back what it records (a looping peer)\n"
+		"  -k MS       with -K, the simulated host's own record-to-playback delay, as a real host's\n"
+		"              loopback has (0: none). The loop's only slack: -Q stays under the PTO\n"
+		"  -G NS       a slot's PDUs leave no sooner than 125 us - NS after the last slot's, so a\n"
+		"              late wake sends no burst (0: off; default the pace the link's rate gives:\n"
+		"              a 1522-octet frame's time on it, IEEE 802.1Q-2018 34.6.1 and Annex L)\n"
+		"  -B MBPS     the link rate the pace is from, 1 to 4000 Mb/s (the -i interface's)\n"
+		"  -w NS       each slot's PDUs are sent this long before its time, so a wake up to\n"
+		"              that late still sends them on time (125000: one class A interval)\n"
+		"  -c N        the gadget's channels each way (8)\n"
+		"  -o NS       presentation time offset (2000000)\n"
+		"  -F NS       the fixed delay every PDU's presentation time adds to its PTO, 0 to 125000,\n"
+		"              for its departure after the time it is sent for (125000; Milan v1.2 5.3.7.6)\n"
+		"  -L FRAMES   buffer level the servo holds (48 = 1 ms)\n"
+		"  -M FRAMES   buffer level past which frames are dropped (192)\n"
+		"  -P PRIO     SCHED_FIFO priority of the talker thread (70; the others below it), 0 for none\n"
+		"  -a CPU      CPU of the talker thread (any)\n"
+		"  -b CPU      CPU of the inputs' receive threads (-a)\n"
+		"  -A CPU      CPU of the playout thread (-a)\n"
+		"  -x TX,RX    AF_XDP: the talker on TX queue TX (the class A channel, 1), the AAF inputs on\n"
+		"              RX queue RX (the AVTP flow, 2) behind an XDP program; each falls back to\n"
+		"              its packet socket when the kernel refuses it\n"
+		"  -X          self-loop test through the MAC loopback: every input takes the board's own\n"
+		"              output of its index, and the talker sends from " SELF_LOOP_MAC_TEXT "\n"
+		"              (the switch's ALE drops a looped frame carrying the board's own MAC)\n"
+		"  -d NAME     datapath block (" MILAN_DP_NAME ")\n"
+		"  -m NAME     media block (" MILAN_MEDIA_NAME ")\n"
+		"  -g NAME     flexptpd's status block, whose count of the PHC's steps sets tu from the\n"
+		"              slot a step comes in (flexptpd.<-i's interface>; none: no such block)\n"
+		"  -s          log to syslog\n"
+		"SIGUSR1 logs the talker's state (and -K's loop); SIGTERM or SIGINT stops.\n");
+}
+
+// -r: a comma-separated list of roles
+static int roles(const char *arg)
+{
+	opt.talker = opt.listener = opt.crf = opt.crf_out = false;
+	char buf[128];
+	snprintf(buf, sizeof buf, "%s", arg);
+	for (char *save = NULL, *r = strtok_r(buf, ",", &save); r != NULL; r = strtok_r(NULL, ",", &save)) {
+		if (strcmp(r, "talker") == 0) {
+			opt.talker = true;
+		} else if (strcmp(r, "listener") == 0) {
+			opt.listener = true;
+		} else if (strcmp(r, "crf") == 0) {
+			opt.crf = true;
+		} else if (strcmp(r, "crfout") == 0) {
+			opt.crf_out = true;
+		} else {
+			return -1;
+		}
+	}
+	return 0;
+}
+
+// -t, -l: the channels of each stream, "8,8,4,4"; without one, one stream of
+// all the gadget's channels. The count, or -1 when they do not fit.
+static int runs(const char *arg, unsigned out[MILAN_MEDIA_MAX_AAF])
+{
+	if (arg == NULL) {
+		out[0] = opt.channels;
+		return 1;
+	}
+	char buf[128];
+	snprintf(buf, sizeof buf, "%s", arg);
+	int n = 0;
+	unsigned sum = 0;
+	for (char *save = NULL, *r = strtok_r(buf, ",", &save); r != NULL; r = strtok_r(NULL, ",", &save)) {
+		if (n == (int)MILAN_MEDIA_MAX_AAF) {
+			return -1;
+		}
+		out[n] = (unsigned)strtoul(r, NULL, 0);
+		if (out[n] == 0) {
+			return -1;
+		}
+		sum += out[n++];
+	}
+	return n > 0 && sum <= opt.channels ? n : -1;
+}
+
+static int parse(int argc, char **argv)
+{
+	int c;
+	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:T:S:W:Kk:G:B:w:c:o:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
+		switch (c) {
+		case 'i': opt.ifname = optarg; break;
+		case 'I': opt.vlan_ifname = optarg; break;
+		case 'D': opt.pcm = optarg; break;
+		case 'E': opt.playback = optarg; break;
+		case 'C': opt.ctl = optarg; break;
+		case 'r':
+			if (roles(optarg) != 0) {
+				usage(stderr);
+				return -1;
+			}
+			break;
+		case 't': opt.talker_runs = optarg; break;
+		case 'l': opt.listener_runs = optarg; break;
+		case 'R': opt.in_flight_ns = strtoll(optarg, NULL, 0); break;
+		case 'Q': opt.queue_ns = strtoll(optarg, NULL, 0); break;
+		case 'T': opt.interrupt_ns = strtoll(optarg, NULL, 0); break;
+		case 'S': opt.sim = optarg; break;
+		case 'W': opt.sim_wav = optarg; break;
+		case 'K': opt.sim_loop = true; break;
+		case 'k': opt.sim_loop_ms = (unsigned)strtoul(optarg, NULL, 0); break;
+		case 'G': opt.pace_ns = strtoll(optarg, NULL, 0); break;
+		case 'B':
+			opt.link_mbps = (unsigned)strtoul(optarg, NULL, 0);
+			if (opt.link_mbps == 0u || opt.link_mbps > 4000u) {
+				fprintf(stderr, "milan-mediad: -B %s: a link rate from 1 to 4000 Mb/s\n", optarg);
+				return -1;
+			}
+			break;
+		case 'w': opt.lead_ns = strtoll(optarg, NULL, 0); break;
+		case 'c': opt.channels = (unsigned)strtoul(optarg, NULL, 0); break;
+		case 'o': opt.pto_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
+		case 'F': opt.fixed_delay_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
+		case 'L': opt.level_target = (unsigned)strtoul(optarg, NULL, 0); break;
+		case 'M': opt.level_max = (unsigned)strtoul(optarg, NULL, 0); break;
+		case 'P': opt.rt_priority = atoi(optarg); break;
+		case 'a': opt.cpu = atoi(optarg); break;
+		case 'b': opt.rx_cpu = atoi(optarg); break;
+		case 'A': opt.playout_cpu = atoi(optarg); break;
+		case 'X': opt.self_loop = true; break;
+		case 'x':
+			if (sscanf(optarg, "%d,%d", &opt.xsk_tx, &opt.xsk_rx) != 2) {
+				usage(stderr);
+				return -1;
+			}
+			break;
+		case 'd': opt.dp_name = optarg; break;
+		case 'm': opt.media_name = optarg; break;
+		case 'g': opt.gptp_shm = optarg; break;
+		case 's': opt.use_syslog = true; break;
+		case 'h': usage(stdout); exit(0);
+		default: usage(stderr); return -1;
+		}
+	}
+	return optind == argc ? 0 : -1;
+}
+
+// The looping simulated host's counts (-K), every 10 s and at the end: its own
+// silence and drops are not the network's, and no counter of the media block
+// shows them.
+static void loop_report(void)
+{
+	struct audio_sim_loop_counts n;
+	if (audio_sim_loop_counts(&n)) {
+		say(LOG_INFO, "loop: delay %u frames | level %llu, at least %llu since the last report | "
+		    "%llu frames of silence once begun (ran dry), %llu dropped (full)",
+		    n.delay, (unsigned long long)n.level, (unsigned long long)n.level_min,
+		    (unsigned long long)n.silence, (unsigned long long)n.dropped);
+	}
+}
+
+static void report(const struct milan_media *m, const struct gptp_time *clk)
+{
+	if (opt.crf) {
+		const struct milan_media_crf *x = &m->crf;
+		say(LOG_INFO,
+		    "crf in %s%s stream %016llx | PDUs %llu seq %llu late %llu early %llu unsupported %llu tu %llu "
+		    "mr toggles %llu | locked %llu unlocked %llu interrupted %llu grid breaks %llu | rate %+.3f ppm",
+		    x->active ? "active" : "idle", x->locked ? ", locked" : "", (unsigned long long)x->stream_id,
+		    (unsigned long long)x->pdus, (unsigned long long)x->seq_mismatch,
+		    (unsigned long long)x->late_timestamp, (unsigned long long)x->early_timestamp,
+		    (unsigned long long)x->unsupported_format, (unsigned long long)x->timestamp_uncertain,
+		    (unsigned long long)x->media_restarts, (unsigned long long)x->media_locked,
+		    (unsigned long long)x->media_unlocked, (unsigned long long)x->stream_interrupted,
+		    (unsigned long long)x->grid_breaks, x->rate_ppb / 1000.0);
+	}
+	for (unsigned i = 0; i < m->n_listeners; ++i) {
+		const struct milan_media_listener *l = &m->listener[i];
+		say(LOG_INFO,
+		    "listener %u %s%s stream %016llx | FRAMES_RX %llu SEQ_NUM_MISMATCH %llu LATE %llu EARLY %llu "
+		    "UNSUPPORTED %llu MEDIA_LOCKED %llu MEDIA_UNLOCKED %llu jumps %llu STREAM_INTERRUPTED %llu tu %llu "
+		    "mr toggles %llu | lost %llu | presentation error %d..%d avg %d ns, least margin %d ns",
+		    i, l->active ? "active" : "idle", l->locked ? ", locked" : "", (unsigned long long)l->stream_id,
+		    (unsigned long long)l->frames_rx, (unsigned long long)l->seq_mismatch,
+		    (unsigned long long)l->late_timestamp, (unsigned long long)l->early_timestamp,
+		    (unsigned long long)l->unsupported_format, (unsigned long long)l->media_locked,
+		    (unsigned long long)l->media_unlocked, (unsigned long long)l->jumps,
+		    (unsigned long long)l->stream_interrupted, (unsigned long long)l->timestamp_uncertain,
+		    (unsigned long long)l->media_restarts, (unsigned long long)l->underruns,
+		    l->align_min_ns == INT32_MAX ? 0 : l->align_min_ns, l->align_max_ns == INT32_MIN ? 0 : l->align_max_ns,
+		    l->align_avg_ns, l->margin_min_ns == INT32_MAX ? 0 : l->margin_min_ns);
+	}
+	if (opt.listener) {
+		const struct milan_media_playout *p = &m->playout;
+		say(LOG_INFO,
+		    "playout %s%s | frames %llu placements %llu jumps %llu underruns %llu | pitch %u queue %d | "
+		    "presentation error %d..%d avg %d ns",
+		    p->active ? "active" : "idle", p->locked ? ", locked" : "", (unsigned long long)p->frames,
+		    (unsigned long long)p->placements, (unsigned long long)p->jumps, (unsigned long long)p->underruns,
+		    p->pitch, p->queue_frames, p->err_min_ns == INT32_MAX ? 0 : p->err_min_ns,
+		    p->err_max_ns == INT32_MIN ? 0 : p->err_max_ns, p->err_avg_ns);
+	}
+	for (unsigned i = 0; i < m->n_talkers; ++i) {
+		const struct milan_media_talker *t = &m->talker[i];
+		say(LOG_INFO,
+		    "talker %u %s%s stream %016llx -> %012llx | PDUs %llu underruns %llu overruns %llu late %llu "
+		    "send errors %llu | level %d..%d avg %.2f (target %d) pitch %u | worst send delay %d ns",
+		    i, t->active ? "active" : "idle", t->locked ? ", locked" : "", (unsigned long long)t->stream_id,
+		    (unsigned long long)t->dest_mac, (unsigned long long)t->frames_tx, (unsigned long long)t->underruns,
+		    (unsigned long long)t->overruns, (unsigned long long)t->late, (unsigned long long)t->send_errors,
+		    t->level_min == INT32_MAX ? 0 : t->level_min, t->level_max == INT32_MIN ? 0 : t->level_max,
+		    t->level_avg_milli / 1000.0, t->level_target, t->pitch, t->late_max_ns);
+	}
+	if (opt.crf_out) {
+		const struct milan_media_crf_tx *x = &m->crf_tx;
+		say(LOG_INFO, "crf out %s stream %016llx -> %012llx | PDUs %llu send errors %llu",
+		    x->active ? "active" : "idle", (unsigned long long)x->stream_id, (unsigned long long)x->dest_mac,
+		    (unsigned long long)x->pdus, (unsigned long long)x->send_errors);
+	}
+	say(LOG_INFO, "gPTP rate %+.3f ppm residual %lld ns", (gptp_time_rate(clk) - 1.0) * 1e6, (long long)clk->residual_ns);
+	loop_report();
+}
+
+// CLOCK_DOMAIN 0's CLOCK_SOURCE, as milan-ctrld publishes it (datapath.h), for
+// the board's media clock: 0 INTERNAL, 1 the CRF input's reference, 2 + k AAF
+// input k's. A source whose receive path does not run here has no reference:
+// the media clock is then not locked to it (media_clock.h).
+static void follow_clock_source(struct media_clock *mc, const struct milan_dp *dp, struct media_ref *refs, bool crf,
+				unsigned n_inputs, int64_t now)
+{
+	struct milan_dp d;
+	unsigned source = dp != NULL && milan_dp_snapshot(dp, &d) ? d.clock_source : MEDIA_CLOCK_INTERNAL;
+	const struct media_ref *ref = NULL;
+	if (source == MEDIA_CLOCK_CRF && crf) {
+		ref = &refs[0];
+	} else if (source >= MEDIA_CLOCK_AAF0 && source - MEDIA_CLOCK_AAF0 < n_inputs) {
+		ref = &refs[1 + source - MEDIA_CLOCK_AAF0];
+	}
+	media_clock_follow(mc, source, ref, now);
+}
+
+int main(int argc, char **argv)
+{
+	if (parse(argc, argv) != 0) {
+		return 2;
+	}
+	if (opt.use_syslog) {
+		openlog("milan-mediad", LOG_PID, LOG_DAEMON);
+	}
+	if (opt.vlan_ifname == NULL) {
+		opt.vlan_ifname = opt.ifname;
+	}
+	if (opt.rx_cpu == -2) {
+		opt.rx_cpu = opt.cpu;
+	}
+	if (opt.playout_cpu == -2) {
+		opt.playout_cpu = opt.cpu;
+	}
+	unsigned tch[MILAN_MEDIA_MAX_AAF], lch[MILAN_MEDIA_MAX_AAF];
+	int nt = runs(opt.talker_runs, tch);
+	int nl = runs(opt.listener_runs, lch);
+	if (nt < 0 || nl < 0) {
+		say(LOG_ERR, "-t/-l: up to %u streams of at least one channel, %u channels in all", MILAN_MEDIA_MAX_AAF,
+		    opt.channels);
+		return 2;
+	}
+	struct gptp_time clk;
+	int rc = gptp_time_open(&clk, opt.ifname);
+	if (rc != 0) {
+		say(LOG_ERR, "PTP clock of %s: %s", opt.ifname, strerror(-rc));
+		return 1;
+	}
+	gptp_time_calibrate(&clk);
+	if (clk.phc_fd < 0) {
+		say(LOG_WARNING, "%s has no PTP clock: gPTP time is CLOCK_TAI", opt.ifname);
+	}
+	// flexptpd's block is named after the interface it runs on, as milan-ctrld takes it
+	char gptp_default[IFNAMSIZ + 16];
+	if (opt.gptp_shm == NULL) {
+		snprintf(gptp_default, sizeof gptp_default, "flexptpd.%s", opt.ifname);
+		opt.gptp_shm = gptp_default;
+	}
+	if (strcmp(opt.gptp_shm, "none") != 0) {
+		rc = gptp_time_watch(&clk, opt.gptp_shm);
+		if (rc != 0) {
+			say(LOG_ERR, "flexptpd's block %s: %s", opt.gptp_shm, strerror(-rc));
+			return 1;
+		}
+	}
+	uint32_t measured_steps = gptp_phc_steps(&clk);  // flexptpd's step count at the last measurement
+
+	struct sigaction sa = {.sa_handler = on_signal};
+	sigemptyset(&sa.sa_mask);
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGUSR1, &sa, NULL);
+
+	if (opt.lead_ns < 0 || opt.lead_ns > 1000000) {
+		say(LOG_ERR, "-w: a lead of 0 to 1000000 ns");
+		return 1;
+	}
+	if (opt.fixed_delay_ns > 125000) {
+		say(LOG_ERR, "-F: a fixed delay of 0 to 125000 ns (Milan v1.2 5.3.7.6)");
+		return 1;
+	}
+	if (opt.sim_loop_ms > 0 && (opt.sim == NULL || !opt.sim_loop || opt.sim_loop_ms > 1000u)) {
+		say(LOG_ERR, "-k: a delay of 1 to 1000 ms, for the looping simulated host of -S and -K");
+		return 1;
+	}
+	// the delay in frames at the simulated host's 48 kHz (its sources open below)
+	if (opt.sim != NULL && opt.sim_loop && audio_sim_loop(opt.channels, opt.sim_loop_ms * 48000u / 1000u) != 0) {
+		say(LOG_ERR, "-K: no memory for the loop");
+		return 1;
+	}
+	// S99usb_gadgets builds the gadget after S95avb has started us: wait for it
+	struct audio_src *src = NULL;
+	struct audio_sink *snk = NULL;
+	bool need_src = opt.talker || opt.crf_out;
+	for (int i = 0; ((need_src && src == NULL) || (opt.listener && snk == NULL)) && !stop_requested; ++i) {
+		if (need_src && src == NULL) {
+			src = opt.sim != NULL ? audio_sim_open(opt.channels, 48000, strtod(opt.sim, NULL))
+					      : audio_alsa_open(opt.pcm, opt.ctl, opt.channels, 48000);
+		}
+		if (opt.listener && snk == NULL) {
+			snk = opt.sim != NULL ? audio_sim_sink_open(opt.channels, 48000, strtod(opt.sim, NULL), opt.sim_wav)
+					      : audio_alsa_sink_open(opt.playback, opt.ctl, opt.channels, 48000);
+		}
+		if ((need_src && src == NULL) || (opt.listener && snk == NULL)) {
+			if (i == 0) {
+				say(LOG_INFO, "waiting for the gadget's PCMs");
+			}
+			sleep(1);
+		}
+	}
+	if (stop_requested) {
+		return 0;
+	}
+	// frames past -M are dropped before they can fill the gadget's capture
+	// buffer, whose overrun would lose them uncounted (cushion.h)
+	if (src != NULL) {
+		unsigned m = cushion_max(opt.level_target, opt.level_max, src->buffer_frames, 6);
+		if (m == 0) {
+			say(LOG_ERR, "-L %u: no cushion that deep fits the capture buffer of %lu frames", opt.level_target,
+			    src->buffer_frames);
+			return 1;
+		}
+		if (m != opt.level_max) {
+			say(LOG_WARNING, "-M %u: past the capture buffer of %lu frames, %u frames kept free: %u",
+			    opt.level_max, src->buffer_frames, CUSHION_SPARE, m);
+			opt.level_max = m;
+		}
+	}
+	const struct milan_dp *dp = NULL;
+	for (int i = 0; dp == NULL && !stop_requested; ++i) {
+		dp = milan_dp_open(opt.dp_name);
+		if (dp == NULL) {
+			if (i == 0) {
+				say(LOG_INFO, "waiting for milan-ctrld's datapath block %s", opt.dp_name);
+			}
+			sleep(1);
+		}
+	}
+	struct milan_media *media = milan_media_create(opt.media_name);
+	if (media == NULL) {
+		say(LOG_ERR, "media block %s: %s", opt.media_name, strerror(errno));
+		return 1;
+	}
+	int below = opt.rt_priority > 1 ? opt.rt_priority - 1 : opt.rt_priority;
+
+	// the board's media clock, and the media clock inputs' references to follow:
+	// refs[0] the CRF input's (CLOCK_SOURCE 1), refs[1 + k] AAF input k's (2 + k)
+	static struct media_clock mclock;
+	static struct media_ref refs[1 + MILAN_MEDIA_MAX_AAF];
+	media_clock_init(&mclock);
+
+	static struct talker tk;
+	int64_t pace = opt.pace_ns;
+	if (need_src && pace < 0) {
+		pace_from_link(&pace);
+	} else if (need_src) {
+		say(LOG_INFO, "talker: paced at %lld ns (-G)", (long long)pace);
+	}
+	struct talker_cfg tcfg = {
+		.ifname = opt.vlan_ifname,
+		.priority = 3,
+		.n_streams = opt.talker ? (unsigned)nt : 0u,
+		.usb_channels = opt.channels,
+		.crf = opt.crf_out,
+		.frames_per_pdu = 6,
+		.pto_ns = opt.pto_ns,
+		.fixed_delay_ns = opt.fixed_delay_ns,
+		.level_target = opt.level_target,
+		.level_max = opt.level_max,
+		.late_ns = 50000,
+		.lead_ns = opt.lead_ns,
+		.pace_ns = pace,
+		.rt_priority = opt.rt_priority,
+		.cpu = opt.cpu,
+		.src_mac = opt.self_loop ? SELF_LOOP_MAC : 0u,
+		.xsk_queue = opt.xsk_tx,
+		.src = src,
+		.clk = &clk,
+		.dp = dp,
+		.mc = &mclock,
+	};
+	memcpy(tcfg.channels, tch, sizeof tch);
+	if (need_src) {
+		rc = talker_start(&tk, &tcfg);
+		if (rc != 0) {
+			say(LOG_ERR, "talker thread: %s", strerror(rc));
+			return 1;
+		}
+		say(LOG_INFO, "talker on %s: %u AAF outputs of %s channels%s, PTO %u ns, fixed delay %u ns, sent %lld ns ahead, "
+		    "level %u..%u frames, PHC %d", opt.vlan_ifname, tcfg.n_streams, opt.talker_runs ? opt.talker_runs : "all",
+		    opt.crf_out ? ", CRF output" : "", opt.pto_ns, opt.fixed_delay_ns, (long long)opt.lead_ns,
+		    opt.level_target, opt.level_max, clk.phc_index);
+	}
+	static struct playout po;
+	struct playout_cfg pcfg = {
+		.channels = opt.channels,
+		.in_flight_ns = opt.sim != NULL ? 0 : opt.in_flight_ns,
+		.queue_ns = opt.queue_ns,
+		.ahead_ns = 4 * (int64_t)opt.pto_ns,
+		.rt_priority = below,
+		.cpu = opt.playout_cpu,
+		.snk = snk,
+		.clk = &clk,
+		.mc = &mclock,
+	};
+	static struct listener ls;
+	// the CRF input's PDUs in another subtype that the listener receives (crf_rx.h)
+	static struct crf_rx_others crf_others;
+	struct listener_cfg lcfg = {
+		.ifname = opt.ifname,
+		.n_streams = (unsigned)nl,
+		.pto_ns = opt.pto_ns,
+		.interrupt_ns = opt.interrupt_ns,
+		.rt_priority = below,
+		.cpu = opt.rx_cpu,
+		.self_loop = opt.self_loop,
+		.xsk_queue = opt.xsk_rx,
+		.out = &po,
+		.clk = &clk,
+		.dp = dp,
+		.refs = &refs[1],
+		.mc = &mclock,
+		.crf_others = opt.crf ? &crf_others : NULL,
+	};
+	memcpy(lcfg.channels, lch, sizeof lch);
+
+	static struct crf_rx crf;
+	struct crf_rx_cfg ccfg = {
+		.ifname = opt.ifname,
+		// the CRF input follows the AAF inputs
+		.sink = (unsigned)nl,
+		.early_ns = 4 * (int64_t)opt.pto_ns,
+		.interrupt_ns = opt.interrupt_ns,
+		// below the listener: it carries no audio
+		.rt_priority = below > 1 ? below - 1 : below,
+		.cpu = opt.rx_cpu,
+		.self_loop = opt.self_loop,
+		.clk = &clk,
+		.dp = dp,
+		.ref = &refs[0],
+		.others = &crf_others,
+	};
+	if (opt.crf) {
+		rc = crf_rx_start(&crf, &ccfg);
+		if (rc != 0) {
+			say(LOG_ERR, "CRF receive thread: %s", strerror(rc));
+			return 1;
+		}
+		say(LOG_INFO, "CRF input (sink %u) on %s", ccfg.sink, opt.ifname);
+	}
+
+	if (opt.listener) {
+		rc = playout_start(&po, &pcfg);
+		if (rc == 0) {
+			rc = listener_start(&ls, &lcfg);
+		}
+		if (rc != 0) {
+			say(LOG_ERR, "listener threads: %s", strerror(rc));
+			return 1;
+		}
+		say(LOG_INFO, "listener on %s: %u AAF inputs of %s channels, USB IN pipeline %lld ns, queue %lld ns",
+		    opt.ifname, lcfg.n_streams, opt.listener_runs ? opt.listener_runs : "all",
+		    (long long)pcfg.in_flight_ns, (long long)pcfg.queue_ns);
+	}
+
+	// every ring, umem and thread stack is allocated by now: lock them, and what
+	// comes later; a lock the limit refuses is a warning, and nothing fails
+	if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0) {
+		say(LOG_WARNING, "mlockall: %s", strerror(errno));
+	}
+	static const char *const transports[] = {"packet socket", "AF_XDP copy", "AF_XDP zero-copy"};
+	bool told = false;
+	static struct milan_media m;
+	memset(&m, 0, sizeof m);
+	m.n_talkers = tcfg.n_streams;
+	m.n_listeners = opt.listener ? (unsigned)nl : 0u;
+	for (unsigned tick = 0; !stop_requested; ++tick) {
+		struct timespec ts = {0, 100000000};
+		nanosleep(&ts, NULL);
+		// flexptpd's count of the PHC's steps, from its new block if it
+		// restarted. A step it has finished since the last measurement is
+		// measured now, not at the second's end: the talker has set tu since
+		// the slot it came in, and the time model takes it within a tick
+		gptp_time_watch_follow(&clk);
+		uint32_t steps = gptp_phc_steps(&clk);
+		bool second = tick % 10u == 9u;
+		if (second || (steps != measured_steps && (steps & 1u) == 0u)) {
+			gptp_time_calibrate(&clk);
+			measured_steps = (steps & 1u) == 0u ? steps : measured_steps;
+		}
+		// the link renegotiated at another rate: the pace follows
+		if (second && need_src && opt.pace_ns < 0 && pace_from_link(&pace)) {
+			talker_set_pace(&tk, pace);
+		}
+		if (need_src) {
+			talker_report(&tk, &m);
+		}
+		if (opt.listener) {
+			listener_report(&ls, m.listener);
+			playout_report(&po, &m.playout);
+		}
+		if (opt.crf) {
+			crf_rx_report(&crf, &m.crf);
+			static unsigned last_handoff_drops;
+			unsigned drops = atomic_load_explicit(&crf_others.dropped, memory_order_relaxed);
+			if (drops != last_handoff_drops) {
+				say(LOG_ERR, "CRF shared-flow handoff dropped %u PDUs (total)", drops);
+				last_handoff_drops = drops;
+			}
+		}
+		// an input whose receive socket could not be set up counts nothing, and
+		// reports none of its counters valid; said once, the rest runs on
+		const char *step;
+		int err;
+		if (opt.listener && rxsock_failed(&ls.rx, &step, &err)) {
+			// the AAF inputs share one receive socket: none of them is received
+			for (int i = 0; i < nl; ++i) {
+				say(LOG_ERR, "listener on %s: %s: %s; STREAM_INPUT %d is not received, none of its counters valid",
+				    opt.ifname, step, strerror(err), i);
+			}
+		}
+		if (opt.crf && rxsock_failed(&crf.rx, &step, &err)) {
+			say(LOG_ERR, "CRF input on %s: %s: %s; STREAM_INPUT %u is not received, none of its counters valid",
+			    opt.ifname, step, strerror(err), ccfg.sink);
+		}
+		// the inputs route by the published dynamic maps (listener.c routes), and
+		// the outputs send by theirs (talker.c routes_of)
+		m.maps_supported = opt.listener ? 1u : 0u;
+		m.map_seq = opt.listener ? atomic_load(&ls.map_seq) : 0u;
+		m.talker_maps_supported = opt.talker ? 1u : 0u;
+		m.gptp_rate_ppb = (int64_t)((gptp_time_rate(&clk) - 1.0) * 1e9);
+		m.gptp_residual_ns = clk.residual_ns;
+		m.gptp_calibrated = clk.calibrated;
+		follow_clock_source(&mclock, dp, refs, opt.crf, opt.listener ? (unsigned)nl : 0u, gptp_now(&clk));
+		m.clock.source = mclock.source;
+		m.clock.locked = mclock.locked;
+		m.clock.rate_ppb = media_clock_rate_ppb(&mclock);
+		m.clock.restarts = mclock.restarts;
+		milan_media_begin(media);
+		uint32_t hdr[4];
+		memcpy(hdr, media, sizeof hdr);
+		memcpy((uint8_t *)media + sizeof hdr, (const uint8_t *)&m + sizeof hdr, sizeof m - sizeof hdr);
+		milan_media_end(media);
+		if (!told && tick == 20u) {
+			told = true;
+			if (m.n_talkers > 0) {
+				say(LOG_INFO, "talker transport: %s%s", transports[m.talker[0].transport % 3u],
+				    m.talker[0].huge ? ", umem in 2 MiB pages" : "");
+			}
+			if (m.n_listeners > 0) {
+				say(LOG_INFO, "listener transport: %s%s", transports[m.listener[0].transport % 3u],
+				    m.listener[0].huge ? ", umem in 2 MiB pages" : "");
+			}
+		}
+		if (dump_requested) {
+			dump_requested = 0;
+			report(&m, &clk);
+		}
+		if (tick % 100u == 99u) {
+			loop_report();
+		}
+	}
+	loop_report();
+	if (need_src) {
+		talker_stop(&tk);
+		talker_report(&tk, &m);
+	}
+	if (opt.listener) {
+		listener_stop(&ls);
+		listener_report(&ls, m.listener);
+		playout_stop(&po);
+		playout_report(&po, &m.playout);
+	}
+	if (opt.crf) {
+		crf_rx_stop(&crf);
+		crf_rx_report(&crf, &m.crf);
+	}
+	report(&m, &clk);
+	if (src != NULL) {
+		src->close(src);
+	}
+	if (snk != NULL) {
+		snk->close(snk);
+	}
+	gptp_time_close(&clk);
+	return 0;
+}

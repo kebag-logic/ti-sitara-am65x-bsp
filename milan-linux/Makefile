@@ -1,0 +1,374 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+# SPDX-License-Identifier: Apache-2.0
+#
+# The PocketBeagle 2 USB-to-Milan bridge daemons.
+#
+#   make MILAN_FPGA=<milan-fpga tree at the pinned revision>     # host build
+#   make MILAN_FPGA=... CC=aarch64-linux-gnu-gcc \
+#        CFLAGS=-I<sysroot>/include LDFLAGS=-L<sysroot>/lib       # cross build
+#   make MILAN_FPGA=... check                                     # host tests
+#   make MILAN_FPGA=... LA_AVDECC_SRC=... LA_AVDECC_BUILD=... check-compat
+#   make MILAN_FPGA=... check-milan-roundtrip                     # at Milan's 2 ms PTO
+#   sudo make MILAN_FPGA=... check-xdp                            # AF_XDP steering, as root
+#
+# milan-mediad links alsa-lib: a cross build needs the target's (a sysroot
+# holding alsa/asoundlib.h and libasound.so). check-compat enumerates the
+# entity with la_avdecc's controller (tests/milan-compat/README.md).
+#
+# The Mark II control-plane firmware is compiled from the milan-fpga tree,
+# unmodified, with the flags its own gate uses (sw/firmware/ctrl/test/
+# ctrl_build.py: C11, -Wall -Wextra -Werror -pedantic), and the units the split
+# platform's image links: the portable set (ctrl_build.py PORTABLE, with the
+# TSN stack's ADP, ACMP and MAAP), AECP with its adapter, face and saved-state
+# owner and its bridge (ctrl_srp_image.py aecp_inputs), and the store. Every
+# unit, the firmware's and this directory's, is compiled with the board's shape
+# header force-included, as srp_arms.prepared does for an image
+# (config/srp_entity_gen.h), and with CTRL_HOST_PLATFORM, the define that
+# selects the host platform's row of THE SHAPES (ctrl_loop.h; milan-fpga#983),
+# and CTRL_LOOP_MRP_FIRST, the board's traffic order in the loop: SRP's MSRP and
+# MVRP records, MRPDU builds and polls before ATDECC's (ctrl_loop.h, MRP FIRST,
+# patches/milan-fpga/0016; docs/traffic-priority.md).
+# The Linux side is GNU C11, since it needs the system's socket, epoll and
+# netlink headers. tools/fetch-milan-fpga.sh fetches the pinned tree
+# (milan-fpga.pin); tools/gen-config.sh writes config/ from the board's
+# end-station config.
+
+MILAN_FPGA ?= .milan-fpga
+CC ?= cc
+O ?= build
+PREFIX ?= /usr
+DESTDIR ?=
+
+CTRL := $(MILAN_FPGA)/sw/firmware/ctrl
+NVM := $(MILAN_FPGA)/sw/firmware/ctrl_nvm
+STACK := $(MILAN_FPGA)/third_party/tsn-c-stack
+LWSRP := $(MILAN_FPGA)/third_party/lwSRP
+FW_DIRS := mbx host port loop adp maap acmp app aecp srp
+# config/ holds the generated headers: the AEM image, the shape, the store's shape
+FW_INC := $(addprefix -I$(CTRL)/,$(FW_DIRS)) -I$(STACK)/include -I$(LWSRP)/src/include -I$(LWSRP)/src \
+	-I$(NVM) -Iconfig -DLWSRP_MILAN=1
+SHAPE := -include config/srp_entity_gen.h -DCTRL_HOST_PLATFORM -DCTRL_LOOP_MRP_FIRST
+FW_SRCS := $(addprefix $(CTRL)/,mbx/mbx.c loop/ctrl_loop.c port/ctrl_pool.c port/ctrl_debug.c port/shlan_port.c) \
+	$(STACK)/src/adp.c $(CTRL)/adp/adp_mbx.c $(STACK)/src/maap.c $(CTRL)/maap/maap_mbx.c \
+	$(CTRL)/maap/maap_csr.c $(STACK)/src/acmp.c $(addprefix $(CTRL)/,acmp/acmp_mbx.c acmp/acmp_nvm.c \
+	app/ctrl_app.c host/mbx_model.c) \
+	$(addprefix $(CTRL)/aecp/,aecp.c aecp_commands.c aecp_maps.c aecp_image.c aecp_state.c aecp_mbx.c \
+	aecp_nvm.c aecp_face.c) $(CTRL)/app/ctrl_app_aecp.c \
+	$(CTRL)/srp/srp_mbx.c $(CTRL)/app/ctrl_app_srp.c \
+	$(addprefix $(NVM)/,nvm_klj2.c nvm_store.c)
+FW_OBJS := $(addprefix $(O)/fw/,$(notdir $(FW_SRCS:.c=.o)))
+# SRP's MRP machines: lwSRP at the pin, its Milan build, with its own flags
+# (milan-fpga srp_arms.py LWSRP_SOURCES, twin_fw.py LWSRP_FLAGS)
+LWSRP_SRCS := $(addprefix $(LWSRP)/src/,core/mrp_mad.c core/mrp_pdu.c ports/timer.c modules/msrp.c modules/mvrp.c)
+LWSRP_OBJS := $(addprefix $(O)/lwsrp/,$(notdir $(LWSRP_SRCS:.c=.o)))
+GEN := config/srp_entity_gen.h config/aecp_entity_gen.h config/nvm_shape_gen.h
+
+FW_CFLAGS := -std=c11 -O2 -DNDEBUG -Wall -Wextra -Werror -pedantic $(FW_INC) $(SHAPE)
+LWSRP_CFLAGS := -std=c11 -O2 -Wall -Wextra -Wpedantic $(FW_INC) $(SHAPE)
+OWN_CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc $(FW_INC) $(SHAPE) $(CFLAGS)
+
+CTRLD_SRCS := src/identify.c src/identify_button.c src/milan_ctrld.c src/softfab.c src/gptp_shm.c src/datapath.c src/shmblk.c src/entity_conf.c \
+	src/nvm_file.c src/aecp_far.c src/media.c src/cbs_qdisc.c src/binding_log.c src/crc32.c src/model_update.c
+CTRLD_OBJS := $(addprefix $(O)/,$(notdir $(CTRLD_SRCS:.c=.o)))
+MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/servo.c src/talker_fifo.c src/cushion.c \
+	src/gptp_time.c src/audio_alsa.c src/audio_sim.c src/datapath.c src/media.c src/shmblk.c src/media_clock.c
+MEDIAD_OBJS := $(addprefix $(O)/,$(notdir $(MEDIAD_SRCS:.c=.o)))
+DP_OBJS := $(addprefix $(O)/,milan_dp.o datapath.o media.o shmblk.o gptp_shm.o)
+
+all: $(O)/milan-ctrld $(O)/milan-mediad $(O)/milan-dp $(O)/milan-gptp-watch $(O)/milan-napi $(O)/milan-phyreg
+
+$(CTRL)/mbx/mbx.c:
+	@echo "no milan-fpga tree at MILAN_FPGA=$(MILAN_FPGA): run tools/fetch-milan-fpga.sh" >&2; exit 1
+
+$(O)/fw/%.o: $(GEN) | $(CTRL)/mbx/mbx.c
+	@mkdir -p $(dir $@)
+	$(CC) $(FW_CFLAGS) -c $(filter %/$(notdir $(@:.o=.c)),$(FW_SRCS)) -o $@
+
+$(O)/lwsrp/%.o: $(GEN) | $(CTRL)/mbx/mbx.c
+	@mkdir -p $(dir $@)
+	$(CC) $(LWSRP_CFLAGS) -c $(filter %/$(notdir $(@:.o=.c)),$(LWSRP_SRCS)) -o $@
+
+$(O)/%.o: src/%.c src/*.h $(GEN) | $(CTRL)/mbx/mbx.c
+	@mkdir -p $(dir $@)
+	$(CC) $(OWN_CFLAGS) -c $< -o $@
+
+$(O)/milan-ctrld: $(CTRLD_OBJS) $(FW_OBJS) $(LWSRP_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $^ -lpthread -lrt
+
+$(O)/milan-mediad: $(MEDIAD_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $^ -lasound -lpthread -lm -lrt
+
+$(O)/milan-dp: $(DP_OBJS)
+	$(CC) $(LDFLAGS) -o $@ $^ -lrt
+
+# which kernel thread serves each queue (avb-irq.sh pins them): stands alone
+$(O)/milan-napi: src/napi_list.c
+	@mkdir -p $(O)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror $(CFLAGS) $(LDFLAGS) -o $@ $<
+
+# the PHY's registers (avb-link.sh reads the link policy with it): stands alone
+$(O)/milan-phyreg: src/phy_reg.c
+	@mkdir -p $(O)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror $(CFLAGS) $(LDFLAGS) -o $@ $<
+
+# its reads against a modelled PHY, phylib's accesses coming between the steps
+$(O)/test_phy_reg: tests/test_phy_reg.c src/phy_reg.c
+	@mkdir -p $(O)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -o $@ tests/test_phy_reg.c
+
+check-phyreg: $(O)/test_phy_reg
+	$(O)/test_phy_reg
+
+# the gPTP judge stands alone: it needs neither the firmware nor the daemons
+$(O)/milan-gptp-watch: src/gptp_watch.c
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ $<
+
+# config/ is what the board's end-station config generates at the pinned
+# milan-fpga (tools/gen-config.sh); the generators need the tree's
+# protocol-processor and gptp-processor (tools/fetch-milan-fpga.sh --with-submodules)
+check-config:
+	tools/gen-config.sh --check $(MILAN_FPGA)
+
+# the entity as a la_avdecc 4.3.x controller sees it: a source tree and its
+# CMake build of la_avdecc_controller_static (tests/milan-compat/build.sh)
+check-compat: all
+	tests/milan-compat/build.sh $(LA_AVDECC_SRC) $(LA_AVDECC_BUILD) $(O)/milan-compat
+	tests/milan-compat/run-netns-compat.sh $(O) $(O)/milan-compat config/entity.conf 15
+	tests/milan-compat/run-netns-compat.sh $(O) $(O)/milan-compat config/entity.conf 15 streams
+
+# the round trip at Milan's 2 ms PTO and 0.5 ms playout queues, as the boards
+# run it, through a looping peer with its own 20 ms delay
+# (tests/run-netns-roundtrip.sh). A playout stall longer than its 0.5 ms queue
+# fails it, and a host without real-time scheduling has such stalls, so it is
+# not in check: a run whose failures all follow a playout's underrun (an
+# input's lost frames on A, the peer's playout check on B) is the host's
+check-milan-roundtrip: all
+	tests/run-netns-roundtrip.sh $(O) 10 milan
+
+check: all check-phyreg check-journal check-config check-identify check-identify2 check-identify-integration $(O)/test_media $(O)/test_gptp $(O)/test_clock $(O)/test_xsk $(O)/test_talker_fifo $(O)/test_cushion $(O)/test_binding_log \
+		$(O)/test_audio_sim $(O)/test_audio_alsa $(O)/test_listener_lock $(O)/rxfail.so $(O)/slowsync.so \
+		$(O)/test_softfab_order $(O)/test_loop_order $(O)/test_loop_order_plant
+	$(O)/test_loop_order
+	@if $(O)/test_loop_order_plant; then echo "test_loop_order: the plant passed: the test does not see THE TIERS' order" >&2; \
+		exit 1; else echo "test_loop_order: the plant (THE TIERS' order) fails it, as it must"; fi
+	$(O)/test_media
+	$(O)/test_gptp
+	$(O)/test_clock
+	$(O)/test_listener_lock
+	$(O)/test_xsk
+	$(O)/test_talker_fifo
+	$(O)/test_cushion
+	$(O)/test_binding_log
+	$(O)/test_audio_sim
+	$(O)/test_audio_alsa
+	$(O)/test_listener_rx
+	tests/run-netns.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
+	tests/run-netns-aecp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
+	tests/run-netns-srp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
+	tests/run-netns-srp-unbound.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
+	tests/run-netns-srp-redeclare.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
+	tests/run-netns-srp-leaveall.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
+	tests/run-netns-acmp-bind-probe.sh $(O)/milan-ctrld config/entity.conf
+	tests/run-netns-shaper.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
+	tests/run-netns-counters.sh $(O) config/entity.conf
+	tests/run-netns-medialock.sh $(O) config/entity.conf
+	tests/run-netns-rxfail.sh $(O) config/entity.conf
+	tests/run-netns-softfab.sh $(O)/test_softfab_order
+	tests/run-netns-talker.sh $(O)
+	tests/run-netns-talker-stop.sh $(O)
+	tests/run-netns-listener.sh $(O)
+	tests/run-netns-nvm.sh $(O)
+	tests/run-netns-acmp-stall.sh $(O)
+	tests/run-netns-maap-stall.sh $(O)
+	tests/run-netns-4x4.sh $(O)
+	tests/run-netns-maps.sh $(O)
+	tests/run-netns-tu.sh $(O)
+	tests/run-netns-clock.sh $(O)
+	tests/run-netns-loop.sh $(O)
+	tests/run-netns-roundtrip.sh $(O)
+	tests/run-netns-aecp-storm.sh $(O)/milan-ctrld config/entity.conf
+	tests/run-netns-aecp-mrp-storm.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
+	tests/run-netns-inventory.sh $(O)
+
+$(O)/test_gptp: tests/test_gptp.c src/gptp_time.c src/gptp_shm.c src/gptp_time.h src/gptp_shm.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_gptp.c src/gptp_time.c src/gptp_shm.c -lpthread -lrt
+
+$(O)/test_xsk: tests/test_xsk.c src/xsk.c src/xsk.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_xsk.c
+
+$(O)/test_talker_fifo: tests/test_talker_fifo.c src/talker_fifo.c src/talker_fifo.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_talker_fifo.c src/talker_fifo.c
+
+# the AF_XDP steering program run by the kernel: needs root (tests/run-netns-xdp.sh)
+$(O)/test_xdp_steer: tests/test_xdp_steer.c src/xsk.c src/xsk.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_xdp_steer.c
+
+check-xdp: $(O)/test_xdp_steer
+	tests/run-netns-xdp.sh $(O)/test_xdp_steer
+
+$(O)/test_binding_log: tests/test_binding_log.c src/binding_log.c src/binding_log.h src/crc32.c src/crc32.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_binding_log.c src/binding_log.c src/crc32.c -lpthread
+
+$(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c src/servo.h src/talker_fifo.c src/talker_fifo.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_cushion.c src/cushion.c src/servo.c src/talker_fifo.c -lm
+
+$(O)/test_audio_sim: tests/test_audio_sim.c src/audio_sim.c src/audio_src.h src/gptp_time.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_audio_sim.c src/audio_sim.c -lm -lpthread
+
+# the gadget's pitch controls on alsa-lib's null PCM, their writes replaced by slow ones (the test's own)
+$(O)/test_audio_alsa: tests/test_audio_alsa.c src/audio_alsa.c src/audio_src.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_audio_alsa.c src/audio_alsa.c -lasound -lpthread
+
+$(O)/test_clock: tests/test_clock.c src/media_clock.c src/shmblk.c src/media_clock.h src/shmblk.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_clock.c src/media_clock.c src/shmblk.c -lm -lrt
+
+# the AAF inputs' MEDIA_LOCKED and MEDIA_UNLOCKED: listener.c itself, included by the test, with what it links
+LISTENER_LOCK_SRCS := src/aaf.c src/playout.c src/servo.c src/media_clock.c src/datapath.c src/media.c src/shmblk.c \
+	src/crf_rx.c src/crf.c src/rxsock.c src/xsk.c src/gptp_time.c
+$(O)/test_listener_lock: tests/test_listener_lock.c src/listener.c $(LISTENER_LOCK_SRCS) src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_listener_lock.c $(LISTENER_LOCK_SRCS) -lm -lpthread -lrt
+
+# a medium slow to sync, for the saved state's step 5 (tests/run-netns-nvm.sh), ACMP's answers and MAAP's PROBEs
+# while it stalls (tests/run-netns-acmp-stall.sh, tests/run-netns-maap-stall.sh)
+$(O)/slowsync.so: tests/slowsync.c
+	@mkdir -p $(O)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -shared -fPIC -o $@ $< -ldl
+
+# the soft fabric reads MRP before ATDECC (the traffic order; tests/run-netns-softfab.sh)
+$(O)/test_softfab_order: tests/test_softfab_order.c $(O)/softfab.o $(O)/gptp_shm.o $(O)/fw/mbx_model.o
+	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ $^ -lrt
+
+# the firmware's loop serves MRP before ATDECC (the traffic order; patches/milan-fpga/0016): the loop as
+# milan-ctrld links it, and THE TIERS' loop, built without CTRL_LOOP_MRP_FIRST, which must fail it (the plant)
+LOOP_ORDER_FW := $(O)/fw/mbx.o $(O)/fw/mbx_model.o
+$(O)/test_loop_order: tests/test_loop_order.c $(O)/fw/ctrl_loop.o $(LOOP_ORDER_FW)
+	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ $^
+
+$(O)/plant/ctrl_loop.o: $(GEN) | $(CTRL)/mbx/mbx.c
+	@mkdir -p $(dir $@)
+	$(CC) $(filter-out -DCTRL_LOOP_MRP_FIRST,$(FW_CFLAGS)) -c $(CTRL)/loop/ctrl_loop.c -o $@
+
+$(O)/test_loop_order_plant: tests/test_loop_order.c $(O)/plant/ctrl_loop.o $(LOOP_ORDER_FW)
+	$(CC) $(filter-out -DCTRL_LOOP_MRP_FIRST,$(OWN_CFLAGS)) $(LDFLAGS) -o $@ $^
+
+# a media input's receive socket setup made to fail, one step in one thread (tests/rxfail.py)
+$(O)/rxfail.so: tests/rxfail.c
+	@mkdir -p $(O)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -shared -fPIC -o $@ $< -ldl
+
+$(O)/test_media: tests/test_media.c src/aaf.c src/crf.c src/servo.c src/media.c src/shmblk.c src/aaf.h src/crf.h \
+		src/servo.h src/media.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_media.c src/aaf.c src/crf.c src/servo.c src/media.c src/shmblk.c -lm -lrt
+
+# the AAF inputs' receive path, listener.c itself included by the test, fed
+# replays of the REFERENCE's stream (receiver regression), with what it links
+LISTENER_RX_SRCS := src/aaf.c src/playout.c src/servo.c src/media_clock.c src/datapath.c src/media.c src/shmblk.c \
+	src/crf_rx.c src/crf.c src/rxsock.c src/xsk.c src/gptp_time.c
+check: $(O)/test_listener_rx
+$(O)/test_listener_rx: tests/test_listener_rx.c src/listener.c $(LISTENER_RX_SRCS) src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_listener_rx.c $(LISTENER_RX_SRCS) -lm -lpthread -lrt
+
+install: all
+	install -D -m 0755 $(O)/milan-ctrld $(DESTDIR)$(PREFIX)/sbin/milan-ctrld
+	install -D -m 0755 $(O)/milan-mediad $(DESTDIR)$(PREFIX)/sbin/milan-mediad
+	install -D -m 0755 $(O)/milan-dp $(DESTDIR)$(PREFIX)/sbin/milan-dp
+	install -D -m 0755 $(O)/milan-gptp-watch $(DESTDIR)$(PREFIX)/bin/milan-gptp-watch
+	install -D -m 0755 $(O)/milan-napi $(DESTDIR)$(PREFIX)/sbin/milan-napi
+	install -D -m 0755 $(O)/milan-phyreg $(DESTDIR)$(PREFIX)/sbin/milan-phyreg
+
+clean:
+	rm -rf $(O)
+
+.PHONY: all check check-phyreg check-compat check-config check-milan-roundtrip check-xdp install clean
+
+IDENTIFY_TEST_FW = $(addprefix $(O)/fw/,aecp.o aecp_commands.o aecp_maps.o aecp_image.o aecp_state.o)
+$(O)/test_identify: tests/test_identify.c src/identify_button.c $(IDENTIFY_TEST_FW)
+	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ tests/test_identify.c src/identify_button.c $(IDENTIFY_TEST_FW) -lpthread
+
+check-identify: $(O)/test_identify
+	$(O)/test_identify
+
+$(O)/identify_evdev.so: tests/identify_evdev.c
+	@mkdir -p $(O)
+	$(CC) -std=gnu11 -Wall -Wextra -Werror -shared -fPIC -o $@ $< -ldl
+
+# A refreshed firmware patch must not leave objects with the old core layout.
+$(FW_OBJS) $(CTRLD_OBJS): $(CTRL)/aecp/aecp.h
+$(O)/fw/aecp.o: $(CTRL)/aecp/aecp.c
+
+check-identify-integration: $(O)/milan-ctrld $(O)/identify_evdev.so
+	tests/run-netns-identify.sh $(O)/milan-ctrld $(O)/identify_evdev.so config/entity.conf
+
+.PHONY: check-identify check-identify-integration
+
+$(O)/test_identify_timeout: tests/test_identify_timeout.c tests/test_identify.c src/identify_button.c $(IDENTIFY_TEST_FW)
+	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ tests/test_identify_timeout.c src/identify_button.c $(IDENTIFY_TEST_FW) -lpthread
+
+$(O)/test_identify_led: tests/test_identify_led.c src/identify.c src/identify_button.c $(IDENTIFY_TEST_FW)
+	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ tests/test_identify_led.c src/identify_button.c $(IDENTIFY_TEST_FW) -lpthread
+
+check-identify2: $(O)/test_identify_timeout $(O)/test_identify_led $(O)/test_identify_config
+	$(O)/test_identify_config config/entity.conf
+	$(O)/test_identify_timeout
+	python3 tests/identify_led_fixture.py $(O)/test_identify_led
+
+.PHONY: check-identify2
+
+$(O)/test_identify_config: tests/test_identify_config.c src/entity_conf.c
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ $^
+
+$(O)/journal_driver: tests/journal_driver.c src/model_update.c src/binding_log.c src/crc32.c $(NVM)/nvm_klj2.c src/model_update.h src/binding_log.h $(GEN)
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^) -lpthread
+
+$(O)/journal-removed/nvm_shape_gen.h: config/nvm_shape_gen.h
+	@mkdir -p $(dir $@)
+	sed 's/MILAN_NVM3_N_STREAM_IN 0x5u/MILAN_NVM3_N_STREAM_IN 0x4u/' $< > $@
+
+$(O)/journal_driver_removed: tests/journal_driver.c src/model_update.c src/binding_log.c src/crc32.c $(NVM)/nvm_klj2.c src/model_update.h src/binding_log.h $(GEN) $(O)/journal-removed/nvm_shape_gen.h
+	$(CC) -I$(O)/journal-removed $(OWN_CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^) -lpthread
+
+check-journal: $(O)/journal_driver $(O)/journal_driver_removed
+	python3 tests/journal_migration.py $(O)/journal_driver $(O)/journal_driver_removed
+	python3 tests/journal_init.py
+
+.PHONY: check-journal
+
+$(O)/test_binding_burst: tests/test_binding_burst.c src/binding_log.c src/binding_log.h src/crc32.c src/crc32.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_binding_burst.c src/binding_log.c src/crc32.c -lpthread -Wl,--wrap=fdatasync
+
+check-binding-burst: $(O)/test_binding_burst
+	@d=$$(mktemp -d) || exit 1; $(O)/test_binding_burst "$$d/bindings"
+
+check: check-binding-burst
+
+$(O)/test_talker_recovery: tests/test_talker_recovery.c src/talker.c src/talker.h $(addprefix src/,aaf.c crf.c servo.c talker_fifo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c gptp_shm.c xsk.c)
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(filter-out src/talker.c src/talker.h,$^) -lpthread -lm -lrt
+
+check-talker-recovery: $(O)/test_talker_recovery
+	$(O)/test_talker_recovery
+
+check: check-talker-recovery
+check: check-crf-handoff
+.PHONY: check-crf-handoff
+check-crf-handoff: $(O)/test_crf_handoff
+	$(O)/test_crf_handoff
+$(O)/test_crf_handoff: tests/test_crf_handoff.c src/crf_rx.c src/crf.c src/aaf.c src/media.c src/shmblk.c src/media_clock.c src/datapath.c src/gptp_time.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_crf_handoff.c src/crf.c src/aaf.c src/media.c src/shmblk.c src/media_clock.c src/datapath.c src/gptp_time.c -lm -lpthread -lrt

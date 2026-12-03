@@ -1,0 +1,207 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] srp, app: GET_STREAM_INFO reports what SRP registers and declares: the latency and the failure
+
+Milan v1.2 5.4.2.10.1: a Stream Input registering a matching Talker
+attribute reports its accumulated latency, and while it is a Talker Failed,
+its failure code and bridge ID with MSRP_FAILURE_VALID. 5.4.2.10.2: a Stream
+Output declaring a Talker Failed reports the failure code and bridge ID it
+declares, with MSRP_FAILURE_VALID. The split datapath's face has none of
+them, so they read 0.
+
+SRP keeps them where it keeps the kinds registered: each sink holds the last
+AccumulatedLatency registered of each kind and the Talker Failed's
+FailureInformation (srp_mbx.c keep_registration, from the indications and
+from the registrar walk), and each source holds the FailureInformation it
+declares (declare_sources). The AECP bridge reports them (ctrl_app_aecp.c
+input_srp and output).
+---
+diff --git a/sw/firmware/ctrl/app/ctrl_app_aecp.c b/sw/firmware/ctrl/app/ctrl_app_aecp.c
+index 914a0a1..d9e4bc3 100644
+--- a/sw/firmware/ctrl/app/ctrl_app_aecp.c
++++ b/sw/firmware/ctrl/app/ctrl_app_aecp.c
+@@ -46,11 +46,17 @@ static uint32_t random_value(void *ctx)
+ 	return c->environment->random(c->environment->ctx);
+ }
+ 
++// GET_STREAM_INFO's flags (Milan v1.2 Tables 5.9 and 5.11): MSRP_FAILURE_VALID
++#define STREAM_INFO_MSRP_FAILURE_VALID 0x08000000u
++// The failure code's octet in an SRP FailureInformation, after the 8-octet bridge ID (IEEE 802.1Q-2018 35.2.2.8.7)
++#define FAILURE_CODE_AT 8u
++
+ // What the split datapath's face cannot answer of a STREAM_OUTPUT it reports declaring (its STREAM_DEST_MAC_VALID;
+ // #943; Milan v1.2 5.4.2.10.2, Tables 5.8, 5.11, 5.12): stream_dest_mac is its Talker's MAAP address, the ACMP source
+ // port's that PROBE_TX_RESPONSE carries, and the Listener SRP registers for its stream_id on its interface, as the SRP
+ // delivery reads it, sets REGISTERING whatever its declaration and REGISTERING_FAILED for Asking Failed (IEEE
+-// 802.1Q-2018 35.2.2.7.2). The face leaves both 0 for an output.
++// 802.1Q-2018 35.2.2.7.2). The face leaves both 0 for an output. While SRP declares a Talker Failed for it, its
++// failure code and bridge ID are valid (MSRP_FAILURE_VALID); a failure code is never 0 (Table 35-6).
+ static bool output(struct ctrl_app_aecp *c, uint16_t index, struct aecp_stream_info *v)
+ {
+ 	const struct acmp_config *a = &c->app->acmp.acmp.cfg;
+@@ -63,9 +69,32 @@ static bool output(struct ctrl_app_aecp *c, uint16_t index, struct aecp_stream_i
+ 	v->dest_mac = st.dest_mac_valid ? st.stream.dest_mac : 0u;
+ 	v->flags |= listening && !i->registered[index] ? 0x40u : 0u;
+ 	v->flags_ex = listening ? 1u : 0u;
++	const uint8_t *failure = i != NULL ? i->sources[index].failure_info : NULL;
++	if (failure != NULL && failure[FAILURE_CODE_AT] != 0u) {
++		v->flags |= STREAM_INFO_MSRP_FAILURE_VALID;
++		v->failure_code = failure[FAILURE_CODE_AT];
++		v->failure_bridge_id = wire_be64(failure);
++	}
+ 	return true;
+ }
+ 
++// What SRP registers for a STREAM_INPUT ACMP reports registering (Milan v1.2 5.4.2.10.1): the matching Talker
++// attribute's AccumulatedLatency, and for a Talker Failed its failure code and bridge ID. The face leaves them 0.
++// The board adds no ingress delay of its own to the latency: a frame passes no internal stage, such as a bridge,
++// between the network and its MAC's ingress buffer.
++static void input_srp(const struct ctrl_app_aecp *c, uint16_t index, const struct acmp_sink_view *s,
++		      struct aecp_stream_info *v)
++{
++	const struct acmp_config *a = &c->app->acmp.acmp.cfg;
++	if (c->app->srp == NULL || index >= CTRL_SRP_SINKS || !s->talker_registered) return;
++	const struct srp_sink *k = &c->app->srp->ifs[a->sink_interface[index]].sinks[index];
++	v->latency = s->registering_failed ? k->failed_latency : k->advertise_latency;
++	if (s->registering_failed) {
++		v->failure_code = k->failure_info[FAILURE_CODE_AT];
++		v->failure_bridge_id = wire_be64(k->failure_info);
++	}
++}
++
+ static bool stream(void *ctx, unsigned interface, uint16_t type, uint16_t index, struct aecp_stream_info *v)
+ {
+ 	struct ctrl_app_aecp *c = ctx;
+@@ -82,6 +111,7 @@ static bool stream(void *ctx, unsigned interface, uint16_t type, uint16_t index,
+ 			(s.registering_failed ? 0x08000040u : 0u) |
+ 			(s.bound ? 0x04000006u : 0u) | (s.bound && !s.started ? 8u : 0u);
+ 		v->flags_ex = s.talker_registered ? 1u : 0u;
++		input_srp(c, index, &s, v);
+ 	} else if (!v->brief && (v->flags & 0x10000000u) != 0u) {
+ 		// a STREAM_OUTPUT (the core asks this port of STREAM_INPUTs and STREAM_OUTPUTs alone, aecp_commands.c observe)
+ 		// the face reports declaring, observed whole: undeclared, the face's answer is the fabric's, stream_dest_mac 0
+diff --git a/sw/firmware/ctrl/srp/srp_mbx.c b/sw/firmware/ctrl/srp/srp_mbx.c
+index e8b969e..9d5200b 100644
+--- a/sw/firmware/ctrl/srp/srp_mbx.c
++++ b/sw/firmware/ctrl/srp/srp_mbx.c
+@@ -253,7 +253,19 @@ static void release_held(struct srp_mbx *m, struct srp_held *h)
+ 
+ // Indications copy registration changes only. The filter below closes the
+ // preceding complete wire event, after both halves of an atomic replacement.
+-static void talker_changed(struct srp_interface *i, const struct msrp_talker_adv *v,
++// A matching registration's values, as GET_STREAM_INFO reports them for the sink (Milan v1.2 5.4.2.10.1): its
++// AccumulatedLatency, and a Talker Failed's FailureInformation (failure NULL for a Talker Advertise).
++static void keep_registration(struct srp_sink *s, const struct msrp_talker_adv *v, const uint8_t *failure)
++{
++    if (failure == NULL) {
++        s->advertise_latency = v->accumulated_latency;
++    } else {
++        s->failed_latency = v->accumulated_latency;
++        memcpy(s->failure_info,failure,SRP_FAILURE_BYTES);
++    }
++}
++
++static void talker_changed(struct srp_interface *i, const struct msrp_talker_adv *v, const uint8_t *failure,
+                            uint8_t kind, bool registered)
+ {
+     i->stale = true; // what an indication writes, snapshot copies (#665)
+@@ -266,6 +278,7 @@ static void talker_changed(struct srp_interface *i, const struct msrp_talker_adv
+             s->latest_kind = registered ? kind : s->latest_kind;
+             if (registered && same(s->dest_mac,v->dest_mac,6) && s->vid == v->vlan_id) {
+                 s->registered_kinds |= kind;
++                keep_registration(s,v,failure);
+             }
+         }
+     }
+@@ -281,14 +294,14 @@ static void advertised(struct msrp_ctx *ctx, uint8_t port,
+                        const struct msrp_talker_adv *value, bool is_new)
+ {
+     (void)port; (void)is_new;
+-    talker_changed(from_ctx(ctx),value,2u,true);
++    talker_changed(from_ctx(ctx),value,NULL,2u,true);
+ }
+ 
+ static void failed(struct msrp_ctx *ctx, uint8_t port,
+                    const struct msrp_talker_failed *value, bool is_new)
+ {
+     (void)port; (void)is_new;
+-    talker_changed(from_ctx(ctx),&value->talker,1u,true);
++    talker_changed(from_ctx(ctx),&value->talker,value->failure_info,1u,true);
+ }
+ 
+ static void left(struct msrp_ctx *ctx, uint8_t port, uint8_t type, const void *value)
+@@ -296,7 +309,7 @@ static void left(struct msrp_ctx *ctx, uint8_t port, uint8_t type, const void *v
+     if (type == MSRP_ATTR_TYPE_LISTENER) {
+         listener(ctx,port,value,MSRP_LISTENER_DECL_IGNORE,false);
+     } else if (type == MSRP_ATTR_TYPE_TALKER_ADV || type == MSRP_ATTR_TYPE_TALKER_FAILED) {
+-        talker_changed(from_ctx(ctx),value,type == MSRP_ATTR_TYPE_TALKER_FAILED ? 1u : 2u,false);
++        talker_changed(from_ctx(ctx),value,NULL,type == MSRP_ATTR_TYPE_TALKER_FAILED ? 1u : 2u,false);
+     }
+ }
+ 
+@@ -370,6 +383,7 @@ static bool declare_sources(struct srp_interface *i, unsigned how)
+             } else {
+                 i->talkers &= ~bit;
+                 m->held_cs[n] = SRP_REDECLARE_CS;
++                memset(i->sources[n].failure_info,0,SRP_FAILURE_BYTES);
+             }
+         }
+         if (!admitted) {
+@@ -394,6 +408,8 @@ static bool declare_sources(struct srp_interface *i, unsigned how)
+                 i->talkers |= bit;
+                 i->readdressed &= ~bit;
+                 advertised = admitted;
++                // the declaration's FailureInformation, zero for a Talker Advertise (Milan v1.2 5.4.2.10.2)
++                memcpy(i->sources[n].failure_info,value.failure_info,SRP_FAILURE_BYTES);
+             }
+         }
+         i->admitted[n] = advertised && (i->talkers & bit) != 0u;
+@@ -1009,10 +1025,13 @@ static void registrations(void *ctx, const struct mrp_attr_status *status)
+             if (sink->bound && same(sink->stream_id.bytes,v->stream_id.bytes,8)) {
+                 // the StreamID's, whatever their destination and VID: a final unbinding with both holds the latest
+                 // (#925, srp_mbx_bind)
+-                sink->stream_kinds |= status->attr_type == MSRP_ATTR_TYPE_TALKER_FAILED ? 1u : 2u;
++                const bool failed = status->attr_type == MSRP_ATTR_TYPE_TALKER_FAILED;
++                sink->stream_kinds |= failed ? 1u : 2u;
+                 if (same(sink->dest_mac,v->dest_mac,6) && sink->vid == v->vlan_id) {
+                     // the declaration follows from both kinds once the walk ends (snapshot, listener_kind)
+-                    sink->registered_kinds |= status->attr_type == MSRP_ATTR_TYPE_TALKER_FAILED ? 1u : 2u;
++                    sink->registered_kinds |= failed ? 1u : 2u;
++                    keep_registration(sink,v,failed ? ((const struct msrp_talker_failed *)status->attr_val)->failure_info
++                                                    : NULL);
+                 }
+             }
+         }
+diff --git a/sw/firmware/ctrl/srp/srp_mbx.h b/sw/firmware/ctrl/srp/srp_mbx.h
+index fc41461..d25c094 100644
+--- a/sw/firmware/ctrl/srp/srp_mbx.h
++++ b/sw/firmware/ctrl/srp/srp_mbx.h
+@@ -16,9 +16,15 @@ extern "C" {
+ #endif
+ #include "shish_lan/msrp.h"
+ #include "shish_lan/mvrp.h"
++// IEEE 802.1Q-2018 35.2.2.8.7: a Talker Failed's FailureInformation, the
++// failing bridge's 8-octet identifier, then its failure code
++#define SRP_FAILURE_BYTES 9u
+ struct srp_source {
+     struct msrp_talker_adv value;
+     bool allocated;
++    // The FailureInformation it declares while it declares Talker Failed, zero
++    // otherwise: what its GET_STREAM_INFO reports (Milan v1.2 5.4.2.10.2).
++    uint8_t failure_info[SRP_FAILURE_BYTES];
+ };
+ struct srp_sink {
+     struct msrp_stream_id stream_id;
+@@ -40,6 +46,13 @@ struct srp_sink {
+     // A later receive cannot erase that withdrawal before ACMP consumes it.
+     uint8_t feedback_kind;
+     bool withdrawn;
++    // What the matching registrations carry, for GET_STREAM_INFO (Milan v1.2
++    // 5.4.2.10.1): each kind's AccumulatedLatency, and the Talker Failed's
++    // FailureInformation. They hold the last value registered of each kind;
++    // registered_kinds says which are registered now.
++    uint32_t advertise_latency;
++    uint32_t failed_latency;
++    uint8_t failure_info[SRP_FAILURE_BYTES];
+ };
+ struct srp_mbx;
+ struct srp_interface {

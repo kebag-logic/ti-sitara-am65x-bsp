@@ -1,0 +1,98 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] srp, app: a STREAM_OUTPUT's GET_STREAM_INFO is notified when its Listener registration changes
+
+Milan v1.2 5.4.5.2 and Table 5.22: a change of GET_STREAM_INFO is notified
+to the registered controllers. A STREAM_OUTPUT's REGISTERING and
+REGISTERING_FAILED follow the Listener SRP registers for its stream
+(ctrl_app_aecp.c output), but only a change of its Talker declaration was
+noticed (#936), so a Listener's Ready, Asking Failed or Leave went
+unnotified.
+
+SRP now keeps, per interface, what each source's STREAM_OUTPUT last showed
+of its Listener (shown_registering, shown_asking_failed), and
+srp_mbx_listeners adds each source where either moved to noticed. The SRP
+delivery calls it before it takes noticed, so the AECP bridge raises the
+notice in the next pass, as for a Talker's change.
+---
+diff --git a/sw/firmware/ctrl/app/ctrl_app_srp.c b/sw/firmware/ctrl/app/ctrl_app_srp.c
+index 2b48f3b..1818fd0 100644
+--- a/sw/firmware/ctrl/app/ctrl_app_srp.c
++++ b/sw/firmware/ctrl/app/ctrl_app_srp.c
+@@ -64,11 +64,12 @@ static bool deliver(void *ctx)
+     if (app->srp->loop != &app->loop) {
+         return false;
+     }
+-    // The sources whose Talker declaration SRP changed since this delivery last ran, each its STREAM_OUTPUT's
+-    // GET_STREAM_INFO notice, which the AECP bridge raises in the next pass: so a pass that takes one owes output and
+-    // is not the loop's idle pass (#936; ctrl_loop.h, the polls; Milan v1.2 5.4.5.2, Table 5.22)
++    // The sources whose Talker declaration or registered Listener SRP changed since this delivery last ran, each its
++    // STREAM_OUTPUT's GET_STREAM_INFO notice, which the AECP bridge raises in the next pass: so a pass that takes one
++    // owes output and is not the loop's idle pass (#936; ctrl_loop.h, the polls; Milan v1.2 5.4.5.2, Table 5.22)
+     bool noticed = false;
+     for (unsigned interface = 0; interface < MBX_N_IF; ++interface) {
++        (void)srp_mbx_listeners(app->srp,interface);
+         noticed = noticed || app->srp->ifs[interface].noticed != 0u;
+         app->srp_noticed |= app->srp->ifs[interface].noticed;
+         app->srp->ifs[interface].noticed = 0u;
+diff --git a/sw/firmware/ctrl/srp/srp_mbx.c b/sw/firmware/ctrl/srp/srp_mbx.c
+index efc9168..08ade63 100644
+--- a/sw/firmware/ctrl/srp/srp_mbx.c
++++ b/sw/firmware/ctrl/srp/srp_mbx.c
+@@ -845,6 +845,28 @@ bool srp_mbx_gate(struct srp_mbx *m, unsigned interface, uint32_t valid, uint64_
+     return ok;
+ }
+ 
++bool srp_mbx_listeners(struct srp_mbx *m, unsigned interface)
++{
++    if (!enter(m)) {
++        return false;
++    }
++    const bool ok = m->loop != NULL && interface < MBX_N_IF;
++    if (ok) {
++        struct srp_interface *i = &m->ifs[interface];
++        uint32_t registering = 0u;
++        uint32_t asking_failed = 0u;
++        for (unsigned n = 0; n < CTRL_SRP_SOURCES; ++n) {
++            registering |= (i->listener_present[n] ? 1u : 0u) << n;
++            asking_failed |= (i->listener_present[n] && !i->registered[n] ? 1u : 0u) << n;
++        }
++        i->noticed |= (registering ^ i->shown_registering) | (asking_failed ^ i->shown_asking_failed);
++        i->shown_registering = registering;
++        i->shown_asking_failed = asking_failed;
++    }
++    m->busy = false;
++    return ok;
++}
++
+ // Older output, and the events posted before the record: THE DRAIN's order (ctrl_loop.h) keeps the ring's
+ // position against the events a pass took, so an event posted after a record holds it back no more.
+ static bool rx_order_ready(struct srp_mbx *m)
+diff --git a/sw/firmware/ctrl/srp/srp_mbx.h b/sw/firmware/ctrl/srp/srp_mbx.h
+index 4f701fe..1e3567e 100644
+--- a/sw/firmware/ctrl/srp/srp_mbx.h
++++ b/sw/firmware/ctrl/srp/srp_mbx.h
+@@ -114,6 +114,12 @@ struct srp_interface {
+     uint32_t shown_advertise;
+     uint32_t noticed;
+     uint16_t shown_vid;
++    // What a source's STREAM_OUTPUT GET_STREAM_INFO shows of the Listener SRP registers for its stream (Milan v1.2
++    // 5.4.2.10.2, Table 5.8; ctrl_app_aecp.c output), bit s source s: shown_registering a Listener registered
++    // (REGISTERING), shown_asking_failed one registered Asking Failed (REGISTERING_FAILED), as srp_mbx_listeners last
++    // compared them. It adds the sources where either changed to noticed (Milan v1.2 5.4.5.2, Table 5.22).
++    uint32_t shown_registering;
++    uint32_t shown_asking_failed;
+     // srp_mbx_gate's base at its last call, once one was taken: a call with
+     // that base and the gate it left changes nothing, so it returns at once
+     // (#895). Only srp_mbx_init and srp_mbx_gate write the gate and the
+@@ -229,6 +235,11 @@ bool srp_mbx_bind(struct srp_mbx *m, unsigned interface, unsigned sink,
+ // access. False before attach, after destroy, for an interface out of range
+ // and on reentry, when nothing is recorded.
+ bool srp_mbx_gate(struct srp_mbx *m, unsigned interface, uint32_t valid, uint64_t base);
++// AECP-facing port: each source of interface whose STREAM_OUTPUT now shows another Listener registration than when
++// last compared (shown_registering, shown_asking_failed) is added to noticed. It calls no lwSRP function and makes no
++// mailbox access. False before attach, after destroy, for an interface out of range and on reentry, when nothing
++// is compared.
++bool srp_mbx_listeners(struct srp_mbx *m, unsigned interface);
+ #ifdef __cplusplus
+ }
+ #endif

@@ -1,0 +1,50 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+// SPDX-License-Identifier: Apache-2.0
+//
+// xsk.h - AF_XDP sockets for the media plane's streams, without libbpf.
+//
+// Q8 talker: TX queue 7; shared class-A listener: RX flow 2.
+// Zero-copy RX is enabled only on flow 2 (zc_rx_flows=4); the TX7 socket
+// must not take RX7's interactive traffic. The XDP program redirects AVTP
+// Stream Data (<0x80), including AAF and CRF, only on the selected RX flow.
+// The listener demuxes CRF to crf-rx. Other queues and control subtypes pass
+// to the stack. Packet-socket fallback remains available.
+// The program is attached by a BPF link and detached when the socket closes,
+// or when the process dies.
+//
+// The umems are in 2 MiB pages when the kernel has them reserved (hugepages=
+// on the "ethcap" label), else in 4 KiB pages.
+
+#ifndef MILAN_XSK_H
+#define MILAN_XSK_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define XSK_CHUNK 2048u                 // a TX frame's room in the umem (RX: 4 KiB)
+
+struct xsk;
+
+// A TX socket on queue `qid` of `ifname`. NULL with errno, and the step that
+// failed in *step.
+struct xsk *xsk_tx_open(const char *ifname, unsigned qid, const char **step);
+// Post n frames (copied into the umem) and kick once; the frames posted, which
+// is fewer when the ring or the umem is full.
+unsigned xsk_tx_send(struct xsk *x, const uint8_t *const *frames, const size_t *lens, unsigned n);
+
+// An RX socket on queue `qid` of `ifname` with the steering program attached.
+struct xsk *xsk_rx_open(const char *ifname, unsigned qid, const char **step);
+// Up to `max` received frames: their data and lengths, valid until
+// xsk_rx_release(). 0 when none waits.
+unsigned xsk_rx_peek(struct xsk *x, const uint8_t **frames, size_t *lens, unsigned max);
+// Give the frames xsk_rx_peek() returned back to the kernel.
+void xsk_rx_release(struct xsk *x, unsigned n);
+// Frames the kernel dropped: its ring or fill ring was full (XDP_STATISTICS).
+uint64_t xsk_rx_drops(const struct xsk *x);
+
+bool xsk_zero_copy(const struct xsk *x);
+bool xsk_huge_pages(const struct xsk *x);
+void xsk_close(struct xsk *x);
+
+#endif // MILAN_XSK_H

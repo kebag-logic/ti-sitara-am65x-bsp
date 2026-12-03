@@ -1,0 +1,55 @@
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Subject: [PATCH] AECP: expire IDENTIFY using its advertised reset_time
+
+Use the existing local SET_CONTROL fan-out on expiry, preserve busy work,
+and roll back deadlines with rejected/deferred controller changes.
+
+--- a/sw/firmware/ctrl/aecp/aecp.h
++++ b/sw/firmware/ctrl/aecp/aecp.h
+@@ -378,0 +379,6 @@
++	// Fits one rollback slot: SET_CONTROL commits/undoes timer and value together.
++	struct {
++		uint32_t deadline;
++		uint16_t index;
++		bool armed;
++	} identify_timer;
+--- a/sw/firmware/ctrl/aecp/aecp_internal.h
++++ b/sw/firmware/ctrl/aecp/aecp_internal.h
+@@ -46,0 +47,3 @@
++// Reset the IDENTIFY deadline from CONTROL.reset_time (microseconds).
++void aecp_identify_arm(struct aecp *, const struct aecp_descriptor *, uint16_t index, uint8_t value);
++
+--- a/sw/firmware/ctrl/aecp/aecp.c
++++ b/sw/firmware/ctrl/aecp/aecp.c
+@@ -184,0 +185,4 @@
++	if (a->identify_timer.armed && (!armed || due(deadline, a->identify_timer.deadline))) {
++		deadline = a->identify_timer.deadline;
++		armed = true;
++	}
+@@ -293,0 +298,11 @@
++// IEEE 1722.1-2021 7.2.22: reset_time is uint32 microseconds. Round up to
++// the owner's millisecond clock; zero retains the untimed firmware behavior.
++void aecp_identify_arm(struct aecp *a, const struct aecp_descriptor *d, uint16_t index, uint8_t value)
++{
++	uint32_t us = wire_be32(d->value + 90u);
++	a->identify_timer.armed = value != 0u && us != 0u;
++	a->identify_timer.index = index;
++	a->identify_timer.deadline = now(a) + us / 1000u + (us % 1000u != 0u);
++	arm(a);
++}
++
+@@ -306,0 +322 @@
++	aecp_identify_arm(a, d, index, a->identify);
+@@ -1018,0 +1035,6 @@
++	// Expiry is a local state change: the existing toggle waits for face/egress
++	// availability and sends SET_CONTROL to every registered controller.
++	if (a->identify_timer.armed && a->identify != 0u && due(a->now, a->identify_timer.deadline) &&
++	    aecp_identify_toggle(a, a->identify_timer.index)) {
++		return true;
++	}
+--- a/sw/firmware/ctrl/aecp/aecp_commands.c
++++ b/sw/firmware/ctrl/aecp/aecp_commands.c
+@@ -581,0 +582,3 @@
++		_Static_assert(sizeof a->identify_timer <= sizeof a->keep[0].was, "IDENTIFY timer rollback slot");
++		aecp_keep(a, &a->identify_timer, sizeof a->identify_timer);
++		aecp_identify_arm(a, d, index, in[4]);

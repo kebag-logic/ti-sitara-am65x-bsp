@@ -1,0 +1,63 @@
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Subject: [PATCH] lwSRP: a declaration withdrawn just after the participant's own LeaveAll is still sent as a Leave
+
+mrp_transmit signals rLA! to every Applicant and Registrar once a LeaveAll
+MRPDU is sent. Each Applicant has already taken that LeaveAll as txLA!, so a
+QA Applicant's Join went out in that MRPDU after the LeaveAll and the peer
+registered it. The rLA! then moved the Applicant to VP, as if the Join were
+unsent. A Lv! before the next tx!, within the JoinTime, took VP to VO and
+sent no Leave (IEEE 802.1Q-2018 Table 10-3). The peer kept the registration
+until a later LeaveAll and its LeaveTime, 15 to 20 s.
+
+The qual's es-8.12, es-8.18 and es-8.19 hit this in about 1 withdrawal
+in 100 in the virtual farm. A capture (es-8.18, an UNBIND_RX) shows the
+entity's LeaveAll with the Listener's JoinMt 39 ms before the unbind, then no
+MSRPDU from the entity until its next LeaveAll 13.5 s later, without the
+Listener. The test machine graded "Listener ... still registered 6 s after
+the last action".
+
+The local rLA! now goes to the Registrars alone. An Applicant stays where
+txLA! (or txLAF!) took it, and a Lv! from QA goes to LA and sends the
+Leave at the next tx!. The Registrars see no change: txLA! already took a
+carried attribute's Registrar from IN to LV, and the rLA! still does so
+for the others.
+
+milan-linux's tests/srp-leave-after-leaveall.py (make check) unbinds a
+STREAM_INPUT within the JoinTime after the entity's LeaveAll: without this
+patch the entity sends no Leave in 3 rounds of 3; with it, a Leave in each.
+---
+--- a/third_party/lwSRP/src/core/mrp_mad.c
++++ b/third_party/lwSRP/src/core/mrp_mad.c
+@@ -758,6 +758,15 @@
+     (void)deliver_event_changed(app, ps, ai, ev, port_id, false);
+ }
+ 
++/* Deliver an event to one attribute's Registrar SM alone; its Applicant stays as it is. */
++static void deliver_registrar_event(struct mrp_app *app, struct mrp_attr_inst *ai,
++                                    enum mrp_event ev, uint8_t port_id)
++{
++    enum mrp_reg_state reg_from = ai->reg;
++    (void)reg_event(app, ai, ev, port_id, false);
++    observe(app, ai, ev, port_id, ai->appl, reg_from);
++}
++
+ /* Broadcast an event to all attributes on a port. */
+ static void broadcast_event(struct mrp_app *app, struct mrp_port_state *ps,
+                              enum mrp_event ev, uint8_t port_id)
+@@ -1524,8 +1533,14 @@
+     }
+     if (la) {
+         ps->la = MRP_LA_STATE_PASSIVE;
+-        // 10.7.6.6: the committed sLA also signals rLA locally.
+-        broadcast_event(app, ps, MRP_EVENT_RLA, port_id);
++        // 10.7.6.6: the committed sLA also signals rLA locally. The Registrars take it here. Each Applicant
++        // took this LeaveAll above as txLA! (txLAF! where the MRPDU had no room for it), so this MRPDU carries
++        // after its LeaveAll what the Applicant declares. An rLA! on top would move a QA Applicant to VP, as if
++        // that Join were still unsent; a Lv! before the next tx! would then go to VO and send no Leave
++        // (Table 10-3), and the peer would keep the registration until a later LeaveAll.
++        for (struct mrp_attr_inst *a = ps->attrs; a; a = a->next) {
++            deliver_registrar_event(app, a, MRP_EVENT_RLA, port_id);
++        }
+     }
+     if (ps->periodic_owed) {
+         ps->periodic_owed = false;

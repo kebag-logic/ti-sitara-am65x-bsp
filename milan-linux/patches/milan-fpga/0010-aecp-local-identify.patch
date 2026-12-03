@@ -1,0 +1,54 @@
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Subject: [PATCH] AECP: publish local Identify toggles through registered fan-out
+
+A local button uses the event-loop owner, updates the CONTROL_IDENTIFY
+value and emits an unsolicited SET_CONTROL to all registered controllers.
+Wait for outstanding work and the face acknowledgement; keep the existing
+backpressure and sequence numbering. No synthetic controller or reply.
+
+IEEE 1722.1-2021 7.3.4, 7.5.2; Milan v1.2 5.3.12 and 5.4.5.2.
+The host tests live in milan-linux/tests/test_identify.c and
+identify_integration.py alongside the evdev adapter.
+
+--- a/sw/firmware/ctrl/aecp/aecp.h
++++ b/sw/firmware/ctrl/aecp/aecp.h
+@@ -378,0 +379 @@
++	bool local_identify; // local notice waits for the face commit before fan-out
+@@ -436,0 +438,4 @@
++// Event-loop owner only. False: busy or not an IDENTIFY descriptor; retry later.
++// A local press is not a controller command and is not subject to its lock.
++// On acceptance, update the descriptor and notify every registered controller.
++bool aecp_identify_toggle(struct aecp *, uint16_t index);
+--- a/sw/firmware/ctrl/aecp/aecp.c
++++ b/sw/firmware/ctrl/aecp/aecp.c
+@@ -291,0 +292,25 @@
++}
++
++// IEEE 1722.1-2021 7.3.4 / CONTROL_IDENTIFY, Milan v1.2 5.3.12,
++// 5.4.5.2: local changes use the same SET_CONTROL unsolicited fan-out.
++bool aecp_identify_toggle(struct aecp *a, uint16_t index)
++{
++	if (!aecp_ready(a) || a->waiting || a->start_pending || a->unlocked || !applied(a)) {
++		return false;
++	}
++	struct aecp_descriptor *d = aecp_find(a, a->configuration, 26u, index);
++	if (d == NULL || d->length < 109u || wire_be64(d->value + 82u) != 0x90e0f00000000001ull) {
++		return false;
++	}
++	a->identify = a->identify == 0u ? 255u : 0u;
++	d->value[108] = a->identify;
++	aecp_note(a, AECP_CHANGE_IDENTIFY, 26u, index);
++	header(a, 0, 0, a->cfg.entity_id, 0, 0, 0x18u, 1u);
++	aecp_put16(a->response + 38, 26u);
++	aecp_put16(a->response + 40, index);
++	a->response[42] = a->identify;
++	finish(a, AECP_SUCCESS, 5u);
++	a->response_owed = false; // no fictitious controller, no solicited response
++	a->requester = 0;
++	a->local_identify = true;
++	return true;
+@@ -951,0 +977,4 @@
++	if (a->local_identify) {
++		if (!applied(a)) return true;
++		a->local_identify = false;
++	}

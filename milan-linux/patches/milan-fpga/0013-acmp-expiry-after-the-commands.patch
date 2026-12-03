@@ -1,0 +1,281 @@
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Subject: [PATCH] ACMP adapter: a timer expiry is served after the pass's commands, so no probe of a replaced binding follows its BIND_RX
+
+The loop serves a pass's events before its receive rings (ctrl_loop.c
+ctrl_loop_service: service_events, then service_rx). acmp_mbx.c's on_event
+called acmp_timer_expired at the TIMER event. So when a sink's TMR_NO_RESP
+or TMR_DELAY fell due in the pass that also took a BIND_RX for that sink,
+the core sent the old binding's probe and only then read the BIND_RX. On
+the wire that PROBE_TX_COMMAND followed the BIND_RX_COMMAND by 12 to 61 us.
+A probe carries the binding the BIND_RX before it set (Milan v1.2 Table
+5.33), and the qual's es-8.6 grades this by wire order (analysis 1.3.1). It
+failed once in the virtual farm, on a retry probe to a talker that does not
+answer.
+
+on_event now only notes the current arm's expiry; an expiry with a stale tag
+is still counted and dropped. The pass's poll serves the noted expiry with
+acmp_timer_expired, after its send and redelivery. A BIND_RX taken in the
+same pass then replaces the binding first, and its own probe is the only
+one. The expiry is delivered even when that BIND_RX re-armed the slot: the
+core re-arms from its deadlines, and the fabric's arm it held has fired. The
+poll's order keeps tsn-c-stack's port rule (PORTING.md, "ACMP owed bound"):
+the waiting commands are offered before acmp_timer_expired is served.
+
+The expiry is still served in the pass that takes its event, at the same
+cost. ACMP_MBX_LAT_* and ACMP_MBX_PASS_MAX do not change, and C0 to C12
+pass as they are. milan-fpga's own review of acmp_mbx.h's budgets is still
+needed.
+
+Tests (the host tests' acmp arm):
+- C13ABindThatArrivesWithAProbeExpiryIsServedFirst takes a BIND_RX and the
+  probe timer's expiry in one pass. Without this patch it fails: the probe
+  after the BIND_RX carries talker_unique_id 1, not 2.
+- K4 and K5 also run with the timer probe due in the pass that sends. A
+  probe no longer takes the slot ahead of a command waiting into the next
+  pass, so only that case still shows a missing redelivery. Without it,
+  their mutants acmp-redelivery-takes-no-waiting-record and
+  acmp-redelivery-only-behind-a-kept-command escaped.
+- New mutants: acmp-expiry-served-at-the-event (C13) and
+  acmp-expiry-never-served (B3).
+
+milan-linux's tests/acmp-bind-probe.py (make check) aims a BIND_RX at an
+unanswered binding's 200 ms retry, 40 times. Without this patch, 12 to 26
+of 34 to 38 graded rounds had a stale probe, 30 to 57 us after the BIND, in
+3 runs. With it there were none in 4 runs. A fifth, on a loaded host, had 2
+crossings on the wire, probes already leaving 2 and 10 us after the BIND.
+---
+diff --git a/sw/firmware/ctrl/acmp/acmp_mbx.c b/sw/firmware/ctrl/acmp/acmp_mbx.c
+index 3aa0acd..20eceaa 100644
+--- a/sw/firmware/ctrl/acmp/acmp_mbx.c
++++ b/sw/firmware/ctrl/acmp/acmp_mbx.c
+@@ -143,11 +143,27 @@ static void on_event(void *ctx, const struct mbx_event *ev)
+ 			return;
+ 		}
+ 		i->armed = false;
+-		acmp_timer_expired(&m->acmp, k);
++		i->expired = true;
+ 		return;
+ 	}
+ }
+ 
++// Each slot's current expiry, at the pass's poll, so after its receive service
++// (acmp_mbx.h): a command that reached the ring with it is served first, and no
++// probe of a binding it replaces follows it. The expiry is delivered even when
++// that command re-armed the slot: the core re-arms from its deadlines, and the
++// fabric's arm it holds has fired.
++static void serve_expiries(struct acmp_mbx *m)
++{
++	for (unsigned k = 0; k < MBX_N_IF; ++k) {
++		if (!m->ifs[k].expired) {
++			continue;
++		}
++		m->ifs[k].expired = false;
++		acmp_timer_expired(&m->acmp, k);
++	}
++}
++
+ // THE KEPT COMMAND's redelivery (acmp_mbx.h): the kept record first, then the
+ // records waiting in the acmp ring in arrival order, each to acmp_rx until it
+ // declines one, which is kept, or none is left; at most
+@@ -175,9 +191,10 @@ static void redeliver(struct acmp_mbx *m)
+ }
+ 
+ // One owed frame sent when the egress has room; once that send freed a slot
+-// the redelivery runs, in this pass, so before the next pass's timer service
+-// (tsn-c-stack ACMP-12). True while a frame is still owed, so the loop does
+-// not sleep on it; a kept command is declined only behind owed frames.
++// the redelivery runs, in this pass, so before its timer service and the next
++// pass's (tsn-c-stack ACMP-12). Then the pass's timer expiries. True while a
++// frame is still owed, so the loop does not sleep on it; a kept command is
++// declined only behind owed frames.
+ static bool on_poll(void *ctx)
+ {
+ 	struct acmp_mbx *m = ctx;
+@@ -186,6 +203,7 @@ static bool on_poll(void *ctx)
+ 	if (m->acmp.owed_count < owed) {
+ 		redeliver(m);
+ 	}
++	serve_expiries(m);
+ 	return m->acmp.owed_count != 0u;
+ }
+ 
+diff --git a/sw/firmware/ctrl/acmp/acmp_mbx.h b/sw/firmware/ctrl/acmp/acmp_mbx.h
+index 91ffc12..bcc5805 100644
+--- a/sw/firmware/ctrl/acmp/acmp_mbx.h
++++ b/sw/firmware/ctrl/acmp/acmp_mbx.h
+@@ -20,11 +20,20 @@
+ //                   (mbx_pub_sink_binding)
+ //
+ // and from the loop: the acmp channel's RX records to acmp_rx, the TIMER
+-// event of a slot to acmp_timer_expired when its tag is the current arm's (an
+-// expiry that raced a re-arm or a stop carries an older tag and is counted,
+-// never acted on), and a poll that sends one owed frame per pass and tells
++// event of a slot to acmp_timer_expired, at the pass's poll, when its tag is
++// the current arm's (an expiry that raced a re-arm or a stop carries an older
++// tag and is counted, never acted on), and a poll that sends one owed frame per pass and tells
+ // the loop it still owes one. The env (struct acmp_env) is the integrator's.
+ //
++// THE EXPIRY AFTER THE COMMANDS. The loop serves a pass's events before its
++// records, so a TIMER event is only noted; its acmp_timer_expired runs in the
++// pass's poll, after the redelivery. A BIND_RX taken in the same pass as a
++// probe timer's expiry then replaces the binding first, and the probe that
++// follows it carries its fields (Milan v1.2 Table 5.33). Served at the event,
++// the replaced binding's probe left after the BIND_RX had arrived. The expiry
++// is still served in the pass that takes its event, at the same cost, so the
++// figures below hold as they are.
++//
+ // THE KEPT COMMAND (tsn-c-stack ACMP-12, its port contract "ACMP owed bound").
+ // With every one of the core's ACMP_OWED_MAX frames owed, and for a BIND_RX
+ // with fewer than two free, acmp_rx declines a command for this entity's
+@@ -210,6 +219,7 @@ struct acmp_mbx_if {
+ 	uint16_t tag;           // that arm's tag
+ 	uint16_t tag_seq;       // the last tag issued
+ 	uint32_t stale_expiries;// expiries of an arm that is no longer current
++	bool expired;           // the current arm's expiry, for the pass's poll
+ };
+ 
+ // THE KEPT COMMAND: the record the core declined, until it takes it.
+diff --git a/sw/firmware/ctrl/test/acmp_mutants.py b/sw/firmware/ctrl/test/acmp_mutants.py
+index 9e78527..67a9ae5 100644
+--- a/sw/firmware/ctrl/test/acmp_mutants.py
++++ b/sw/firmware/ctrl/test/acmp_mutants.py
+@@ -715,6 +715,13 @@ MUTANTS = (
+            "\ti->armed = true;\n\tif (!armed) {",
+            "acmp", "AcmpMailbox.B4AnExpiryThatRacedAStopOrAReArmIsDiscarded",
+            "B4 the expiry of a stopped arm is counted"),
++    Mutant("acmp-expiry-served-at-the-event", "acmp/acmp_mbx.c", "\t\ti->armed = false;\n\t\ti->expired = true;",
++           "\t\ti->armed = false;\n\t\tacmp_timer_expired(&m->acmp, k);",
++           "acmp", "AcmpMailbox.C13ABindThatArrivesWithAProbeExpiryIsServedFirst",
++           "C13 every PROBE_TX after the BIND_RX carries its talker_unique_id"),
++    Mutant("acmp-expiry-never-served", "acmp/acmp_mbx.c", "\tserve_expiries(m);\n", "\t(void)serve_expiries;\n",
++           "acmp", "AcmpMailbox.B3TheTimersRunOnTheInterfaceSlot",
++           "B3 the duplicate leaves at 200 ms exactly, on interface 0"),
+     Mutant("acmp-tap-takes-discover", "acmp/acmp_mbx.c",
+            "\tif ((f->bytes[ACMP_HEADER_BYTES + 1u] & 0x0Fu) <= ACMP_ADP_MSG_ENTITY_DEPARTING) {",
+            "\tif ((f->bytes[ACMP_HEADER_BYTES + 1u] & 0x0Fu) <= 2u) {",
+diff --git a/sw/firmware/ctrl/test/test_acmp_mbx.cpp b/sw/firmware/ctrl/test/test_acmp_mbx.cpp
+index a13445d..7628703 100644
+--- a/sw/firmware/ctrl/test/test_acmp_mbx.cpp
++++ b/sw/firmware/ctrl/test/test_acmp_mbx.cpp
+@@ -1012,6 +1012,37 @@ TEST_F(AcmpMailbox, C12AgingIsServedInThePassThatTakesTheExpiry) {
+     }
+ }
+ 
++// A BIND_RX that reaches the acmp ring with a probe timer's expiry, in one pass:
++// the command is served before the expiry, so no PROBE_TX of the binding it
++// replaces follows it on the wire (Milan v1.2 Table 5.33: a probe carries the
++// fields of the BIND_RX before it; the qual's es-8.6 analysis 1.3.1).
++TEST_F(AcmpMailbox, C13ABindThatArrivesWithAProbeExpiryIsServedFirst) {
++    for (unsigned i = 0; i < MBX_N_IF; ++i) {
++        SetUp();
++        const unsigned k = i;
++        bind(k);
++        ASSERT_EQ(core()->sinks[k].state, ACMP_PRB_W_RESP) << "C13 the first probe sent, TMR_NO_RESP armed";
++        to_deadline(i);
++        Pdu rebind = command(spec::MSG_BIND_RX_COMMAND, k, kCtl1, 0x4201);
++        rebind.talker_uid = 2;
++        ASSERT_TRUE(offer(rebind, spec::MULTICAST_MAC, acfg.sink_interface[k])) << "C13 the filter passes the BIND_RX";
++        const std::uint32_t sent = model.tx_sent;
++        static_cast<void>(pass());
++        unsigned probes = 0;
++        for (std::uint32_t f = sent; f < model.tx_sent; ++f) {
++            const Pdu w = wire(f);
++            if (w.msg != spec::MSG_PROBE_TX_COMMAND) {
++                continue;
++            }
++            probes++;
++            EXPECT_EQ(w.talker_uid, 2u) << on_if(i, "C13 every PROBE_TX after the BIND_RX carries its talker_unique_id");
++        }
++        EXPECT_TRUE(probes == 1u && core()->sinks[k].binding.talker_unique_id == 2u &&
++                    core()->sinks[k].state == ACMP_PRB_W_RESP)
++            << on_if(i, "C13 the new binding's probe alone, in the pass that takes both");
++    }
++}
++
+ // ---- E: owed frames through the mailbox, and #653 ----------------------------------------
+ 
+ struct waiter {
+@@ -1341,41 +1372,54 @@ void post_refused_acmp_record() {
+     ch->rx_head = static_cast<std::uint16_t>(ch->rx_head + MBX_RX_HDR_WORDS + (len + 3u) / 4u);
+ }
+ 
++// The timer probe falls due in the second pass, whose poll serves it after that
++// pass's redelivery, or in the third, whose receive service comes before it.
+ TEST_F(AcmpMailbox, K4ACommandBehindFramesThatNeedNoAnswerKeepsItsPass) {
+-    bind(0);
+-    ASSERT_EQ(core()->sinks[0].state, ACMP_PRB_W_RESP);
+-    fill_owed();
+-    const unsigned i = acfg.sink_interface[1];
+-    ASSERT_TRUE(offer(command(spec::MSG_GET_RX_STATE_COMMAND, 1, kCtl1, 0x7501), spec::MULTICAST_MAC, i));
+-    ASSERT_TRUE(offer(no_answer(1, 0x7511), spec::MULTICAST_MAC, i));
+-    ASSERT_TRUE(offer(no_answer(1, 0x7512), spec::MULTICAST_MAC, i));
+-    ASSERT_TRUE(offer(command(spec::MSG_GET_RX_STATE_COMMAND, 1, kCtl1, 0x7502), spec::MULTICAST_MAC, i));
+-    for (unsigned p = 0; p < 5u; ++p) {
+-        static_cast<void>(pass());
++    for (unsigned due = 2u; due <= 3u; ++due) {
++        SetUp();
++        bind(0);
++        ASSERT_EQ(core()->sinks[0].state, ACMP_PRB_W_RESP);
++        fill_owed();
++        const unsigned i = acfg.sink_interface[1];
++        ASSERT_TRUE(offer(command(spec::MSG_GET_RX_STATE_COMMAND, 1, kCtl1, 0x7501), spec::MULTICAST_MAC, i));
++        ASSERT_TRUE(offer(no_answer(1, 0x7511), spec::MULTICAST_MAC, i));
++        ASSERT_TRUE(offer(no_answer(1, 0x7512), spec::MULTICAST_MAC, i));
++        ASSERT_TRUE(offer(command(spec::MSG_GET_RX_STATE_COMMAND, 1, kCtl1, 0x7502), spec::MULTICAST_MAC, i));
++        for (unsigned p = 0; p < 5u; ++p) {
++            static_cast<void>(pass());
++        }
++        ASSERT_NE(app.acmp.kept.len, 0u);
++        const std::vector<unsigned> at = answer_passes({0x7501, 0x7502}, due, acfg.sink_interface[0]);
++        EXPECT_EQ(at[0], ACMP_MBX_KEPT_PASSES) << "K4 the kept command is answered in pass n + 1, probe due in pass "
++                                               << due;
++        EXPECT_EQ(at[1], ACMP_MBX_KEPT_PASSES + 1u)
++            << "K4 the command behind two frames that need no answer in pass n + 1 + f, f = 1, ahead of the timer "
++               "probe that falls due in pass "
++            << due;
+     }
+-    ASSERT_NE(app.acmp.kept.len, 0u);
+-    const std::vector<unsigned> at = answer_passes({0x7501, 0x7502}, 3u, acfg.sink_interface[0]);
+-    EXPECT_EQ(at[0], ACMP_MBX_KEPT_PASSES) << "K4 the kept command is answered in pass n + 1";
+-    EXPECT_EQ(at[1], ACMP_MBX_KEPT_PASSES + 1u)
+-        << "K4 the command behind two frames that need no answer in pass n + 1 + f, f = 1, ahead of the timer probe "
+-           "that falls due in the third pass";
+ }
+ 
++// The timer probe falls due in the first pass, whose poll serves it after that
++// pass's redelivery, or in the second, whose receive service comes before it.
+ TEST_F(AcmpMailbox, K5RecordsBehindTheReceiveBudgetAreOfferedAfterTheSend) {
+-    bind(0);
+-    fill_owed();
+-    for (unsigned p = 0; p < 3u; ++p) {
+-        static_cast<void>(pass());
++    for (unsigned due = 1u; due <= 2u; ++due) {
++        SetUp();
++        bind(0);
++        fill_owed();
++        for (unsigned p = 0; p < 3u; ++p) {
++            static_cast<void>(pass());
++        }
++        ASSERT_EQ(app.acmp.kept.len, 0u);
++        const unsigned i = acfg.sink_interface[1];
++        ASSERT_TRUE(offer(no_answer(1, 0x7611), spec::MULTICAST_MAC, i));
++        ASSERT_TRUE(offer(no_answer(1, 0x7612), spec::MULTICAST_MAC, i));
++        ASSERT_TRUE(offer(command(spec::MSG_GET_RX_STATE_COMMAND, 1, kCtl1, 0x7601), spec::MULTICAST_MAC, i));
++        const std::vector<unsigned> at = answer_passes({0x7601}, due, acfg.sink_interface[0]);
++        EXPECT_EQ(at[0], ACMP_MBX_KEPT_PASSES)
++            << "K5 a command the receive service left waiting is offered after the first send and answered in pass "
++               "n + 1, ahead of the timer probe that falls due in pass "
++            << due;
+     }
+-    ASSERT_EQ(app.acmp.kept.len, 0u);
+-    const unsigned i = acfg.sink_interface[1];
+-    ASSERT_TRUE(offer(no_answer(1, 0x7611), spec::MULTICAST_MAC, i));
+-    ASSERT_TRUE(offer(no_answer(1, 0x7612), spec::MULTICAST_MAC, i));
+-    ASSERT_TRUE(offer(command(spec::MSG_GET_RX_STATE_COMMAND, 1, kCtl1, 0x7601), spec::MULTICAST_MAC, i));
+-    const std::vector<unsigned> at = answer_passes({0x7601}, 2u, acfg.sink_interface[0]);
+-    EXPECT_EQ(at[0], ACMP_MBX_KEPT_PASSES)
+-        << "K5 a command the receive service left waiting is offered after the first send and answered in pass "
+-           "n + 1, ahead of the timer probe that falls due in the second pass";
+ }
+ 
+ TEST_F(AcmpMailbox, K6ARecordTheDriverRefusesEndsTheRedeliveryCounted) {

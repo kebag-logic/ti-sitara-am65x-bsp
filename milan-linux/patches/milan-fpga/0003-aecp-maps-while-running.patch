@@ -1,0 +1,71 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] aecp: a platform that applies output map edits while a stream runs says so in GET_MILAN_INFO
+
+Milan v1.2 5.3.9.1 lets a talker change a STREAM_PORT_OUTPUT's dynamic map
+while its Stream Output streams, and GET_MILAN_INFO's features_flags then set
+TALKER_DYNAMIC_MAPPINGS_WHILE_RUNNING (Table 5.20). IEEE 1722.1-2021 7.4.45
+and 7.4.46 leave which mappings are valid at a time to the vendor.
+
+aecp_config.maps_while_running states it. The map edit's check of an output
+mapping's stream (aecp_maps.c idle) then takes a streaming stream, and
+GET_MILAN_INFO reports the bit. Without it, nothing changes: such an edit is
+BAD_ARGUMENTS, and features_flags is 0.
+---
+diff --git a/sw/firmware/ctrl/aecp/aecp.c b/sw/firmware/ctrl/aecp/aecp.c
+index 9022e12..f5dd907 100644
+--- a/sw/firmware/ctrl/aecp/aecp.c
++++ b/sw/firmware/ctrl/aecp/aecp.c
+@@ -371,8 +371,11 @@ static void mvu(struct aecp *a, const uint8_t *p, size_t bytes)
+ 		unsigned cmd = (unsigned)wire_be16(p + 28) & 0x7fffu;
+ 		a->response[42] &= 0x7fu;
+ 		if (cmd == 0u) {
++			// GET_MILAN_INFO (Milan v1.2 5.4.4.1, Figure 5.4): protocol_version 1, features_flags,
++			// certification_version 0
+ 			memset(a->response + 44, 0, 14u);
+ 			aecp_put32(a->response + 46, 1u);
++			aecp_put32(a->response + 50, a->cfg.maps_while_running ? AECP_TALKER_MAPS_WHILE_RUNNING : 0u);
+ 			body = 20u;
+ 			status = 0u;
+ 		} else if (cmd == 1u || cmd == 2u) {
+diff --git a/sw/firmware/ctrl/aecp/aecp.h b/sw/firmware/ctrl/aecp/aecp.h
+index e403b47..9e07f3a 100644
+--- a/sw/firmware/ctrl/aecp/aecp.h
++++ b/sw/firmware/ctrl/aecp/aecp.h
+@@ -325,7 +325,15 @@ struct aecp_config {
+ 	// 7.4.43; #871): it polls aecp_reboot_due, then fires its reset port.
+ 	// Without one, REBOOT is NOT_IMPLEMENTED, as before.
+ 	bool reboot;
++	// The platform applies a STREAM_PORT_OUTPUT's map edit while its stream
++	// runs (Milan v1.2 5.3.9.1). GET_MILAN_INFO then sets
++	// TALKER_DYNAMIC_MAPPINGS_WHILE_RUNNING (Table 5.20), and an edit is not
++	// refused because its stream is streaming (5.4.2.27, 5.4.2.28). Without it,
++	// such an edit is BAD_ARGUMENTS, as before.
++	bool maps_while_running;
+ };
++// GET_MILAN_INFO's features_flags bit for maps_while_running (Milan v1.2 Table 5.20)
++#define AECP_TALKER_MAPS_WHILE_RUNNING 0x00000002u
+ struct aecp {
+ 	struct aecp_config cfg;
+ 	const struct aecp_ports *ports;
+diff --git a/sw/firmware/ctrl/aecp/aecp_maps.c b/sw/firmware/ctrl/aecp/aecp_maps.c
+index 402c8ca..5f87542 100644
+--- a/sw/firmware/ctrl/aecp/aecp_maps.c
++++ b/sw/firmware/ctrl/aecp/aecp_maps.c
+@@ -125,11 +125,15 @@ static bool legal(struct aecp *a, const struct geometry *g, const struct aecp_ma
+ }
+ 
+ // The check a legal mapping of an output port reads its port for, after every
+-// other of its own: its stream must not be running, observed briefly as a running check (#943).
++// other of its own: its stream must not be running, observed briefly as a running check (#943), unless the
++// platform applies edits to a streaming output (aecp_config.maps_while_running; Milan v1.2 5.4.2.27, 5.4.2.28).
+ static bool idle(struct aecp *a, const struct aecp_descriptor *port, const struct aecp_mapping *r)
+ {
++	if (port->type == 14u || a->cfg.maps_while_running) {
++		return true;
++	}
+ 	struct aecp_stream_info info = {.brief = true};
+-	return port->type == 14u || (aecp_stream_read(a, 6u, r->stream, &info) && !info.running);
++	return aecp_stream_read(a, 6u, r->stream, &info) && !info.running;
+ }
+ 
+ static bool valid(struct aecp *a, const struct aecp_descriptor *port, const struct aecp_mapping *r)

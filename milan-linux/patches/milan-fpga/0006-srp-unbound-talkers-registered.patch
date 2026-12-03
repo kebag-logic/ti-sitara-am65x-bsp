@@ -1,0 +1,67 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] srp: the Talker declarations of StreamIDs no sink binds are registered while the pool has room of their own
+
+The MSRP receive filter registered a Talker's attributes only for StreamIDs a sink binds. So a
+binding made after the Talker's declaration, or after a LeaveAll while unbound, found no
+registration, and declared no Listener Ready until the bridge's next LeaveAll, 10 s and more
+later. A full participant registers every declaration it receives (IEEE 802.1Q-2018 10.7.8).
+
+The filter now registers them too, while the pool has more room than the shape's own attributes
+could take (SRP_POOL_SHAPE_BLOCKS). So the bindings never lack a block, and a later binding finds
+its StreamID's registration at the next walk. Nothing asks for a LeaveAll: a LeaveAll comes only
+from the leavealltimer (10.7.9, Milan v1.2 Table 4.3).
+
+A host platform's pool has 64 blocks of its own for them (SRP_POOL_UNBOUND_BLOCKS). The FPGA's
+has none to spare, so there the filter passes them over as before.
+
+---
+diff -ru a/sw/firmware/ctrl/srp/srp_mbx.c b/sw/firmware/ctrl/srp/srp_mbx.c
+--- a/sw/firmware/ctrl/srp/srp_mbx.c
++++ b/sw/firmware/ctrl/srp/srp_mbx.c
+@@ -443,6 +443,8 @@
+     return done;
+ }
+ 
++static CTRL_CC_INLINE unsigned attribute_room(const struct ctrl_pool *pool);
++
+ static bool interested_msrp(void *ctx, uint8_t port, uint8_t type, const void *value)
+ {
+     (void)port;
+@@ -478,6 +480,11 @@
+                 return true;
+             }
+         }
++        // A Talker no sink binds: registered too while the pool has more room than the shape's own attributes could
++        // take (SRP_POOL_SHAPE_BLOCKS), so the bindings never lack a block. A later binding of the StreamID finds the
++        // registration at its walk, as a full participant would (IEEE 802.1Q-2018 10.7.8), and no LeaveAll is owed
++        // outside the leavealltimer for its Talker to declare again (10.7.9; Milan v1.2 Table 4.3).
++        return attribute_room(shlan_port_pool()) > SRP_POOL_SHAPE_BLOCKS;
+     }
+     return false;
+ }
+diff -ru a/sw/firmware/ctrl/srp/srp_mbx.h b/sw/firmware/ctrl/srp/srp_mbx.h
+--- a/sw/firmware/ctrl/srp/srp_mbx.h
++++ b/sw/firmware/ctrl/srp/srp_mbx.h
+@@ -141,9 +141,21 @@
+ };
+ // Pool counts are derived from the compiled entity shape. The caller owns
+ // the statically declared arena and binds it through shlan_port_bind_pool.
++// The Talker registrations of StreamIDs no sink binds have blocks of their own on a host platform, on top of those
++// the shape's attributes need (SRP_POOL_SHAPE_BLOCKS). The receive filter registers them only from these
++// (interested_msrp), as a full participant registers what it receives (IEEE 802.1Q-2018 10.7.8): a later binding of
++// the StreamID then finds its registration at the next walk, and no LeaveAll is owed outside the leavealltimer
++// (10.7.9). The FPGA's pool has none to spare, and there the filter passes them over as before.
++#ifdef CTRL_HOST_PLATFORM
++#define SRP_POOL_UNBOUND_BLOCKS 64u
++#else
++#define SRP_POOL_UNBOUND_BLOCKS 0u
++#endif
+ #define SRP_POOL_SMALL_BLOCKS (2u * MBX_N_IF)
+-#define SRP_POOL_MEDIUM_BLOCKS ((16u + 3u * CTRL_SRP_SOURCES + 4u * CTRL_SRP_SINKS) * MBX_N_IF)
++#define SRP_POOL_MEDIUM_BLOCKS ((16u + 3u * CTRL_SRP_SOURCES + 4u * CTRL_SRP_SINKS) * MBX_N_IF + SRP_POOL_UNBOUND_BLOCKS)
+ #define SRP_POOL_LARGE_BLOCKS (2u * MBX_N_IF)
++// the medium and large blocks the shape's own attributes may take: every block but the unbound registrations'
++#define SRP_POOL_SHAPE_BLOCKS (SRP_POOL_MEDIUM_BLOCKS - SRP_POOL_UNBOUND_BLOCKS + SRP_POOL_LARGE_BLOCKS)
+ #define SRP_POOL_N_CLASSES 3u
+ #define SRP_POOL_ARENA_BYTES (SRP_POOL_SMALL_BLOCKS * 96u + SRP_POOL_MEDIUM_BLOCKS * 288u + SRP_POOL_LARGE_BLOCKS * 544u)
+ // A StreamID no binding of its interface holds while its Talker Advertise and Talker Failed both stay registered, and

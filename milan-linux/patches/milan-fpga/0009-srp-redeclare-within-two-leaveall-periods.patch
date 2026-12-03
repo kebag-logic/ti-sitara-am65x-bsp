@@ -1,0 +1,50 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] srp: a changed destination's Talker is declared again within two longest LeaveAll periods of its Leave on the wire
+
+When MAAP takes a Talker's destination away, the same StreamID is declared
+again with the new destination only after its Leave has aged out everywhere:
+IEEE 802.1Q-2018 35.2.2.8 asks at least two LeaveAllTime periods (20 s) and
+Milan v1.2 Table 5.3 two LeaveAll periods. The owner's ruling on #951
+(2026-11-21) bounds the gap on the wire by two longest LeaveAll periods, 30 s,
+the JoinTime and THE TRANSMIT's MRPDU inside it. The hold-off of #951, two
+nominal longest periods plus a JoinTime and THE TRANSMIT's MRPDU (30.27 s at
+the board's (1, 5, 5)), puts the declaration on the wire at 30 s and later.
+
+The hold-off becomes two longest periods less half a second, 29.5 s: the gap
+on the wire is the hold-off within a JoinTime and THE TRANSMIT's MRPDU either
+way (0.27 s at (1, 5, 5)), 29.23 to 29.77 s, and a static assertion keeps
+that spread at or over 802.1Q's 20 s and at or under the ruling's 30 s at
+every shape.
+
+This changes #951's count for the board: milan-fpga's srp_talker.cpp
+(ChangedDestinationWaitsTwoLongestLeaveAllPeriods and ...AfterTheLatestLeave)
+and srp_talker_mutants.py (REDECLARE) state the 30 s rule and would fail on
+this tree. The board's build does not build them; upstream, they change with
+the same ruling.
+---
+diff -ru a/sw/firmware/ctrl/srp/srp_mbx.c b/sw/firmware/ctrl/srp/srp_mbx.c
+--- a/sw/firmware/ctrl/srp/srp_mbx.c	2026-12-02 03:45:28.680353591 +0100
++++ b/sw/firmware/ctrl/srp/srp_mbx.c	2026-12-02 03:45:28.691990427 +0100
+@@ -37,11 +37,17 @@
+ #define SRP_LEAVEALL_LONGEST_CS (SRP_LEAVEALL_CS + SRP_LEAVEALL_CS / 2u)
+ // A withdrawn Talker's hold-off, in centiseconds, before its StreamID declares another FirstValue (#895). MSRP does not
+ // support a changed FirstValue on a StreamID: at least two LeaveAllTime periods pass between the Leave and the new
+-// declaration (IEEE 802.1Q-2018 35.2.2.8). The hold-off covers two nominal longest periods, 30 s; two at Milan's
+-// tolerance edge reach 31 s (#951). The count starts at the Leave's request, which leaves at most a JoinTime and
+-// THE TRANSMIT's MRPDU by every source later (hold, CTRL_LOOP_TX_MS, the built design's, held at or over its tx row
+-// at every shape by flip_grade.py --check: rows_tiers.tx_statements, and tx_held at 8x8/1if), so it adds both.
+-#define SRP_REDECLARE_CS (2u * SRP_LEAVEALL_LONGEST_CS + SRP_JOIN_CS + (CTRL_LOOP_TX_MS + 9u) / 10u)
++// declaration (IEEE 802.1Q-2018 35.2.2.8), 20 s, and Milan v1.2 Table 5.3 waits for 2 LeaveAll periods. The owner's
++// ruling on #951 (2026-11-21) bounds the gap on the wire, from the Leave to the new declaration, by two longest
++// LeaveAll periods, 30 s, which two such periods counted before a JoinTime and THE TRANSMIT's MRPDU overrun. The count
++// starts at the Leave's request and ends at the new declaration's, and each leaves at most a JoinTime and THE
++// TRANSMIT's MRPDU by every source later (hold, CTRL_LOOP_TX_MS), so the gap on the wire is the hold-off within that
++// spread either way: the hold-off is two longest periods less half a second, 29.5 s.
++#define SRP_REDECLARE_SPREAD_CS (SRP_JOIN_CS + (CTRL_LOOP_TX_MS + 9u) / 10u)
++#define SRP_REDECLARE_CS (2u * SRP_LEAVEALL_LONGEST_CS - 50u)
++_Static_assert(SRP_REDECLARE_CS >= 2u * SRP_LEAVEALL_CS + SRP_REDECLARE_SPREAD_CS &&
++                   SRP_REDECLARE_CS + SRP_REDECLARE_SPREAD_CS <= 2u * SRP_LEAVEALL_LONGEST_CS,
++               "the Leave-to-declaration gap on the wire stays within 20 s (802.1Q 35.2.2.8) and 30 s (#951)");
+ // Each source's count (srp_mbx.h, held_cs) holds the whole hold-off.
+ _Static_assert(SRP_REDECLARE_CS < 1ul << 8u * sizeof ((struct srp_mbx *)0)->held_cs[0], "held_cs holds the hold-off");
+ // A participant's slot: MSRP then MVRP of each interface.
