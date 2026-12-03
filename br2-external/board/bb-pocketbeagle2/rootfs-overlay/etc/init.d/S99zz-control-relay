@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Run the filtered control-relay service after the USB network exists.
+# Usage: S99zz-control-relay [start|stop|status]; default: status.
+# Requires root, eth0, usb0 and /etc/avb/avb.env.
+# AVB_CONTROL_RELAY=yes enables it; outputs relay status and diagnostics.
+
+# Sorted after S99usb_gadgets: usb0 exists and avb-irq.sh has applied RPS.
+# The service changes neither gadget binding nor physical link state.
+set -eu
+[ ! -r /etc/avb/avb.env ] || . /etc/avb/avb.env
+[ "${AVB_CONTROL_RELAY:-yes}" = yes ] || exit 0
+[ -d /sys/class/net/eth0 ] || exit 0
+# out of a login's cgroup, if start was typed in one (avb-cgroup.sh)
+case "${1:-}" in
+start | restart) /usr/sbin/avb-cgroup.sh daemons $$ || exit 1 ;;
+esac
+exec taskset -c 0 /usr/sbin/control-relay.sh "$@"

@@ -1,4 +1,7 @@
 #!/bin/sh
+# Prepare the Buildroot target tree for boot and installed kernel modules.
+# Usage: post-build.sh TARGET_DIR (called by Buildroot).
+# Inputs: merged overlays and optional KL_MODDIR. Output: updated target files.
 
 # Buildroot post-build for the BeagleBoard.org PocketBeagle 2: make the init
 # scripts + gadget helpers executable, lock down /root/.ssh, and bake the
@@ -13,11 +16,52 @@ TARGET_DIR="$1"
 HERE=$(cd "$(dirname "$0")" && pwd)
 BSP=$(cd "$HERE/../../.." && pwd)          # .../ti-sitara-am65x-bsp
 
-for f in etc/init.d/S99usb_gadgets etc/init.d/S05growrootfs \
-	root/setup_gadgets.sh root/remove_usb.sh usr/sbin/tdm8-uac2.sh; do
+for f in etc/init.d/S99usb_gadgets etc/init.d/S05growrootfs etc/init.d/S95avb etc/init.d/S99bootgood \
+	etc/init.d/S04watchdog etc/init.d/S51cgroups etc/network/if-pre-up.d/avb-pause \
+	root/setup_gadgets.sh root/remove_usb.sh usr/sbin/tdm8-uac2.sh \
+	usr/sbin/avb-gptp.sh usr/sbin/avb-irq.sh usr/sbin/avb-shaper.sh usr/sbin/avb-prio.sh usr/sbin/avb-cgroup.sh usr/sbin/avb-link.sh; do
 	chmod 0755 "$TARGET_DIR/$f" 2>/dev/null || true
 done
-chmod 0644 "$TARGET_DIR/etc/tdm8/tdm8.env" 2>/dev/null || true
+for f in etc/tdm8/tdm8.env etc/avb/avb.env etc/avb/flexptpd.conf etc/avb/uac2-milan.env; do
+	chmod 0644 "$TARGET_DIR/$f" 2>/dev/null || true
+done
+
+# Overlay files that were renamed: Buildroot copies the overlay into target/
+# but never deletes, so the old name would stay and run too.
+rm -f "$TARGET_DIR/etc/init.d/S12watchdog"            # now S04watchdog
+
+# The RAUC A/B card's data partition (issue #27): state that has to survive a
+# slot switch lives there, the Milan saved-state journal among it. nofail: a
+# single-slot card has no fourth partition, and /data is then a plain
+# directory of the root file system.
+mkdir -p "$TARGET_DIR/data"
+if ! grep -q '[[:space:]]/data[[:space:]]' "$TARGET_DIR/etc/fstab"; then
+	printf '/dev/mmcblk1p4\t/data\t\text4\tdefaults,noatime,nofail\t0\t2\n' >> "$TARGET_DIR/etc/fstab"
+fi
+# Saved state (the journal, a generated USB serial) is in /var/lib/milan, a
+# link into the data partition that both slots share. Its writers create the target.
+DATA_DIR=/data
+mkdir -p "$TARGET_DIR/var/lib"
+ln -sfn "$DATA_DIR/milan" "$TARGET_DIR/var/lib/milan"
+
+# gPTP is flexptpd, started by S95avb (avb-gptp.sh) after the shaper, since
+# changing the CPSW TX channels takes eth0 down. linuxptp is not in the image;
+# should a configuration bring it back, its stock S65ptp4l and S66phc2sys
+# (UDPv4, end-to-end: not gPTP) must not run, so they are removed.
+rm -f "$TARGET_DIR/etc/init.d/S65ptp4l" "$TARGET_DIR/etc/init.d/S66phc2sys"
+
+# The serial console's getty in the "sessions" cgroup (avb-cgroup.sh), so a
+# console login runs on CPU 0 alone, as an ssh one does. Buildroot writes the
+# "# GENERIC_SERIAL" line anew on each build, before this runs. Idempotent.
+INITTAB="$TARGET_DIR/etc/inittab"
+if [ -f "$INITTAB" ] && ! grep -q 'avb-cgroup.sh exec sessions /sbin/getty' "$INITTAB"; then
+	sed -i -E 's~^([^#:]*::respawn:)(/sbin/getty .*# GENERIC_SERIAL)$~\1/usr/sbin/avb-cgroup.sh exec sessions \2~' "$INITTAB"
+	if grep -q 'avb-cgroup.sh exec sessions /sbin/getty' "$INITTAB"; then
+		echo "post-build: the serial console's getty starts in the sessions cgroup"
+	else
+		echo "post-build: no GENERIC_SERIAL getty in inittab, console logins are not confined" >&2
+	fi
+fi
 
 # sshd StrictModes: key-based root login needs 0700 dir + 0600 authorized_keys
 chmod 0700 "$TARGET_DIR/root/.ssh" 2>/dev/null || true
@@ -62,3 +106,13 @@ if [ "$KL_MODDIR" != none ] && [ -d "$KL_MODDIR" ]; then
 		echo "post-build: installed kernel modules for $name"
 	done
 fi
+
+# A public root filesystem contains no deployed host keys or access grants.
+find "$TARGET_DIR/etc/ssh" -maxdepth 1 -name 'ssh_host_*' -exec rm -f {} +
+rm -f "$TARGET_DIR/root/.ssh/authorized_keys"
+sed -i '/^[[:space:]]*AuthorizedKeysFile[[:space:]]/d' "$SSHD_CONFIG"
+printf '\nAuthorizedKeysFile /data/etc/ssh/authorized_keys\n' >> "$SSHD_CONFIG"
+printf 'bosphorus\n' > "$TARGET_DIR/etc/hostname"
+sed -i 's/^127\.0\.1\.1.*/127.0.1.1\tbosphorus/' "$TARGET_DIR/etc/hosts"
+chmod 0755 "$TARGET_DIR/usr/sbin/bridge-provision.sh" "$TARGET_DIR/etc/init.d/S02provision"
+python3 "$BSP/tools/version.py" stamp --target "$TARGET_DIR"

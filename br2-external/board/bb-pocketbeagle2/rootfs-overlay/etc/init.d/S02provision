@@ -1,0 +1,7 @@
+#!/bin/sh
+# Initialize persistent board configuration before networking and SSH.
+case "$1" in
+start) /usr/sbin/bridge-provision.sh ;;
+stop) : ;;
+*) echo "Usage: $0 {start|stop}" >&2; exit 1 ;;
+esac

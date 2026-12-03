@@ -1,0 +1,584 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: RX steering by EtherType and priority, and no DSCP priority
+
+ethtool -N IF flow-type ether [proto TYPE] [vlan PCP<<13 m 0x1fff] action FLOW,
+beside 0008's destination rules. The rule's classifier entry matches an ALE
+EtherType entry (AM62x TRM Table 12-154), which the rule adds, and the frame's
+priority, either or both. So AVTP's unicast AECP can take ATDECC's RX flow, and
+class A, AVTP at PCP 3, stays on its own. The VLAN walks of cpsw_ale.c now skip
+the VLAN-type entries that are no VLAN: an EtherType entry read as VLAN 0, the
+low bits of its type as VLAN 0's member list.
+
+The port no longer takes an IP frame's priority from its DSCP, unless
+ti_am65_cpsw_nuss.dscp_map=1. The priority the classifier goes by is the tag's
+PCP, else the port's default, so an IP sender's marking (CS6, EF, AF2x) cannot
+move its frames onto gPTP's, ATDECC's or the streams' RX flow.
+The fallback maps every PCP to best effort (flow 1, or 0 with one flow).
+Protected flows require an explicit EtherType rule; a tagged IP frame cannot
+borrow the stream flow by marking PCP 3, even if the DSCP map is enabled.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.h
+@@ -172,19 +172,24 @@
+ 	struct am65_cpsw_common *common;
+ };
+ 
+-/* RX steering by destination address: `ethtool -N IF flow-type ether dst MAC [vlan VID m 0xf000] action FLOW`.
++/* RX steering by destination address, `ethtool -N IF flow-type ether dst MAC [vlan VID m 0xf000] action FLOW`, or by
++ * EtherType and priority, `ethtool -N IF flow-type ether [proto TYPE] [vlan PCP<<13 m 0x1fff] action FLOW`.
+  * Rule location L is ALE classifier (policer) entry num_policers - 1 - L, above the 8 PCP entries of the default map,
+- * so it overrides them for its address.
++ * so it overrides them for what it matches, and a lower location overrides a higher one.
+  */
+ #define AM65_CPSW_PCP_CLASSIFIERS	8
+ #define AM65_CPSW_MAX_STEER		24
+ 
+ struct am65_cpsw_steer_rule {
+ 	bool	used;
+-	u8	addr[ETH_ALEN];
++	u8	addr[ETH_ALEN];	/* zero: the rule goes by EtherType and priority */
+ 	u16	vid;		/* 0: the ALE address entry without a VLAN */
++	u16	proto;		/* the EtherType, when it goes by one; 0: any */
++	s8	pcp;		/* the priority it matches, or -1: any */
+ 	u32	flow;
+-	int	ale_idx;	/* the ALE entry the classifier names, or -1 (not in the hardware: the ALE table is full) */
++	int	ale_idx;	/* the ALE entry the classifier names (the address's or the EtherType's), or -1: not in
++				 * the hardware, the ALE table is full (or none needed: a rule by priority only)
++				 */
+ };
+ 
+ struct am65_cpsw_common {
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -176,6 +176,14 @@
+ static unsigned int zc_rx_flows = BIT(2) | BIT(3);
+ module_param(zc_rx_flows, uint, 0444);
+ MODULE_PARM_DESC(zc_rx_flows, "RX flows AF_XDP zero-copy receive may take (bitmask, default 0xc: flows 2 and 3)");
++
++/* An IP frame's DSCP as its receive priority (RFC 8325, am65_cpsw_port_enable_dscp_map), which the ALE classifier and
++ * so the RX flows go by. Off by default: a frame's priority is its tag's PCP, else the port's default, and an IP
++ * sender's marking (CS6, EF, AF21...) cannot move its frames onto another traffic's RX flow.
++ */
++static bool dscp_map;
++module_param(dscp_map, bool, 0444);
++MODULE_PARM_DESC(dscp_map, "Map an IP frame's DSCP to its RX priority, which the RX flows go by (RFC 8325; default off)");
+ 
+ /* umem buffers handed to the hardware per refill batch */
+ #define AM65_CPSW_XSK_RX_BATCH	32
+@@ -298,6 +306,16 @@
+ 	writel(val, slave->port_base + AM65_CPSW_PORTN_REG_CTL);
+ }
+ 
++/* the port takes no priority from an IP frame's DSCP (dscp_map off) */
++static void am65_cpsw_port_disable_dscp_map(struct am65_cpsw_port *slave)
++{
++	u32 val;
++
++	val = readl(slave->port_base + AM65_CPSW_PORTN_REG_CTL);
++	val &= ~(AM65_CPSW_PN_REG_CTL_DSCP_IPV4_EN | AM65_CPSW_PN_REG_CTL_DSCP_IPV6_EN);
++	writel(val, slave->port_base + AM65_CPSW_PORTN_REG_CTL);
++}
++
+ static void am65_cpsw_sl_ctl_reset(struct am65_cpsw_port *port)
+ {
+ 	cpsw_sl_reset(port->slave.mac_sl, 100);
+@@ -419,32 +437,52 @@
+ 	return cpsw_ale_get_num_policers(common->ale) - 1 - loc;
+ }
+ 
++/* a rule that names an ALE table entry: an address's, or an EtherType's (a rule by priority only names none) */
++static bool am65_cpsw_steer_names_entry(struct am65_cpsw_steer_rule *r)
++{
++	return r->proto || !is_zero_ether_addr(r->addr);
++}
++
+ /* the port's address lock held */
+ static void am65_cpsw_steer_apply(struct am65_cpsw_common *common, u32 loc)
+ {
+ 	struct am65_cpsw_steer_rule *r = &common->steer[loc];
+ 	u32 pidx = am65_cpsw_steer_policer(common, loc);
+ 	int flags = r->vid ? ALE_VLAN : 0;
+-	int idx;
++	int dst_idx = -1, etype_idx = -1;
+ 
+ 	if (!r->used) {
+-		cpsw_ale_policer_set_dst_thread(common->ale, pidx, -1, 0);
++		cpsw_ale_policer_set_thread(common->ale, pidx, -1, -1, -1, 0);
+ 		r->ale_idx = -1;
+ 		return;
+ 	}
+ 
+-	idx = cpsw_ale_find_addr(common->ale, r->addr, r->vid);
+-	if (idx < 0) {
+-		if (is_multicast_ether_addr(r->addr))
+-			cpsw_ale_add_mcast(common->ale, r->addr, ALE_PORT_HOST, flags, r->vid, 0);
+-		else
+-			cpsw_ale_add_ucast(common->ale, r->addr, HOST_PORT_NUM, flags, r->vid);
+-
+-		idx = cpsw_ale_find_addr(common->ale, r->addr, r->vid);
+-	}
+-
+-	r->ale_idx = idx;
+-	cpsw_ale_policer_set_dst_thread(common->ale, pidx, idx, r->flow);
++	if (r->proto) {
++		/* added again, as an address entry is, after the ALE table was cleared */
++		etype_idx = cpsw_ale_add_ethertype(common->ale, r->proto);
++		r->ale_idx = etype_idx;
++	} else if (!is_zero_ether_addr(r->addr)) {
++		dst_idx = cpsw_ale_find_addr(common->ale, r->addr, r->vid);
++		if (dst_idx < 0) {
++			if (is_multicast_ether_addr(r->addr))
++				cpsw_ale_add_mcast(common->ale, r->addr, ALE_PORT_HOST, flags, r->vid, 0);
++			else
++				cpsw_ale_add_ucast(common->ale, r->addr, HOST_PORT_NUM, flags, r->vid);
++
++			dst_idx = cpsw_ale_find_addr(common->ale, r->addr, r->vid);
++		}
++		r->ale_idx = dst_idx;
++	} else {
++		r->ale_idx = -1;
++	}
++
++	/* the ALE table had no entry free for the rule's: not in the hardware, rather than matching more than asked */
++	if (am65_cpsw_steer_names_entry(r) && r->ale_idx < 0) {
++		cpsw_ale_policer_set_thread(common->ale, pidx, -1, -1, -1, 0);
++		return;
++	}
++
++	cpsw_ale_policer_set_thread(common->ale, pidx, dst_idx, etype_idx, r->pcp, r->flow);
+ }
+ 
+ static void am65_cpsw_steer_sync(struct am65_cpsw_common *common)
+@@ -469,18 +507,49 @@
+ 	return false;
+ }
+ 
++/* the ALE entry r added and nothing names any longer (r no longer used; the port's address lock held) */
++static void am65_cpsw_steer_release(struct net_device *ndev, struct am65_cpsw_steer_rule *r)
++{
++	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
++	u32 i, max = am65_cpsw_steer_max(common);
++
++	if (r->proto) {
++		for (i = 0; i < max; i++) {
++			if (common->steer[i].used && common->steer[i].proto == r->proto)
++				return;
++		}
++		cpsw_ale_del_ethertype(common->ale, r->proto);
++		return;
++	}
++
++	/* the multicast entry this rule added, unless the stack joined the group itself */
++	if (is_multicast_ether_addr(r->addr) && !am65_cpsw_steer_in_mc_list(ndev, r->addr))
++		cpsw_ale_del_mcast(common->ale, r->addr, 0, r->vid ? ALE_VLAN : 0, r->vid);
++}
++
+ static void am65_cpsw_steer_to_fs(struct am65_cpsw_steer_rule *r, u32 loc,
+ 				  struct ethtool_rx_flow_spec *fs)
+ {
+ 	memset(fs, 0, sizeof(*fs));
+ 	fs->flow_type = ETHER_FLOW;
+-	ether_addr_copy(fs->h_u.ether_spec.h_dest, r->addr);
+-	eth_broadcast_addr(fs->m_u.ether_spec.h_dest);
++	if (!is_zero_ether_addr(r->addr)) {
++		ether_addr_copy(fs->h_u.ether_spec.h_dest, r->addr);
++		eth_broadcast_addr(fs->m_u.ether_spec.h_dest);
++	}
++
++	if (r->proto) {
++		fs->h_u.ether_spec.h_proto = htons(r->proto);
++		fs->m_u.ether_spec.h_proto = htons(0xffff);
++	}
+ 
+ 	if (r->vid) {
+ 		fs->flow_type |= FLOW_EXT;
+ 		fs->h_ext.vlan_tci = htons(r->vid);
+ 		fs->m_ext.vlan_tci = htons(VLAN_VID_MASK);
++	} else if (r->pcp >= 0) {
++		fs->flow_type |= FLOW_EXT;
++		fs->h_ext.vlan_tci = htons((u16)r->pcp << VLAN_PRIO_SHIFT);
++		fs->m_ext.vlan_tci = htons(VLAN_PRIO_MASK);
+ 	}
+ 
+ 	fs->ring_cookie = r->flow;
+@@ -545,24 +614,53 @@
+ 	struct ethhdr *v = &fs->h_u.ether_spec;
+ 	u32 max = am65_cpsw_steer_max(common);
+ 	struct am65_cpsw_steer_rule *r;
++	u8 addr[ETH_ALEN];
+ 	u32 loc, flow, i;
+-	u16 vid = 0;
++	u16 vid = 0, proto = 0;
++	s8 pcp = -1;
++	bool by_dst;
+ 
+ 	if (!max)
+ 		return -EOPNOTSUPP;
+ 
+-	/* only "flow-type ether dst MAC [vlan VID m 0xf000] action FLOW" */
+-	if ((fs->flow_type & ~FLOW_EXT) != ETHER_FLOW || !is_broadcast_ether_addr(m->h_dest) ||
+-	    !is_zero_ether_addr(m->h_source) || m->h_proto || is_zero_ether_addr(v->h_dest))
++	/* only "flow-type ether dst MAC [vlan VID m 0xf000] action FLOW" and
++	 * "flow-type ether [proto TYPE] [vlan PCP<<13 m 0x1fff] action FLOW", the latter with one match at least
++	 */
++	if ((fs->flow_type & ~FLOW_EXT) != ETHER_FLOW || !is_zero_ether_addr(m->h_source))
+ 		return -EOPNOTSUPP;
+ 
++	by_dst = !is_zero_ether_addr(m->h_dest);
++	if (by_dst && (!is_broadcast_ether_addr(m->h_dest) || m->h_proto || is_zero_ether_addr(v->h_dest)))
++		return -EOPNOTSUPP;
++
++	if (m->h_proto) {
++		if (m->h_proto != htons(0xffff) || !v->h_proto)
++			return -EOPNOTSUPP;
++
++		proto = ntohs(v->h_proto);
++	}
++
+ 	if (fs->flow_type & FLOW_EXT) {
+-		if (fs->m_ext.vlan_etype || fs->m_ext.data[0] || fs->m_ext.data[1] ||
+-		    ntohs(fs->m_ext.vlan_tci) != VLAN_VID_MASK)
++		u16 tci_mask = ntohs(fs->m_ext.vlan_tci);
++
++		if (fs->m_ext.vlan_etype || fs->m_ext.data[0] || fs->m_ext.data[1])
+ 			return -EOPNOTSUPP;
+ 
+-		vid = ntohs(fs->h_ext.vlan_tci) & VLAN_VID_MASK;
+-	}
++		if (by_dst && tci_mask == VLAN_VID_MASK)
++			vid = ntohs(fs->h_ext.vlan_tci) & VLAN_VID_MASK;
++		else if (!by_dst && tci_mask == VLAN_PRIO_MASK)
++			pcp = (ntohs(fs->h_ext.vlan_tci) & VLAN_PRIO_MASK) >> VLAN_PRIO_SHIFT;
++		else
++			return -EOPNOTSUPP;
++	}
++
++	if (!by_dst && !proto && pcp < 0)
++		return -EOPNOTSUPP;
++
++	if (by_dst)
++		ether_addr_copy(addr, v->h_dest);
++	else
++		eth_zero_addr(addr);
+ 
+ 	if (fs->ring_cookie == RX_CLS_FLOW_DISC || ethtool_get_flow_spec_ring_vf(fs->ring_cookie))
+ 		return -EOPNOTSUPP;
+@@ -573,10 +671,10 @@
+ 
+ 	netif_addr_lock_bh(ndev);
+ 
+-	/* one rule per address and VLAN */
++	/* one rule per match: address and VLAN, or EtherType and priority */
+ 	for (i = 0; i < max; i++) {
+ 		r = &common->steer[i];
+-		if (r->used && r->vid == vid && ether_addr_equal(r->addr, v->h_dest) &&
++		if (r->used && r->vid == vid && r->proto == proto && r->pcp == pcp && ether_addr_equal(r->addr, addr) &&
+ 		    !(fs->location == i)) {
+ 			netif_addr_unlock_bh(ndev);
+ 			return -EEXIST;
+@@ -595,18 +693,33 @@
+ 	}
+ 
+ 	r = &common->steer[loc];
++	if (r->used) {
++		/* replaced: what the rule there named and the new one does not */
++		struct am65_cpsw_steer_rule old = *r;
++
++		r->used = false;
++		am65_cpsw_steer_release(ndev, &old);
++	}
++
+ 	r->used = true;
+-	ether_addr_copy(r->addr, v->h_dest);
++	ether_addr_copy(r->addr, addr);
+ 	r->vid = vid;
++	r->proto = proto;
++	r->pcp = pcp;
+ 	r->flow = flow;
+ 	am65_cpsw_steer_apply(common, loc);
+ 	fs->location = loc;
+ 
+ 	netif_addr_unlock_bh(ndev);
+ 
+-	if (r->ale_idx < 0)
+-		netdev_warn(ndev, "RX steering rule %u (%pM): no ALE entry free, not in the hardware yet\n",
+-			    loc, r->addr);
++	if (am65_cpsw_steer_names_entry(r) && r->ale_idx < 0) {
++		if (proto)
++			netdev_warn(ndev, "RX steering rule %u (EtherType 0x%04x): no ALE entry free, not in the hardware yet\n",
++				    loc, proto);
++		else
++			netdev_warn(ndev, "RX steering rule %u (%pM): no ALE entry free, not in the hardware yet\n",
++				    loc, r->addr);
++	}
+ 
+ 	return 0;
+ }
+@@ -629,10 +742,7 @@
+ 
+ 	r->used = false;
+ 	am65_cpsw_steer_apply(common, loc);
+-
+-	/* the multicast entry this rule added, unless the stack joined the group itself */
+-	if (is_multicast_ether_addr(r->addr) && !am65_cpsw_steer_in_mc_list(ndev, r->addr))
+-		cpsw_ale_del_mcast(common->ale, r->addr, 0, r->vid ? ALE_VLAN : 0, r->vid);
++	am65_cpsw_steer_release(ndev, r);
+ 
+ 	netif_addr_unlock_bh(ndev);
+ 
+@@ -1479,7 +1589,10 @@
+ 	}
+ 
+ 	am65_cpsw_port_set_sl_mac(port, ndev->dev_addr);
+-	am65_cpsw_port_enable_dscp_map(port);
++	if (dscp_map)
++		am65_cpsw_port_enable_dscp_map(port);
++	else
++		am65_cpsw_port_disable_dscp_map(port);
+ 
+ 	if (common->is_emac_mode)
+ 		am65_cpsw_init_port_emac_ale(port);
+--- a/drivers/net/ethernet/ti/cpsw_ale.h
++++ b/drivers/net/ethernet/ti/cpsw_ale.h
+@@ -199,8 +199,11 @@
+ void cpsw_ale_set_unreg_mcast(struct cpsw_ale *ale, int unreg_mcast_mask,
+ 			      bool add);
+ void cpsw_ale_classifier_setup_default(struct cpsw_ale *ale, int num_rx_ch);
+-void cpsw_ale_policer_set_dst_thread(struct cpsw_ale *ale, u32 idx, int ale_idx, u32 thread_id);
++void cpsw_ale_policer_set_thread(struct cpsw_ale *ale, u32 idx, int dst_idx, int etype_idx, int pri,
++				 u32 thread_id);
+ u32 cpsw_ale_get_num_policers(struct cpsw_ale *ale);
+ int cpsw_ale_find_addr(struct cpsw_ale *ale, const u8 *addr, u16 vid);
++int cpsw_ale_add_ethertype(struct cpsw_ale *ale, u16 ethertype);
++void cpsw_ale_del_ethertype(struct cpsw_ale *ale, u16 ethertype);
+ 
+ #endif
+--- a/drivers/net/ethernet/ti/cpsw_ale.c
++++ b/drivers/net/ethernet/ti/cpsw_ale.c
+@@ -254,6 +254,22 @@
+ DEFINE_ALE_FIELD_SET(secure,		64,     1)
+ DEFINE_ALE_FIELD_GET(mcast,		40,	1)
+ 
++/* A VLAN-type entry (ALE_TYPE_VLAN) is one of several kinds, by bits 64:62 (AM62x TRM 12.3.1.4.6.1.9.7-12): an inner
++ * VLAN (0), an outer VLAN (2), an EtherType (4, the type in bits 15:0), an IPv4 address (6) or half an IPv6 one. The
++ * VLAN code here writes inner VLANs only and must take no other kind for one: an EtherType entry would read as VLAN 0,
++ * the low bits of its EtherType as VLAN 0's member list.
++ */
++DEFINE_ALE_FIELD(vlan_kind,		62,	3)
++DEFINE_ALE_FIELD(ethertype,		0,	16)
++#define ALE_VLAN_KIND_INNER		0
++#define ALE_VLAN_KIND_ETHERTYPE		4
++
++static bool cpsw_ale_is_vlan(u32 *ale_entry)
++{
++	return cpsw_ale_get_entry_type(ale_entry) == ALE_TYPE_VLAN &&
++	       cpsw_ale_get_vlan_kind(ale_entry) == ALE_VLAN_KIND_INNER;
++}
++
+ #define NU_VLAN_UNREG_MCAST_IDX	1
+ 
+ static int cpsw_ale_entry_get_fld(struct cpsw_ale *ale,
+@@ -412,12 +428,11 @@
+ static int cpsw_ale_match_vlan(struct cpsw_ale *ale, u16 vid)
+ {
+ 	u32 ale_entry[ALE_ENTRY_WORDS];
+-	int type, idx;
++	int idx;
+ 
+ 	for (idx = 0; idx < ale->params.ale_entries; idx++) {
+ 		cpsw_ale_read(ale, idx, ale_entry);
+-		type = cpsw_ale_get_entry_type(ale_entry);
+-		if (type != ALE_TYPE_VLAN)
++		if (!cpsw_ale_is_vlan(ale_entry))
+ 			continue;
+ 		if (cpsw_ale_get_vlan_id(ale_entry) == vid)
+ 			return idx;
+@@ -846,12 +861,11 @@
+ {
+ 	u32 ale_entry[ALE_ENTRY_WORDS];
+ 	int unreg_members = 0;
+-	int type, idx;
++	int idx;
+ 
+ 	for (idx = 0; idx < ale->params.ale_entries; idx++) {
+ 		cpsw_ale_read(ale, idx, ale_entry);
+-		type = cpsw_ale_get_entry_type(ale_entry);
+-		if (type != ALE_TYPE_VLAN)
++		if (!cpsw_ale_is_vlan(ale_entry))
+ 			continue;
+ 
+ 		unreg_members =
+@@ -908,14 +922,13 @@
+ void cpsw_ale_set_allmulti(struct cpsw_ale *ale, int allmulti, int port)
+ {
+ 	u32 ale_entry[ALE_ENTRY_WORDS];
+-	int type, idx;
++	int idx;
+ 
+ 	for (idx = 0; idx < ale->params.ale_entries; idx++) {
+ 		int vlan_members;
+ 
+ 		cpsw_ale_read(ale, idx, ale_entry);
+-		type = cpsw_ale_get_entry_type(ale_entry);
+-		if (type != ALE_TYPE_VLAN)
++		if (!cpsw_ale_is_vlan(ale_entry))
+ 			continue;
+ 
+ 		vlan_members = cpsw_ale_vlan_get_fld(ale, ale_entry,
+@@ -1730,25 +1743,92 @@
+ 	cpsw_ale_policer_write_idx(ale, idx);
+ }
+ 
+-/* classifier entry idx sends the frames whose destination address matches ALE table entry ale_idx to host thread
+- * (RX flow) thread_id; ale_idx < 0 clears the entry. On multiple matches the highest-numbered entry with its thread
+- * enabled is used (AM62x TRM 12.3.1.4.6.1.12.2, as TI measured), so an entry above the 8 PCP ones of
+- * cpsw_ale_classifier_setup_default() overrides them for its address.
++/* classifier entry idx sends to host thread (RX flow) thread_id the frames whose destination address matches ALE
++ * table entry dst_idx, whose EtherType matches EtherType entry etype_idx (cpsw_ale_add_ethertype) and whose priority
++ * is pri; a negative one is not matched on, and with none to match the entry is cleared. The entry matches on every
++ * field it enables (AM62x TRM 12.3.1.4.6.1.12: "one or more"), the priority being the tag's PCP, the DSCP's when the
++ * port maps it, or else the port's default. On multiple matches the highest-numbered entry with its thread enabled is
++ * used (AM62x TRM 12.3.1.4.6.1.12.2, as TI measured), so an entry above the 8 PCP ones of
++ * cpsw_ale_classifier_setup_default() overrides them for what it matches.
+  */
+-void cpsw_ale_policer_set_dst_thread(struct cpsw_ale *ale, u32 idx, int ale_idx, u32 thread_id)
++void cpsw_ale_policer_set_thread(struct cpsw_ale *ale, u32 idx, int dst_idx, int etype_idx, int pri,
++				 u32 thread_id)
+ {
+ 	cpsw_ale_policer_reset_entry(ale, idx);
+ 
+-	if (ale_idx < 0)
++	if (dst_idx < 0 && etype_idx < 0 && pri < 0)
+ 		return;
+ 
+ 	cpsw_ale_policer_read_idx(ale, idx);
+-	regmap_field_write(ale->fields[POL_DST_INDEX], ale_idx);
+-	regmap_field_write(ale->fields[POL_DST_MEN], 1);
++	if (dst_idx >= 0) {
++		regmap_field_write(ale->fields[POL_DST_INDEX], dst_idx);
++		regmap_field_write(ale->fields[POL_DST_MEN], 1);
++	}
++	if (etype_idx >= 0) {
++		regmap_field_write(ale->fields[POL_ETHERTYPE_INDEX], etype_idx);
++		regmap_field_write(ale->fields[POL_ETHERTYPE_MEN], 1);
++	}
++	if (pri >= 0) {
++		regmap_field_write(ale->fields[POL_PRI_VAL], pri);
++		regmap_field_write(ale->fields[POL_PRI_MEN], 1);
++	}
+ 	cpsw_ale_policer_write_idx(ale, idx);
+ 	cpsw_ale_policer_thread_idx_enable(ale, idx, thread_id, 1);
+ }
+-EXPORT_SYMBOL_GPL(cpsw_ale_policer_set_dst_thread);
++EXPORT_SYMBOL_GPL(cpsw_ale_policer_set_thread);
++
++static int cpsw_ale_match_ethertype(struct cpsw_ale *ale, u16 ethertype)
++{
++	u32 ale_entry[ALE_ENTRY_WORDS];
++	int idx;
++
++	for (idx = 0; idx < ale->params.ale_entries; idx++) {
++		cpsw_ale_read(ale, idx, ale_entry);
++		if (cpsw_ale_get_entry_type(ale_entry) == ALE_TYPE_VLAN &&
++		    cpsw_ale_get_vlan_kind(ale_entry) == ALE_VLAN_KIND_ETHERTYPE &&
++		    cpsw_ale_get_ethertype(ale_entry) == ethertype)
++			return idx;
++	}
++	return -ENOENT;
++}
++
++/* the table index of the EtherType entry for ethertype (AM62x TRM Table 12-154), added if there is none, or -ENOMEM:
++ * the index a classifier entry's EtherType match names
++ */
++int cpsw_ale_add_ethertype(struct cpsw_ale *ale, u16 ethertype)
++{
++	u32 ale_entry[ALE_ENTRY_WORDS] = {0, 0, 0};
++	int idx;
++
++	idx = cpsw_ale_match_ethertype(ale, ethertype);
++	if (idx >= 0)
++		return idx;
++
++	cpsw_ale_set_entry_type(ale_entry, ALE_TYPE_VLAN);
++	cpsw_ale_set_vlan_kind(ale_entry, ALE_VLAN_KIND_ETHERTYPE);
++	cpsw_ale_set_ethertype(ale_entry, ethertype);
++
++	idx = cpsw_ale_match_free(ale);
++	if (idx < 0)
++		idx = cpsw_ale_find_ageable(ale);
++	if (idx < 0)
++		return -ENOMEM;
++
++	cpsw_ale_write(ale, idx, ale_entry);
++	return idx;
++}
++EXPORT_SYMBOL_GPL(cpsw_ale_add_ethertype);
++
++void cpsw_ale_del_ethertype(struct cpsw_ale *ale, u16 ethertype)
++{
++	u32 ale_entry[ALE_ENTRY_WORDS] = {0, 0, 0};
++	int idx;
++
++	idx = cpsw_ale_match_ethertype(ale, ethertype);
++	if (idx >= 0)
++		cpsw_ale_write(ale, idx, ale_entry);
++}
++EXPORT_SYMBOL_GPL(cpsw_ale_del_ethertype);
+ 
+ u32 cpsw_ale_get_num_policers(struct cpsw_ale *ale)
+ {
+@@ -1789,38 +1869,13 @@
+ 	}
+ }
+ 
+-/* Default classifier is to map 8 user priorities to N receive channels */
++/* Without an explicit EtherType rule, every priority is best effort. A PCP-only
++ * fallback would let tagged IP enter the AVTP/control flows. Keep the eight
++ * reserved entries so higher numbered ethtool rules still override them.
++ */
+ void cpsw_ale_classifier_setup_default(struct cpsw_ale *ale, int num_rx_ch)
+ {
+ 	int pri, idx;
+-
+-	/* Reference:
+-	 * IEEE802.1Q-2014, Standard for Local and metropolitan area networks
+-	 *    Table I-2 - Traffic type acronyms
+-	 *    Table I-3 - Defining traffic types
+-	 * Section I.4 Traffic types and priority values, states:
+-	 * "0 is thus used both for default priority and for Best Effort, and
+-	 *  Background is associated with a priority value of 1. This means
+-	 * that the value 1 effectively communicates a lower priority than 0."
+-	 *
+-	 * In the table below, Priority Code Point (PCP) 0 is assigned
+-	 * to a higher priority thread than PCP 1 wherever possible.
+-	 * The table maps which thread the PCP traffic needs to be
+-	 * sent to for a given number of threads (RX channels). Upper threads
+-	 * have higher priority.
+-	 * e.g. if number of threads is 8 then user priority 0 will map to
+-	 * pri_thread_map[8-1][0] i.e. thread 1
+-	 */
+-
+-	int pri_thread_map[8][8] = {   /* BK,BE,EE,CA,VI,VO,IC,NC */
+-					{ 0, 0, 0, 0, 0, 0, 0, 0, },
+-					{ 0, 0, 0, 0, 1, 1, 1, 1, },
+-					{ 0, 0, 0, 0, 1, 1, 2, 2, },
+-					{ 0, 0, 1, 1, 2, 2, 3, 3, },
+-					{ 0, 0, 1, 1, 2, 2, 3, 4, },
+-					{ 1, 0, 2, 2, 3, 3, 4, 5, },
+-					{ 1, 0, 2, 3, 4, 4, 5, 6, },
+-					{ 1, 0, 2, 3, 4, 5, 6, 7 } };
+ 
+ 	cpsw_ale_policer_reset(ale);
+ 
+@@ -1834,9 +1889,9 @@
+ 		regmap_field_write(ale->fields[POL_PRI_MEN], 1);
+ 		cpsw_ale_policer_write_idx(ale, idx);
+ 
+-		/* Map Classifier 'idx' to thread provided by the map */
++		/* Only explicit EtherType rules may select a protected flow. */
+ 		cpsw_ale_policer_thread_idx_enable(ale, idx,
+-						   pri_thread_map[num_rx_ch - 1][pri],
++						   num_rx_ch > 1 ? 1 : 0,
+ 						   1);
+ 	}
+ }

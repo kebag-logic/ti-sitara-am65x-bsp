@@ -1,4 +1,8 @@
 #!/bin/bash
+# Clone firmware, bootloader, kernel and Buildroot sources for local builds.
+# Usage: fetch.sh (no arguments).
+# Inputs: git, network access and free destination directories.
+# Outputs: local source clones; versions and locations are assigned below.
 
 #set -x
 # Most of the documentation is found here:

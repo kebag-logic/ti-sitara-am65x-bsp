@@ -97,12 +97,43 @@
 / {
 	model = "BeagleBoard.org PocketBeagle 2 + Kebag-Logic Ethernet Cap rev B (DP83867 on RGMII2)";
 
+	/* PocketBeagle 2 schematic v1.0 sheets 11 and 15: SW1 pulls USER_BTN
+	 * low; Q2 drives BOOTMODE11 high, R21 GPMC0_AD11 / GPIO0_26.
+	 * Never drive this boot strap. Boot ROM still owns its power-up role.
+	 * https://github.com/beagleboard/pocketbeagle-2/blob/main/pocketbeagle2_sch.pdf
+	 */
+	/* Schematic LED3: GPIO0_4. LED class names otherwise depend on probe order. */
+	leds {
+		led-3 {
+			label = "kl:identify";
+		};
+	};
+
+	identify_keys {
+		compatible = "gpio-keys";
+		label = "pb2-identify";
+		pinctrl-names = "default";
+		pinctrl-0 = <&identify_button_pins>;
+		user {
+			label = "USER identify";
+			linux,code = <KEY_PROG1>;
+			gpios = <&main_gpio0 26 GPIO_ACTIVE_HIGH>;
+			debounce-interval = <50>;
+		};
+	};
+
 	aliases {
 		ethernet0 = &cpsw_port2;
 	};
 };
 
 &main_pmx0 {
+	identify_button_pins: identify-button-pins {
+		pinctrl-single,pins = <
+			AM62X_IOPAD(0x0068, PIN_INPUT, 7) /* R21 GPMC0_AD11.GPIO0_26 */
+		>;
+	};
+
 	main_rgmii2_ethcap_pins_default: main-rgmii2-ethcap-default-pins {
 		pinctrl-single,pins = <
 			AM62X_IOPAD(0x0184, PIN_INPUT, 0)  /* (AE23) RGMII2_RD0     P1.27 */
@@ -200,5 +231,18 @@
 		ti,rx-internal-delay = <DP83867_RGMIIDCTL_1_75_NS>;
 		ti,fifo-depth = <DP83867_PHYCR_FIFO_DEPTH_4_B_NIB>;
 		enet-phy-lane-swap;
+
+		/*
+		 * Never advertise Energy Efficient Ethernet (the owner's link
+		 * policy, docs/link-policy.md): an LPI wake-up delays a class A
+		 * frame or a Sync past what gPTP and AVTP budget for. The
+		 * DP83867 driver already calls phy_disable_eee() in
+		 * config_init, and autonegotiation then writes the PHY's EEE
+		 * advertisement (MMD 7.60) to 0; these keep 100BASE-TX and
+		 * 1000BASE-T EEE off from the probe on, for a driver that does
+		 * not (phylib's of_set_phy_eee_broken()).
+		 */
+		eee-broken-100tx;
+		eee-broken-1000t;
 	};
 };

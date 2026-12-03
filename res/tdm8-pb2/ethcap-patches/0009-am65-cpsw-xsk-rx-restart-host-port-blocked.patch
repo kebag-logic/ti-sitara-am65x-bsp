@@ -1,0 +1,64 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: block the host port across the AF_XDP RX restart
+
+The RX restart on an AF_XDP bind or unbind blocks the ALE host port first, as
+a port stop does, lets in-flight frames land, and forwards again only once the
+RX channel is up. The completion-ring drain is bounded. A zero-copy bind or
+unbind under 128k frames/s otherwise hangs the board.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -799,7 +799,7 @@
+ 	struct am65_cpsw_rx_flow *flow;
+ 	struct xdp_rxq_info *rxq;
+ 	dma_addr_t desc_dma;
+-	int port;
++	int port, i;
+ 
+ 	flow = &rx_chn->flows[id];
+ 	napi_disable(&flow->napi_rx);
+@@ -809,11 +809,18 @@
+ 	 * owners. The ring reset below only forgets them, so a restart under traffic leaked descriptors from the pool
+ 	 * shared by all flows, and their buffers.
+ 	 */
+-	while (!k3_udma_glue_pop_rx_chn(rx_chn->rx_chn, id, &desc_dma)) {
++	for (i = 0; i < AM65_CPSW_MAX_RX_DESC + 1; i++) {
++		if (k3_udma_glue_pop_rx_chn(rx_chn->rx_chn, id, &desc_dma))
++			break;
++
+ 		if (!cppi5_desc_is_tdcm(desc_dma))
+ 			am65_cpsw_nuss_rx_cleanup(rx_chn, desc_dma);
+ 	}
+ 
++	/* bounded (0010): a ring that still fills is a channel that did not stop; the ring reset below has the rest */
++	if (i > AM65_CPSW_MAX_RX_DESC)
++		dev_warn(common->dev, "RX flow %d: its completion ring kept filling after the teardown\n", id);
++
+ 	k3_udma_glue_reset_rx_chn(rx_chn->rx_chn, id, rx_chn,
+ 				  am65_cpsw_nuss_rx_cleanup);
+ 
+@@ -2695,6 +2702,13 @@
+  */
+ static void am65_cpsw_rx_stop(struct am65_cpsw_common *common)
+ {
++	/* 0010: as a port stop does, the ALE forwards nothing to the host port while its RX DMA channel is torn down and
++	 * set up again, and the frames already past the ALE land first. Without it, an AF_XDP bind or unbind under
++	 * 128k frames/s hung a board (a watchdog reset with nothing in the kernel log). Receive (and transmit through
++	 * the host port) pause for the few milliseconds of the restart; the link stays up.
++	 */
++	cpsw_ale_control_set(common->ale, HOST_PORT_NUM, ALE_PORT_STATE, ALE_PORT_STATE_DISABLE);
++	usleep_range(1000, 2000);
+ 	am65_cpsw_destroy_rxqs(common, true);
+ }
+ 
+@@ -2705,7 +2719,9 @@
+ 
+ 	ret = am65_cpsw_create_rxqs(common);
+ 	if (ret)
+-		return ret;
++		return ret;	/* the host port stays blocked: no frame for a channel that is not there */
++
++	cpsw_ale_control_set(common->ale, HOST_PORT_NUM, ALE_PORT_STATE, ALE_PORT_STATE_FORWARD);
+ 
+ 	/* an IRQ that fired while its NAPI was off left itself disabled: the NAPI's next poll enables it again */
+ 	local_bh_disable();

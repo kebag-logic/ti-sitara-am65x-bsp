@@ -1,0 +1,891 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: AF_XDP zero-copy receive per RX flow
+
+An XSK pool on a queue id takes RX flow N when ti_am65_cpsw_nuss.zc_rx_flows
+names it (default flows 2 and 3); the control flows stay on the page pool.
+The flow's free descriptors come from the socket's umem; XDP_REDIRECT is the
+zero-copy receive, XDP_PASS and XDP_TX copy. The fill ring is refilled with
+need_wakeup, ndo_xsk_wakeup schedules the RX NAPI, and bind and unbind restart
+the RX channel with the link up and the page pools kept. Undelivered
+completions are drained instead of leaked. Copy-mode receive costs about 8k
+cycles a frame; zero-copy about 4k.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.h
+@@ -107,6 +107,17 @@
+ 	struct hrtimer rx_hrtimer;
+ 	unsigned long rx_pace_timeout;
+ 	struct page_pool *page_pool;
++	/* AF_XDP zero-copy receive: while set, every descriptor of this flow carries a buffer of the socket's
++	 * umem; changed by am65_cpsw_xsk_pool_enable/disable between
++	 * am65_cpsw_rx_stop and am65_cpsw_rx_start
++	 */
++	struct xsk_buff_pool *xsk_pool;
++	struct net_device *xsk_ndev;
++	u32 xsk_posted;		/* umem buffers in the flow's free-descriptor queue */
++	/* this flow's own counters, written only by its NAPI (the device's are shared by all flows) */
++	u64 zc_rx_packets;
++	u64 zc_rx_dropped;
++	u64 zc_fill_empty;	/* polls that left the FDQ short of buffers: the fill ring ran dry */
+ 	char name[32];
+ };
+ 
+@@ -118,9 +128,18 @@
+ 	};
+ };
+ 
++enum am65_cpsw_rx_buf_type {
++	AM65_CPSW_RX_BUF_PAGE,
++	AM65_CPSW_RX_BUF_XSK,
++};
++
+ struct am65_cpsw_swdata {
+ 	u32 flow_id;
+-	struct page *page;
++	u32 buf_type;		/* enum am65_cpsw_rx_buf_type */
++	union {
++		struct page *page;
++		struct xdp_buff *xdp;
++	};
+ };
+ 
+ struct am65_cpsw_rx_chn {
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -168,6 +168,18 @@
+ module_param(rx_flows, uint, 0444);
+ MODULE_PARM_DESC(rx_flows, "RX flows at probe (1-8, default 1)");
+ 
++/* AF_XDP zero-copy receive: the RX flows a zero-copy socket may take over. With 6 flows the ALE classifier's
++ * default map puts the class A/B streams (PCP 2-3) on flow 2 and PCP 4-5 on flow 3; flows 0 and 1 (flow 1: the
++ * untagged control traffic, gPTP, ATDECC, MAAP, ARP, ssh) always stay on the page pool. A socket bound to another
++ * queue (the talker's TX queue 1) still gets zero-copy transmit, but never that flow's receive buffers.
++ */
++static unsigned int zc_rx_flows = BIT(2) | BIT(3);
++module_param(zc_rx_flows, uint, 0444);
++MODULE_PARM_DESC(zc_rx_flows, "RX flows AF_XDP zero-copy receive may take (bitmask, default 0xc: flows 2 and 3)");
++
++/* umem buffers handed to the hardware per refill batch */
++#define AM65_CPSW_XSK_RX_BATCH	32
++
+ /* CPPI streaming packet interface */
+ #define AM65_CPSW_CPPI_TX_FLOW_ID  0x3FFF
+ #define AM65_CPSW_CPPI_TX_PKT_TYPE 0x7
+@@ -475,6 +487,7 @@
+ 	swdata = cppi5_hdesc_get_swdata(desc_rx);
+ 	swdata->page = page;
+ 	swdata->flow_id = flow_idx;
++	swdata->buf_type = AM65_CPSW_RX_BUF_PAGE;
+ 
+ 	return k3_udma_glue_push_rx_chn(rx_chn->rx_chn, flow_idx,
+ 					desc_rx, desc_dma);
+@@ -513,17 +526,33 @@
+ 				      bool allow_direct);
+ static void am65_cpsw_nuss_rx_cleanup(void *data, dma_addr_t desc_dma);
+ static void am65_cpsw_nuss_tx_cleanup(void *data, dma_addr_t desc_dma);
++static void am65_cpsw_xsk_rx_refill(struct am65_cpsw_rx_flow *flow);
+ 
+-static void am65_cpsw_destroy_rxq(struct am65_cpsw_common *common, int id)
++/* retain_page_pool (as TI's AF_XDP series, v2 2/7): an RX restart for an AF_XDP pool keeps the flow's page pool, so
++ * a runtime restart needs no new allocation
++ */
++static void am65_cpsw_destroy_rxq(struct am65_cpsw_common *common, int id,
++				  bool retain_page_pool)
+ {
+ 	struct am65_cpsw_rx_chn *rx_chn = &common->rx_chns;
+ 	struct am65_cpsw_rx_flow *flow;
+ 	struct xdp_rxq_info *rxq;
++	dma_addr_t desc_dma;
+ 	int port;
+ 
+ 	flow = &rx_chn->flows[id];
+ 	napi_disable(&flow->napi_rx);
+ 	hrtimer_cancel(&flow->rx_hrtimer);
++
++	/* the frames the channel delivered that the NAPI had not taken: their descriptors and buffers back to their
++	 * owners. The ring reset below only forgets them, so a restart under traffic leaked descriptors from the pool
++	 * shared by all flows, and their buffers.
++	 */
++	while (!k3_udma_glue_pop_rx_chn(rx_chn->rx_chn, id, &desc_dma)) {
++		if (!cppi5_desc_is_tdcm(desc_dma))
++			am65_cpsw_nuss_rx_cleanup(rx_chn, desc_dma);
++	}
++
+ 	k3_udma_glue_reset_rx_chn(rx_chn->rx_chn, id, rx_chn,
+ 				  am65_cpsw_nuss_rx_cleanup);
+ 
+@@ -537,13 +566,14 @@
+ 			xdp_rxq_info_unreg(rxq);
+ 	}
+ 
+-	if (flow->page_pool) {
++	if (flow->page_pool && !retain_page_pool) {
+ 		page_pool_destroy(flow->page_pool);
+ 		flow->page_pool = NULL;
+ 	}
+ }
+ 
+-static void am65_cpsw_destroy_rxqs(struct am65_cpsw_common *common)
++static void am65_cpsw_destroy_rxqs(struct am65_cpsw_common *common,
++				   bool retain_page_pool)
+ {
+ 	struct am65_cpsw_rx_chn *rx_chn = &common->rx_chns;
+ 	int id;
+@@ -558,7 +588,7 @@
+ 	}
+ 
+ 	for (id = common->rx_ch_num_flows - 1; id >= 0; id--)
+-		am65_cpsw_destroy_rxq(common, id);
++		am65_cpsw_destroy_rxq(common, id, retain_page_pool);
+ 
+ 	k3_udma_glue_disable_rx_chn(common->rx_chns.rx_chn);
+ }
+@@ -576,40 +606,67 @@
+ 		/* .napi set dynamically */
+ 	};
+ 	struct am65_cpsw_rx_flow *flow;
++	struct xsk_buff_pool *xsk_pool;
+ 	struct xdp_rxq_info *rxq;
++	struct net_device *ndev;
+ 	struct page_pool *pool;
+ 	struct page *page;
+ 	int port, ret, i;
+ 
+ 	flow = &rx_chn->flows[id];
+ 	pp_params.napi = &flow->napi_rx;
+-	pool = page_pool_create(&pp_params);
+-	if (IS_ERR(pool)) {
+-		ret = PTR_ERR(pool);
+-		return ret;
++
++	if (!flow->page_pool) {
++		pool = page_pool_create(&pp_params);
++		if (IS_ERR(pool)) {
++			ret = PTR_ERR(pool);
++			return ret;
++		}
++
++		flow->page_pool = pool;
+ 	}
+ 
+-	flow->page_pool = pool;
++	pool = flow->page_pool;
++	xsk_pool = flow->xsk_pool;
+ 
+ 	/* using same page pool is allowed as no running rx handlers
+ 	 * simultaneously for both ndevs
+ 	 */
+ 	for (port = 0; port < common->port_num; port++) {
+-		if (!common->ports[port].ndev)
++		ndev = common->ports[port].ndev;
++		if (!ndev)
+ 		/* FIXME should we BUG here? */
+ 			continue;
+ 
+ 		rxq = &common->ports[port].xdp_rxq[id];
+-		ret = xdp_rxq_info_reg(rxq, common->ports[port].ndev,
+-				       id, flow->napi_rx.napi_id);
++		ret = xdp_rxq_info_reg(rxq, ndev, id, flow->napi_rx.napi_id);
+ 		if (ret)
+ 			goto err;
+ 
+-		ret = xdp_rxq_info_reg_mem_model(rxq,
+-						 MEM_TYPE_PAGE_POOL,
+-						 pool);
+-		if (ret)
+-			goto err;
++		/* the port the AF_XDP socket is bound on gets the umem's buffers; the flow's frames of any other port
++		 * are dropped while the socket holds it (the flows are shared by the ports)
++		 */
++		if (xsk_pool && ndev == flow->xsk_ndev) {
++			ret = xdp_rxq_info_reg_mem_model(rxq, MEM_TYPE_XSK_BUFF_POOL, NULL);
++			if (ret)
++				goto err;
++
++			xsk_pool_set_rxq_info(xsk_pool, rxq);
++		} else {
++			ret = xdp_rxq_info_reg_mem_model(rxq, MEM_TYPE_PAGE_POOL, pool);
++			if (ret)
++				goto err;
++		}
++	}
++
++	if (xsk_pool) {
++		/* what the fill ring holds now, up to the flow's descriptors; the NAPI tops it up after every poll, and
++		 * the socket is asked to wake it (need_wakeup) while the flow is short of buffers
++		 */
++		flow->xsk_posted = 0;
++		am65_cpsw_xsk_rx_refill(flow);
++		napi_enable(&flow->napi_rx);
++		return 0;
+ 	}
+ 
+ 	for (i = 0; i < AM65_CPSW_MAX_RX_DESC; i++) {
+@@ -635,7 +692,9 @@
+ 	return 0;
+ 
+ err:
+-	am65_cpsw_destroy_rxq(common, id);
++	/* destroy disables the NAPI: a NAPI never enabled would make it wait for ever */
++	napi_enable(&flow->napi_rx);
++	am65_cpsw_destroy_rxq(common, id, false);
+ 	return ret;
+ }
+ 
+@@ -662,7 +721,7 @@
+ 
+ err:
+ 	for (--id; id >= 0; id--)
+-		am65_cpsw_destroy_rxq(common, id);
++		am65_cpsw_destroy_rxq(common, id, false);
+ 
+ 	return ret;
+ }
+@@ -791,8 +850,20 @@
+ 
+ 	desc_rx = k3_cppi_desc_pool_dma2virt(rx_chn->desc_pool, desc_dma);
+ 	swdata = cppi5_hdesc_get_swdata(desc_rx);
+-	page = swdata->page;
+ 	flow_id = swdata->flow_id;
++
++	if (swdata->buf_type == AM65_CPSW_RX_BUF_XSK) {
++		struct am65_cpsw_rx_flow *flow = &rx_chn->flows[flow_id];
++
++		/* a umem buffer stays mapped by its pool: only back to the pool. Called with the flow's NAPI off. */
++		xsk_buff_free(swdata->xdp);
++		k3_cppi_desc_pool_free(rx_chn->desc_pool, desc_rx);
++		if (flow->xsk_posted)
++			flow->xsk_posted--;
++		return;
++	}
++
++	page = swdata->page;
+ 	cppi5_hdesc_get_obuf(desc_rx, &buf_dma, &buf_dma_len);
+ 	k3_udma_glue_rx_cppi5_to_dma_addr(rx_chn->rx_chn, &buf_dma);
+ 	dma_unmap_single(rx_chn->dma_dev, buf_dma, buf_dma_len, DMA_FROM_DEVICE);
+@@ -959,7 +1030,7 @@
+ 	return 0;
+ 
+ cleanup_rx:
+-	am65_cpsw_destroy_rxqs(common);
++	am65_cpsw_destroy_rxqs(common, false);
+ 
+ 	return ret;
+ }
+@@ -973,7 +1044,7 @@
+ 			     ALE_PORT_STATE, ALE_PORT_STATE_DISABLE);
+ 
+ 	am65_cpsw_destroy_txqs(common);
+-	am65_cpsw_destroy_rxqs(common);
++	am65_cpsw_destroy_rxqs(common, false);
+ 	cpsw_ale_stop(common->ale);
+ 
+ 	writel(0, common->cpsw_base + AM65_CPSW_REG_CTL);
+@@ -1401,6 +1472,255 @@
+ 	return ret;
+ }
+ 
++/* ---- AF_XDP zero-copy receive ------------------------------------------------------------------------------
++ * A flow taken over by an XSK pool (am65_cpsw_xsk_pool_setup, flows in zc_rx_flows only) has only umem buffers in its
++ * free-descriptor queue. The NAPI builds the xdp_buff from the umem buffer the DMA wrote and runs the port's program
++ * on it: XDP_REDIRECT to the socket is the zero-copy receive (no copy, no page allocation, no page return); XDP_PASS
++ * copies the frame into a new skb for the stack (gPTP, ATDECC, MAAP still reach it); XDP_TX copies it into an
++ * xdp_frame; anything else returns the buffer to the pool. The pattern is the ICSSG driver's (the same K3 UDMA glue
++ * and CPPI5 descriptors) and TI's unmerged am65-cpsw series (net-next v2, 2025-11-09), per flow rather than per
++ * queue of every port.
++ */
++
++static int am65_cpsw_xsk_rx_push(struct am65_cpsw_rx_flow *flow, struct xdp_buff *xdp)
++{
++	struct am65_cpsw_rx_chn *rx_chn = &flow->common->rx_chns;
++	struct cppi5_host_desc_t *desc_rx;
++	struct am65_cpsw_swdata *swdata;
++	dma_addr_t desc_dma, buf_dma;
++	int ret;
++
++	desc_rx = k3_cppi_desc_pool_alloc(rx_chn->desc_pool);
++	if (unlikely(!desc_rx))
++		return -ENOMEM;
++
++	desc_dma = k3_cppi_desc_pool_virt2dma(rx_chn->desc_pool, desc_rx);
++	buf_dma = xsk_buff_xdp_get_dma(xdp);
++
++	cppi5_hdesc_init(desc_rx, CPPI5_INFO0_HDESC_EPIB_PRESENT,
++			 AM65_CPSW_NAV_PS_DATA_SIZE);
++	k3_udma_glue_rx_dma_to_cppi5_addr(rx_chn->rx_chn, &buf_dma);
++	/* the pool's frames are at least AM65_CPSW_MAX_PACKET_SIZE (checked at setup): one buffer per frame */
++	cppi5_hdesc_attach_buf(desc_rx, buf_dma, AM65_CPSW_MAX_PACKET_SIZE,
++			       buf_dma, AM65_CPSW_MAX_PACKET_SIZE);
++	swdata = cppi5_hdesc_get_swdata(desc_rx);
++	swdata->flow_id = flow->id;
++	swdata->buf_type = AM65_CPSW_RX_BUF_XSK;
++	swdata->xdp = xdp;
++
++	ret = k3_udma_glue_push_rx_chn(rx_chn->rx_chn, flow->id, desc_rx, desc_dma);
++	if (unlikely(ret))
++		k3_cppi_desc_pool_free(rx_chn->desc_pool, desc_rx);
++
++	return ret;
++}
++
++/* tops the flow's free-descriptor queue up from the fill ring, to AM65_CPSW_MAX_RX_DESC buffers; with need_wakeup the
++ * socket is told when the ring ran dry (it then kicks the NAPI by ndo_xsk_wakeup once it has refilled)
++ */
++static void am65_cpsw_xsk_rx_refill(struct am65_cpsw_rx_flow *flow)
++{
++	struct xdp_buff *bufs[AM65_CPSW_XSK_RX_BATCH];
++	struct xsk_buff_pool *pool = flow->xsk_pool;
++	u32 want, got, i;
++
++	while (flow->xsk_posted < AM65_CPSW_MAX_RX_DESC) {
++		want = min_t(u32, AM65_CPSW_MAX_RX_DESC - flow->xsk_posted,
++			     AM65_CPSW_XSK_RX_BATCH);
++		got = xsk_buff_alloc_batch(pool, bufs, want);
++
++		for (i = 0; i < got; i++) {
++			if (unlikely(am65_cpsw_xsk_rx_push(flow, bufs[i]))) {
++				for (; i < got; i++)
++					xsk_buff_free(bufs[i]);
++				goto out;
++			}
++
++			flow->xsk_posted++;
++		}
++
++		if (got < want)
++			break;
++	}
++
++out:
++	if (flow->xsk_posted < AM65_CPSW_MAX_RX_DESC)
++		flow->zc_fill_empty++;
++
++	if (xsk_uses_need_wakeup(pool)) {
++		if (flow->xsk_posted < AM65_CPSW_MAX_RX_DESC)
++			xsk_set_rx_need_wakeup(pool);
++		else
++			xsk_clear_rx_need_wakeup(pool);
++	}
++}
++
++/* XDP_PASS: the frame copied into a new skb, the umem buffer back to the pool */
++static void am65_cpsw_xsk_rx_skb(struct am65_cpsw_rx_flow *flow,
++				 struct am65_cpsw_port *port,
++				 struct xdp_buff *xdp, u32 csum_info)
++{
++	unsigned int len = xdp->data_end - xdp->data;
++	struct net_device *ndev = port->ndev;
++	struct sk_buff *skb;
++
++	skb = napi_alloc_skb(&flow->napi_rx, len);
++	if (unlikely(!skb)) {
++		xsk_buff_free(xdp);
++		flow->zc_rx_dropped++;
++		return;
++	}
++
++	skb_put_data(skb, xdp->data, len);
++	xsk_buff_free(xdp);
++
++	am65_cpsw_nuss_set_offload_fwd_mark(skb, am65_ndev_to_priv(ndev)->offload_fwd_mark);
++	if (port->rx_ts_filter)
++		am65_cpts_rx_timestamp(flow->common->cpts, port->port_id, skb);
++	skb->protocol = eth_type_trans(skb, ndev);
++	am65_cpsw_nuss_rx_csum(skb, csum_info);
++	napi_gro_receive(&flow->napi_rx, skb);
++
++	dev_sw_netstats_rx_add(ndev, len);
++}
++
++/* XDP_TX: the frame copied out of the umem (xdp_convert_buff_to_frame returns the buffer to the pool), sent on the
++ * TX channel of this CPU as the page path does
++ */
++static bool am65_cpsw_xsk_rx_xdp_tx(struct am65_cpsw_rx_flow *flow,
++				    struct net_device *ndev,
++				    struct xdp_buff *xdp)
++{
++	struct am65_cpsw_common *common = flow->common;
++	int cpu = smp_processor_id();
++	struct am65_cpsw_tx_chn *tx_chn;
++	struct netdev_queue *netif_txq;
++	struct xdp_frame *xdpf;
++	int err;
++
++	xdpf = xdp_convert_buff_to_frame(xdp);
++	if (unlikely(!xdpf)) {
++		xsk_buff_free(xdp);
++		return false;
++	}
++
++	tx_chn = &common->tx_chns[cpu % common->tx_ch_num];
++	netif_txq = netdev_get_tx_queue(ndev, tx_chn->id);
++
++	__netif_tx_lock(netif_txq, cpu);
++	err = am65_cpsw_xdp_tx_frame(ndev, tx_chn, xdpf,
++				     AM65_CPSW_TX_BUF_TYPE_XDP_TX);
++	__netif_tx_unlock(netif_txq);
++
++	if (err) {
++		xdp_return_frame(xdpf);
++		return false;
++	}
++
++	return true;
++}
++
++static int am65_cpsw_xsk_rx_packets(struct am65_cpsw_rx_flow *flow, int budget,
++				    int *xdp_state_or)
++{
++	struct am65_cpsw_common *common = flow->common;
++	struct am65_cpsw_rx_chn *rx_chn = &common->rx_chns;
++	struct net_device *xsk_ndev = flow->xsk_ndev;
++	u32 pkt_len, port_id = 0, csum_info;
++	struct cppi5_host_desc_t *desc_rx;
++	struct am65_cpsw_swdata *swdata;
++	struct am65_cpsw_port *port;
++	struct bpf_prog *prog;
++	struct xdp_buff *xdp;
++	dma_addr_t desc_dma;
++	int count = 0;
++	u32 *psdata;
++	u32 act;
++
++	while (count < budget) {
++		if (k3_udma_glue_pop_rx_chn(rx_chn->rx_chn, flow->id, &desc_dma))
++			break;
++
++		if (cppi5_desc_is_tdcm(desc_dma)) {
++			if (common->pdata.quirks & AM64_CPSW_QUIRK_DMA_RX_TDOWN_IRQ)
++				complete(&common->tdown_complete);
++			continue;
++		}
++
++		count++;
++		desc_rx = k3_cppi_desc_pool_dma2virt(rx_chn->desc_pool, desc_dma);
++		swdata = cppi5_hdesc_get_swdata(desc_rx);
++
++		if (unlikely(swdata->buf_type != AM65_CPSW_RX_BUF_XSK)) {
++			/* never: a flow's buffers all come from one owner between two restarts */
++			WARN_ONCE(1, "am65-cpsw: page buffer on zero-copy flow %u\n", flow->id);
++			am65_cpsw_nuss_rx_cleanup(rx_chn, desc_dma);
++			flow->zc_rx_dropped++;
++			continue;
++		}
++
++		xdp = swdata->xdp;
++		pkt_len = cppi5_hdesc_get_pktlen(desc_rx);
++		cppi5_desc_get_tags_ids(&desc_rx->hdr, &port_id, NULL);
++		psdata = cppi5_hdesc_get_psdata(desc_rx);
++		csum_info = psdata[2];
++		k3_cppi_desc_pool_free(rx_chn->desc_pool, desc_rx);
++		flow->xsk_posted--;
++
++		port = am65_common_get_port(common, port_id);
++		if (unlikely(port->ndev != xsk_ndev)) {
++			/* another port's frame on the socket's flow */
++			xsk_buff_free(xdp);
++			flow->zc_rx_dropped++;
++			continue;
++		}
++
++		xsk_buff_set_size(xdp, pkt_len);
++		xsk_buff_dma_sync_for_cpu(xdp);
++
++		prog = READ_ONCE(port->xdp_prog);
++		act = prog ? bpf_prog_run_xdp(prog, xdp) : XDP_PASS;
++
++		switch (act) {
++		case XDP_REDIRECT:
++			if (likely(!xdp_do_redirect(xsk_ndev, xdp, prog))) {
++				*xdp_state_or |= AM65_CPSW_XDP_REDIRECT;
++				flow->zc_rx_packets++;
++				dev_sw_netstats_rx_add(xsk_ndev, pkt_len);
++				continue;
++			}
++
++			trace_xdp_exception(xsk_ndev, prog, act);
++			xsk_buff_free(xdp);
++			flow->zc_rx_dropped++;
++			continue;
++		case XDP_PASS:
++			am65_cpsw_xsk_rx_skb(flow, port, xdp, csum_info);
++			continue;
++		case XDP_TX:
++			if (likely(am65_cpsw_xsk_rx_xdp_tx(flow, xsk_ndev, xdp))) {
++				*xdp_state_or |= AM65_CPSW_XDP_TX;
++				dev_sw_netstats_rx_add(xsk_ndev, pkt_len);
++			} else {
++				trace_xdp_exception(xsk_ndev, prog, act);
++				flow->zc_rx_dropped++;
++			}
++			continue;
++		default:
++			bpf_warn_invalid_xdp_action(xsk_ndev, prog, act);
++			fallthrough;
++		case XDP_ABORTED:
++			trace_xdp_exception(xsk_ndev, prog, act);
++			fallthrough;
++		case XDP_DROP:
++			xsk_buff_free(xdp);
++			flow->zc_rx_dropped++;
++		}
++	}
++
++	return count;
++}
++
+ static enum hrtimer_restart am65_cpsw_nuss_rx_timer_callback(struct hrtimer *timer)
+ {
+ 	struct am65_cpsw_rx_flow *flow = container_of(timer,
+@@ -1420,19 +1740,27 @@
+ 	int xdp_state;
+ 	int num_rx = 0;
+ 
+-	/* process only this flow */
+-	cur_budget = budget;
+-	while (cur_budget--) {
+-		ret = am65_cpsw_nuss_rx_packets(flow, &xdp_state);
+-		xdp_state_or |= xdp_state;
+-		if (ret)
+-			break;
+-		num_rx++;
++	/* process only this flow; its owner changes only with the NAPI off */
++	if (flow->xsk_pool) {
++		num_rx = am65_cpsw_xsk_rx_packets(flow, budget, &xdp_state_or);
++	} else {
++		cur_budget = budget;
++		while (cur_budget--) {
++			ret = am65_cpsw_nuss_rx_packets(flow, &xdp_state);
++			xdp_state_or |= xdp_state;
++			if (ret)
++				break;
++			num_rx++;
++		}
+ 	}
+ 
+ 	if (xdp_state_or & AM65_CPSW_XDP_REDIRECT)
+ 		xdp_do_flush();
+ 
++	/* after the flush, which hands the frames to the socket (and wakes its reader, who refills) */
++	if (flow->xsk_pool)
++		am65_cpsw_xsk_rx_refill(flow);
++
+ 	dev_dbg(common->dev, "%s num_rx:%d %d\n", __func__, num_rx, budget);
+ 
+ 	if (num_rx < budget && napi_complete_done(napi_rx, num_rx)) {
+@@ -2068,6 +2396,22 @@
+ 	stats->rx_errors	= dev->stats.rx_errors;
+ 	stats->rx_dropped	= dev->stats.rx_dropped;
+ 	stats->tx_dropped	= dev->stats.tx_dropped;
++
++	/* the zero-copy flows count their drops per flow (each written by its own NAPI only); a flow counts for the
++	 * port it serves, or the DMA port when it serves none
++	 */
++	{
++		struct am65_cpsw_common *common = am65_ndev_to_common(dev);
++		int i;
++
++		for (i = 0; i < common->rx_ch_num_flows; i++) {
++			struct am65_cpsw_rx_flow *flow = &common->rx_chns.flows[i];
++			struct net_device *owner = READ_ONCE(flow->xsk_ndev);
++
++			if (owner == dev || (!owner && dev == common->dma_ndev))
++				stats->rx_dropped += READ_ONCE(flow->zc_rx_dropped);
++		}
++	}
+ }
+ 
+ static int am65_cpsw_xdp_prog_setup(struct net_device *ndev,
+@@ -2083,30 +2427,53 @@
+ 	return 0;
+ }
+ 
+-static int am65_cpsw_xsk_pool_setup(struct net_device *ndev,
+-				    struct xsk_buff_pool *pool, u16 qid)
++/* the RX channel stopped and started again, the port and its link untouched: the flows are queues of one PKTDMA RX
++ * channel, and a free-descriptor queue can only be emptied safely with the channel torn down (the DMA caches its
++ * state). The same teardown and setup as a port stop and open (flow count unchanged, no channel or IRQ re-request:
++ * unlike a channel-count change). The page pools are kept.
++ */
++static void am65_cpsw_rx_stop(struct am65_cpsw_common *common)
+ {
+-	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
+-	bool running = netif_running(ndev);
+-	struct am65_cpsw_tx_chn *tx_chn;
+-	struct xsk_buff_pool *old;
+-	int ret, i;
+-
+-	if (qid >= common->tx_ch_num)
+-		return -EINVAL;
++	am65_cpsw_destroy_rxqs(common, true);
++}
+ 
+-	tx_chn = &common->tx_chns[qid];
++static int am65_cpsw_rx_start(struct am65_cpsw_common *common)
++{
++	struct am65_cpsw_rx_chn *rx_chn = &common->rx_chns;
++	int i, ret;
+ 
+-	if (pool) {
+-		if (tx_chn->xsk_pool)
+-			return -EBUSY;
++	ret = am65_cpsw_create_rxqs(common);
++	if (ret)
++		return ret;
+ 
+-		ret = xsk_pool_dma_map(pool, tx_chn->dma_dev, 0);
+-		if (ret)
+-			return ret;
+-	} else if (!tx_chn->xsk_pool) {
+-		return 0;
++	/* an IRQ that fired while its NAPI was off left itself disabled: the NAPI's next poll enables it again */
++	local_bh_disable();
++	for (i = 0; i < common->rx_ch_num_flows; i++) {
++		if (smp_load_acquire(&rx_chn->flows[i].irq_disabled))
++			napi_schedule(&rx_chn->flows[i].napi_rx);
+ 	}
++	local_bh_enable();
++
++	return 0;
++}
++
++/* TX (patch 0003): the TX channel of the queue sends straight from the umem. RX: the RX flow of the same
++ * index, if zc_rx_flows names it, takes its buffers from the umem. The pool is DMA-mapped once, to the RX DMA device
++ * when the flow is taken (the RX and TX PKTDMA channel devices map the same: no IOMMU, ASEL added per channel).
++ */
++static bool am65_cpsw_xsk_rx_qid(struct am65_cpsw_common *common, u16 qid)
++{
++	return qid < common->rx_ch_num_flows && qid < BITS_PER_TYPE(zc_rx_flows) &&
++	       (zc_rx_flows & BIT(qid));
++}
++
++static void am65_cpsw_xsk_tx_set(struct am65_cpsw_common *common,
++				 struct am65_cpsw_tx_chn *tx_chn,
++				 struct net_device *ndev,
++				 struct xsk_buff_pool *pool)
++{
++	bool running = common->usage_count;
++	int i;
+ 
+ 	if (running)
+ 		napi_disable(&tx_chn->napi_tx);
+@@ -2115,12 +2482,10 @@
+ 		tx_chn->xsk_ndev = ndev;
+ 		WRITE_ONCE(tx_chn->xsk_pool, pool);
+ 	} else {
+-		old = tx_chn->xsk_pool;
+-
+ 		/* the frames still on the wire name the pool in their
+ 		 * completion: let the channel drain first (at most ~150 ms)
+ 		 */
+-		for (i = 0; i < 200; i++) {
++		for (i = 0; running && i < 200; i++) {
+ 			bool tdown = false;
+ 
+ 			if (k3_cppi_desc_pool_avail(tx_chn->desc_pool) >=
+@@ -2128,45 +2493,185 @@
+ 				break;
+ 
+ 			local_bh_disable();
+-			am65_cpsw_nuss_tx_compl_packets(common, qid, 0, &tdown);
++			am65_cpsw_nuss_tx_compl_packets(common, tx_chn->id, 0, &tdown);
+ 			local_bh_enable();
+ 			usleep_range(500, 1000);
+ 		}
+ 
+ 		WRITE_ONCE(tx_chn->xsk_pool, NULL);
+-		xsk_pool_dma_unmap(old, 0);
+ 	}
+ 
+ 	if (running) {
+ 		napi_enable(&tx_chn->napi_tx);
+ 
+ 		/* an IRQ that fired while NAPI was off left itself disabled */
+-		if (tx_chn->irq_disabled)
++		if (tx_chn->irq_disabled) {
++			local_bh_disable();
+ 			napi_schedule(&tx_chn->napi_tx);
++			local_bh_enable();
++		}
+ 	}
++}
++
++static int am65_cpsw_xsk_pool_enable(struct net_device *ndev,
++				     struct xsk_buff_pool *pool, u16 qid)
++{
++	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
++	bool rx = am65_cpsw_xsk_rx_qid(common, qid);
++	bool tx = qid < common->tx_ch_num;
++	struct am65_cpsw_rx_flow *flow = rx ? &common->rx_chns.flows[qid] : NULL;
++	struct am65_cpsw_tx_chn *tx_chn = tx ? &common->tx_chns[qid] : NULL;
++	bool running = common->usage_count;
++	int ret;
++
++	if (!rx && !tx)
++		return -EINVAL;
++
++	if ((rx && flow->xsk_pool) || (tx && tx_chn->xsk_pool))
++		return -EBUSY;
++
++	if (rx && xsk_pool_get_rx_frame_size(pool) < AM65_CPSW_MAX_PACKET_SIZE) {
++		netdev_info(ndev, "AF_XDP zero-copy receive on queue %u needs umem frames of %u B, these have %u\n",
++			    qid, AM65_CPSW_MAX_PACKET_SIZE, xsk_pool_get_rx_frame_size(pool));
++		return -EOPNOTSUPP;
++	}
++
++	ret = xsk_pool_dma_map(pool, rx ? common->rx_chns.dma_dev : tx_chn->dma_dev, 0);
++	if (ret)
++		return ret;
++
++	if (tx)
++		am65_cpsw_xsk_tx_set(common, tx_chn, ndev, pool);
++
++	if (!rx)
++		return 0;
++
++	if (running)
++		am65_cpsw_rx_stop(common);
++
++	flow->xsk_ndev = ndev;
++	WRITE_ONCE(flow->xsk_pool, pool);
++
++	if (!running)
++		return 0;
++
++	ret = am65_cpsw_rx_start(common);
++	if (!ret) {
++		netdev_info(ndev, "AF_XDP zero-copy receive on RX flow %u (%u umem buffers posted)\n",
++			    qid, flow->xsk_posted);
++		return 0;
++	}
++
++	/* back to the page pool: the RX channel must come back whatever happens */
++	netdev_err(ndev, "AF_XDP zero-copy receive on RX flow %u failed to start: %d\n", qid, ret);
++	WRITE_ONCE(flow->xsk_pool, NULL);
++	flow->xsk_ndev = NULL;
++	if (am65_cpsw_rx_start(common))
++		netdev_err(ndev, "the RX channel did not start again\n");
++
++	if (tx)
++		am65_cpsw_xsk_tx_set(common, tx_chn, ndev, NULL);
++
++	xsk_pool_dma_unmap(pool, 0);
++
++	return ret;
++}
++
++static int am65_cpsw_xsk_pool_disable(struct net_device *ndev, u16 qid)
++{
++	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
++	struct am65_cpsw_rx_flow *flow = NULL;
++	struct am65_cpsw_tx_chn *tx_chn = NULL;
++	struct xsk_buff_pool *pool = NULL;
++	bool running = common->usage_count;
++	int ret;
++
++	if (qid < common->rx_ch_num_flows && common->rx_chns.flows[qid].xsk_pool)
++		flow = &common->rx_chns.flows[qid];
++
++	if (qid < common->tx_ch_num && common->tx_chns[qid].xsk_pool)
++		tx_chn = &common->tx_chns[qid];
++
++	if (!flow && !tx_chn)
++		return 0;
++
++	if (flow) {
++		pool = flow->xsk_pool;
++
++		/* every umem buffer the flow holds goes back to the pool (rx_cleanup) before the pool goes */
++		if (running)
++			am65_cpsw_rx_stop(common);
++
++		WRITE_ONCE(flow->xsk_pool, NULL);
++		flow->xsk_ndev = NULL;
++
++		if (running) {
++			ret = am65_cpsw_rx_start(common);
++			if (ret)
++				netdev_err(ndev, "the RX channel did not start again after AF_XDP queue %u: %d\n",
++					   qid, ret);
++		}
++
++		netdev_info(ndev, "AF_XDP zero-copy receive off on RX flow %u: %llu frames, %llu dropped, %llu short refills\n",
++			    qid, flow->zc_rx_packets, flow->zc_rx_dropped, flow->zc_fill_empty);
++	}
++
++	if (tx_chn) {
++		WARN_ON(pool && pool != tx_chn->xsk_pool);
++		pool = tx_chn->xsk_pool;
++		am65_cpsw_xsk_tx_set(common, tx_chn, ndev, NULL);
++	}
++
++	xsk_pool_dma_unmap(pool, 0);
+ 
+ 	return 0;
+ }
+ 
++static int am65_cpsw_xsk_pool_setup(struct net_device *ndev,
++				    struct xsk_buff_pool *pool, u16 qid)
++{
++	return pool ? am65_cpsw_xsk_pool_enable(ndev, pool, qid) :
++		      am65_cpsw_xsk_pool_disable(ndev, qid);
++}
++
+ static int am65_cpsw_xsk_wakeup(struct net_device *ndev, u32 qid, u32 flags)
+ {
+ 	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
++	struct am65_cpsw_rx_flow *flow;
+ 	struct am65_cpsw_tx_chn *tx_chn;
++	bool any = false;
+ 
+ 	if (!netif_running(ndev))
+ 		return -ENETDOWN;
+ 
+-	if (qid >= common->tx_ch_num)
+-		return -EINVAL;
++	local_bh_disable();
+ 
+-	tx_chn = &common->tx_chns[qid];
+-	if (!READ_ONCE(tx_chn->xsk_pool))
+-		return -EINVAL;
++	if (qid < common->rx_ch_num_flows) {
++		flow = &common->rx_chns.flows[qid];
+ 
+-	if (flags & XDP_WAKEUP_TX)
+-		napi_schedule(&tx_chn->napi_tx);
++		if (READ_ONCE(flow->xsk_pool)) {
++			any = true;
+ 
+-	return 0;
++			/* the fill ring has buffers again: the NAPI tops the flow up */
++			if (flags & XDP_WAKEUP_RX)
++				napi_schedule(&flow->napi_rx);
++		}
++	}
++
++	if (qid < common->tx_ch_num) {
++		tx_chn = &common->tx_chns[qid];
++
++		if (READ_ONCE(tx_chn->xsk_pool)) {
++			any = true;
++
++			if (flags & XDP_WAKEUP_TX)
++				napi_schedule(&tx_chn->napi_tx);
++		}
++	}
++
++	local_bh_enable();
++
++	return any ? 0 : -EINVAL;
+ }
+ 
+ static int am65_cpsw_ndo_bpf(struct net_device *ndev, struct netdev_bpf *bpf)
+@@ -2619,6 +3124,8 @@
+ 	u32 fdqring_id;
+ 	int i, ret = 0;
+ 
++	BUILD_BUG_ON(sizeof(struct am65_cpsw_swdata) > AM65_CPSW_NAV_SW_DATA_SIZE);
++
+ 	hdesc_size = cppi5_hdesc_calc_size(true, AM65_CPSW_NAV_PS_DATA_SIZE,
+ 					   AM65_CPSW_NAV_SW_DATA_SIZE);
+ 

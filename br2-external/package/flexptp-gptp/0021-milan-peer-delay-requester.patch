@@ -1,0 +1,223 @@
+From db49df1e4a812d09f6a13505ef6efe451d065805 Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Wed, 2 Dec 2026 09:45:16 +0100
+Subject: [PATCH] Add the Milan peer delay requester policy
+
+---
+ src/flexptp/cli_cmds.c      | 13 ++++++++++---
+ src/flexptp/gptp.c          |  1 +
+ src/flexptp/gptp_pdelay.c   | 34 ++++++++++++++++++++++++++++------
+ src/flexptp/gptp_settings.c |  9 +++++++++
+ src/flexptp/gptp_settings.h |  6 ++++++
+ src/flexptp/ptp_types.h     |  2 ++
+ 6 files changed, 56 insertions(+), 9 deletions(-)
+
+diff --git a/src/flexptp/cli_cmds.c b/src/flexptp/cli_cmds.c
+index e18b95b..96ccfd6 100644
+--- a/src/flexptp/cli_cmds.c
++++ b/src/flexptp/cli_cmds.c
+@@ -414,19 +414,26 @@ static CMD_FUNCTION(CB_gptp) {
+                 return -1;
+             }
+             ptp_gptp_set_path_retain(en == 1);
++        } else if (!strcmp(ppArgs[0], "pdelay2011")) {
++            int enabled = on_off(ppArgs[1]);
++            if (enabled < 0) {
++                return -1;
++            }
++            ptp_gptp_set_pdelay_2011(enabled == 1);
+         } else if (!strcmp(ppArgs[0], "cease")) {
+             ptp_gptp_set_cease(atoi(ppArgs[1]));
+         } else {
+             return -1;
+         }
+ 
+-        MSG("> neighborPropDelayThresh %" __PRI64_PREFIX "d ns, allowedLostResponses %u, gmCapable %s, minorVersionPTP %u, pathRetain %s, cease %u s\n",
++        MSG("> neighborPropDelayThresh %" __PRI64_PREFIX "d ns, allowedLostResponses %u, gmCapable %s, minorVersionPTP %u, pathRetain %s, cease %u s, pdelay2011 %s\n",
+             ptp_gptp_get_neighbor_prop_delay_thresh(),
+             (unsigned)ptp_gptp_get_allowed_lost_responses(),
+             ptp_gptp_get_gm_capable() ? "on" : "off",
+             (unsigned)ptp_gptp_get_minor_version(),
+             ptp_gptp_get_path_retain() ? "on" : "off",
+-            (unsigned)ptp_gptp_get_cease());
++            (unsigned)ptp_gptp_get_cease(),
++            ptp_gptp_get_pdelay_2011() ? "on" : "off");
+         return 0;
+     }
+ 
+@@ -552,7 +559,7 @@ void ptp_register_cli_commands() {
+     sCmds[CMD_LOGPERIOD] = CLI_REG_CMD("ptp period <delreq|sync|ann> [<lp>|matched]\t\t\tPrint or set log. periods", 2, 0, CB_logPeriod);
+     sCmds[CMD_COARSE_THRESHOLD] = CLI_REG_CMD("ptp coarse [threshold]\t\t\tPrint or set coarse correction threshold", 2, 0, CB_coarseThreshold);
+     sCmds[CMD_PRIORITY] = CLI_REG_CMD("ptp priority [<p1> <p2>]\t\t\tPrint or set clock priority fields", 2, 0, CB_priority);
+-    sCmds[CMD_GPTP] = CLI_REG_CMD("ptp gptp [status|nbthresh <ns>|lostresp <n>|gmcapable {on|off}|minorversion {0|1}|pathretain {on|off}|cease <s>]\tPrint the 802.1AS status, or set its parameters", 2, 0, CB_gptp);
++    sCmds[CMD_GPTP] = CLI_REG_CMD("ptp gptp [status|nbthresh <ns>|lostresp <n>|gmcapable {on|off}|minorversion {0|1}|pathretain {on|off}|cease <s>|pdelay2011 {on|off}]\tPrint the 802.1AS status, or set its parameters", 2, 0, CB_gptp);
+     sCmds[CMD_RSYNC] = CLI_REG_CMD("ptp rsync [on|off|domain <n>|rate <pct>|interval <ms>]\t\t\tReverse sync: the recovered clock sent back to a tester", 2, 0, CB_rsync);
+     sCmds[CMD_N] = -1;
+ #endif // CLI_REG_CMD
+diff --git a/src/flexptp/gptp.c b/src/flexptp/gptp.c
+index 785028a..563708f 100644
+--- a/src/flexptp/gptp.c
++++ b/src/flexptp/gptp.c
+@@ -110,6 +110,7 @@ void ptp_gptp_init(void) {
+     S.gptp.minorVersion = PTP_GPTP_MINOR_VERSION;
+     S.gptp.pathRetain = false;
+     S.gptp.ceaseS = 0;
++    S.gptp.pdelay2011 = false;
+ 
+     memset(&S.gptp.rsync, 0, sizeof(S.gptp.rsync));
+     S.gptp.rsync.domain = PTP_GPTP_RSYNC_DOMAIN;
+diff --git a/src/flexptp/gptp_pdelay.c b/src/flexptp/gptp_pdelay.c
+index e99fe0d..f6f2ae1 100644
+--- a/src/flexptp/gptp_pdelay.c
++++ b/src/flexptp/gptp_pdelay.c
+@@ -29,8 +29,14 @@
+ 
+ #define NRR_MAX_DEVIATION (1e-3) ///< a ratio further than 1000 ppm from 1 is a step or an outlier, not a rate
+ #define RATE_RING_LEN (PTP_GPTP_NRR_WINDOW + 1)
++#define PDELAY_RESPONSE_LIMIT_NS (15006181) ///< Milan response policy, including round trip and clock tolerance
+ #define PDELAY_CEASE_RUN (3)          ///< successive requests answered by two clocks that cease the requests
+ 
++// The 2011 profile uses RESET from Figure 11-8, including both corrigenda.
++static bool pdelay_2011(void) {
++    return S.gptp.pdelay2011;
++}
++
+ // ---- asCapable ----
+ 
+ static void pdelay_set_as_capable(bool asCapable) {
+@@ -57,10 +63,11 @@ void ptp_gptp_pdelay_judge(void) {
+     bool ok = PD.delayValid &&
+               PD.isMeasuringDelay &&
+               (PD.nrrValid || !S.gptp.computeNrr) &&
+-              !PD.multipleResponders &&
++              (pdelay_2011() || !PD.multipleResponders) &&
++              !PD.ceased &&
+               !PD.selfResponder &&
+               (PD.meanLinkDelay <= S.gptp.neighborPropDelayThresh_ns) &&
+-              (PD.lostResponses <= S.gptp.allowedLostResponses);
++              ((uint32_t)PD.lostResponses <= (uint32_t)S.gptp.allowedLostResponses + pdelay_2011());
+ 
+     pdelay_set_as_capable(ok);
+ }
+@@ -166,7 +173,12 @@ static void pdelay_update_delay(void) {
+ }
+ 
+ static void pdelay_try_complete(void) {
+-    if (!PD.inFlight || !PD.haveT1 || !PD.haveResp || !PD.haveRespFollowUp) {
++    if (!PD.inFlight || !PD.haveT1 || !PD.haveResp || !PD.haveRespFollowUp || PD.responses > 1) {
++        return;
++    }
++
++    // A late response remains an incomplete exchange until its request interval closes.
++    if (pdelay_2011() && nsI(&PD.t4) - nsI(&PD.t1) > PDELAY_RESPONSE_LIMIT_NS) {
+         return;
+     }
+ 
+@@ -256,6 +268,7 @@ static void pdelay_send_req(void) {
+     PD.haveResp = false;
+     PD.haveRespFollowUp = false;
+     PD.responses = 0;
++    PD.lostBeforeExchange = PD.lostResponses;
+     PD.firstClock = 0;
+     PD.otherClock = false;
+ 
+@@ -301,6 +314,10 @@ static bool pdelay_cease_close(void) {
+     PD.ceased = true;
+     PD.ceaseTmr = 0;
+     PD.ceaseTotal++;
++    PD.nrrValid = false;
++    PD.ratePtsN = 0;
++    PD.ratePtsHead = 0;
++    ptp_gptp_pdelay_judge();
+ 
+     CLILOG(S.logging.logid && S.logging.info, "[LOG-INFO] ");
+     CLILOG(S.logging.info, "Pdelay_Req ceased for %u s: %u in a row answered by more than one clock\n",
+@@ -348,7 +365,9 @@ void ptp_gptp_pdelay_tick(void) {
+     // the request before was not answered in time
+     if (PD.inFlight) {
+         PD.inFlight = false;
+-        PD.lostResponses++;
++        if (PD.lostResponses < UINT16_MAX) {
++            PD.lostResponses++;
++        }
+         PD.lostTotal++;
+ 
+         CLILOG(S.logging.logid && S.logging.info, "[LOG-INFO] ");
+@@ -359,7 +378,7 @@ void ptp_gptp_pdelay_tick(void) {
+         PTP_IUEV(PTP_UEV_NETWORK_ERROR);
+ 
+         // the neighbour is gone: measure from scratch when it is back
+-        if (PD.lostResponses > S.gptp.allowedLostResponses) {
++        if ((uint32_t)PD.lostResponses > (uint32_t)S.gptp.allowedLostResponses + pdelay_2011()) {
+             PD.isMeasuringDelay = false;
+ 
+             PD.ratePtsN = 0;
+@@ -418,7 +437,10 @@ void ptp_gptp_pdelay_rx(const RawPtpMessage *pRawMsg, const PtpHeader *pHeader)
+                 CLILOG(S.logging.info, "Pdelay_Req #%u: answered by more than one port\n", (unsigned)PD.seq);
+             }
+ 
+-            PD.inFlight = false;
++            PD.inFlight = pdelay_2011();
++            if (pdelay_2011()) {
++                PD.lostResponses = PD.lostBeforeExchange;
++            }
+             PD.multipleResponders = true;
+ 
+             ptp_gptp_pdelay_judge();
+diff --git a/src/flexptp/gptp_settings.c b/src/flexptp/gptp_settings.c
+index 92a4b7b..682a81e 100644
+--- a/src/flexptp/gptp_settings.c
++++ b/src/flexptp/gptp_settings.c
+@@ -128,3 +128,12 @@ void ptp_rsync_set_interval_ms(uint32_t ms) {
+ uint32_t ptp_rsync_get_interval_ms(void) {
+     return S.gptp.rsync.interval_ms;
+ }
++
++void ptp_gptp_set_pdelay_2011(bool enabled) {
++    S.gptp.pdelay2011 = enabled;
++    apply();
++}
++
++bool ptp_gptp_get_pdelay_2011(void) {
++    return S.gptp.pdelay2011;
++}
+diff --git a/src/flexptp/gptp_settings.h b/src/flexptp/gptp_settings.h
+index 17a2e6f..35344b1 100644
+--- a/src/flexptp/gptp_settings.h
++++ b/src/flexptp/gptp_settings.h
+@@ -97,6 +97,12 @@ bool ptp_gptp_get_path_retain(void);
+  */
+ void ptp_gptp_set_cease(uint16_t seconds);
+ 
++/** Select Milan requester loss handling and its bounded-response policy. */
++void ptp_gptp_set_pdelay_2011(bool enabled);
++
++/** Return whether the Milan requester policy is selected. */
++bool ptp_gptp_get_pdelay_2011(void);
++
+ /**
+  * @return the multiple-responder cease (s), 0 for none
+  */
+diff --git a/src/flexptp/ptp_types.h b/src/flexptp/ptp_types.h
+index fca8918..e31ec81 100644
+--- a/src/flexptp/ptp_types.h
++++ b/src/flexptp/ptp_types.h
+@@ -563,6 +563,7 @@ typedef struct {
+     bool delayValid;       ///< meanLinkDelay has been measured
+ 
+     // ---- asCapable ----
++    uint16_t lostBeforeExchange; ///< loss count before this request completed
+     uint16_t lostResponses;  ///< consecutive requests without a complete response
+     bool multipleResponders; ///< the last request was answered by more than one port
+     bool selfResponder;      ///< the last response came from our own clockIdentity
+@@ -689,6 +690,7 @@ typedef struct {
+     bool gmCapable;                     ///< this end station may become grandmaster
+     uint8_t minorVersion;               ///< minorVersionPTP of the messages sent: 1 or 0 (gptp_settings.h)
+     bool pathRetain;                    ///< a master's Announce without a path trace TLV leaves the path as it was
++    bool pdelay2011; ///< use the Milan requester policy based on 802.1AS-2011
+     uint16_t ceaseS;                    ///< the multiple-responder cease (s), 0: none (gptp_settings.h)
+ 
+     // ---- current intervals: the profile's, unless a message interval request moved them ----
+-- 
+2.56.1
+

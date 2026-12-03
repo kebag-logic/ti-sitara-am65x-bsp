@@ -1,0 +1,378 @@
+From 149593f0da60394a214b545051d2e059a845c833 Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Thu, 3 Dec 2026 04:10:07 +0100
+Subject: [PATCH] Test a negative measured link delay through the peer delay
+ path: -80, -1 and 0 ns kept signed and asCapable
+
+---
+ tests/linux/Makefile               |  19 +-
+ tests/linux/test_pdelay_negative.c | 310 +++++++++++++++++++++++++++++
+ 2 files changed, 326 insertions(+), 3 deletions(-)
+ create mode 100644 tests/linux/test_pdelay_negative.c
+
+diff --git a/tests/linux/Makefile b/tests/linux/Makefile
+index 420527e..26dc59b 100644
+--- a/tests/linux/Makefile
++++ b/tests/linux/Makefile
+@@ -3,8 +3,9 @@
+ #
+ # Tests of the Linux platform (the network stack driver and flexptpd).
+ #
+-#   make -C tests/linux check     the unit test, then the netns smoke test
+-#   make -C tests/linux unit      the transmit timestamp matcher alone
++#   make -C tests/linux check     the unit tests, then the netns smoke test
++#   make -C tests/linux unit      the transmit timestamp matcher, and a negative
++#                                 link delay through the peer delay path
+ #   make -C tests/linux netns     the two-daemon smoke test alone
+ #
+ # The netns test runs build/flexptpd at the top of the tree, built first with
+@@ -20,17 +21,29 @@ CFLAGS := -std=gnu11 -O2 -Wall -Wextra -I$(TOP)/src
+ 
+ TXTS := $(TOP)/src/flexptp/port/example_netstack_drivers/nsd_linux_txts.c
+ 
++# the core's units on the peer delay path, built as the library is, with the
++# daemon's options (linux/flexptp_options.h)
++PDELAY_UNITS := $(addprefix $(TOP)/src/flexptp/,gptp_pdelay.c msg_utils.c timeutils.c gptp_status.c format_utils.c)
++PDELAY_FLAGS := -std=gnu11 -O2 -D_GNU_SOURCE=1 -I$(TOP)/src -I$(TOP)/linux
++
+ all: check
+ 
+ check: unit netns
+ 
+-unit: $(O)/test_txts
++unit: $(O)/test_txts $(O)/test_pdelay_negative
+ 	$(O)/test_txts
++	$(O)/test_pdelay_negative
+ 
+ $(O)/test_txts: test_txts.c $(TXTS) $(TOP)/src/flexptp/port/example_netstack_drivers/nsd_linux_txts.h
+ 	@mkdir -p $(O)
+ 	$(CC) $(CFLAGS) -o $@ test_txts.c $(TXTS)
+ 
++$(O)/test_pdelay_negative: test_pdelay_negative.c $(PDELAY_UNITS)
++	@mkdir -p $(O)/pdelay
++	cd $(O)/pdelay && $(CC) $(PDELAY_FLAGS) -c $(PDELAY_UNITS)
++	$(CC) $(PDELAY_FLAGS) -Wall -Wextra -o $@ test_pdelay_negative.c \
++		$(addprefix $(O)/pdelay/,$(notdir $(PDELAY_UNITS:.c=.o))) -lm -lpthread
++
+ netns: $(BUILD)/flexptpd
+ 	./run-netns-smoke.sh $(BUILD)
+ 
+diff --git a/tests/linux/test_pdelay_negative.c b/tests/linux/test_pdelay_negative.c
+new file mode 100644
+index 0000000..49a605c
+--- /dev/null
++++ b/tests/linux/test_pdelay_negative.c
+@@ -0,0 +1,310 @@
++// SPDX-License-Identifier: MIT
++// Copyright Kebag-Logic, 2026
++//
++// test_pdelay_negative.c - a negative measured link delay through the peer
++// delay initiator's whole path: the Pdelay_Resp and its Follow_Up as wire
++// bytes, decoded by the core (msg_utils.c), the delay of each exchange, its
++// median filter and the asCapable judgement (gptp_pdelay.c), the meanPathDelay
++// the slave subtracts from every Sync (timeutils.c), and the status block's
++// meanLinkDelay_ns (gptp_status.c), which the AVDECC entity reads.
++//
++// Milan v1.2 4.2.6.2.7: a measured delay from -80 ns to 0 does not clear
++// asCapable. The owner ruling of 2026-11-24 (FPGA-gPTP #109) goes further: a
++// negative delay is never a fault, at any magnitude. It is used and published
++// signed; only the reader's public word, GET_AVB_INFO's propagation_delay
++// (IEEE 1722.1-2021 7.4.40.2), clamps it to 0. An unsigned step anywhere on
++// the way would turn -80 into a delay of 2^64 - 80 ns and clear asCapable.
++
++#include <inttypes.h>
++#include <stdarg.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <string.h>
++
++#include "flexptp/event.h"
++#include "flexptp/gptp.h"
++#include "flexptp/gptp_status.h"
++#include "flexptp/msg_utils.h"
++#include "flexptp/ptp_core.h"
++#include "flexptp/task_ptp.h"
++#include "flexptp/timeutils.h"
++
++#define S (gPtpCoreState)
++#define PD (gPtpCoreState.gptp.pdelay)
++
++static int failures = 0;
++
++#define CHECK(cond, ...)                                     \
++    do {                                                     \
++        char what_[200];                                     \
++        snprintf(what_, sizeof(what_), __VA_ARGS__);         \
++        if (cond) {                                          \
++            printf("[PASS] %s\n", what_);                    \
++        } else {                                             \
++            printf("[FAIL] %s (%s:%d)\n", what_, __FILE__, __LINE__); \
++            failures++;                                      \
++        }                                                    \
++    } while (0)
++
++// a reader of status layout 3 takes the link delay as a signed 64-bit value at offset 48
++_Static_assert(offsetof(PtpGptpStatus, meanLinkDelay_ns) == 48, "meanLinkDelay_ns at 48 of layout 3");
++_Static_assert((__typeof__(((PtpGptpStatus *)0)->meanLinkDelay_ns))-1 < 0, "meanLinkDelay_ns is signed");
++_Static_assert((__typeof__(PD.meanLinkDelay))-1 < 0, "meanLinkDelay is signed");
++_Static_assert((__typeof__(S.gptp.neighborPropDelayThresh_ns))-1 < 0, "the threshold is signed: no unsigned compare");
++
++// ---- what the peer delay initiator calls outside the units under test ----
++
++PtpCoreState gPtpCoreState;
++const TimestampI zeroTs = {0, 0};
++
++static RawPtpMessage sSent; // the last message handed to the transmit queue
++static unsigned sSentN;
++
++bool ptp_transmit_enqueue(const RawPtpMessage *pMsg) {
++    sSent = *pMsg;
++    sSentN++;
++    return true;
++}
++
++void ptp_gptp_fill_header(PtpHeader *pHeader, PtpMessageType type, uint16_t length, uint8_t domain, uint16_t seq, int8_t logInterval) {
++    memset(pHeader, 0, sizeof(*pHeader));
++    pHeader->messageType = type;
++    pHeader->transportSpecific = 1;
++    pHeader->versionPTP = 2;
++    pHeader->messageLength = length;
++    pHeader->domainNumber = domain;
++    pHeader->sequenceID = seq;
++    pHeader->logMessagePeriod = logInterval;
++    pHeader->clockIdentity = S.hwoptions.clockIdentity;
++    pHeader->sourcePortID = PTP_PORT_ID;
++}
++
++// a request on every tick
++uint32_t ptp_gptp_log_to_ticks(int8_t logInterval) {
++    (void)logInterval;
++    return 1;
++}
++
++void ptp_gptp_bmca_reselect(void) {
++}
++
++void ptp_invoke_user_event_cb(PtpUserEventCode uev) {
++    (void)uev;
++}
++
++int flexptpd_printf(const char *fmt, ...) {
++    (void)fmt;
++    return 0;
++}
++
++// ---- the neighbour: its answers as wire bytes ----
++
++static const uint64_t OWN_ID = 0x0200000000000001ull;  // as the core keeps it: the wire's 8 bytes
++static const uint64_t PEER_ID = 0x02000000000000feull;
++
++static void put_be(uint8_t *p, uint64_t v, int n) {
++    for (int i = n - 1; i >= 0; i--) {
++        p[i] = (uint8_t)v;
++        v >>= 8;
++    }
++}
++
++/**
++ * A Pdelay_Resp (t2, two-step) or a Pdelay_Resp_Follow_Up (t3) of the
++ * neighbour to request `seq`, its correctionField `cf_ns` (signed), received
++ * at `rx`.
++ */
++static void peer_msg(RawPtpMessage *m, uint8_t type, uint16_t seq, TimestampI t, int64_t cf_ns, TimestampI rx) {
++    memset(m, 0, sizeof(*m));
++    uint8_t *p = m->data;
++
++    p[0] = 0x10 | type; // majorSdoId 1 (gPTP)
++    p[1] = 0x02;        // versionPTP 2
++    put_be(p + 2, PTP_PCKT_SIZE_PDELAY_RESP, 2);
++    p[6] = (type == PTP_MT_PDelay_Resp) ? 0x02 : 0x00; // twoStepFlag
++    put_be(p + 8, (uint64_t)(cf_ns * 65536), 8);        // scaled nanoseconds, two's complement
++    memcpy(p + 20, &PEER_ID, 8);
++    put_be(p + 28, 1, 2);
++    put_be(p + 30, seq, 2);
++    p[32] = 5;
++    p[33] = 0x7f;
++
++    // requestReceiptTimestamp or responseOriginTimestamp
++    put_be(p + 34, (uint64_t)t.sec, 6);
++    put_be(p + 40, (uint32_t)t.nanosec, 4);
++
++    // requestingPortIdentity: ours
++    memcpy(p + 44, &OWN_ID, 8);
++    put_be(p + 52, PTP_PORT_ID, 2);
++
++    m->size = PTP_PCKT_SIZE_PDELAY_RESP;
++    m->ts = rx;
++}
++
++static void rx(const RawPtpMessage *m) {
++    PtpHeader h;
++    ptp_extract_header(&h, m->data);
++    ptp_gptp_pdelay_rx(m, &h);
++}
++
++static TimestampI ts(int64_t sec, int32_t ns) {
++    TimestampI t = {sec, ns};
++    return t;
++}
++
++// t + ns, for a later instant (nanoseconds 0 to 10^9 - 1, as on the wire)
++static TimestampI plus(TimestampI t, int64_t ns) {
++    TimestampI r;
++    nsToTsI(&r, nsI(&t) + ns);
++    return r;
++}
++
++static int64_t sExchange; // exchanges so far: each a second after the one before
++
++/**
++ * One complete exchange: the request, its egress timestamp t1, the response
++ * (t2, received at t4 = t1 + rtt) and its Follow_Up (t3 = t2 + turnaround),
++ * with the correctionFields cf2 and cf3. Both clocks run at the same rate, so
++ * the neighborRateRatio is 1 and the exchange measures
++ * (rtt - (turnaround + cf3 - cf2)) / 2.
++ */
++static bool exchange(int64_t rtt, int64_t turnaround, int64_t cf2, int64_t cf3) {
++    unsigned before = sSentN;
++    ptp_gptp_pdelay_tick();
++    if (sSentN != before + 1 || sSent.pTxCb == NULL) {
++        return false;
++    }
++
++    PtpHeader req;
++    ptp_extract_header(&req, sSent.data);
++
++    // t1 just before a second boundary of ours, t2 just before one of the neighbour's: rtt and the turnaround
++    // borrow across it
++    int64_t n = sExchange++;
++    TimestampI t1 = ts(1000 + n, 999999950);
++    TimestampI t2 = ts(5000 + n, 999999990);
++    TimestampI t3 = plus(t2, turnaround);
++    TimestampI t4 = plus(t1, rtt);
++
++    RawPtpMessage tx = sSent;
++    tx.ts = t1;
++    tx.pTxCb(&tx);
++
++    RawPtpMessage m;
++    peer_msg(&m, PTP_MT_PDelay_Resp, req.sequenceID, t2, cf2, t4);
++    rx(&m);
++    peer_msg(&m, PTP_MT_PDelay_Resp_Follow_Up, req.sequenceID, t3, cf3, zeroTs);
++    rx(&m);
++
++    return !PD.inFlight;
++}
++
++static void start(void) {
++    memset(&S, 0, sizeof(S));
++    S.hwoptions.clockIdentity = OWN_ID;
++    S.gptp.enabled = true;
++    S.gptp.linkUp = true;
++    S.gptp.computeNrr = true;
++    S.gptp.computeDelay = true;
++    S.gptp.neighborPropDelayThresh_ns = PTP_GPTP_NEIGHBOR_PROP_DELAY_THRESH_NS;
++    S.gptp.allowedLostResponses = PTP_GPTP_ALLOWED_LOST_RESPONSES;
++    ptp_gptp_pdelay_reset();
++}
++
++/**
++ * The delay where each stage leaves it: the filter, asCapable, the slave's
++ * meanPathDelay and a Sync's time error from it, the status block.
++ */
++static void check_path(const char *what, int64_t want) {
++    CHECK(PD.delayValid && PD.meanLinkDelay == want, "%s: meanLinkDelay %" PRId64 " ns (want %" PRId64 ")", what,
++          PD.meanLinkDelay, want);
++    CHECK(PD.asCapable, "%s: asCapable kept", what);
++    CHECK(nsI(&S.network.meanPathDelay) == want, "%s: the slave's meanPathDelay %" PRId64 " ns", what,
++          nsI(&S.network.meanPathDelay));
++
++    // the slave's steps on a Sync whose (t2 - t1) is 500 ns (slave.c: - meanPathDelay, then normTime)
++    TimestampI d;
++    TimestampI sync;
++    nsToTsI(&sync, 500);
++    subTime(&d, &sync, &S.network.meanPathDelay);
++    normTime(&d);
++    CHECK(nsI(&d) == 500 - want, "%s: a Sync 500 ns late gives a time error of %" PRId64 " ns (want %" PRId64 ")",
++          what, nsI(&d), 500 - want);
++
++    PtpGptpStatus st;
++    ptp_gptp_publish_status();
++    ptp_gptp_get_status(&st);
++    CHECK(st.meanLinkDelay_ns == want && st.asCapable && st.isMeasuringDelay,
++          "%s: status block meanLinkDelay_ns %" PRId64 ", asCapable %u", what, st.meanLinkDelay_ns,
++          (unsigned)st.asCapable);
++}
++
++// ---- the cases ----
++
++// -80, -1 and 0 ns, each from raw exchanges: the turnaround longer than the round trip by twice the delay
++static void test_raw_exchanges(void) {
++    static const struct {
++        const char *what;
++        int64_t rtt, turnaround, cf2, cf3, want;
++    } cases[] = {
++        {"-80 ns", 1000, 1160, 0, 0, -80},
++        {"-80 ns, part of it in negative correctionFields", 1000, 1200, 25, -15, -80},
++        {"-1 ns", 1000, 1002, 0, 0, -1},
++        {"0 ns", 1000, 1000, 0, 0, 0},
++        {"-263 ns (any magnitude)", 1000, 1526, 0, 0, -263},
++        {"-5 ms (any magnitude)", 1000, 10001000, 0, 0, -5000000},
++    };
++
++    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
++        start();
++        bool done = true;
++        // the first exchange gives no neighborRateRatio yet; a full filter after seven
++        for (int k = 0; k < PTP_GPTP_DELAY_FILTER_LEN; k++) {
++            done = exchange(cases[i].rtt, cases[i].turnaround, cases[i].cf2, cases[i].cf3) && done;
++        }
++        CHECK(done, "%s: %d exchanges completed", cases[i].what, PTP_GPTP_DELAY_FILTER_LEN);
++        CHECK(PD.nrrValid && PD.nrr == 1.0, "%s: neighborRateRatio 1", cases[i].what);
++        check_path(cases[i].what, cases[i].want);
++    }
++}
++
++// a ring of negative, zero and positive samples: the median of the signed values
++static void test_median_of_signed_samples(void) {
++    static const int64_t delays[PTP_GPTP_DELAY_FILTER_LEN] = {3, -80, -1, 0, -263, 2, -5};
++    start();
++    for (int k = 0; k < PTP_GPTP_DELAY_FILTER_LEN; k++) {
++        exchange(1000, 1000 - 2 * delays[k], 0, 0);
++    }
++    // sorted -263 -80 -5 -1 0 2 3; unsigned, the negatives would sort last and give -263
++    check_path("median of {3, -80, -1, 0, -263, 2, -5}", -1);
++}
++
++// the judgement alone (Milan v1.2 4.2.6.1.1, 4.2.6.2.7; IEEE 802.1AS-2020 11.2.2): only above the threshold
++static void test_judge(void) {
++    static const int64_t keep[] = {-80, -1, 0, 799, 800, -801, -5000000, INT64_MIN / 2};
++    for (size_t i = 0; i < sizeof(keep) / sizeof(keep[0]); i++) {
++        start();
++        exchange(1000, 1000, 0, 0);
++        exchange(1000, 1000, 0, 0);
++        PD.meanLinkDelay = keep[i];
++        ptp_gptp_pdelay_judge();
++        CHECK(PD.asCapable, "judge: meanLinkDelay %" PRId64 " ns keeps asCapable", keep[i]);
++    }
++
++    start();
++    exchange(1000, 1000, 0, 0);
++    exchange(1000, 1000, 0, 0);
++    PD.meanLinkDelay = 801;
++    ptp_gptp_pdelay_judge();
++    CHECK(!PD.asCapable, "judge: meanLinkDelay 801 ns clears asCapable (the threshold, 800 ns)");
++}
++
++int main(void) {
++    test_raw_exchanges();
++    test_median_of_signed_samples();
++    test_judge();
++
++    printf("test_pdelay_negative: %s (%d failed)\n", failures ? "FAIL" : "PASS", failures);
++
++    return failures ? 1 : 0;
++}
+-- 
+2.56.1
+

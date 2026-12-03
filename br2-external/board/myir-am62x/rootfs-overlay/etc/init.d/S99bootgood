@@ -1,4 +1,8 @@
 #!/bin/sh
+# Mark a healthy A/B boot good so the bootchooser retains the slot.
+# Usage: S99bootgood {start|stop|status}; restart/reload are no-ops.
+# Inputs: root privileges, booted slot and service health.
+# Outputs: boot-attempt state and health diagnostics.
 
 # Healthy boot -> mark the booted RAUC slot good (resets BOOT_x_LEFT so a good slot is never abandoned after a few reboots) + clear the U-Boot bootcount trial; a boot-loop never reaches here so the slot drains and U-Boot falls over. Replace health_ok() with a real probe per product.
 FW=$(command -v fw_setenv); FP=$(command -v fw_printenv); RAUC=$(command -v rauc)

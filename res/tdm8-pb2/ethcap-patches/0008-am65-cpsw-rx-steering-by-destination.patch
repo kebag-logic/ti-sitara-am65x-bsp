@@ -1,0 +1,499 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: RX steering by destination MAC
+
+ethtool -N IF flow-type ether dst MAC [vlan VID m 0xf000] action FLOW. The
+rules are ALE classifier entries above the 8 PCP defaults, which the highest
+match overrides. A multicast destination gets an ALE multicast entry, every
+rule is resolved again after the rx-mode flush, and the policer index fields
+are widened for the 512-entry ALE. Streams that all carry PCP 3 can then be
+split over two RX flows by destination.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.h
+@@ -171,6 +171,21 @@
+ 	struct am65_cpsw_common *common;
+ };
+ 
++/* RX steering by destination address: `ethtool -N IF flow-type ether dst MAC [vlan VID m 0xf000] action FLOW`.
++ * Rule location L is ALE classifier (policer) entry num_policers - 1 - L, above the 8 PCP entries of the default map,
++ * so it overrides them for its address.
++ */
++#define AM65_CPSW_PCP_CLASSIFIERS	8
++#define AM65_CPSW_MAX_STEER		24
++
++struct am65_cpsw_steer_rule {
++	bool	used;
++	u8	addr[ETH_ALEN];
++	u16	vid;		/* 0: the ALE address entry without a VLAN */
++	u32	flow;
++	int	ale_idx;	/* the ALE entry the classifier names, or -1 (not in the hardware: the ALE table is full) */
++};
++
+ struct am65_cpsw_common {
+ 	struct device		*dev;
+ 	struct device		*mdio_dev;
+@@ -215,6 +230,8 @@
+ 	unsigned char switch_id[MAX_PHYS_ITEM_ID_LEN];
+ 	/* only for suspend/resume context restore */
+ 	u32			*ale_context;
++	/* under the port's address lock (netif_addr_lock_bh), as the ALE's multicast entries */
++	struct am65_cpsw_steer_rule steer[AM65_CPSW_MAX_STEER];
+ };
+ 
+ struct am65_cpsw_ndev_priv {
+@@ -253,4 +270,8 @@
+ 
+ bool am65_cpsw_port_dev_check(const struct net_device *dev);
+ 
++u32 am65_cpsw_steer_max(struct am65_cpsw_common *common);
++int am65_cpsw_steer_get(struct net_device *ndev, struct ethtool_rxnfc *nfc, u32 *rule_locs);
++int am65_cpsw_steer_set(struct net_device *ndev, struct ethtool_rxnfc *nfc);
++
+ #endif /* AM65_CPSW_NUSS_H_ */
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -395,6 +395,262 @@
+ 	}
+ }
+ 
++/* ---- RX steering by destination address ---------------------------------------------------------------------
++ * The ALE classifier sends a frame to the host thread (RX flow) of the highest-numbered classifier entry that matches
++ * it. cpsw_ale_classifier_setup_default() fills entries 0-7 (PCP -> flow); a rule here takes an entry above them and
++ * matches the destination address through the address's ALE table entry: an existing one (the port's own address, a
++ * multicast group the stack joined), else one this code adds (multicast: forwarded to the host only; unicast: to the
++ * host). The port's rx-mode update flushes the multicast entries and adds the stack's back, so every rule is resolved
++ * again after it (am65_cpsw_steer_sync, from ndo_set_rx_mode).
++ */
++
++u32 am65_cpsw_steer_max(struct am65_cpsw_common *common)
++{
++	u32 n = cpsw_ale_get_num_policers(common->ale);
++
++	if (n <= AM65_CPSW_PCP_CLASSIFIERS)
++		return 0;
++
++	return min_t(u32, n - AM65_CPSW_PCP_CLASSIFIERS, AM65_CPSW_MAX_STEER);
++}
++
++static u32 am65_cpsw_steer_policer(struct am65_cpsw_common *common, u32 loc)
++{
++	return cpsw_ale_get_num_policers(common->ale) - 1 - loc;
++}
++
++/* the port's address lock held */
++static void am65_cpsw_steer_apply(struct am65_cpsw_common *common, u32 loc)
++{
++	struct am65_cpsw_steer_rule *r = &common->steer[loc];
++	u32 pidx = am65_cpsw_steer_policer(common, loc);
++	int flags = r->vid ? ALE_VLAN : 0;
++	int idx;
++
++	if (!r->used) {
++		cpsw_ale_policer_set_dst_thread(common->ale, pidx, -1, 0);
++		r->ale_idx = -1;
++		return;
++	}
++
++	idx = cpsw_ale_find_addr(common->ale, r->addr, r->vid);
++	if (idx < 0) {
++		if (is_multicast_ether_addr(r->addr))
++			cpsw_ale_add_mcast(common->ale, r->addr, ALE_PORT_HOST, flags, r->vid, 0);
++		else
++			cpsw_ale_add_ucast(common->ale, r->addr, HOST_PORT_NUM, flags, r->vid);
++
++		idx = cpsw_ale_find_addr(common->ale, r->addr, r->vid);
++	}
++
++	r->ale_idx = idx;
++	cpsw_ale_policer_set_dst_thread(common->ale, pidx, idx, r->flow);
++}
++
++static void am65_cpsw_steer_sync(struct am65_cpsw_common *common)
++{
++	u32 loc, max = am65_cpsw_steer_max(common);
++
++	for (loc = 0; loc < max; loc++) {
++		if (common->steer[loc].used)
++			am65_cpsw_steer_apply(common, loc);
++	}
++}
++
++static bool am65_cpsw_steer_in_mc_list(struct net_device *ndev, const u8 *addr)
++{
++	struct netdev_hw_addr *ha;
++
++	netdev_for_each_mc_addr(ha, ndev) {
++		if (ether_addr_equal(ha->addr, addr))
++			return true;
++	}
++
++	return false;
++}
++
++static void am65_cpsw_steer_to_fs(struct am65_cpsw_steer_rule *r, u32 loc,
++				  struct ethtool_rx_flow_spec *fs)
++{
++	memset(fs, 0, sizeof(*fs));
++	fs->flow_type = ETHER_FLOW;
++	ether_addr_copy(fs->h_u.ether_spec.h_dest, r->addr);
++	eth_broadcast_addr(fs->m_u.ether_spec.h_dest);
++
++	if (r->vid) {
++		fs->flow_type |= FLOW_EXT;
++		fs->h_ext.vlan_tci = htons(r->vid);
++		fs->m_ext.vlan_tci = htons(VLAN_VID_MASK);
++	}
++
++	fs->ring_cookie = r->flow;
++	fs->location = loc;
++}
++
++int am65_cpsw_steer_get(struct net_device *ndev, struct ethtool_rxnfc *nfc, u32 *rule_locs)
++{
++	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
++	u32 max = am65_cpsw_steer_max(common);
++	u32 loc, cnt = 0;
++	int ret = 0;
++
++	netif_addr_lock_bh(ndev);
++
++	switch (nfc->cmd) {
++	case ETHTOOL_GRXCLSRLCNT:
++		for (loc = 0; loc < max; loc++)
++			cnt += common->steer[loc].used;
++
++		nfc->rule_cnt = cnt;
++		nfc->data = max | RX_CLS_LOC_SPECIAL;
++		break;
++	case ETHTOOL_GRXCLSRULE:
++		loc = nfc->fs.location;
++		if (loc >= max || !common->steer[loc].used) {
++			ret = -ENOENT;
++			break;
++		}
++
++		am65_cpsw_steer_to_fs(&common->steer[loc], loc, &nfc->fs);
++		break;
++	case ETHTOOL_GRXCLSRLALL:
++		for (loc = 0; loc < max; loc++) {
++			if (!common->steer[loc].used)
++				continue;
++
++			if (cnt >= nfc->rule_cnt) {
++				ret = -EMSGSIZE;
++				break;
++			}
++
++			rule_locs[cnt++] = loc;
++		}
++
++		nfc->rule_cnt = cnt;
++		nfc->data = max;
++		break;
++	default:
++		ret = -EOPNOTSUPP;
++	}
++
++	netif_addr_unlock_bh(ndev);
++
++	return ret;
++}
++
++static int am65_cpsw_steer_add(struct net_device *ndev, struct ethtool_rx_flow_spec *fs)
++{
++	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
++	struct ethhdr *m = &fs->m_u.ether_spec;
++	struct ethhdr *v = &fs->h_u.ether_spec;
++	u32 max = am65_cpsw_steer_max(common);
++	struct am65_cpsw_steer_rule *r;
++	u32 loc, flow, i;
++	u16 vid = 0;
++
++	if (!max)
++		return -EOPNOTSUPP;
++
++	/* only "flow-type ether dst MAC [vlan VID m 0xf000] action FLOW" */
++	if ((fs->flow_type & ~FLOW_EXT) != ETHER_FLOW || !is_broadcast_ether_addr(m->h_dest) ||
++	    !is_zero_ether_addr(m->h_source) || m->h_proto || is_zero_ether_addr(v->h_dest))
++		return -EOPNOTSUPP;
++
++	if (fs->flow_type & FLOW_EXT) {
++		if (fs->m_ext.vlan_etype || fs->m_ext.data[0] || fs->m_ext.data[1] ||
++		    ntohs(fs->m_ext.vlan_tci) != VLAN_VID_MASK)
++			return -EOPNOTSUPP;
++
++		vid = ntohs(fs->h_ext.vlan_tci) & VLAN_VID_MASK;
++	}
++
++	if (fs->ring_cookie == RX_CLS_FLOW_DISC || ethtool_get_flow_spec_ring_vf(fs->ring_cookie))
++		return -EOPNOTSUPP;
++
++	flow = ethtool_get_flow_spec_ring(fs->ring_cookie);
++	if (flow >= common->rx_ch_num_flows)
++		return -EINVAL;
++
++	netif_addr_lock_bh(ndev);
++
++	/* one rule per address and VLAN */
++	for (i = 0; i < max; i++) {
++		r = &common->steer[i];
++		if (r->used && r->vid == vid && ether_addr_equal(r->addr, v->h_dest) &&
++		    !(fs->location == i)) {
++			netif_addr_unlock_bh(ndev);
++			return -EEXIST;
++		}
++	}
++
++	loc = fs->location;
++	if (loc == RX_CLS_LOC_ANY || loc == RX_CLS_LOC_FIRST || loc == RX_CLS_LOC_LAST) {
++		for (loc = 0; loc < max && common->steer[loc].used; loc++)
++			;
++	}
++
++	if (loc >= max) {
++		netif_addr_unlock_bh(ndev);
++		return loc == max ? -ENOSPC : -EINVAL;
++	}
++
++	r = &common->steer[loc];
++	r->used = true;
++	ether_addr_copy(r->addr, v->h_dest);
++	r->vid = vid;
++	r->flow = flow;
++	am65_cpsw_steer_apply(common, loc);
++	fs->location = loc;
++
++	netif_addr_unlock_bh(ndev);
++
++	if (r->ale_idx < 0)
++		netdev_warn(ndev, "RX steering rule %u (%pM): no ALE entry free, not in the hardware yet\n",
++			    loc, r->addr);
++
++	return 0;
++}
++
++static int am65_cpsw_steer_del(struct net_device *ndev, u32 loc)
++{
++	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
++	struct am65_cpsw_steer_rule *r;
++
++	if (loc >= am65_cpsw_steer_max(common))
++		return -EINVAL;
++
++	netif_addr_lock_bh(ndev);
++
++	r = &common->steer[loc];
++	if (!r->used) {
++		netif_addr_unlock_bh(ndev);
++		return -ENOENT;
++	}
++
++	r->used = false;
++	am65_cpsw_steer_apply(common, loc);
++
++	/* the multicast entry this rule added, unless the stack joined the group itself */
++	if (is_multicast_ether_addr(r->addr) && !am65_cpsw_steer_in_mc_list(ndev, r->addr))
++		cpsw_ale_del_mcast(common->ale, r->addr, 0, r->vid ? ALE_VLAN : 0, r->vid);
++
++	netif_addr_unlock_bh(ndev);
++
++	return 0;
++}
++
++int am65_cpsw_steer_set(struct net_device *ndev, struct ethtool_rxnfc *nfc)
++{
++	switch (nfc->cmd) {
++	case ETHTOOL_SRXCLSRLINS:
++		return am65_cpsw_steer_add(ndev, &nfc->fs);
++	case ETHTOOL_SRXCLSRLDEL:
++		return am65_cpsw_steer_del(ndev, nfc->fs.location);
++	default:
++		return -EOPNOTSUPP;
++	}
++}
++
+ static void am65_cpsw_nuss_ndo_slave_set_rx_mode(struct net_device *ndev)
+ {
+ 	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
+@@ -405,8 +661,10 @@
+ 	promisc = !!(ndev->flags & IFF_PROMISC);
+ 	am65_cpsw_slave_set_promisc(port, promisc);
+ 
+-	if (promisc)
++	if (promisc) {
++		am65_cpsw_steer_sync(common);
+ 		return;
++	}
+ 
+ 	/* Restore allmulti on vlans if necessary */
+ 	cpsw_ale_set_allmulti(common->ale,
+@@ -425,6 +683,9 @@
+ 					   port_mask, 0, 0, 0);
+ 		}
+ 	}
++
++	/* the flush above freed the multicast entries the steering rules name */
++	am65_cpsw_steer_sync(common);
+ }
+ 
+ static void am65_cpsw_nuss_ndo_host_tx_timeout(struct net_device *ndev,
+--- a/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
+@@ -970,6 +970,23 @@
+ 	return am65_cpsw_set_per_queue_coalesce(ndev, 0, coal);
+ }
+ 
++/* RX steering by destination address (am65_cpsw_steer_*, am65-cpsw-nuss.c) */
++static u32 am65_cpsw_get_rx_ring_count(struct net_device *ndev)
++{
++	return am65_ndev_to_common(ndev)->rx_ch_num_flows;
++}
++
++static int am65_cpsw_get_rxnfc(struct net_device *ndev, struct ethtool_rxnfc *nfc,
++			       u32 *rule_locs)
++{
++	return am65_cpsw_steer_get(ndev, nfc, rule_locs);
++}
++
++static int am65_cpsw_set_rxnfc(struct net_device *ndev, struct ethtool_rxnfc *nfc)
++{
++	return am65_cpsw_steer_set(ndev, nfc);
++}
++
+ const struct ethtool_ops am65_cpsw_ethtool_ops_slave = {
+ 	.begin			= am65_cpsw_ethtool_op_begin,
+ 	.complete		= am65_cpsw_ethtool_op_complete,
+@@ -1007,4 +1024,7 @@
+ 	.get_mm			= am65_cpsw_get_mm,
+ 	.set_mm			= am65_cpsw_set_mm,
+ 	.get_mm_stats		= am65_cpsw_get_mm_stats,
++	.get_rx_ring_count	= am65_cpsw_get_rx_ring_count,
++	.get_rxnfc		= am65_cpsw_get_rxnfc,
++	.set_rxnfc		= am65_cpsw_set_rxnfc,
+ };
+--- a/drivers/net/ethernet/ti/cpsw_ale.h
++++ b/drivers/net/ethernet/ti/cpsw_ale.h
+@@ -156,6 +156,9 @@
+ #define ALE_ENTRY_BITS		68
+ #define ALE_ENTRY_WORDS	DIV_ROUND_UP(ALE_ENTRY_BITS, 32)
+ 
++/* Policer */
++#define CPSW_ALE_POLICER_ENTRY_WORDS	8
++
+ struct cpsw_ale *cpsw_ale_create(struct cpsw_ale_params *params);
+ 
+ void cpsw_ale_start(struct cpsw_ale *ale);
+@@ -195,5 +198,8 @@
+ void cpsw_ale_set_unreg_mcast(struct cpsw_ale *ale, int unreg_mcast_mask,
+ 			      bool add);
+ void cpsw_ale_classifier_setup_default(struct cpsw_ale *ale, int num_rx_ch);
++void cpsw_ale_policer_set_dst_thread(struct cpsw_ale *ale, u32 idx, int ale_idx, u32 thread_id);
++u32 cpsw_ale_get_num_policers(struct cpsw_ale *ale);
++int cpsw_ale_find_addr(struct cpsw_ale *ale, const u8 *addr, u16 vid);
+ 
+ #endif
+--- a/drivers/net/ethernet/ti/cpsw_ale.c
++++ b/drivers/net/ethernet/ti/cpsw_ale.c
+@@ -1349,36 +1349,38 @@
+ 	/* CPSW_ALE_STATUS_REG */
+ 	[ALE_ENTRIES]	= REG_FIELD(ALE_STATUS, 0, 7),
+ 	[ALE_POLICERS]	= REG_FIELD(ALE_STATUS, 8, 15),
+-	/* CPSW_ALE_POLICER_PORT_OUI_REG */
++	/* CPSW_ALE_POLICER_PORT_OUI_REG (the index fields as wide as TI's "Update Policer fields for more ALE size/ports",
++	 * net-next v5 1/9: AM62x has 512 ALE entries, beyond the old 6-bit indexes)
++	 */
+ 	[POL_PORT_MEN]	= REG_FIELD(ALE_POLICER_PORT_OUI, 31, 31),
+ 	[POL_TRUNK_ID]	= REG_FIELD(ALE_POLICER_PORT_OUI, 30, 30),
+-	[POL_PORT_NUM]	= REG_FIELD(ALE_POLICER_PORT_OUI, 25, 25),
++	[POL_PORT_NUM]	= REG_FIELD(ALE_POLICER_PORT_OUI, 25, 28),
+ 	[POL_PRI_MEN]	= REG_FIELD(ALE_POLICER_PORT_OUI, 19, 19),
+ 	[POL_PRI_VAL]	= REG_FIELD(ALE_POLICER_PORT_OUI, 16, 18),
+ 	[POL_OUI_MEN]	= REG_FIELD(ALE_POLICER_PORT_OUI, 15, 15),
+-	[POL_OUI_INDEX]	= REG_FIELD(ALE_POLICER_PORT_OUI, 0, 5),
++	[POL_OUI_INDEX]	= REG_FIELD(ALE_POLICER_PORT_OUI, 0, 9),
+ 
+ 	/* CPSW_ALE_POLICER_DA_SA_REG */
+ 	[POL_DST_MEN]	= REG_FIELD(ALE_POLICER_DA_SA, 31, 31),
+-	[POL_DST_INDEX]	= REG_FIELD(ALE_POLICER_DA_SA, 16, 21),
++	[POL_DST_INDEX]	= REG_FIELD(ALE_POLICER_DA_SA, 16, 25),
+ 	[POL_SRC_MEN]	= REG_FIELD(ALE_POLICER_DA_SA, 15, 15),
+-	[POL_SRC_INDEX]	= REG_FIELD(ALE_POLICER_DA_SA, 0, 5),
++	[POL_SRC_INDEX]	= REG_FIELD(ALE_POLICER_DA_SA, 0, 9),
+ 
+ 	/* CPSW_ALE_POLICER_VLAN_REG */
+ 	[POL_OVLAN_MEN]		= REG_FIELD(ALE_POLICER_VLAN, 31, 31),
+-	[POL_OVLAN_INDEX]	= REG_FIELD(ALE_POLICER_VLAN, 16, 21),
++	[POL_OVLAN_INDEX]	= REG_FIELD(ALE_POLICER_VLAN, 16, 25),
+ 	[POL_IVLAN_MEN]		= REG_FIELD(ALE_POLICER_VLAN, 15, 15),
+-	[POL_IVLAN_INDEX]	= REG_FIELD(ALE_POLICER_VLAN, 0, 5),
++	[POL_IVLAN_INDEX]	= REG_FIELD(ALE_POLICER_VLAN, 0, 9),
+ 
+ 	/* CPSW_ALE_POLICER_ETHERTYPE_IPSA_REG */
+ 	[POL_ETHERTYPE_MEN]	= REG_FIELD(ALE_POLICER_ETHERTYPE_IPSA, 31, 31),
+-	[POL_ETHERTYPE_INDEX]	= REG_FIELD(ALE_POLICER_ETHERTYPE_IPSA, 16, 21),
++	[POL_ETHERTYPE_INDEX]	= REG_FIELD(ALE_POLICER_ETHERTYPE_IPSA, 16, 25),
+ 	[POL_IPSRC_MEN]		= REG_FIELD(ALE_POLICER_ETHERTYPE_IPSA, 15, 15),
+-	[POL_IPSRC_INDEX]	= REG_FIELD(ALE_POLICER_ETHERTYPE_IPSA, 0, 5),
++	[POL_IPSRC_INDEX]	= REG_FIELD(ALE_POLICER_ETHERTYPE_IPSA, 0, 9),
+ 
+ 	/* CPSW_ALE_POLICER_IPDA_REG */
+ 	[POL_IPDST_MEN]		= REG_FIELD(ALE_POLICER_IPDA, 31, 31),
+-	[POL_IPDST_INDEX]	= REG_FIELD(ALE_POLICER_IPDA, 16, 21),
++	[POL_IPDST_INDEX]	= REG_FIELD(ALE_POLICER_IPDA, 16, 25),
+ 
+ 	/* CPSW_ALE_POLICER_TBL_CTL_REG */
+ 	/**
+@@ -1689,6 +1691,53 @@
+ 	regmap_field_write(ale->fields[ALE_THREAD_ENABLE], enable ? 1 : 0);
+ }
+ 
++/* one policer entry cleared: every match field and the thread mapping (TI's cpsw_ale_policer_reset_entry(), net-next
++ * v5 5/9)
++ */
++static void cpsw_ale_policer_reset_entry(struct cpsw_ale *ale, u32 idx)
++{
++	int i;
++
++	cpsw_ale_policer_read_idx(ale, idx);
++	for (i = 0; i < CPSW_ALE_POLICER_ENTRY_WORDS; i++)
++		writel_relaxed(0, ale->params.ale_regs + ALE_POLICER_PORT_OUI + 4 * i);
++	cpsw_ale_policer_thread_idx_enable(ale, idx, 0, 0);
++	cpsw_ale_policer_write_idx(ale, idx);
++}
++
++/* classifier entry idx sends the frames whose destination address matches ALE table entry ale_idx to host thread
++ * (RX flow) thread_id; ale_idx < 0 clears the entry. On multiple matches the highest-numbered entry with its thread
++ * enabled is used (AM62x TRM 12.3.1.4.6.1.12.2, as TI measured), so an entry above the 8 PCP ones of
++ * cpsw_ale_classifier_setup_default() overrides them for its address.
++ */
++void cpsw_ale_policer_set_dst_thread(struct cpsw_ale *ale, u32 idx, int ale_idx, u32 thread_id)
++{
++	cpsw_ale_policer_reset_entry(ale, idx);
++
++	if (ale_idx < 0)
++		return;
++
++	cpsw_ale_policer_read_idx(ale, idx);
++	regmap_field_write(ale->fields[POL_DST_INDEX], ale_idx);
++	regmap_field_write(ale->fields[POL_DST_MEN], 1);
++	cpsw_ale_policer_write_idx(ale, idx);
++	cpsw_ale_policer_thread_idx_enable(ale, idx, thread_id, 1);
++}
++EXPORT_SYMBOL_GPL(cpsw_ale_policer_set_dst_thread);
++
++u32 cpsw_ale_get_num_policers(struct cpsw_ale *ale)
++{
++	return ale ? ale->params.num_policers : 0;
++}
++EXPORT_SYMBOL_GPL(cpsw_ale_get_num_policers);
++
++/* the table index of the address entry for addr (vid 0: the entry without a VLAN), or -ENOENT */
++int cpsw_ale_find_addr(struct cpsw_ale *ale, const u8 *addr, u16 vid)
++{
++	return cpsw_ale_match_addr(ale, addr, vid);
++}
++EXPORT_SYMBOL_GPL(cpsw_ale_find_addr);
++
+ /* Disable all policer entries and thread mappings */
+ static void cpsw_ale_policer_reset(struct cpsw_ale *ale)
+ {

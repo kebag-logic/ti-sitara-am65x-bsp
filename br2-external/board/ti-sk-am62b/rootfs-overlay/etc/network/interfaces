@@ -6,8 +6,6 @@ iface lo inet loopback
 auto eth0
 iface eth0 inet dhcp
 
-# eth1 = AVB interface, static (mirrors the MYIR board's role split)
+# eth1 = AVB interface, addressed by the private network overlay
 auto eth1
-iface eth1 inet static
-	address 192.168.1.11
-	netmask 255.255.255.0
+iface eth1 inet manual

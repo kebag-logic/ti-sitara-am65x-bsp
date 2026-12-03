@@ -1,0 +1,39 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: do not force-thread the DMA IRQs
+
+The TX and RX DMA IRQs come through the interrupt aggregator, which refuses an
+affinity, so a forced IRQ thread stays on CPU 0. Not threaded, the hard IRQ
+wakes the NAPI thread wherever it is pinned.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -1705,6 +1705,11 @@
+ 	return 0;
+ }
+ 
++/* The DMA IRQs are requested IRQF_NO_THREAD: the handlers only mask the line and schedule the NAPI, which is safe in
++ * hard IRQ context on PREEMPT_RT too (a threaded NAPI is woken, else NET_RX is raised for ksoftirqd). Forced
++ * threading added an IRQ thread that does nothing but that wake-up, on the CPU the INTA fires on (CPU 0 as measured: the
++ * INTA refuses an affinity, and the thread follows the IRQ), in front of a NAPI thread placed elsewhere.
++ */
+ static irqreturn_t am65_cpsw_nuss_rx_irq(int irq, void *dev_id)
+ {
+ 	struct am65_cpsw_rx_flow *flow = dev_id;
+@@ -2453,7 +2458,7 @@
+ 
+ 		ret = devm_request_irq(dev, tx_chn->irq,
+ 				       am65_cpsw_nuss_tx_irq,
+-				       IRQF_TRIGGER_HIGH,
++				       IRQF_TRIGGER_HIGH | IRQF_NO_THREAD,
+ 				       tx_chn->tx_chn_name, tx_chn);
+ 		if (ret) {
+ 			dev_err(dev, "failure requesting tx%u irq %u, %d\n",
+@@ -2707,7 +2712,7 @@
+ 
+ 		ret = devm_request_irq(dev, flow->irq,
+ 				       am65_cpsw_nuss_rx_irq,
+-				       IRQF_TRIGGER_HIGH,
++				       IRQF_TRIGGER_HIGH | IRQF_NO_THREAD,
+ 				       flow->name, flow);
+ 		if (ret) {
+ 			dev_err(dev, "failure requesting rx %d irq %u, %d\n",

@@ -1,4 +1,6 @@
 #!/bin/sh
+# TDM8_SERIAL comes from private provisioning; reject missing identity first.
+: "${TDM8_SERIAL:?set the private device serial}"
 
 # SPDX-FileCopyrightText: Copyright © 2025 Kebag-Logic
 # SPDX-License-Identifier: MIT
@@ -38,7 +40,7 @@ echo 0x0200 > "$G/bcdUSB"      # USB 2.0 (high-speed)
 mkdir -p "$G/strings/0x409"
 echo "Kebag-Logic"    > "$G/strings/0x409/manufacturer"
 echo "AM62x AVB UAC2" > "$G/strings/0x409/product"
-echo "0001"           > "$G/strings/0x409/serialnumber"
+echo "$TDM8_SERIAL" > "$G/strings/0x409/serialnumber"
 
 # p_* = playback (host->board, ALSA capture side); c_* = capture (board->host, ALSA playback side)
 mkdir -p "$G/functions/uac2.0"

@@ -1,4 +1,7 @@
 #!/bin/sh
+# Usage: fix-binman-pkg-resources.sh [<u-boot-src>]   (default: ../../u-boot-pb)
+# Inputs: writable U-Boot source tree. Output: patched build configuration/source.
+# This operates on host files; rebuild the affected bootloader afterward.
 
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: MIT

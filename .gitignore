@@ -12,7 +12,7 @@
 /.kstage2/
 /.kstage-tdm8/
 /.kstage-tdm8-sk/
-/.kstage-tdm8-pb2/
+/.kstage-tdm8-pb2
 /res/spare-sd/
 /res/spare-sd-sk/
 # PocketBeagle 2: the staged boot/ tree IS tracked (see the commit "PB2: prepare the work for the TDM8 to usb bridge"), but the
@@ -35,3 +35,7 @@
 # TDM8 device trees for the TI SK-AM62B-P1, compiled in-tree from the .dts next
 # to them by build-tdm8-uac2-sk.sh dtb
 /res/tdm8-sk/*.dtb
+
+/linux/
+__pycache__/
+*.pyc

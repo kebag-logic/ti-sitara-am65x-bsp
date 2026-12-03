@@ -1,0 +1,324 @@
+From e30107da69c37c7b45a25b1e9491b15a7a9a80b3 Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Wed, 2 Dec 2026 19:41:49 +0100
+Subject: [PATCH] usb: gadget: u_ether: deliver and free in a threaded NAPI
+ poll
+
+The USB completions of an ethernet-over-USB link run in the UDC's
+interrupt context. rx_complete() unwraps each transfer and hands every
+frame to netif_rx(). tx_complete() frees the sent skb and wakes the
+transmit queue. Where the controller's interrupt is threaded, as dwc3's
+always is and every interrupt is on PREEMPT_RT, that work runs inside
+the interrupt thread. So do the softirqs it raises: the transmit
+softirq's qdisc run and the next transfer's wrap, the TCP small-queue
+writes the freed skb releases, and the receive steering's IPIs. The
+controller handles none of its other events meanwhile.
+
+When another function of the gadget is isochronous, such as f_uac2,
+its requests then complete late, and the controller misses their
+intervals. On an AM62x dwc3 gadget with UAC2 (four IN requests, 500 us
+queued) and NCM, a TCP stream through the NCM link makes the audio
+lose whole packets, up to a few hundred a second.
+
+Make the completions only queue their skb: received transfers on
+rx_done, sent ones on tx_done. A NAPI poll unwraps and delivers the
+received frames through GRO, frees the sent skbs and wakes the transmit
+queue. The poll is threaded (napi/<ifname>-<id>), so it runs in a
+kernel thread of its own that user space can place away from the
+controller's interrupt, and the softirqs it raises run there as well.
+
+A completion still resubmits its own request at once, so every request
+is either queued or on its free list whenever the link goes down, as
+before. If the poll falls two queue lengths behind, a received transfer
+is dropped and counted, as netif_rx() drops past the backlog's limit.
+The poll unwraps a transfer only while the link is up.
+---
+ drivers/usb/gadget/function/u_ether.c | 174 +++++++++++++++++++-------
+ 1 file changed, 131 insertions(+), 43 deletions(-)
+
+diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function/u_ether.c
+index 59d85d6..f1c188a 100644
+--- a/drivers/usb/gadget/function/u_ether.c
++++ b/drivers/usb/gadget/function/u_ether.c
+@@ -68,6 +68,15 @@ struct eth_dev {
+ 
+ 	struct sk_buff_head	rx_frames;
+ 
++	/* The USB completions run in the UDC's interrupt context, beside
++	 * whatever else the controller serves. They only hand their buffers
++	 * over; the NAPI poll unwraps and delivers what came in, frees what
++	 * went out and wakes the transmit queue, in a thread of its own.
++	 */
++	struct napi_struct	napi;
++	struct sk_buff_head	rx_done;
++	struct sk_buff_head	tx_done;
++
+ 	unsigned		qmult;
+ 
+ 	unsigned		header_len;
+@@ -223,56 +232,28 @@ enomem:
+ 
+ static void rx_complete(struct usb_ep *ep, struct usb_request *req)
+ {
+-	struct sk_buff	*skb = req->context, *skb2;
++	struct sk_buff	*skb = req->context;
+ 	struct eth_dev	*dev = ep->driver_data;
+ 	int		status = req->status;
++	bool		poll = false;
+ 
+ 	switch (status) {
+ 
+-	/* normal completion */
++	/* normal completion: the poll unwraps and delivers it, unless it is
++	 * two queues behind (as netif_rx() drops past the backlog's limit)
++	 */
+ 	case 0:
+ 		skb_put(skb, req->actual);
+-
+-		if (dev->unwrap) {
+-			unsigned long	flags;
+-
+-			spin_lock_irqsave(&dev->lock, flags);
+-			if (dev->port_usb) {
+-				status = dev->unwrap(dev->port_usb,
+-							skb,
+-							&dev->rx_frames);
+-			} else {
+-				dev_kfree_skb_any(skb);
+-				status = -ENOTCONN;
+-			}
+-			spin_unlock_irqrestore(&dev->lock, flags);
++		if (!netif_running(dev->net))
++			break;
++		if (skb_queue_len(&dev->rx_done) <
++		    2 * qlen(dev->gadget, dev->qmult)) {
++			skb_queue_tail(&dev->rx_done, skb);
++			skb = NULL;
+ 		} else {
+-			skb_queue_tail(&dev->rx_frames, skb);
+-		}
+-		skb = NULL;
+-
+-		skb2 = skb_dequeue(&dev->rx_frames);
+-		while (skb2) {
+-			if (status < 0
+-					|| ETH_HLEN > skb2->len
+-					|| skb2->len > GETHER_MAX_ETH_FRAME_LEN) {
+-				dev->net->stats.rx_errors++;
+-				dev->net->stats.rx_length_errors++;
+-				DBG(dev, "rx length %d\n", skb2->len);
+-				dev_kfree_skb_any(skb2);
+-				goto next_frame;
+-			}
+-			skb2->protocol = eth_type_trans(skb2, dev->net);
+-			dev->net->stats.rx_packets++;
+-			dev->net->stats.rx_bytes += skb2->len;
+-
+-			/* no buffer copies needed, unless hardware can't
+-			 * use skb buffers.
+-			 */
+-			status = netif_rx(skb2);
+-next_frame:
+-			skb2 = skb_dequeue(&dev->rx_frames);
++			dev->net->stats.rx_dropped++;
+ 		}
++		poll = true;
+ 		break;
+ 
+ 	/* software-driven interface shutdown */
+@@ -311,6 +292,8 @@ clean:
+ 	}
+ 	if (req)
+ 		rx_submit(dev, req, GFP_ATOMIC);
++	if (poll)
++		napi_schedule(&dev->napi);
+ }
+ 
+ static int prealloc(struct list_head *list, struct usb_ep *ep, unsigned n)
+@@ -422,7 +405,8 @@ static void tx_complete(struct usb_ep *ep, struct usb_request *req)
+ 		break;
+ 	case 0:
+ 		dev->net->stats.tx_bytes += skb->len;
+-		dev_consume_skb_any(skb);
++		/* freed by the poll, with the sending socket's callbacks */
++		skb_queue_tail(&dev->tx_done, skb);
+ 	}
+ 	dev->net->stats.tx_packets++;
+ 
+@@ -431,8 +415,86 @@ static void tx_complete(struct usb_ep *ep, struct usb_request *req)
+ 	spin_unlock(&dev->req_lock);
+ 
+ 	atomic_dec(&dev->tx_qlen);
+-	if (netif_carrier_ok(dev->net))
++	/* the poll wakes the queue, so the transmit softirq runs there */
++	napi_schedule(&dev->napi);
++}
++
++/* One received transfer: unwrapped into frames, each handed to the stack.
++ * Returns the number of frames it held.
++ */
++static int eth_rx_transfer(struct eth_dev *dev, struct sk_buff *skb)
++{
++	struct sk_buff	*skb2;
++	unsigned long	flags;
++	int		status = 0;
++	int		frames = 0;
++
++	/* the link may have gone, and its unwrap with it, since it came in */
++	spin_lock_irqsave(&dev->lock, flags);
++	if (!dev->port_usb) {
++		dev_kfree_skb_any(skb);
++		status = -ENOTCONN;
++	} else if (dev->unwrap) {
++		status = dev->unwrap(dev->port_usb,
++					skb,
++					&dev->rx_frames);
++	} else {
++		skb_queue_tail(&dev->rx_frames, skb);
++	}
++	spin_unlock_irqrestore(&dev->lock, flags);
++
++	while ((skb2 = skb_dequeue(&dev->rx_frames))) {
++		frames++;
++		if (status < 0
++				|| ETH_HLEN > skb2->len
++				|| skb2->len > GETHER_MAX_ETH_FRAME_LEN) {
++			dev->net->stats.rx_errors++;
++			dev->net->stats.rx_length_errors++;
++			DBG(dev, "rx length %d\n", skb2->len);
++			dev_kfree_skb_any(skb2);
++			continue;
++		}
++		skb2->protocol = eth_type_trans(skb2, dev->net);
++		dev->net->stats.rx_packets++;
++		dev->net->stats.rx_bytes += skb2->len;
++
++		/* no buffer copies needed, unless hardware can't
++		 * use skb buffers.
++		 */
++		napi_gro_receive(&dev->napi, skb2);
++	}
++	return frames;
++}
++
++static int eth_poll(struct napi_struct *napi, int budget)
++{
++	struct eth_dev	*dev = container_of(napi, struct eth_dev, napi);
++	struct sk_buff	*skb;
++	unsigned long	flags;
++	bool		waiting;
++	int		work = 0;
++
++	/* what was sent: freed, and the queue open again if a request is */
++	while ((skb = skb_dequeue(&dev->tx_done)))
++		dev_consume_skb_any(skb);
++	spin_lock_irqsave(&dev->req_lock, flags);
++	waiting = !list_empty(&dev->tx_reqs);
++	spin_unlock_irqrestore(&dev->req_lock, flags);
++	if (waiting && netif_carrier_ok(dev->net))
+ 		netif_wake_queue(dev->net);
++
++	if (!budget)
++		return 0;
++
++	while (work < budget && (skb = skb_dequeue(&dev->rx_done)))
++		work += eth_rx_transfer(dev, skb);
++
++	/* one transfer may hold more frames than the budget */
++	if (work >= budget)
++		return budget;
++
++	napi_complete_done(napi, work);
++	return work;
+ }
+ 
+ static inline int is_promisc(u16 cdc_filter)
+@@ -620,6 +682,7 @@ static int eth_open(struct net_device *net)
+ 	struct gether	*link;
+ 
+ 	DBG(dev, "%s\n", __func__);
++	napi_enable(&dev->napi);
+ 	if (netif_carrier_ok(dev->net))
+ 		eth_start(dev, GFP_KERNEL);
+ 
+@@ -639,6 +702,7 @@ static int eth_stop(struct net_device *net)
+ 
+ 	VDBG(dev, "%s\n", __func__);
+ 	netif_stop_queue(net);
++	napi_disable(&dev->napi);
+ 
+ 	DBG(dev, "stop stats: rx/tx %ld/%ld, errs %ld/%ld\n",
+ 		dev->net->stats.rx_packets, dev->net->stats.tx_packets,
+@@ -678,6 +742,10 @@ static int eth_stop(struct net_device *net)
+ 	}
+ 	spin_unlock_irqrestore(&dev->lock, flags);
+ 
++	/* what completed while the poll was off */
++	skb_queue_purge(&dev->rx_done);
++	skb_queue_purge(&dev->tx_done);
++
+ 	return 0;
+ }
+ 
+@@ -725,6 +793,16 @@ static const struct device_type gadget_type = {
+ 	.name	= "gadget",
+ };
+ 
++/* The poll in a kernel thread (napi/<ifname>-<id>), which user space may
++ * place on a CPU of its choice. In softirq it would run inside the UDC's
++ * interrupt thread, whose completions schedule it.
++ */
++static void eth_threaded(struct eth_dev *dev)
++{
++	if (dev_set_threaded(dev->net, NETDEV_NAPI_THREADED_ENABLED))
++		ERROR(dev, "no NAPI thread: the poll runs in softirq\n");
++}
++
+ /*
+  * gether_setup_name - initialize one ethernet-over-usb link
+  * @g: gadget to associated with these links
+@@ -760,6 +838,9 @@ struct eth_dev *gether_setup_name(struct usb_gadget *g,
+ 	INIT_LIST_HEAD(&dev->rx_reqs);
+ 
+ 	skb_queue_head_init(&dev->rx_frames);
++	skb_queue_head_init(&dev->rx_done);
++	skb_queue_head_init(&dev->tx_done);
++	netif_napi_add(net, &dev->napi, eth_poll);
+ 
+ 	/* network device setup */
+ 	dev->net = net;
+@@ -801,6 +882,7 @@ struct eth_dev *gether_setup_name(struct usb_gadget *g,
+ 	} else {
+ 		INFO(dev, "MAC %pM\n", net->dev_addr);
+ 		INFO(dev, "HOST MAC %pM\n", dev->host_mac);
++		eth_threaded(dev);
+ 
+ 		/*
+ 		 * two kinds of host-initiated state changes:
+@@ -831,6 +913,9 @@ struct net_device *gether_setup_name_default(const char *netname)
+ 	INIT_LIST_HEAD(&dev->rx_reqs);
+ 
+ 	skb_queue_head_init(&dev->rx_frames);
++	skb_queue_head_init(&dev->rx_done);
++	skb_queue_head_init(&dev->tx_done);
++	netif_napi_add(net, &dev->napi, eth_poll);
+ 
+ 	/* network device setup */
+ 	dev->net = net;
+@@ -877,6 +962,7 @@ int gether_register_netdev(struct net_device *net)
+ 	} else {
+ 		INFO(dev, "HOST MAC %pM\n", dev->host_mac);
+ 		INFO(dev, "MAC %pM\n", dev->dev_mac);
++		eth_threaded(dev);
+ 
+ 		/* two kinds of host-initiated state changes:
+ 		 *  - iff DATA transfer is active, carrier is "on"
+@@ -1116,6 +1202,8 @@ void gether_cleanup(struct eth_dev *dev)
+ 
+ 	unregister_netdev(dev->net);
+ 	flush_work(&dev->work);
++	skb_queue_purge(&dev->rx_done);
++	skb_queue_purge(&dev->tx_done);
+ 	free_netdev(dev->net);
+ }
+ EXPORT_SYMBOL_GPL(gether_cleanup);

@@ -1,7 +1,14 @@
 #!/bin/sh
+# Usage: tdm8-uac2.sh {up|down|status|gadget-up|gadget-down|bridge-up|bridge-down}.
+# With no argument, report status. Profile, privilege and output details follow.
 
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: MIT
+
+# Inputs: TDM8_ENV selects the profile; TDM8_IDENTITY_ENV optionally overrides
+# its device identity. Without TDM8_SERIAL, gadget-up generates one and keeps it.
+# Requires root, configfs, a USB controller and ALSA devices for bridging.
+# Outputs: gadget and loopback state, with diagnostics on stdout/stderr.
 
 # Bridge the 8-in/8-out TDM8 link on the board's McASP to a USB Audio Class 2.0
 # gadget on the USB-C OTG port, so a host sees one 8x8 UAC2 interface.
@@ -34,6 +41,11 @@ ENV_FILE=${TDM8_ENV:-/etc/tdm8/tdm8.env}
 # NB: every "[ test ] && action" below is written as an if-block or given an
 # explicit "|| true" - under `set -e` a bare failing test aborts the script.
 if [ -r "$ENV_FILE" ]; then . "$ENV_FILE"; fi
+# Optional private identity file overrides the selected public profile.
+# A requested file must be readable; missing provisioning is an error.
+if [ -n "${TDM8_IDENTITY_ENV:-}" ]; then
+	. "$TDM8_IDENTITY_ENV"
+fi
 
 TDM8_RATE=${TDM8_RATE:-48000}
 TDM8_CHANNELS=${TDM8_CHANNELS:-8}
@@ -46,21 +58,82 @@ TDM8_CARD_ID=${TDM8_CARD_ID:-TDM8}
 TDM8_CARD_ID_TX=${TDM8_CARD_ID_TX:-$TDM8_CARD_ID}
 TDM8_CARD_ID_RX=${TDM8_CARD_ID_RX:-$TDM8_CARD_ID}
 TDM8_GADGET_CARD_ID=${TDM8_GADGET_CARD_ID:-UAC2Gadget}
+# the gadget's serial number: one per board, so a host tells two boards apart.
+# Empty, it is generated once and kept in TDM8_STATE_DIR (fresh_identity).
+TDM8_SERIAL=${TDM8_SERIAL:-}
+# where a generated identity is kept: with the daemons' saved state, which the
+# A/B image links into its data partition, so it survives a slot switch
+TDM8_STATE_DIR=${TDM8_STATE_DIR:-/var/lib/milan}
 TDM8_SYNC=${TDM8_SYNC:-samplerate}
 TDM8_LATENCY_US=${TDM8_LATENCY_US:-8000}
 TDM8_WAIT_CARDS=${TDM8_WAIT_CARDS:-20}
 TDM8_REQ_NUMBER=${TDM8_REQ_NUMBER:-4}
+# requests queued on the host -> board (OUT) endpoint alone, through f_uac2's
+# c_req_number; empty keeps TDM8_REQ_NUMBER for both directions
+TDM8_OUT_REQ_NUMBER=${TDM8_OUT_REQ_NUMBER:-}
 TDM8_FB_MAX=${TDM8_FB_MAX:-5}
+# empty = let f_uac2 pick the high-speed bInterval (1 = one packet per 125 us)
+TDM8_HS_BINT=${TDM8_HS_BINT:-}
+TDM8_PRODUCT=${TDM8_PRODUCT:-"AM62x TDM8 ${TDM8_CHANNELS}x${TDM8_CHANNELS} UAC2"}
+TDM8_FUNCTION_NAME=${TDM8_FUNCTION_NAME:-"KL TDM8 ${TDM8_CHANNELS}x${TDM8_CHANNELS}"}
+TDM8_CONFIG_NAME=${TDM8_CONFIG_NAME:-"TDM8 ${TDM8_CHANNELS}ch @ ${TDM8_RATE} Hz"}
+# The terminal types (USB Audio Terminal Types 2.0) a host names its endpoints
+# by: IN for board -> host, OUT for host -> board. Empty keeps f_uac2's
+# Microphone (0x0201) and Speaker (0x0301).
+TDM8_IN_TERMINAL_TYPE=${TDM8_IN_TERMINAL_TYPE:-}
+TDM8_OUT_TERMINAL_TYPE=${TDM8_OUT_TERMINAL_TYPE:-}
+# TDM8_ECM and its address variables remain the provisioned network policy.
+# Only the USB-to-Milan profile selects NCM; other board profiles keep ECM.
+TDM8_NET_FUNCTION=${TDM8_NET_FUNCTION:-ecm}
+# NCM only: the network interface's own USB string (iInterface), which a host
+# may show as the interface's description. Empty keeps the kernel's default.
+TDM8_NCM_NAME=${TDM8_NCM_NAME:-}
 TDM8_ECM=${TDM8_ECM:-yes}
-TDM8_USB0_IP=${TDM8_USB0_IP:-192.168.7.10/24}
-TDM8_ECM_DEV_ADDR=${TDM8_ECM_DEV_ADDR:-6a:65:62:6f:6f:00}
-TDM8_ECM_HOST_ADDR=${TDM8_ECM_HOST_ADDR:-6a:65:62:6c:6f:02}
+TDM8_USB0_IP=${TDM8_USB0_IP:-}
+TDM8_ECM_DEV_ADDR=${TDM8_ECM_DEV_ADDR:-}
+TDM8_ECM_HOST_ADDR=${TDM8_ECM_HOST_ADDR:-}
 
 CFG=/sys/kernel/config
 G=$CFG/usb_gadget/g
 RUN=/run/tdm8
 
 die() { echo "tdm8-uac2: $*" >&2; exit 1; }
+
+# state_dir: TDM8_STATE_DIR exists afterwards. When it is a link into a data
+# partition that does not hold the directory yet, the link's target is made.
+state_dir() {
+	if [ ! -d "$TDM8_STATE_DIR" ]; then
+		mkdir -p "$(readlink "$TDM8_STATE_DIR" || echo "$TDM8_STATE_DIR")"
+	fi
+}
+
+# derived_mac ROLE: a locally administered unicast address (first octet 02),
+# the other five octets from the MD5 of the serial and ROLE: stable per board
+derived_mac() {
+	printf '%s %s' "$TDM8_SERIAL" "$1" | md5sum |
+		sed 's/^\(..\)\(..\)\(..\)\(..\)\(..\).*/02:\1:\2:\3:\4:\5/'
+}
+
+# fresh_identity: an unprovisioned image enumerates the same way at every boot.
+# An empty serial becomes 12 random hex digits, made once and kept; empty
+# addresses derive from it.
+fresh_identity() {
+	if [ -z "$TDM8_SERIAL" ]; then
+		state_dir
+		f=$TDM8_STATE_DIR/usb-serial
+		if [ ! -s "$f" ]; then
+			od -An -N6 -tx1 /dev/urandom | tr -d ' \n' | tr a-f A-F > "$f.new"
+			mv "$f.new" "$f"
+		fi
+		TDM8_SERIAL=$(cat "$f")
+	fi
+	if [ -z "$TDM8_ECM_DEV_ADDR" ]; then
+		TDM8_ECM_DEV_ADDR=$(derived_mac device)
+	fi
+	if [ -z "$TDM8_ECM_HOST_ADDR" ]; then
+		TDM8_ECM_HOST_ADDR=$(derived_mac host)
+	fi
+}
 
 # bytes per sample on the USB wire; must agree with TDM8_FORMAT
 ssize_for() {
@@ -106,14 +179,43 @@ wait_for_card() {
 gadget_down() {
 	[ -d "$G" ] || return 0
 	echo "" > "$G/UDC" 2>/dev/null || true
-	for l in "$G"/configs/*/*; do [ -L "$l" ] && rm -f "$l"; done || true
+	for l in "$G"/os_desc/* "$G"/configs/*/*; do [ -L "$l" ] && rm -f "$l"; done || true
 	rmdir "$G"/configs/*/strings/* "$G"/configs/* "$G"/functions/* \
 	      "$G"/strings/* "$G" 2>/dev/null || true
 }
 
+# f_uac2 registers its ALSA card as UAC2Gadget. A profile that names another
+# card ID (uac2-milan.env: MilanUSB) gets it once the card exists, so programs
+# open hw:CARD=<id> whatever else is plugged in.
+card_rename() {
+	[ "$TDM8_GADGET_CARD_ID" != UAC2Gadget ] || return 0
+	i=0
+	while [ "$i" -lt "$((TDM8_WAIT_CARDS * 10))" ]; do
+		for c in /sys/class/sound/card*; do
+			[ -r "$c/id" ] || continue
+			case "$(cat "$c/id")" in
+			"$TDM8_GADGET_CARD_ID")
+				return 0 ;;
+			UAC2Gadget)
+				printf %s "$TDM8_GADGET_CARD_ID" > "$c/id" || die "cannot name card $(basename "$c") $TDM8_GADGET_CARD_ID"
+				echo "tdm8-uac2: gadget card $(basename "$c") is $TDM8_GADGET_CARD_ID"
+				return 0 ;;
+			esac
+		done
+		usleep 100000
+		i=$((i + 1))
+	done
+	die "the gadget's ALSA card never appeared"
+}
+
 gadget_up() {
+	fresh_identity
 	# validate the format first: a typo here is cheaper to report before we
 	# have taken the UDC away from whatever gadget currently owns it
+	case "$TDM8_NET_FUNCTION" in
+	ecm|ncm) ;;
+	*) die "unsupported TDM8_NET_FUNCTION=$TDM8_NET_FUNCTION" ;;
+	esac
 	ssize=$(ssize_for "$TDM8_FORMAT")
 	chmask=$(printf '0x%x' $(((1 << TDM8_CHANNELS) - 1)))
 	# f_uac2 drops a direction entirely when its channel mask is 0, which is
@@ -153,8 +255,8 @@ gadget_up() {
 
 	mkdir -p "$G/strings/0x409"
 	echo "Kebag-Logic"                            > "$G/strings/0x409/manufacturer"
-	echo "AM62x TDM8 ${TDM8_CHANNELS}x${TDM8_CHANNELS} UAC2" > "$G/strings/0x409/product"
-	echo "0001"                                   > "$G/strings/0x409/serialnumber"
+	echo "$TDM8_PRODUCT"                          > "$G/strings/0x409/product"
+	echo "$TDM8_SERIAL"                           > "$G/strings/0x409/serialnumber"
 
 	f=$G/functions/uac2.0
 	mkdir -p "$f"
@@ -168,33 +270,100 @@ gadget_up() {
 	if [ -e "$f/c_sync" ];     then echo async              > "$f/c_sync";     fi
 	if [ -e "$f/fb_max" ];     then echo "$TDM8_FB_MAX"     > "$f/fb_max";     fi
 	if [ -e "$f/req_number" ]; then echo "$TDM8_REQ_NUMBER" > "$f/req_number"; fi
+	if [ -n "$TDM8_OUT_REQ_NUMBER" ]; then
+		[ -e "$f/c_req_number" ] || die "this f_uac2 has no c_req_number (TDM8_OUT_REQ_NUMBER=$TDM8_OUT_REQ_NUMBER)"
+		echo "$TDM8_OUT_REQ_NUMBER" > "$f/c_req_number"
+	fi
+	if [ -n "$TDM8_HS_BINT" ]; then
+		[ -e "$f/p_hs_bint" ] || die "this f_uac2 has no p_hs_bint/c_hs_bint (TDM8_HS_BINT=$TDM8_HS_BINT)"
+		echo "$TDM8_HS_BINT" > "$f/p_hs_bint"
+		echo "$TDM8_HS_BINT" > "$f/c_hs_bint"
+	fi
 	if [ -e "$f/function_name" ]; then
-		echo "KL TDM8 ${TDM8_CHANNELS}x${TDM8_CHANNELS}" > "$f/function_name"
+		echo "$TDM8_FUNCTION_NAME" > "$f/function_name"
+	fi
+	# f_uac2 names these from the host's side: c_terminal_type is the source
+	# of the host's capture (USB IN), p_terminal_type the sink of its playback
+	if [ -n "$TDM8_IN_TERMINAL_TYPE" ]; then
+		[ -e "$f/c_terminal_type" ] || die "this f_uac2 has no c_terminal_type (TDM8_IN_TERMINAL_TYPE=$TDM8_IN_TERMINAL_TYPE)"
+		echo "$TDM8_IN_TERMINAL_TYPE" > "$f/c_terminal_type"
+	fi
+	if [ -n "$TDM8_OUT_TERMINAL_TYPE" ]; then
+		[ -e "$f/p_terminal_type" ] || die "this f_uac2 has no p_terminal_type (TDM8_OUT_TERMINAL_TYPE=$TDM8_OUT_TERMINAL_TYPE)"
+		echo "$TDM8_OUT_TERMINAL_TYPE" > "$f/p_terminal_type"
 	fi
 
 	if [ "$TDM8_ECM" = yes ]; then
-		mkdir -p "$G/functions/ecm.usb0"
-		echo "$TDM8_ECM_DEV_ADDR"  > "$G/functions/ecm.usb0/dev_addr"
-		echo "$TDM8_ECM_HOST_ADDR" > "$G/functions/ecm.usb0/host_addr"
+		net=$G/functions/$TDM8_NET_FUNCTION.usb0
+		mkdir -p "$net"
+		if [ -n "$TDM8_ECM_DEV_ADDR" ]; then
+			echo "$TDM8_ECM_DEV_ADDR" > "$net/dev_addr"
+		fi
+		if [ -n "$TDM8_ECM_HOST_ADDR" ]; then
+			echo "$TDM8_ECM_HOST_ADDR" > "$net/host_addr"
+		fi
+		if [ "$TDM8_NET_FUNCTION" = ncm ]; then
+			# Fail closed on a kernel lacking the BOS/MS OS 2.0 extension.
+			[ -e "$G/os_desc/use_ms_os_20" ] || die "kernel lacks MS OS 2.0 configfs support"
+			# u_ether requires a %d template, then assigns the free index.
+			echo 'usb%d' > "$net/ifname"
+			echo 0x0210 > "$G/bcdUSB"
+			echo 0x0101 > "$G/bcdDevice" # new descriptor revision for host caches
+			echo 1 > "$G/os_desc/use"
+			echo 0xbc > "$G/os_desc/b_vendor_code"
+			echo MSFT100 > "$G/os_desc/qw_sign"
+			echo WINNCM > "$net/os_desc/interface.ncm/compatible_id"
+			printf '\n' > "$net/os_desc/interface.ncm/sub_compatible_id"
+			echo 1 > "$G/os_desc/use_ms_os_20"
+			if [ -n "$TDM8_NCM_NAME" ]; then
+				# Fail closed on a kernel lacking the NCM interface string patch.
+				[ -e "$net/if_ctrl_name" ] || die "kernel lacks the NCM if_ctrl_name attribute"
+				echo "$TDM8_NCM_NAME" > "$net/if_ctrl_name"
+			fi
+		fi
 	fi
 
 	mkdir -p "$G/configs/c.1/strings/0x409"
-	echo "TDM8 ${TDM8_CHANNELS}ch @ ${TDM8_RATE} Hz" > "$G/configs/c.1/strings/0x409/configuration"
+	echo "$TDM8_CONFIG_NAME" > "$G/configs/c.1/strings/0x409/configuration"
 	echo 250 > "$G/configs/c.1/MaxPower"
 	ln -sf "$f" "$G/configs/c.1/"
-	if [ "$TDM8_ECM" = yes ]; then ln -sf "$G/functions/ecm.usb0" "$G/configs/c.1/"; fi
+	# Link order allocates interface numbers: audio remains first (0..2 in
+	# duplex), NCM control/data follow (3/4). Do not sort these symlinks.
+	if [ "$TDM8_ECM" = yes ]; then
+		ln -sf "$net" "$G/configs/c.1/"
+		if [ "$TDM8_NET_FUNCTION" = ncm ]; then
+			ln -s "$G/configs/c.1" "$G/os_desc/c.1"
+		fi
+	fi
 
 	if command -v udevadm >/dev/null 2>&1; then udevadm settle -t 5 || true; fi
 	echo "$udc" > "$G/UDC"
+	if [ "$TDM8_ECM" = yes ] && [ "$TDM8_NET_FUNCTION" = ncm ]; then
+		[ "$(cat "$net/ifname")" = usb0 ] || die "NCM did not get reserved interface usb0"
+	fi
 
-	if [ "$TDM8_ECM" = yes ] && [ -n "$TDM8_USB0_IP" ]; then
-		ip addr add "$TDM8_USB0_IP" dev usb0 2>/dev/null || true
+	# usb0 comes up with its IPv6 link-local address; IPv4 only if provisioned
+	if [ "$TDM8_ECM" = yes ]; then
+		if [ -n "$TDM8_USB0_IP" ]; then
+			ip addr add "$TDM8_USB0_IP" dev usb0 2>/dev/null || true
+		fi
 		ip link set usb0 up || true
 	fi
+
+	card_rename
 
 	echo "tdm8-uac2: gadget bound to $udc" \
 	     "(p_chmask=$p_chmask c_chmask=$c_chmask, dir=$TDM8_DIRECTION," \
 	     "${TDM8_RATE} Hz, ${ssize}-byte samples, OUT sync=async)"
+	# what the queued IN requests hold, the USB share of the board -> host
+	# latency; queued OUT requests only bound how late their completions may run
+	if [ -n "$TDM8_HS_BINT" ]; then
+		us=$((125 << (TDM8_HS_BINT - 1)))
+		out=${TDM8_OUT_REQ_NUMBER:-$TDM8_REQ_NUMBER}
+		echo "tdm8-uac2: bInterval $TDM8_HS_BINT ($us us packets)," \
+		     "IN $TDM8_REQ_NUMBER requests queued, $((TDM8_REQ_NUMBER * us)) us of USB buffering;" \
+		     "OUT $out, $((out * us)) us of completion delay ridden"
+	fi
 }
 
 # ---------------------------------------------------------------- bridge ----
@@ -278,7 +447,8 @@ status() {
 	if [ -d "$G" ]; then
 		echo "UDC:        $(cat "$G/UDC" 2>/dev/null)"
 		echo "functions:  $(ls "$G/functions" 2>/dev/null | tr '\n' ' ')"
-		for a in p_chmask c_chmask p_srate c_srate p_ssize c_ssize c_sync fb_max req_number; do
+		for a in p_chmask c_chmask p_srate c_srate p_ssize c_ssize c_sync fb_max req_number \
+		         c_req_number p_hs_bint c_hs_bint; do
 			if [ -e "$G/functions/uac2.0/$a" ]; then
 				echo "uac2.$a = $(cat "$G/functions/uac2.0/$a")"
 			fi

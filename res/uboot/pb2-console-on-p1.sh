@@ -1,4 +1,7 @@
 #!/bin/sh
+# Usage: pb2-console-on-p1.sh [on|off] [<u-boot-src>]   (default: on, ../../u-boot-pb)
+# Inputs: writable U-Boot source tree. Output: patched build configuration/source.
+# This operates on host files; rebuild the affected bootloader afterward.
 
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: MIT
