@@ -1,0 +1,206 @@
+#!/bin/sh
+# Check the AVB port's link policy: no flow control, no EEE.
+# Usage: avb-link.sh [check|status] (default: status).
+# Inputs: AVB_ENV, ethtool, milan-phyreg; root (the PHY's MMD registers).
+# Outputs: one line per item, a verdict; check also /run/avb/link-check, syslog and the kernel log.
+
+# SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+# SPDX-License-Identifier: Apache-2.0
+
+# The link policy of the PocketBeagle 2 Ethernet Cap's eth0 (docs/link-policy.md),
+# read back from the PHY and the MAC, beside avb-irq.sh's and avb-cgroup.sh's
+# checks:
+#
+#   pause settings     ethtool -a: Autonegotiate off, RX off, TX off
+#                      (avb-shaper.sh start sets them; the owner's 12-03)
+#   pause advertised   ethtool: "Advertised pause frame use: No"; and the
+#                      PHY's own advertisement, register 4: PAUSE (bit 10) and
+#                      ASYM_PAUSE (bit 11) clear
+#   EEE advertised     MMD 7.60, the PHY's EEE advertisement: 0 (the device
+#                      tree's eee-broken-100tx/-1000t, the DP83867 driver's
+#                      phy_disable_eee). EEE active would need it and the
+#                      partner's 7.61 to share a bit
+#   LPI on the line    MMD 3.1, PCS status 1 (IEEE 802.3 45.2.3.2): Tx and Rx
+#                      LPI received (bits 11, 10, latched since the last
+#                      read) and Tx and Rx LPI indication (bits 9, 8): all
+#                      clear, else EEE was active on the link
+#   ethtool's EEE      --show-eee: "not supported" on am65-cpsw (no LPI ops);
+#                      enabled or active anywhere is a FAIL
+#   PAUSE frames       ethtool -S's port counters rx_pause_frames and
+#                      tx_pause_frames: 0 since the driver started (the host
+#                      port's p0_* are inside the switch, not on the wire)
+#   the partner        register 5 (its PAUSE bits) and MMD 7.61 (its EEE), as
+#                      information: the bridge neither uses nor answers them
+#
+# The registers come through milan-phyreg (milan-linux), which reads MMD
+# registers by way of registers 13 and 14; eth0 must be up, and nothing else
+# may be changing its link settings while it runs (S95avb runs it right after
+# avb-shaper.sh start, which has finished with them by then).
+#
+# check   prints the lines and "avb-link: RESULT: PASS" or "... FAIL (n)",
+#         keeps them in AVB_RUN_DIR/link-check (/run/avb/link-check), and on a
+#         FAIL logs each failed item to syslog (daemon.err, tag avb-link) and
+#         to the kernel log (/dev/kmsg), where dmesg, the install proof and the
+#         qual find it. Exit 0 = PASS, 1 = FAIL (a register that cannot be read
+#         is a FAIL: the policy is then not shown), 2 = no such interface.
+# status  the same lines and verdict, nothing kept or logged; exit as check.
+#
+# usage: avb-link.sh [check|status]
+
+ENV_FILE=${AVB_ENV:-/etc/avb/avb.env}
+if [ -r "$ENV_FILE" ]; then . "$ENV_FILE"; fi
+
+IF=${AVB_INTERFACE:-eth0}
+SYS=${AVB_SYSFS:-/sys}
+PHYREG=${AVB_PHYREG:-milan-phyreg}
+KMSG=${AVB_KMSG:-/dev/kmsg}
+RESULT_FILE=${AVB_RUN_DIR:-/run/avb}/link-check
+
+fails=0
+say() { echo "avb-link: $*"; }
+pass() { say "$1: $2: PASS"; }
+fail() { say "$1: $2: FAIL"; fails=$((fails + 1)); }
+info() { say "$1: $2: INFO"; }
+
+# "<autonegotiate> <rx> <tx>", as avb-shaper.sh reads them
+pause_params() {
+	ethtool -a "$IF" 2>/dev/null | awk -F: '
+		$1 == "Autonegotiate" { a = $2 } $1 == "RX" { r = $2 } $1 == "TX" { t = $2 }
+		END { gsub(/[ \t]/, "", a); gsub(/[ \t]/, "", r); gsub(/[ \t]/, "", t); print a, r, t }'
+}
+
+# the value of register $1 in milan-phyreg's output $2, as a number; empty when absent
+reg() {
+	v=$(echo "$2" | awk -v r="$1" '$1 == r { print $2 }')
+	[ -n "$v" ] && echo $((v))
+}
+
+hex() { printf '0x%04x' "$1"; }
+
+run() {
+	if [ ! -d "$SYS/class/net/$IF" ]; then
+		say "no $IF (not the ethcap label?): nothing to check"
+		return 2
+	fi
+	carrier=$(cat "$SYS/class/net/$IF/carrier" 2>/dev/null)
+	speed=$(cat "$SYS/class/net/$IF/speed" 2>/dev/null)
+	duplex=$(cat "$SYS/class/net/$IF/duplex" 2>/dev/null)
+	if [ "$carrier" = 1 ]; then
+		info "link" "up, ${speed:-?} Mb/s ${duplex:-?} duplex"
+	else
+		info "link" "down: the partner's registers are not read"
+	fi
+
+	p=$(pause_params)
+	if [ "$p" = "off off off" ]; then
+		pass "pause settings" "autonegotiate off, rx off, tx off"
+	else
+		fail "pause settings" "autonegotiate rx tx = ${p:-unreadable}, want off off off (avb-shaper.sh start)"
+	fi
+
+	pa=$(ethtool "$IF" 2>/dev/null | sed -n 's/^[[:space:]]*Advertised pause frame use:[[:space:]]*//p')
+	if [ "$pa" = No ]; then
+		pass "pause advertised (ethtool)" "No"
+	else
+		fail "pause advertised (ethtool)" "${pa:-unreadable}, want No"
+	fi
+
+	regs="4 7.60 3.1"
+	[ "$carrier" = 1 ] && regs="$regs 5 7.61"
+	# shellcheck disable=SC2086 # the register list is meant to split
+	out=$("$PHYREG" "$IF" $regs 2>&1)
+	r4=$(reg 4 "$out"); r760=$(reg 7.60 "$out"); r31=$(reg 3.1 "$out")
+	if [ -z "$r4" ]; then
+		fail "PHY register 4" "unreadable ($(echo "$out" | tail -n 1))"
+	elif [ $((r4 & 0x0c00)) -eq 0 ]; then
+		pass "PHY register 4" "$(hex "$r4"): neither PAUSE nor ASYM_PAUSE advertised"
+	else
+		fail "PHY register 4" "$(hex "$r4"): PAUSE $(((r4 >> 10) & 1)) ASYM_PAUSE $(((r4 >> 11) & 1)) advertised"
+	fi
+	if [ -z "$r760" ]; then
+		fail "PHY MMD 7.60" "unreadable ($(echo "$out" | tail -n 1))"
+	elif [ "$r760" -eq 0 ]; then
+		pass "PHY MMD 7.60" "0x0000: no EEE advertised"
+	else
+		fail "PHY MMD 7.60" "$(hex "$r760"): EEE advertised (bit 1 100BASE-TX $(((r760 >> 1) & 1)), bit 2 1000BASE-T $(((r760 >> 2) & 1)))"
+	fi
+	if [ -z "$r31" ]; then
+		fail "PHY MMD 3.1" "unreadable ($(echo "$out" | tail -n 1))"
+	elif [ $((r31 & 0x0f00)) -eq 0 ]; then
+		pass "PHY MMD 3.1" "$(hex "$r31"): no Low Power Idle sent or received"
+	else
+		fail "PHY MMD 3.1" "$(hex "$r31"): Low Power Idle on the line (received Tx $(((r31 >> 11) & 1)) Rx $(((r31 >> 10) & 1)), now Tx $(((r31 >> 9) & 1)) Rx $(((r31 >> 8) & 1))): EEE active"
+	fi
+	case "$out" in *WARNING*) say "$(echo "$out" | grep WARNING)" ;; esac
+	if [ "$carrier" = 1 ]; then
+		r5=$(reg 5 "$out"); r761=$(reg 7.61 "$out")
+		if [ -n "$r5" ]; then
+			info "the partner's register 5" "$(hex "$r5"): its PAUSE $(((r5 >> 10) & 1)) ASYM_PAUSE $(((r5 >> 11) & 1)) (not used: pause is off here)"
+		fi
+		if [ -n "$r761" ]; then
+			info "the partner's MMD 7.61" "$(hex "$r761"): its EEE 100BASE-TX $(((r761 >> 1) & 1)) 1000BASE-T $(((r761 >> 2) & 1))"
+			if [ -n "$r760" ] && [ $((r760 & r761 & 0x7e)) -ne 0 ]; then
+				fail "EEE" "both ends advertise $(hex $((r760 & r761 & 0x7e))): EEE negotiated"
+			fi
+		fi
+	fi
+
+	eee=$(ethtool --show-eee "$IF" 2>&1)
+	case "$eee" in
+	*"not supported"*|*"Operation not supported"*)
+		info "ethtool --show-eee" "not supported (am65-cpsw has no LPI ops)" ;;
+	*"EEE status: enabled"*|*"EEE status: active"*|*"enabled - active"*)
+		fail "ethtool --show-eee" "$(echo "$eee" | grep -m1 'EEE status')" ;;
+	*"EEE status: disabled"*|*"EEE status: not active"*)
+		pass "ethtool --show-eee" "$(echo "$eee" | grep -m1 'EEE status' | sed 's/^[[:space:]]*//')" ;;
+	*)
+		info "ethtool --show-eee" "$(echo "$eee" | tail -n 1)" ;;
+	esac
+
+	counters=$(ethtool -S "$IF" 2>/dev/null | awk -F: '
+		{ k = $1; gsub(/[ \t]/, "", k); v = $2; gsub(/[ \t]/, "", v) }
+		k ~ /pause/ && k !~ /^p0_/ && v ~ /^[0-9]+$/ { printf "%s=%s ", k, v }')
+	counters=${counters% }
+	if [ -z "$counters" ]; then
+		fail "PAUSE frames" "no pause counter in ethtool -S $IF"
+	elif echo "$counters" | tr ' ' '\n' | grep -qv '=0$'; then
+		fail "PAUSE frames" "$counters (tx_: the bridge sent them; rx_: the partner did)"
+	else
+		pass "PAUSE frames" "$counters"
+	fi
+
+	if [ "$fails" -eq 0 ]; then
+		say "RESULT: PASS"
+		return 0
+	fi
+	say "RESULT: FAIL ($fails): flow control or EEE on $IF against the link policy (docs/link-policy.md)"
+	return 1
+}
+
+case "${1:-status}" in
+check)
+	out=$(run); rc=$?
+	echo "$out"
+	if [ "$rc" -ne 2 ]; then
+		mkdir -p "$(dirname "$RESULT_FILE")"
+		{ date -u '+%Y-%m-%dT%H:%M:%SZ'; echo "$out"; } > "$RESULT_FILE.tmp" && mv "$RESULT_FILE.tmp" "$RESULT_FILE"
+	fi
+	if [ "$rc" -eq 1 ]; then
+		echo "$out" | grep -E ': FAIL$|RESULT' | while read -r l; do
+			logger -t avb-link -p daemon.err "$l" 2>/dev/null
+			{ echo "<3>$l" >> "$KMSG"; } 2>/dev/null
+		done
+	elif [ "$rc" -eq 0 ]; then
+		logger -t avb-link -p daemon.info "RESULT: PASS (no flow control, no EEE on $IF)" 2>/dev/null
+	fi
+	exit "$rc"
+	;;
+status)
+	run
+	exit $?
+	;;
+*)
+	echo "usage: $0 [check|status]" >&2
+	exit 2
+	;;
+esac
