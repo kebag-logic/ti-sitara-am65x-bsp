@@ -116,3 +116,9 @@ printf 'bosphorus\n' > "$TARGET_DIR/etc/hostname"
 sed -i 's/^127\.0\.1\.1.*/127.0.1.1\tbosphorus/' "$TARGET_DIR/etc/hosts"
 chmod 0755 "$TARGET_DIR/usr/sbin/bridge-provision.sh" "$TARGET_DIR/etc/init.d/S02provision"
 python3 "$BSP/tools/version.py" stamp --target "$TARGET_DIR"
+
+# Development-only package files have no role on the runtime image.
+find "$TARGET_DIR/usr" -type f \( -name '*-gdb.py' -o -name '*.a' -o -name '*.la' \) -exec rm -f {} +
+rm -rf "$TARGET_DIR/usr/include" "$TARGET_DIR/usr/share/doc" \
+    "$TARGET_DIR/usr/share/man" "$TARGET_DIR/usr/share/info" \
+    "$TARGET_DIR/usr/lib/pkgconfig" "$TARGET_DIR/usr/share/pkgconfig"
