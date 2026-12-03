@@ -28,6 +28,7 @@ python3 tools/version.py check --base "${1:-origin/main}"
 python3 tools/test_version.py
 python3 tools/test_provision.py
 python3 tools/test_runtime_cleanup.py
+python3 tools/test_boot_tree.py
 as_root python3 tools/test_growrootfs.py
 python3 tools/test_doc_checks.py
 python3 tools/check_doc_links.py

@@ -346,7 +346,7 @@ With the patch, the RX line advances about 140 times (3 s × 48000 / 1024); with
 
 A `chan<N> teardown timeout!` at stop, or an RCU stall on CPU 0 soon after the bridge starts, means the kernel still carries the build `#5` workaround: rebuild from the current `res/tdm8/patches/` and redeploy.
 
-**`res/spare-sd-pb2/boot/` carries the fix.** The tracked `Image-7.1.0-tdm8-pb2.gz` there was restaged on 2026-10-07 from a tree with this patch applied (`sha256 2f8029da5e4a4a56955fd9b12118331a73512dd6196eef7f6d5bbee38f847e33`), together with the Ethernet Cap device tree ([PocketBeagle 2 Ethernet Cap](../network/pb2-ethcap.md)).
+The tracked boot directory contains the generic PREEMPT_RT kernel used by this release. Its filename matches every boot-menu entry.
 
 Cards built from earlier checkouts of that directory carried the pre-patch build #4. Any rebuild re-stages it in one go:
 
@@ -732,7 +732,7 @@ All three TDM8 boards share `./linux` and each rewrites `linux/.config` in its `
 
 Run one board through to the end before starting another.
 
-*Needs:* the aarch64 toolchain, `dtc`, `bc`, `python3`; a network for the first `fetch`. A live board on `BOARD=` is optional: `config` pulls its `/proc/config.gz` when it can and falls back to `arm64 defconfig`. *Produces:* `linux/arch/arm64/boot/Image.gz`, `res/tdm8-pb2/*.dtb`, `res/spare-sd-pb2/boot/{Image-7.1.0-tdm8-pb2.gz,ti/*.dtb,extlinux/extlinux.conf}`, `.kstage-tdm8-pb2/lib/modules/7.1.0-tdm8-pb2/`.
+*Needs:* the aarch64 toolchain, `dtc`, `bc`, `python3`; a network for the first `fetch`. A live board on `BOARD=` is optional: `config` pulls its `/proc/config.gz` when it can and falls back to `arm64 defconfig`. *Produces:* `linux/arch/arm64/boot/Image.gz`, `res/tdm8-pb2/*.dtb`, `res/spare-sd-pb2/boot/{Image-7.1.0-tdm8-pb2-rt.gz,ti/*.dtb,extlinux/extlinux.conf}`, `.kstage-tdm8-pb2/lib/modules/7.1.0-tdm8-pb2-rt/`.
 
 *Success:* exit 0; the run prints `patch: applied ...` or `patch: ... already applied` for each patch, then `staged into res/spare-sd-pb2/boot:`. The `build` phase also `ls -l`s the codec module, so a missing `snd-soc-kl-tdm8-dummy.ko` fails the step rather than passing quietly.
 
@@ -784,7 +784,7 @@ UBOUT=u-boot-pb/out_bp2 \
 R5=u-boot-pb/out_bp2/r5/tiboot3-am62x-hs-fs-evm.bin \
 TISPL=u-boot-pb/out_bp2/a53/tispl.bin \
 UB=u-boot-pb/out_bp2/a53/u-boot.img \
-KIMG_NAME=Image-7.1.0-tdm8-pb2.gz \
+KIMG_NAME=Image-7.1.0-tdm8-pb2-rt.gz \
 ROOTTAR=../buildroot-pb2/images/rootfs.tar.gz \
   ./build-spare-sd.sh res/spare-sd-pb2/pocketbeagle2-tdm8.img
 ```

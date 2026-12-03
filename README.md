@@ -55,6 +55,10 @@ If no parameter is passed, `build.sh` selects MYIR.
 
 ## Guides
 
+Start with the [documentation index](docs/README.md), [Bosphorus bridge guide](docs/bosphorus-bridge.md), and [flashing instructions](docs/FLASH.md).
+
+Read [VERSION](VERSION) for the current version and [CHANGELOG](CHANGELOG.md) for release changes.
+
 * `README.prereq.md` ;  **build-host prerequisites**: toolchains, `dtc`/`bc`,
   `mtools` for the SD images, RAUC/DFU extras, and the loop-module gotcha
 * `README.board-facts.md` ;  the MYIR MYD-YM62X / MYC-YM62X hardware fact sheet
