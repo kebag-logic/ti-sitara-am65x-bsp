@@ -16,9 +16,11 @@
 # Requirements WF-2 and WF-8 of pull request #34, this check's scope record.
 set -euo pipefail
 
-root=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel) ||
+# The top directory's name ends at git's own newline: $(...) would also strip newlines that belong to it.
+root=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel && echo .) ||
     { echo "host tests: FAIL (git cannot find the repository)"; exit 1; }
-cd "$root"
+root=${root%$'\n.'}
+cd "$root" || { echo "host tests: FAIL (cannot enter the repository's top directory)"; exit 1; }
 export PYTHONDONTWRITEBYTECODE=1
 
 failed=0
@@ -36,7 +38,8 @@ for test in "${suites[@]}"; do
     [ "$test" = tools/test_doc_checks.py ] || modules+=("${module%.py}")
 done
 if [ "${#modules[@]}" -gt 0 ]; then
-    # Without -I: the suites import the scripts they test from tools/, the current directory here.
+    # Without -I: unittest imports each suite module by name from the current directory, tools/ here, and -I
+    # (through -P) takes the current directory off sys.path.
     (cd tools && python3 -m unittest "${modules[@]}") || failed=$((failed + 1))
 else
     echo "unit tests: none (no tools/test_*.py besides the documentation checkers')"

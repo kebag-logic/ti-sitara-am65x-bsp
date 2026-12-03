@@ -21,6 +21,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
@@ -149,13 +150,15 @@ class Defconfigs(unittest.TestCase):
 
     def test_failed_inspection(self):
         """A grep that cannot read a resolved .config (status 2) is not "no match": at each grep, the run fails
-        with one line naming the file, where the old reading passed or gave another finding."""
+        with one line naming the file and grep's first line (or its status, when it printed nothing); it never
+        reads as no match."""
         work = Path(self.tmp.name, "work")
         resolved, probed = work / "out" / "test_defconfig.config", work / "out" / "test_defconfig" / ".config"
         fake = Path(self.tmp.name, "fault-bin")
         fake.mkdir()
+        # FAIL_SAYS: what the failing grep prints, one line (the usual), two lines, or nothing.
         (fake / "grep").write_text('#!/bin/bash\ncase "$*" in *"$FAIL_PATTERN"*)\n'
-                                   '    [ "${@: -1}" != "$FAIL_FILE" ] || { echo "grep: injected" >&2; exit 2; } ;;\n'
+                                   '    [ "${@: -1}" != "$FAIL_FILE" ] || { printf "$FAIL_SAYS" >&2; exit 2; } ;;\n'
                                    f'esac\nexec {shutil.which("grep")} "$@"\n')
         (fake / "grep").chmod(0o755)
         legacy = "BR2_RENAMED_OLD=y\nBR2_LEGACY=y\n"
@@ -168,12 +171,116 @@ class Defconfigs(unittest.TestCase):
                  resolved),
                 ("BR2_LEGACY", "BR2_RENAMED_OLD=y\n", legacy, "BR2_LEGACY=y", resolved),
                 ("BR2_LEGACY after a probe", unset, unset, "BR2_LEGACY=y", probed)):
-            with self.subTest(what):
-                code, out = self.check(defconfig, canned, PATH=f"{fake}:{os.environ['PATH']}",
-                                       FAIL_PATTERN=pattern, FAIL_FILE=str(file))
+            for says, shown in (("grep: injected\\n", "grep: injected"),
+                                ("grep: injected\\nsecond line\\n", "grep: injected"),
+                                ("", "grep exit status 2")):
+                with self.subTest(what, says=says):
+                    code, out = self.check(defconfig, canned, PATH=f"{fake}:{os.environ['PATH']}",
+                                           FAIL_PATTERN=pattern, FAIL_FILE=str(file), FAIL_SAYS=says)
+                    self.assertEqual(code, 1, out)
+                    self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: {shown})")
+                    self.assertNotIn("second line", out)
+                    self.assertNotIn("test_defconfig:", out)
+
+    def test_a_defconfig_that_cannot_be_read(self):
+        """A defconfig that is a directory, or a file that cannot be read, is that defconfig's failure, with one
+        line naming it: Kconfig would resolve it as a default configuration, and read alone sees an empty file."""
+        configs = self.repo / "br2-external" / "configs"
+        (configs / "a_defconfig").write_text("BR2_KNOWN_ON=y\n")
+        (self.buildroot / "canned" / "a_defconfig").write_text("BR2_KNOWN_ON=y\n")
+        (configs / "b_defconfig").mkdir()
+        (configs / "b_defconfig" / "notes").write_text("BR2_UNKNOWN=y\n")
+        (self.buildroot / "canned" / "b_defconfig").write_text("BR2_KNOWN_ON=y\n")
+        code, out = run(["bash", "tools/check_defconfigs.sh", str(Path(self.tmp.name, "work"))], self.repo,
+                        BUILDROOT=str(self.buildroot))
+        self.assertEqual(code, 1, out)
+        self.assertIn("a_defconfig: OK (1 lines resolved)", out.splitlines())
+        self.assertIn("b_defconfig: FAIL (cannot read it: not a regular file)", out.splitlines())
+        self.assertEqual(out.splitlines()[-1], "defconfigs: FAIL (2 defconfigs, 1 failed)")
+        if os.geteuid() != 0:  # root reads a file whatever its mode
+            (configs / "b_defconfig" / "notes").unlink()
+            (configs / "b_defconfig").rmdir()
+            (configs / "b_defconfig").write_text("BR2_KNOWN_ON=y\n")
+            (configs / "b_defconfig").chmod(0)
+            code, out = run(["bash", "tools/check_defconfigs.sh", str(Path(self.tmp.name, "work"))], self.repo,
+                            BUILDROOT=str(self.buildroot))
+            self.assertEqual(code, 1, out)
+            self.assertIn("b_defconfig: FAIL (cannot read it: not readable)", out.splitlines())
+
+    @unittest.skipIf(os.geteuid() == 0, "root writes a directory whatever its mode")
+    def test_a_copy_that_fails_exits_2(self):
+        """WORK_DIR's output directory that cannot be written: the copy of the defconfig fails, which is the
+        environment's failure, exit 2 with one line, not the defconfig's."""
+        out_dir = Path(self.tmp.name, "work", "out")
+        out_dir.mkdir(parents=True)
+        out_dir.chmod(0o555)
+        try:
+            code, out = self.check("BR2_KNOWN_ON=y\n", "BR2_KNOWN_ON=y\n")
+        finally:
+            out_dir.chmod(0o755)
+        self.assertEqual(code, 2, out)
+        self.assertEqual(out.splitlines()[-1].split(": cp: ")[0],
+                         f"defconfigs: cannot copy {self.repo}/br2-external/configs/test_defconfig to "
+                         f"{out_dir}/test_defconfig.lines")
+        self.assertNotIn("test_defconfig: ", out)
+
+    def test_work_dir_that_cannot_be_made(self):
+        """A WORK_DIR below a regular file: exit 2, the environment's status, with one defconfigs line."""
+        blocker = Path(self.tmp.name, "a-file")
+        blocker.write_text("")
+        code, out = self.check("BR2_KNOWN_ON=y\n", "BR2_KNOWN_ON=y\n", str(blocker / "work"))
+        self.assertEqual(code, 2, out)
+        self.assertEqual(len(out.splitlines()), 1, out)
+        self.assertTrue(out.startswith(f"defconfigs: cannot use WORK_DIR {blocker / 'work'}: mkdir: "), out)
+
+    def test_malformed_symbol(self):
+        """A "# X is not set" line whose X is not a Kconfig symbol is that line's finding, never grep's pattern: the
+        next defconfig is still checked."""
+        configs = self.repo / "br2-external" / "configs"
+        for line in ("# BR2_[ is not set", "# BR2.KNOWN_ON is not set", "# BR2_* is not set"):
+            with self.subTest(line=line):
+                (configs / "a_defconfig").write_text(line + "\n")
+                (self.buildroot / "canned" / "a_defconfig").write_text("BR2_KNOWN_ON=y\n")
+                code, out = self.check("BR2_KNOWN_ON=y\n", "BR2_KNOWN_ON=y\n")
                 self.assertEqual(code, 1, out)
-                self.assertEqual(out.splitlines()[-1], f"defconfigs: FAIL (cannot inspect {file}: grep: injected)")
-                self.assertNotIn("test_defconfig:", out)
+                symbol = line.split()[1]
+                self.assertIn(f"  malformed: {line} ({symbol} is not a Kconfig symbol)", out.splitlines())
+                self.assertIn("test_defconfig: OK (1 lines resolved)", out.splitlines())
+                self.assertNotIn("cannot inspect", out)
+
+    def test_failed_pin_read(self):
+        """A sed that fails reading fetch.sh, whatever it printed first, stops the run with exit 2 and one line,
+        before any clone. With BUILDROOT given, fetch.sh is not read, and the report says so."""
+        source = self.clone_source("2026.05")
+        (self.repo / "fetch.sh").write_text(FETCH_SH.format(url=source.as_uri()))
+        (self.repo / "br2-external" / "configs" / "test_defconfig").write_text("BR2_KNOWN_ON=y\n")
+        fake = Path(self.tmp.name, "fault-bin")
+        fake.mkdir()
+        for printed in ("all", "none"):
+            with self.subTest(printed=printed):
+                body = f'{shutil.which("sed")} "$@"\n' if printed == "all" else ""
+                (fake / "sed").write_text(f"#!/bin/bash\n{body}echo 'sed: injected' >&2\nexit 2\n")
+                (fake / "sed").chmod(0o755)
+                code, out = run(["bash", "tools/check_defconfigs.sh", str(Path(self.tmp.name, "work"))], self.repo,
+                                PATH=f"{fake}:{os.environ['PATH']}")
+                self.assertEqual((code, out), (2, "defconfigs: cannot read fetch.sh: sed: injected\n"))
+        (self.repo / "fetch.sh").unlink()
+        code, out = self.check("BR2_KNOWN_ON=y\n", "BR2_KNOWN_ON=y\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("; fetch.sh not read: BUILDROOT is given", out)
+
+    def test_an_undecided_failure_exits_2(self):
+        """A command whose failure nothing decides (here, a write to a full standard output) stops the run with
+        exit 2 and one defconfigs line on stderr, never a verdict."""
+        (self.repo / "br2-external" / "configs" / "test_defconfig").write_text("BR2_KNOWN_ON=y\n")
+        (self.buildroot / "canned" / "test_defconfig").write_text("BR2_KNOWN_ON=y\n")
+        with open("/dev/full", "w") as full:
+            result = subprocess.run(["bash", "tools/check_defconfigs.sh", str(Path(self.tmp.name, "work"))],
+                                    cwd=self.repo, env={**os.environ, **GIT_ENV, "BUILDROOT": str(self.buildroot)},
+                                    stdout=full, stderr=subprocess.PIPE, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertRegex(result.stderr.splitlines()[-1],
+                         r'^defconfigs: cannot continue: "echo .*" failed \(exit status 1, line \d+\)$')
 
     def clone_source(self, tag: str) -> Path:
         """A local git repository holding the stub Buildroot, tagged as this release."""
@@ -357,13 +464,61 @@ class HostTests(unittest.TestCase):
             self.assertIn(line, out)
 
     def test_source_too_deep_to_parse(self):
-        """A source nested deeper than Python's parser goes is that file's failure, not a traceback."""
+        """A source nested deeper than Python's parser goes is that file's failure, not a traceback: unary minus
+        signs, and a chain of calls, which raises RecursionError."""
         self.write("deep.py", "x = " + "-" * 200000 + "1\n")
+        self.write("calls.py", "x = f" + "()" * 200000 + "\n")
         code, out = self.host_tests()
         self.assertEqual(code, 1, out)
         self.assertNotIn("Traceback", out)
         self.assertTrue(any(line.startswith("syntax: deep.py") and "python" in line for line in out.splitlines()),
                         out)
+        self.assertIn("syntax: calls.py: python: cannot parse: RecursionError: ", out)
+        for line in out.splitlines():
+            self.assertFalse(line.endswith(": "), line)  # an exception without a message adds no empty one
+
+    def test_a_parser_error_without_a_message(self):
+        """A MemoryError without a message (Python 3.11's, for a deep source) adds no empty ": " to the line."""
+        self.write("deep.py", "x = 1\n")
+        run(["git", "add", "-A"], self.repo)
+        with mock.patch.object(check_syntax.ast, "parse", side_effect=MemoryError()):
+            failures, _ = check_syntax.check(self.repo)
+        self.assertIn("deep.py: python: cannot parse: MemoryError", failures)
+
+    def test_a_python_warning_is_not_printed(self):
+        """A SyntaxWarning (an invalid escape) in a file whose name holds a newline: no line but the check's own,
+        and the source still passes."""
+        self.write("warn\nname.py", 'x = "\\d"\n')
+        run(["git", "add", "-A"], self.repo)
+        result = subprocess.run([sys.executable, "-I", "tools/check_syntax.py"], cwd=self.repo,
+                                env={**os.environ, **GIT_ENV}, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(len(result.stdout.splitlines()), 1, result.stdout)
+        self.assertIn("OK (0 failed)", result.stdout)
+
+    def test_a_locale_that_is_not_utf8(self):
+        """In an ASCII locale, a parser message holding U+20AC prints with an escape: one line, no traceback."""
+        self.write("euro.py", "x = 1 \u20ac\n")
+        run(["git", "add", "-A"], self.repo)
+        result = subprocess.run([sys.executable, "-I", "-X", "utf8=0", "tools/check_syntax.py"], cwd=self.repo,
+                                env={**os.environ, **GIT_ENV, "LC_ALL": "C"}, capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr, b"")
+        self.assertIn(b"syntax: euro.py:1: python: ", result.stdout)
+        self.assertIn(b"\\u20ac", result.stdout)
+
+    def test_the_shell_path_prints_on_one_line(self):
+        """The summary names the shell's path through shown(): a newline in it stays one printable line."""
+        bindir = Path(self.tmp.name, "shell\npath")
+        bindir.mkdir()
+        (bindir / "sh").write_text(f"#!/bin/sh\nexec {shutil.which('sh')} \"$@\"\n")
+        (bindir / "sh").chmod(0o755)
+        run(["git", "add", "-A"], self.repo)
+        code, out = run([sys.executable, "-I", "tools/check_syntax.py"], self.repo,
+                        PATH=f"{bindir}:{os.environ['PATH']}")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(out.splitlines()), 1, out)
+        self.assertIn(f"(sh is {str(bindir / 'sh')!r}, python ", out)
 
     def test_names_print_on_one_line(self):
         """A name holding a newline, a CR or a byte that is not UTF-8 prints as a Python literal: each failure
@@ -405,6 +560,21 @@ class HostTests(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("syntax: bad.sh: sh -n: ", out)
         self.assertNotIn("Traceback", out)
+
+    def test_a_top_directory_that_is_not_there(self):
+        """git naming a top directory that is not there: one line each, the right cause, no traceback."""
+        bin_dir = Path(self.tmp.name, "bin")
+        bin_dir.mkdir()
+        (bin_dir / "git").write_text(f'#!/bin/sh\ncase "$*" in *--show-toplevel*) echo /nonexistent/top; exit 0 ;; '
+                                     f'esac\nexec {shutil.which("git")} "$@"\n')
+        (bin_dir / "git").chmod(0o755)
+        shutil.copy2(TOOLS / "check_public_text.py", self.repo / "tools")
+        path = {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+        self.assertEqual(run([sys.executable, "-I", "tools/check_syntax.py"], self.repo, **path),
+                         (1, "syntax: FAIL (git's top directory /nonexistent/top is not a directory here)\n"))
+        self.assertEqual(run([sys.executable, "-I", "tools/check_public_text.py", "HEAD"], self.repo, **path),
+                         (2, "public text: cannot enter git's top directory /nonexistent/top: No such file or "
+                             "directory\n"))
 
     def test_a_parser_message_stays_one_printable_line(self):
         """Of a parser's error output, its first line is kept, with each control character as its escape."""
@@ -503,3 +673,57 @@ class HostTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TopDirectory(unittest.TestCase):
+    """A clone whose directory name ends with one or more newlines, alone or beside a clean clone at the name
+    without them: every entry point inspects its own tree, and finds what is wrong there."""
+
+    def clone(self, path: Path, broken: bool) -> str:
+        """A repository at PATH with the four checks and a defconfig; BROKEN adds a bad source and a home path.
+        Returns the commit before them, the base public-text reads from."""
+        (path / "tools").mkdir(parents=True)
+        for script in ("check_syntax.py", "check_public_text.py", "run_host_tests.sh", "check_defconfigs.sh"):
+            shutil.copy2(TOOLS / script, path / "tools" / script)
+        (path / "br2-external" / "configs").mkdir(parents=True)
+        (path / "br2-external" / "configs" / "top_defconfig").write_text("BR2_KNOWN_ON=y\n")
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        env = {**os.environ, **GIT_ENV}
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=path, env=env, check=True)
+        subprocess.run([*git, "add", "-A"], cwd=path, env=env, check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "Add checks"], cwd=path, env=env, check=True)
+        base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=path, env=env, check=True, capture_output=True,
+                              text=True).stdout.strip()
+        if broken:
+            (path / "broken.py").write_text("def broken(:\n")
+            (path / "notes.txt").write_text("cd /ho" + "me/alice/src\n")
+            subprocess.run([*git, "add", "-A"], cwd=path, env=env, check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "Add a defect"], cwd=path, env=env, check=True)
+        return base
+
+    def test_each_check_inspects_its_own_tree(self):
+        for newlines in ("\n", "\n\n"):
+            for sibling in (False, True):
+                with self.subTest(newlines=newlines, sibling=sibling), tempfile.TemporaryDirectory() as tmp:
+                    repo = Path(tmp, "repo" + newlines)
+                    base = self.clone(repo, broken=True)
+                    if sibling:
+                        self.clone(Path(tmp, "repo"), broken=False)
+                    code, out = run([sys.executable, "-I", "tools/check_syntax.py"], repo)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("syntax: broken.py:1: python: ", out)
+                    code, out = run([sys.executable, "-I", "tools/check_public_text.py", base], repo)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("notes.txt: home directory path /ho" + "me/alice", out)
+                    code, out = run(["bash", "tools/run_host_tests.sh"], repo)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("syntax: broken.py:1: python: ", out)
+                    buildroot = Path(tmp, "buildroot")
+                    (buildroot / "canned").mkdir(parents=True, exist_ok=True)
+                    (buildroot / "Makefile").write_text(STUB_MAKEFILE)
+                    (buildroot / "Config.in").write_text("#\n")
+                    (buildroot / "canned" / "top_defconfig").write_text("BR2_KNOWN_ON=y\n")
+                    code, out = run(["bash", "tools/check_defconfigs.sh", str(Path(tmp, "work"))], repo,
+                                    BUILDROOT=str(buildroot))
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("top_defconfig: OK (1 lines resolved)", out)

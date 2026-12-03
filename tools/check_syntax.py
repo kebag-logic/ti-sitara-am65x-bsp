@@ -21,8 +21,10 @@ is tracked.
 
 Needs git, sh, bash and python3. Exits 0 when every source parses and 1 otherwise, with one line per failure.
 A git or a parser that fails or cannot run is a failure, with one line saying so; so is a Python source too
-deeply nested for the parser. A name that holds a control character, or bytes that are not UTF-8, is printed
-as a Python literal, so each failure stays on one line and names keep their bytes.
+deeply nested for the parser. Every name printed, the shell's path included, holding a control character or
+bytes that are not UTF-8 is printed as a Python literal, so each line stays one line and names keep their
+bytes. Python's own warnings while parsing (such as SyntaxWarning for an invalid escape) are not failures and
+are not printed. Output that the terminal's encoding cannot show is printed as backslash escapes.
 
 Requirements WF-2 and WF-8 of pull request #34, this check's scope record.
 """
@@ -34,6 +36,7 @@ import os
 import shutil
 import subprocess
 import sys
+import warnings
 from pathlib import Path
 
 SHEBANGS = {
@@ -64,16 +67,16 @@ def run(*argv: str, cwd: Path | None = None, stdin: bytes = b"") -> subprocess.C
 
 
 def first_message(result: subprocess.CompletedProcess) -> str:
-    """The first line a failed program printed on stderr, or its exit status when it printed none; a control
-    character in it is printed as its escape, so the line stays one line."""
+    """The first line a failed program printed on stderr (any line break Python knows ends it), or its exit
+    status when it printed none; a control character in it is printed as its escape, so it stays one line."""
     lines = result.stderr.decode(errors="replace").strip().splitlines()
     return "".join(c if c.isprintable() else repr(c)[1:-1] for c in lines[0]) if lines else \
         f"exit status {result.returncode}"
 
 
 def shown(name: str) -> str:
-    """A file name as a failure line prints it: as it is, or as a Python literal when it holds a control
-    character or a byte that is not UTF-8 (a surrogate escape), so it stays on one line and prints anywhere."""
+    """A name as a line prints it: as it is, or as a Python literal when it holds a control character or a byte
+    that is not UTF-8 (a surrogate escape), so it stays on one line and keeps its bytes."""
     return name if name.isprintable() else repr(name)
 
 
@@ -127,12 +130,16 @@ def check(root: Path) -> tuple[list[str], dict[str, int]]:
         elif named == "python":
             parsed["python"] += 1
             try:
-                ast.parse(data, path)
+                # The warnings module would print the name raw, past shown(): a warning is not a failure here.
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    ast.parse(data, path)
             except (SyntaxError, ValueError) as error:  # ValueError: a NUL byte in the source
                 failures.append(f"{shown(path)}:{getattr(error, 'lineno', '?')}: python: "
                                 f"{getattr(error, 'msg', error)}")
             except (MemoryError, RecursionError) as error:  # nesting deeper than the parser's stack
-                failures.append(f"{shown(path)}: python: cannot parse: {type(error).__name__}: {error}")
+                detail = f": {error}" if str(error) else ""
+                failures.append(f"{shown(path)}: python: cannot parse: {type(error).__name__}{detail}")
         elif named:
             parsed[named] += 1
             for parser in SHELL_PARSERS[named]:
@@ -143,11 +150,18 @@ def check(root: Path) -> tuple[list[str], dict[str, int]]:
     return failures, parsed
 
 
+def top(start: Path) -> Path:
+    """The repository's top directory, from git: its one line, without the newline git ends it with alone, so a
+    name that itself ends with a newline is kept. fsdecode, as for the names: it need not be UTF-8."""
+    root = Path(os.fsdecode(git_lines(start, "rev-parse", "--show-toplevel").removesuffix(b"\n")))
+    if not root.is_dir():
+        raise Failure(f"git's top directory {shown(str(root))} is not a directory here")
+    return root
+
+
 def main() -> int:
     try:
-        # fsdecode, as for the names: a directory name need not be UTF-8.
-        root = Path(os.fsdecode(git_lines(Path(__file__).resolve().parent, "rev-parse", "--show-toplevel")
-                                .rstrip(b"\n")))
+        root = top(Path(__file__).resolve().parent)
         failures, parsed = check(root)
     except Failure as error:
         print(f"syntax: FAIL ({error})")
@@ -156,10 +170,11 @@ def main() -> int:
         print(f"syntax: {failure}")
     sh = shutil.which("sh")
     print(f"syntax: {parsed['bash']} bash, {parsed['sh']} sh and {parsed['python']} Python sources "
-          f"(sh is {os.path.realpath(sh) if sh else 'missing'}, python {sys.version.split()[0]}): "
+          f"(sh is {shown(os.path.realpath(sh)) if sh else 'missing'}, python {sys.version.split()[0]}): "
           f"{'FAIL' if failures else 'OK'} ({len(failures)} failed)")
     return 1 if failures else 0
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")  # a message the locale cannot encode: escapes
     raise SystemExit(main())

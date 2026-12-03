@@ -6,10 +6,13 @@ usage: python3 -I tools/check_public_text.py BASE [HEAD]
 
 BASE..HEAD is the change: a pull request's base and its head (or the merge
 GitHub builds of it). HEAD defaults to HEAD. It runs from any directory of
-the clone: git runs from its top. Needs git. Exits 0 when clean, 1 with one
-finding per line, and 2 with one line saying why: without a base (after the
-usage line), with an allow list that is not UTF-8 text or has a malformed
-entry, or when git is missing, cannot run or cannot read the commits.
+the clone outside a submodule: git runs from its top. (Inside a submodule,
+git's top is the submodule's, where BASE is unknown: exit 2.) Needs git.
+Exits 0 when clean, 1 with one finding per line, and 2 with one line saying
+why: without a base (after the usage line), with an allow list that cannot
+be read as UTF-8 text or has a malformed entry, when git is missing, cannot
+run or cannot read the commits, or when git's top directory cannot be
+entered. A message the terminal's encoding cannot show prints as escapes.
 
 Every line the change adds (git diff BASE...HEAD), every file name it adds,
 and every commit message in BASE..HEAD is refused when it carries:
@@ -266,7 +269,13 @@ def main(argv: list[str]) -> int:
     try:
         # git diff names files from the top of the clone, but reads a pathspec from the current directory:
         # every git command runs from the top, so a run from a subdirectory reads the same lines.
-        os.chdir(os.fsdecode(git_bytes("rev-parse", "--show-toplevel").rstrip(b"\n")))
+        # git ends the name with one newline: only that one goes, so a name ending with its own is kept.
+        top = git_bytes("rev-parse", "--show-toplevel").removesuffix(b"\n")
+        try:
+            os.chdir(top)
+        except OSError as error:
+            raise InputError(f"cannot enter git's top directory {shown(os.fsdecode(top))}: "
+                             f"{error.strerror}") from None
         allowed = allowed_networks()
         findings = commit_findings(base, head, allowed) + diff_findings(base, head, allowed)
     except InputError as error:
@@ -279,4 +288,5 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace")  # a message the locale cannot encode: escapes
     raise SystemExit(main(sys.argv[1:]))

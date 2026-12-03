@@ -123,6 +123,14 @@ class Lines(unittest.TestCase):
             with self.assertRaisesRegex(cpt.InputError, r"^allow\.txt cannot be read as UTF-8 text: .*0xe9"):
                 cpt.allowed_networks(allow)
 
+    def test_allow_file_that_cannot_be_read(self):
+        """An allow list that is a directory, so open() fails: one InputError line, not a traceback."""
+        with tempfile.TemporaryDirectory() as tmp:
+            allow = Path(tmp, "allow.txt")
+            allow.mkdir()
+            with self.assertRaisesRegex(cpt.InputError, r"^allow\.txt cannot be read as UTF-8 text: .*Is a directory"):
+                cpt.allowed_networks(allow)
+
     def test_malformed_allow_entry(self):
         with tempfile.TemporaryDirectory() as tmp:
             allow = Path(tmp, "allow.txt")
@@ -226,6 +234,16 @@ class Range(unittest.TestCase):
     def test_no_base(self):
         for argv in ([], [""], ["0" * 40], ["a", "b", "c"]):
             self.assertEqual(self.run_main(*argv)[0], 2, argv)
+
+    def test_a_locale_that_is_not_utf8(self):
+        """In an ASCII locale, git's message about a base named with U+20AC prints with an escape: exit 2, the
+        input-error status, with one line and no traceback."""
+        result = subprocess.run([sys.executable, "-I", "-X", "utf8=0", str(Path(cpt.__file__)), "\u20ac"],
+                                cwd=self.repo, env={**self.env, "LC_ALL": "C"}, capture_output=True)
+        self.assertEqual(result.returncode, 2, result)
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual(len(result.stdout.splitlines()), 1, result.stdout)
+        self.assertIn(b"\\u20ac", result.stdout)
 
     def test_unknown_base(self):
         # git explains an unknown revision over three lines; the check prints the first.

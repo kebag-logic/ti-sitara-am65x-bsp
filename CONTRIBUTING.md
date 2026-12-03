@@ -103,11 +103,11 @@ Release kernels are built with neutral `KBUILD_BUILD_USER` and `KBUILD_BUILD_HOS
 
 The `public-text` check scans added lines, file names and commit messages for home paths, private-network addresses, real MACs and by-id device paths. It also refuses bytecode and multi-line commit messages.
 
-In a commit message, a CR or a form feed ends a line, as a newline does.
+In a commit message, any line break Python's `str.splitlines()` knows, such as a CR, a form feed or U+2028, ends a line, as a newline does.
 
 It takes file names, file types and added lines from git, never from patch text, so a renamed file counts as added in full.
 
-It runs from any directory of the clone.
+It runs from any directory of the clone outside a submodule.
 
 It reads commit messages from the commit objects, so no `log` setting of your clone, such as `log.showSignature`, changes what it sees.
 
