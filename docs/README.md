@@ -11,6 +11,7 @@ Historical guides retain prior measurements, limitations, and procedures. They d
 - [Owner provisioning](owner-provisioning.md)
 - [Windows hosts](windows-hosts.md)
 - [Versioning](versioning.md)
+- [Release notes template](release-notes-template.md)
 
 ## Boards
 
