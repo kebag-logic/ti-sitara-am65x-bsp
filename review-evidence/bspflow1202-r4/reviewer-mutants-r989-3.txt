@@ -1,0 +1,14 @@
+M1 INVALID (0 matches in run_host_tests.sh): a submodule or deleted path is read as a file
+M2 KILLED (FAILED (failures=1)): a failing olddefconfig probe is ignored
+M3 KILLED (FAILED (failures=1)): a configured textconv rewrites the bytes scanned
+M4 INVALID (0 matches in check_public_text.py): log.showSignature output mixes into the messages
+M5 KILLED (FAILED (failures=1)): a deleted file is listed and looked up at the head
+M6 INVALID (0 matches in run_host_tests.sh): a NUL on the first line is left to bash
+M7 INVALID (0 matches in run_host_tests.sh): no left word boundary
+M8 INVALID (0 matches in run_host_tests.sh): no right word boundary
+M9 KILLED (FAILED (failures=1)): an empty WORK_DIR is accepted
+M10 INVALID (0 matches in check_public_text.py): a label ending in a hex digit hides a MAC
+M11 INVALID (0 matches in check_public_text.py): a trailing separator no longer ends the match
+M12 KILLED (FAILED (failures=4)): the line count stays 0
+M13 INVALID (0 matches in run_host_tests.sh): a Python syntax error is not counted
+5/13 killed

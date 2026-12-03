@@ -1,0 +1,5 @@
+e9d774c checker, M4 applied: no: OK
+e9d774c checker, M4 applied: yes: FAILED (failures=1)
+15ade09 checker, M4 applied: no: OK
+15ade09 checker, M4 applied: yes: FAILED (failures=1)
+working tree (rev-list + cat-file): OK

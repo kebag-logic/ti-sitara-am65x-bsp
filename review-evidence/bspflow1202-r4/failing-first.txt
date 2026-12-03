@@ -1,0 +1,38 @@
+# Failing first, PR #34 round 4: the round 4 tests (tools/test_host_scripts.py and tools/test_public_text.py
+# at 7c1521007db5a496b32089e331dfa82df4e26419) run against round 3's tools (e9d774c, the round 3 head 93dba0f
+# rebased on #32's ed7e72b with no change to tools/).
+# One shim: an empty tools/check_syntax.py, the file round 4 adds. Round 3's run_host_tests.sh never calls it,
+# so it changes no behaviour; it only lets the round 4 tests find the file they name.
+# Most failures are on output that round 4 words differently (one "syntax:" line, "findings: N"), so this run
+# shows only that the suite fails first. Each reviewer counter-example's behaviour is in probes-r3-vs-r4.txt:
+# exit statuses only, 17 of 18 wrong at round 3 and 0 of 18 at round 4.
+# The log.showSignature test is the exception: it passes on round 3's checker, which had --no-show-signature.
+# signature-test-fail-first.txt shows it failing on that checker without the option (R989-3's M4), and passing
+# on round 4's, which reads messages with rev-list and cat-file instead.
+# Command: cd tools && python3 -B -m unittest -v test_public_text test_host_scripts
+
+
+## Failing tests: each test, with how many of its cases (subtests) fail; case parameters are left out
+FAIL test_public_text.Lines.test_mac_wherever_it_stands (15)
+FAIL test_public_text.Range.test_name_that_is_not_utf8 (1)
+FAIL test_public_text.Range.test_submodule_whose_commit_is_absent (1)
+FAIL test_public_text.Range.test_wide_text_is_refused (1)
+FAIL test_host_scripts.Defconfigs.test_clone_failure (1)
+FAIL test_host_scripts.Defconfigs.test_dropped_value (1)
+FAIL test_host_scripts.Defconfigs.test_last_line_without_newline (1)
+FAIL test_host_scripts.Defconfigs.test_reused_clone_at_another_release (1)
+FAIL test_host_scripts.HostTests.test_git_that_fails (1)
+FAIL test_host_scripts.HostTests.test_names_and_shebangs_must_agree (1)
+FAIL test_host_scripts.HostTests.test_no_repository (1)
+FAIL test_host_scripts.HostTests.test_parser_that_cannot_run (1)
+FAIL test_host_scripts.HostTests.test_python_syntax (1)
+FAIL test_host_scripts.HostTests.test_sh_name_without_shebang (1)
+FAIL test_host_scripts.HostTests.test_shebang_after_other_bytes (1)
+FAIL test_host_scripts.HostTests.test_submodule_and_link_are_skipped_by_mode (1)
+FAIL test_host_scripts.HostTests.test_table_shebangs_are_parsed (1)
+FAIL test_host_scripts.HostTests.test_table_shebangs_fail_on_bad_syntax (7)
+FAIL test_host_scripts.HostTests.test_tracked_file_missing_from_the_work_tree (1)
+FAIL test_host_scripts.HostTests.test_unlisted_shebangs_fail_by_name (26)
+
+Ran 67 tests in 2.756s
+FAILED (failures=65)
