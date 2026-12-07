@@ -1,0 +1,1048 @@
+From 2348b8fd714b6ddf6413387af6e86d7e8221889a Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Mon, 7 Dec 2026 10:55:41 +0100
+Subject: [PATCH] usb: gadget: pace NCM bulk requests at the controller
+ boundary
+
+Account for one outstanding NTB per direction at completion. Hard timers
+wake threaded NAPI at the next grant. Return OUT credit only after
+draining the preceding buffer. Serialize one frame per IN request and
+keep GSO tails in their class FIFO on one-segment transmitters.
+---
+ .../ABI/testing/configfs-usb-gadget-ncm       |   4 +
+ drivers/usb/gadget/function/f_ncm.c           | 324 +++++-------------
+ drivers/usb/gadget/function/u_ether.c         | 260 ++++++++++----
+ drivers/usb/gadget/function/u_ether.h         |   1 +
+ drivers/usb/gadget/function/u_ncm.h           |   2 +
+ net/sched/sch_prio.c                          |  43 +++
+ 6 files changed, 324 insertions(+), 310 deletions(-)
+
+diff --git a/Documentation/ABI/testing/configfs-usb-gadget-ncm b/Documentation/ABI/testing/configfs-usb-gadget-ncm
+index 2e44920..c1659a0 100644
+--- a/Documentation/ABI/testing/configfs-usb-gadget-ncm
++++ b/Documentation/ABI/testing/configfs-usb-gadget-ncm
+@@ -6,6 +6,10 @@ Description:
+ 
+ 		ifname		- network device interface name associated with
+ 				this function instance
++		bulk_mbps	- per-direction limit for NCM bulk requests,
++				1..50 decimal Mbit/s, default 50. Writable
++				before linking the function. At most one
++				negotiated NTB can be in flight each way.
+ 		qmult		- queue length multiplier for high and
+ 				super speed
+ 		host_addr	- MAC address of host's end of this
+diff --git a/drivers/usb/gadget/function/f_ncm.c b/drivers/usb/gadget/function/f_ncm.c
+index 42acab0..5d25750 100644
+--- a/drivers/usb/gadget/function/f_ncm.c
++++ b/drivers/usb/gadget/function/f_ncm.c
+@@ -71,11 +71,7 @@ struct f_ncm {
+ 
+ 	struct net_device		*netdev;
+ 
+-	/* For multi-frame NDP TX */
+-	struct sk_buff			*skb_tx_data;
+-	struct sk_buff			*skb_tx_ndp;
+-	u16				ndp_dgram_count;
+-	struct hrtimer			task_timer;
++	u16				tx_sequence;
+ };
+ 
+ static inline struct f_ncm *func_to_ncm(struct usb_function *f)
+@@ -94,18 +90,6 @@ static inline struct f_ncm *func_to_ncm(struct usb_function *f)
+ #define NTB_DEFAULT_IN_SIZE	16384
+ #define NTB_OUT_SIZE		16384
+ 
+-/* Allocation for storing the NDP, 32 should suffice for a
+- * 16k packet. This allows a maximum of 32 * 507 Byte packets to
+- * be transmitted in a single 16kB skb, though when sending full size
+- * packets this limit will be plenty.
+- * Smaller packets are not likely to be trying to maximize the
+- * throughput and will be mstly sending smaller infrequent frames.
+- */
+-#define TX_MAX_NUM_DPE		32
+-
+-/* Delay for the transmit to wait before sending an unfilled NTB frame. */
+-#define TX_TIMEOUT_NSECS	300000
+-
+ /*
+  * Although max mtu as dictated by u_ether is 15412 bytes, setting
+  * max_segment_size to 15426 would not be efficient. If user chooses segment
+@@ -119,11 +103,13 @@ static inline struct f_ncm *func_to_ncm(struct usb_function *f)
+ #define FORMATS_SUPPORTED	(USB_CDC_NCM_NTB16_SUPPORTED |	\
+ 				 USB_CDC_NCM_NTB32_SUPPORTED)
+ 
++#define NCM_IN_DIVISOR	4
++
+ static struct usb_cdc_ncm_ntb_parameters ntb_parameters = {
+ 	.wLength = cpu_to_le16(sizeof(ntb_parameters)),
+ 	.bmNtbFormatsSupported = cpu_to_le16(FORMATS_SUPPORTED),
+ 	.dwNtbInMaxSize = cpu_to_le32(NTB_DEFAULT_IN_SIZE),
+-	.wNdpInDivisor = cpu_to_le16(4),
++	.wNdpInDivisor = cpu_to_le16(NCM_IN_DIVISOR),
+ 	.wNdpInPayloadRemainder = cpu_to_le16(0),
+ 	.wNdpInAlignment = cpu_to_le16(4),
+ 
+@@ -523,10 +509,11 @@ static inline void ncm_reset_values(struct f_ncm *ncm)
+ {
+ 	ncm->parser_opts = &ndp16_opts;
+ 	ncm->is_crc = false;
++	ncm->tx_sequence = 0;
+ 	ncm->ndp_sign = ncm->parser_opts->ndp_sign;
+ 	ncm->port.cdc_filter = DEFAULT_FILTER;
+ 
+-	/* doesn't make sense for ncm, fixed size used */
++	/* NCM framing is included in the fixed request reservation. */
+ 	ncm->port.header_len = 0;
+ 
+ 	ncm->port.fixed_out_len = le32_to_cpu(ntb_parameters.dwNtbOutMaxSize);
+@@ -948,221 +935,59 @@ static int ncm_get_alt(struct usb_function *f, unsigned intf)
+ 	return ncm->port.in_ep->enabled ? 1 : 0;
+ }
+ 
+-static struct sk_buff *package_for_tx(struct f_ncm *ncm)
+-{
+-	__le16		*ntb_iter;
+-	struct sk_buff	*skb2 = NULL;
+-	unsigned	ndp_pad;
+-	unsigned	ndp_index;
+-	unsigned	new_len;
+-
+-	const struct ndp_parser_opts *opts = ncm->parser_opts;
+-	const int ndp_align = le16_to_cpu(ntb_parameters.wNdpInAlignment);
+-	const int dgram_idx_len = 2 * 2 * opts->dgram_item_len;
+-
+-	/* Stop the timer */
+-	hrtimer_try_to_cancel(&ncm->task_timer);
+-
+-	ndp_pad = ALIGN(ncm->skb_tx_data->len, ndp_align) -
+-			ncm->skb_tx_data->len;
+-	ndp_index = ncm->skb_tx_data->len + ndp_pad;
+-	new_len = ndp_index + dgram_idx_len + ncm->skb_tx_ndp->len;
+-
+-	/* Set the final BlockLength and wNdpIndex */
+-	ntb_iter = (void *) ncm->skb_tx_data->data;
+-	/* Increment pointer to BlockLength */
+-	ntb_iter += 2 + 1 + 1;
+-	put_ncm(&ntb_iter, opts->block_length, new_len);
+-	put_ncm(&ntb_iter, opts->ndp_index, ndp_index);
+-
+-	/* Set the final NDP wLength */
+-	new_len = opts->ndp_size +
+-			(ncm->ndp_dgram_count * dgram_idx_len);
+-	ncm->ndp_dgram_count = 0;
+-	/* Increment from start to wLength */
+-	ntb_iter = (void *) ncm->skb_tx_ndp->data;
+-	ntb_iter += 2;
+-	put_unaligned_le16(new_len, ntb_iter);
+-
+-	/* Merge the skbs */
+-	swap(skb2, ncm->skb_tx_data);
+-	if (ncm->skb_tx_data) {
+-		dev_consume_skb_any(ncm->skb_tx_data);
+-		ncm->skb_tx_data = NULL;
+-	}
+-
+-	/* Insert NDP alignment. */
+-	skb_put_zero(skb2, ndp_pad);
+-
+-	/* Copy NTB across. */
+-	skb_put_data(skb2, ncm->skb_tx_ndp->data, ncm->skb_tx_ndp->len);
+-	dev_consume_skb_any(ncm->skb_tx_ndp);
+-	ncm->skb_tx_ndp = NULL;
+-
+-	/* Insert zero'd datagram. */
+-	skb_put_zero(skb2, dgram_idx_len);
+-
+-	return skb2;
+-}
+-
+-static struct sk_buff *ncm_wrap_ntb(struct gether *port,
+-				    struct sk_buff *skb)
+-{
+-	struct f_ncm	*ncm = func_to_ncm(&port->func);
+-	struct sk_buff	*skb2 = NULL;
+-
+-	if (skb) {
+-		int		ncb_len = 0;
+-		__le16		*ntb_data;
+-		__le16		*ntb_ndp;
+-		int		dgram_pad;
+-
+-		unsigned	max_size = ncm->port.fixed_in_len;
+-		const struct ndp_parser_opts *opts = ncm->parser_opts;
+-		const int ndp_align = le16_to_cpu(ntb_parameters.wNdpInAlignment);
+-		const int div = le16_to_cpu(ntb_parameters.wNdpInDivisor);
+-		const int rem = le16_to_cpu(ntb_parameters.wNdpInPayloadRemainder);
+-		const int dgram_idx_len = 2 * 2 * opts->dgram_item_len;
+-
+-		/* Add the CRC if required up front */
+-		if (ncm->is_crc) {
+-			uint32_t	crc;
+-			__le16		*crc_pos;
+-
+-			crc = ~crc32_le(~0,
+-					skb->data,
+-					skb->len);
+-			crc_pos = skb_put(skb, sizeof(uint32_t));
+-			put_unaligned_le32(crc, crc_pos);
+-		}
+-
+-		/* If the new skb is too big for the current NCM NTB then
+-		 * set the current stored skb to be sent now and clear it
+-		 * ready for new data.
+-		 * NOTE: Assume maximum align for speed of calculation.
+-		 */
+-		if (ncm->skb_tx_data
+-		    && (ncm->ndp_dgram_count >= TX_MAX_NUM_DPE
+-		    || (ncm->skb_tx_data->len +
+-		    div + rem + skb->len +
+-		    ncm->skb_tx_ndp->len + ndp_align + (2 * dgram_idx_len))
+-		    > max_size)) {
+-			skb2 = package_for_tx(ncm);
+-			if (!skb2)
+-				goto err;
+-		}
+-
+-		if (!ncm->skb_tx_data) {
+-			ncb_len = opts->nth_size;
+-			dgram_pad = ALIGN(ncb_len, div) + rem - ncb_len;
+-			ncb_len += dgram_pad;
+-
+-			/* Create a new skb for the NTH and datagrams. */
+-			ncm->skb_tx_data = alloc_skb(max_size, GFP_ATOMIC);
+-			if (!ncm->skb_tx_data)
+-				goto err;
+-
+-			ncm->skb_tx_data->dev = ncm->netdev;
+-			ntb_data = skb_put_zero(ncm->skb_tx_data, ncb_len);
+-			/* dwSignature */
+-			put_unaligned_le32(opts->nth_sign, ntb_data);
+-			ntb_data += 2;
+-			/* wHeaderLength */
+-			put_unaligned_le16(opts->nth_size, ntb_data++);
+-
+-			/* Allocate an skb for storing the NDP,
+-			 * TX_MAX_NUM_DPE should easily suffice for a
+-			 * 16k packet.
+-			 */
+-			ncm->skb_tx_ndp = alloc_skb((int)(opts->ndp_size
+-						    + opts->dpe_size
+-						    * TX_MAX_NUM_DPE),
+-						    GFP_ATOMIC);
+-			if (!ncm->skb_tx_ndp)
+-				goto err;
+-
+-			ncm->skb_tx_ndp->dev = ncm->netdev;
+-			ntb_ndp = skb_put(ncm->skb_tx_ndp, opts->ndp_size);
+-			memset(ntb_ndp, 0, ncb_len);
+-			/* dwSignature */
+-			put_unaligned_le32(ncm->ndp_sign, ntb_ndp);
+-			ntb_ndp += 2;
+-
+-			/* There is always a zeroed entry */
+-			ncm->ndp_dgram_count = 1;
+-
+-			/* Note: we skip opts->next_ndp_index */
+-
+-			/* Start the timer. */
+-			hrtimer_start(&ncm->task_timer, TX_TIMEOUT_NSECS,
+-				      HRTIMER_MODE_REL_SOFT);
+-		}
+-
+-		/* Add the datagram position entries */
+-		ntb_ndp = skb_put_zero(ncm->skb_tx_ndp, dgram_idx_len);
+-
+-		ncb_len = ncm->skb_tx_data->len;
+-		dgram_pad = ALIGN(ncb_len, div) + rem - ncb_len;
+-		ncb_len += dgram_pad;
+-
+-		/* (d)wDatagramIndex */
+-		put_ncm(&ntb_ndp, opts->dgram_item_len, ncb_len);
+-		/* (d)wDatagramLength */
+-		put_ncm(&ntb_ndp, opts->dgram_item_len, skb->len);
+-		ncm->ndp_dgram_count++;
+-
+-		/* Add the new data to the skb */
+-		skb_put_zero(ncm->skb_tx_data, dgram_pad);
+-		skb_put_data(ncm->skb_tx_data, skb->data, skb->len);
+-		dev_consume_skb_any(skb);
+-		skb = NULL;
+-
+-	} else if (ncm->skb_tx_data) {
+-		/* If we get here ncm_wrap_ntb() was called with NULL skb,
+-		 * because eth_start_xmit() was called with NULL skb by
+-		 * ncm_tx_timeout() - hence, this is our signal to flush/send.
+-		 */
+-		skb2 = package_for_tx(ncm);
+-		if (!skb2)
+-			goto err;
+-	}
+-
+-	return skb2;
+-
+-err:
+-	ncm->netdev->stats.tx_dropped++;
+-
+-	if (skb)
+-		dev_kfree_skb_any(skb);
+-	if (ncm->skb_tx_data)
+-		dev_kfree_skb_any(ncm->skb_tx_data);
+-	if (ncm->skb_tx_ndp)
+-		dev_kfree_skb_any(ncm->skb_tx_ndp);
+-
+-	return NULL;
+-}
+-
+-/*
+- * The transmit should only be run if no skb data has been sent
+- * for a certain duration.
++/* One selected Ethernet frame per IN request. A partially built aggregate
++ * would take best-effort data out of the scheduler before the next grant.
+  */
+-static enum hrtimer_restart ncm_tx_timeout(struct hrtimer *data)
++static struct sk_buff *ncm_wrap_ntb(struct gether *port, struct sk_buff *skb)
+ {
+-	struct f_ncm *ncm = container_of(data, struct f_ncm, task_timer);
+-	struct net_device *netdev = READ_ONCE(ncm->netdev);
+-
+-	if (netdev) {
+-		/* XXX This allowance of a NULL skb argument to ndo_start_xmit
+-		 * XXX is not sane.  The gadget layer should be redesigned so
+-		 * XXX that the dev->wrap() invocations to build SKBs is transparent
+-		 * XXX and performed in some way outside of the ndo_start_xmit
+-		 * XXX interface.
+-		 *
+-		 * This will call directly into u_ether's eth_start_xmit()
+-		 */
+-		netdev->netdev_ops->ndo_start_xmit(NULL, netdev);
++	struct f_ncm *ncm = func_to_ncm(&port->func);
++	const struct ndp_parser_opts *opts = READ_ONCE(ncm->parser_opts);
++	bool crc = READ_ONCE(ncm->is_crc);
++	/* wNdpInPayloadRemainder applies after the Ethernet header. */
++	unsigned int data_offset = ALIGN(opts->nth_size + ETH_HLEN, NCM_IN_DIVISOR) - ETH_HLEN;
++	unsigned int data_len = skb->len + (crc ? sizeof(u32) : 0);
++	unsigned int ndp_offset = ALIGN(data_offset + data_len, 4);
++	unsigned int ndp_len = opts->ndp_size + 2 * opts->dpe_size;
++	unsigned int len = ndp_offset + ndp_len;
++	struct sk_buff *ntb = NULL;
++	u8 *data;
++	__le16 *p;
++
++	if (len > READ_ONCE(port->fixed_in_len))
++		goto out;
++
++	/* u_ether may send one padding byte in place of a ZLP. */
++	ntb = alloc_skb(len + 1, GFP_ATOMIC);
++	if (!ntb)
++		goto out;
++	ntb->dev = skb->dev;
++	data = skb_put_zero(ntb, len + 1);
++	skb_trim(ntb, len);
++	p = (__le16 *)data;
++	put_ncm(&p, 2, opts->nth_sign);
++	put_ncm(&p, 1, opts->nth_size);
++	put_ncm(&p, 1, ncm->tx_sequence++);
++	put_ncm(&p, opts->block_length, len);
++	put_ncm(&p, opts->ndp_index, ndp_offset);
++
++	p = (__le16 *)(data + ndp_offset);
++	put_ncm(&p, 2, opts->ndp_sign | (crc ? NCM_NDP_HDR_CRC : 0));
++	put_ncm(&p, 1, ndp_len);
++	/* The next NDP index, reserved fields and terminating DPE are zero. */
++	p = (__le16 *)(data + ndp_offset + opts->ndp_size);
++	put_ncm(&p, opts->dgram_item_len, data_offset);
++	put_ncm(&p, opts->dgram_item_len, data_len);
++
++	data += data_offset;
++	if (skb_copy_bits(skb, 0, data, skb->len)) {
++		kfree_skb(ntb);
++		ntb = NULL;
++	} else if (crc) {
++		put_unaligned_le32(~crc32_le(~0, data, skb->len), data + skb->len);
+ 	}
+-	return HRTIMER_NORESTART;
++out:
++	dev_consume_skb_any(skb);
++	return ntb;
+ }
+ 
+ static int ncm_unwrap_ntb(struct gether *port,
+@@ -1458,6 +1283,7 @@ static int ncm_bind(struct usb_configuration *c, struct usb_function *f)
+ 	scoped_guard(mutex, &ncm_opts->lock)
+ 		if (ncm_opts->bind_count == 0) {
+ 			if (!device_is_registered(&ncm_opts->net->dev)) {
++				netif_set_tso_max_segs(ncm_opts->net, 1);
+ 				ncm_opts->net->mtu = (ncm_opts->max_segment_size - ETH_HLEN);
+ 				gether_set_gadget(ncm_opts->net, cdev->gadget);
+ 				status = gether_register_netdev(ncm_opts->net);
+@@ -1559,7 +1385,6 @@ static int ncm_bind(struct usb_configuration *c, struct usb_function *f)
+ 	ncm->port.open = ncm_open;
+ 	ncm->port.close = ncm_close;
+ 
+-	hrtimer_setup(&ncm->task_timer, ncm_tx_timeout, CLOCK_MONOTONIC, HRTIMER_MODE_REL_SOFT);
+ 
+ 	if (cdev->use_os_string) {
+ 		os_desc_table[0].os_desc = &ncm_opts->ncm_os_desc;
+@@ -1599,6 +1424,35 @@ USB_ETHERNET_CONFIGFS_ITEM_ATTR_QMULT(ncm);
+ /* f_ncm_opts_ifname */
+ USB_ETHERNET_CONFIGFS_ITEM_ATTR_IFNAME(ncm);
+ 
++#define NCM_MAX_BULK_MBPS 50
++
++static ssize_t ncm_opts_bulk_mbps_show(struct config_item *item, char *page)
++{
++	struct f_ncm_opts *opts = to_f_ncm_opts(item);
++
++	guard(mutex)(&opts->lock);
++	return sysfs_emit(page, "%u\n", opts->bulk_mbps);
++}
++
++static ssize_t ncm_opts_bulk_mbps_store(struct config_item *item,
++					const char *page, size_t len)
++{
++	struct f_ncm_opts *opts = to_f_ncm_opts(item);
++	unsigned int rate;
++	int ret = kstrtouint(page, 10, &rate);
++
++	if (ret)
++		return ret;
++	if (!rate || rate > NCM_MAX_BULK_MBPS)
++		return -ERANGE;
++	guard(mutex)(&opts->lock);
++	if (opts->refcnt)
++		return -EBUSY;
++	opts->bulk_mbps = rate;
++	return len;
++}
++CONFIGFS_ATTR(ncm_opts_, bulk_mbps);
++
+ static ssize_t ncm_opts_max_segment_size_show(struct config_item *item,
+ 					      char *page)
+ {
+@@ -1682,6 +1536,7 @@ static ssize_t ncm_opts_if_ctrl_name_store(struct config_item *item,
+ CONFIGFS_ATTR(ncm_opts_, if_ctrl_name);
+ 
+ static struct configfs_attribute *ncm_attrs[] = {
++	&ncm_opts_attr_bulk_mbps,
+ 	&ncm_opts_attr_dev_addr,
+ 	&ncm_opts_attr_host_addr,
+ 	&ncm_opts_attr_qmult,
+@@ -1730,6 +1585,7 @@ static struct usb_function_instance *ncm_alloc_inst(void)
+ 		kfree(opts);
+ 		return ERR_CAST(net);
+ 	}
++	opts->bulk_mbps = NCM_MAX_BULK_MBPS;
+ 	opts->max_segment_size = ETH_FRAME_LEN;
+ 	strscpy(opts->if_ctrl_name, NCM_IF_CTRL_NAME);
+ 	INIT_LIST_HEAD(&opts->ncm_os_desc.ext_prop);
+@@ -1772,8 +1628,6 @@ static void ncm_unbind(struct usb_configuration *c, struct usb_function *f)
+ 
+ 	ncm_opts = container_of(f->fi, struct f_ncm_opts, func_inst);
+ 
+-	hrtimer_cancel(&ncm->task_timer);
+-
+ 	kfree(f->os_desc_table);
+ 	f->os_desc_n = 0;
+ 
+@@ -1819,10 +1673,10 @@ static struct usb_function *ncm_alloc(struct usb_function_instance *fi)
+ 
+ 	spin_lock_init(&ncm->lock);
+ 	ncm_reset_values(ncm);
++	ncm->port.bulk_mbps = opts->bulk_mbps;
+ 	ncm->port.ioport = netdev_priv(opts->net);
+ 	mutex_unlock(&opts->lock);
+ 	ncm->port.is_fixed = true;
+-	ncm->port.supports_multi_frame = true;
+ 
+ 	ncm->port.func.name = "cdc_network";
+ 	/* descriptors are per-instance copies */
+diff --git a/drivers/usb/gadget/function/u_ether.c b/drivers/usb/gadget/function/u_ether.c
+index f1c188a..2657d29 100644
+--- a/drivers/usb/gadget/function/u_ether.c
++++ b/drivers/usb/gadget/function/u_ether.c
+@@ -53,6 +53,13 @@
+ #define GETHER_MAX_MTU_SIZE 15412
+ #define GETHER_MAX_ETH_FRAME_LEN (GETHER_MAX_MTU_SIZE + ETH_HLEN)
+ 
++/* req_lock protects next. The timer only kicks the existing NAPI thread. */
++struct bulk_gate {
++	struct hrtimer timer;
++	struct napi_struct *napi;
++	ktime_t next;
++};
++
+ struct eth_dev {
+ 	/* lock is held while accessing port_usb
+ 	 */
+@@ -65,6 +72,9 @@ struct eth_dev {
+ 	spinlock_t		req_lock;	/* guard {rx,tx}_reqs */
+ 	struct list_head	tx_reqs, rx_reqs;
+ 	atomic_t		tx_qlen;
++	struct bulk_gate	rx_gate, tx_gate;
++	unsigned int		bulk_mbps;
++	bool			opened;		/* under lock */
+ 
+ 	struct sk_buff_head	rx_frames;
+ 
+@@ -149,29 +159,52 @@ static void defer_kevent(struct eth_dev *dev, int flag)
+ 		DBG(dev, "kevent %d scheduled\n", flag);
+ }
+ 
+-static void rx_complete(struct usb_ep *ep, struct usb_request *req);
++static enum hrtimer_restart bulk_kick(struct hrtimer *timer)
++{
++	struct bulk_gate *gate = container_of(timer, struct bulk_gate, timer);
+ 
+-static int
+-rx_submit(struct eth_dev *dev, struct usb_request *req, gfp_t gfp_flags)
++	napi_schedule(gate->napi);
++	return HRTIMER_NORESTART;
++}
++
++static void bulk_gate_init(struct bulk_gate *gate, struct napi_struct *napi)
+ {
+-	struct usb_gadget *g = dev->gadget;
+-	struct sk_buff	*skb;
+-	int		retval = -ENOMEM;
+-	size_t		size = 0;
+-	struct usb_ep	*out;
+-	unsigned long	flags;
++	gate->napi = napi;
++	hrtimer_setup(&gate->timer, bulk_kick, CLOCK_MONOTONIC, HRTIMER_MODE_ABS_HARD);
++}
+ 
+-	spin_lock_irqsave(&dev->lock, flags);
+-	if (dev->port_usb)
+-		out = dev->port_usb->out_ep;
+-	else
+-		out = NULL;
++static bool bulk_ready(struct bulk_gate *gate)
++{
++	if (!ktime_before(ktime_get(), gate->next))
++		return true;
++	hrtimer_start(&gate->timer, gate->next, HRTIMER_MODE_ABS_HARD);
++	return false;
++}
+ 
+-	if (!out)
+-	{
+-		spin_unlock_irqrestore(&dev->lock, flags);
+-		return -ENOTCONN;
+-	}
++/* Exactly one request per endpoint. Before reusing its entire reservation,
++ * recover the bytes just spent, starting at completion (no catch-up credit).
++ * Charge at least one packet for short or empty transfers.
++ */
++static void bulk_charge(struct bulk_gate *gate, struct usb_request *req,
++			struct usb_ep *ep, unsigned int mbps)
++{
++	unsigned int bytes = req->actual;
++
++	/* IN is known at submission. An erroneous OUT may have consumed
++	 * any part of the posted buffer, so keep its full charge too.
++	 */
++	if ((ep->address & USB_DIR_IN) || req->status)
++		bytes = req->length;
++
++	bytes = max_t(unsigned int, bytes, ep->maxpacket);
++	gate->next = ktime_add_ns(ktime_get(), DIV_ROUND_UP_ULL(bytes * 8000ULL, mbps));
++}
++
++static void rx_complete(struct usb_ep *ep, struct usb_request *req);
++
++static size_t rx_size(struct eth_dev *dev, struct usb_ep *out)
++{
++	size_t size;
+ 
+ 	/* Padding up to RX_EXTRA handles minor disagreements with host.
+ 	 * Normally we use the USB "terminate on short read" convention;
+@@ -185,23 +218,28 @@ rx_submit(struct eth_dev *dev, struct usb_request *req, gfp_t gfp_flags)
+ 	 * means receivers can't recover lost synch on their own (because
+ 	 * new packets don't only start after a short RX).
+ 	 */
+-	size += sizeof(struct ethhdr) + dev->net->mtu + RX_EXTRA;
++	size = sizeof(struct ethhdr) + dev->net->mtu + RX_EXTRA;
+ 	size += dev->port_usb->header_len;
+ 
+-	if (g->quirk_ep_out_aligned_size) {
++	if (dev->gadget->quirk_ep_out_aligned_size) {
+ 		size += out->maxpacket - 1;
+ 		size -= size % out->maxpacket;
+ 	}
+ 
+ 	if (dev->port_usb->is_fixed)
+ 		size = max_t(size_t, size, dev->port_usb->fixed_out_len);
+-	spin_unlock_irqrestore(&dev->lock, flags);
++	return size;
++}
++
++static int rx_queue(struct eth_dev *dev, struct usb_ep *out,
++		    struct usb_request *req, size_t size, gfp_t gfp_flags)
++{
++	struct sk_buff *skb;
++	int retval;
+ 
+ 	skb = __netdev_alloc_skb(dev->net, size + NET_IP_ALIGN, gfp_flags);
+-	if (skb == NULL) {
+-		DBG(dev, "no rx skb\n");
+-		goto enomem;
+-	}
++	if (!skb)
++		return -ENOMEM;
+ 
+ 	/* Some platforms perform better when IP packets are aligned,
+ 	 * but on at least one, checksumming fails otherwise.  Note:
+@@ -216,18 +254,31 @@ rx_submit(struct eth_dev *dev, struct usb_request *req, gfp_t gfp_flags)
+ 	req->context = skb;
+ 
+ 	retval = usb_ep_queue(out, req, gfp_flags);
+-	if (retval == -ENOMEM)
+-enomem:
+-		defer_kevent(dev, WORK_RX_MEMORY);
+-	if (retval) {
+-		DBG(dev, "rx submit --> %d\n", retval);
+-		if (skb)
+-			dev_kfree_skb_any(skb);
+-		spin_lock_irqsave(&dev->req_lock, flags);
++	if (retval)
++		dev_kfree_skb_any(skb);
++	return retval;
++}
++
++static int rx_submit(struct eth_dev *dev, struct usb_request *req, gfp_t flags)
++{
++	struct usb_ep *out;
++	size_t size;
++	int ret;
++	unsigned long irqflags;
++
++	spin_lock_irqsave(&dev->lock, irqflags);
++	out = dev->port_usb ? dev->port_usb->out_ep : NULL;
++	size = out ? rx_size(dev, out) : 0;
++	spin_unlock_irqrestore(&dev->lock, irqflags);
++	ret = out ? rx_queue(dev, out, req, size, flags) : -ENOTCONN;
++	if (ret) {
++		spin_lock_irqsave(&dev->req_lock, irqflags);
+ 		list_add(&req->list, &dev->rx_reqs);
+-		spin_unlock_irqrestore(&dev->req_lock, flags);
++		spin_unlock_irqrestore(&dev->req_lock, irqflags);
++		if (ret == -ENOMEM)
++			defer_kevent(dev, WORK_RX_MEMORY);
+ 	}
+-	return retval;
++	return ret;
+ }
+ 
+ static void rx_complete(struct usb_ep *ep, struct usb_request *req)
+@@ -246,7 +297,7 @@ static void rx_complete(struct usb_ep *ep, struct usb_request *req)
+ 		skb_put(skb, req->actual);
+ 		if (!netif_running(dev->net))
+ 			break;
+-		if (skb_queue_len(&dev->rx_done) <
++		if (dev->bulk_mbps || skb_queue_len(&dev->rx_done) <
+ 		    2 * qlen(dev->gadget, dev->qmult)) {
+ 			skb_queue_tail(&dev->rx_done, skb);
+ 			skb = NULL;
+@@ -265,7 +316,8 @@ static void rx_complete(struct usb_ep *ep, struct usb_request *req)
+ 	/* for hardware automagic (such as pxa) */
+ 	case -ECONNABORTED:		/* endpoint reset */
+ 		DBG(dev, "rx %s reset\n", ep->name);
+-		defer_kevent(dev, WORK_RX_MEMORY);
++		if (!dev->bulk_mbps)
++			defer_kevent(dev, WORK_RX_MEMORY);
+ quiesce:
+ 		dev_kfree_skb_any(skb);
+ 		goto clean;
+@@ -283,9 +335,13 @@ quiesce:
+ 
+ 	if (skb)
+ 		dev_kfree_skb_any(skb);
+-	if (!netif_running(dev->net)) {
++	if (dev->bulk_mbps || !netif_running(dev->net)) {
+ clean:
+ 		spin_lock(&dev->req_lock);
++		if (dev->bulk_mbps) {
++			bulk_charge(&dev->rx_gate, req, ep, dev->bulk_mbps);
++			poll = true;
++		}
+ 		list_add(&req->list, &dev->rx_reqs);
+ 		spin_unlock(&dev->req_lock);
+ 		req = NULL;
+@@ -411,6 +467,8 @@ static void tx_complete(struct usb_ep *ep, struct usb_request *req)
+ 	dev->net->stats.tx_packets++;
+ 
+ 	spin_lock(&dev->req_lock);
++	if (dev->bulk_mbps)
++		bulk_charge(&dev->tx_gate, req, ep, dev->bulk_mbps);
+ 	list_add(&req->list, &dev->tx_reqs);
+ 	spin_unlock(&dev->req_lock);
+ 
+@@ -466,6 +524,34 @@ static int eth_rx_transfer(struct eth_dev *dev, struct sk_buff *skb)
+ 	return frames;
+ }
+ 
++/* dev->lock keeps the link alive through submission; completion takes only
++ * req_lock. Withholding this request backpressures bulk OUT at the UDC.
++ */
++static void bulk_rx_refill(struct eth_dev *dev)
++{
++	struct usb_ep *out = dev->port_usb->out_ep;
++	struct usb_request *req;
++
++	spin_lock(&dev->req_lock);
++	/* A returned request and an empty completion queue leave room for one NTB. */
++	if (list_empty(&dev->rx_reqs) || !skb_queue_empty(&dev->rx_done) ||
++	    !bulk_ready(&dev->rx_gate)) {
++		spin_unlock(&dev->req_lock);
++		return;
++	}
++	req = list_first_entry(&dev->rx_reqs, struct usb_request, list);
++	list_del_init(&req->list);
++	spin_unlock(&dev->req_lock);
++
++	if (rx_queue(dev, out, req, rx_size(dev, out), GFP_ATOMIC)) {
++		spin_lock(&dev->req_lock);
++		list_add(&req->list, &dev->rx_reqs);
++		dev->rx_gate.next = ktime_add_ms(ktime_get(), 1);
++		hrtimer_start(&dev->rx_gate.timer, dev->rx_gate.next, HRTIMER_MODE_ABS_HARD);
++		spin_unlock(&dev->req_lock);
++	}
++}
++
+ static int eth_poll(struct napi_struct *napi, int budget)
+ {
+ 	struct eth_dev	*dev = container_of(napi, struct eth_dev, napi);
+@@ -477,18 +563,31 @@ static int eth_poll(struct napi_struct *napi, int budget)
+ 	/* what was sent: freed, and the queue open again if a request is */
+ 	while ((skb = skb_dequeue(&dev->tx_done)))
+ 		dev_consume_skb_any(skb);
+-	spin_lock_irqsave(&dev->req_lock, flags);
+-	waiting = !list_empty(&dev->tx_reqs);
+-	spin_unlock_irqrestore(&dev->req_lock, flags);
+-	if (waiting && netif_carrier_ok(dev->net))
+-		netif_wake_queue(dev->net);
++	while (work < budget && (skb = skb_dequeue(&dev->rx_done)))
++		work += eth_rx_transfer(dev, skb);
++
++	if (READ_ONCE(dev->bulk_mbps)) {
++		spin_lock_irqsave(&dev->lock, flags);
++		if (dev->opened && dev->port_usb && !dev->port_usb->is_suspend) {
++			bulk_rx_refill(dev);
++			spin_lock(&dev->req_lock);
++			waiting = !list_empty(&dev->tx_reqs) && bulk_ready(&dev->tx_gate);
++			if (waiting && netif_carrier_ok(dev->net))
++				netif_wake_queue(dev->net);
++			spin_unlock(&dev->req_lock);
++		}
++		spin_unlock_irqrestore(&dev->lock, flags);
++	} else {
++		spin_lock_irqsave(&dev->req_lock, flags);
++		waiting = !list_empty(&dev->tx_reqs);
++		spin_unlock_irqrestore(&dev->req_lock, flags);
++		if (waiting && netif_carrier_ok(dev->net))
++			netif_wake_queue(dev->net);
++	}
+ 
+ 	if (!budget)
+ 		return 0;
+ 
+-	while (work < budget && (skb = skb_dequeue(&dev->rx_done)))
+-		work += eth_rx_transfer(dev, skb);
+-
+ 	/* one transfer may hold more frames than the budget */
+ 	if (work >= budget)
+ 		return budget;
+@@ -544,9 +643,8 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
+ 		return NETDEV_TX_BUSY;
+ 	}
+ 
+-	spin_unlock_irqrestore(&dev->lock, flags);
+-
+ 	if (!in) {
++		spin_unlock_irqrestore(&dev->lock, flags);
+ 		if (skb)
+ 			dev_kfree_skb_any(skb);
+ 		return NETDEV_TX_OK;
+@@ -567,6 +665,7 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
+ 			else
+ 				type = USB_CDC_PACKET_TYPE_ALL_MULTICAST;
+ 			if (!(cdc_filter & type)) {
++				spin_unlock_irqrestore(&dev->lock, flags);
+ 				dev_kfree_skb_any(skb);
+ 				return NETDEV_TX_OK;
+ 			}
+@@ -574,14 +673,12 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
+ 		/* ignores USB_CDC_PACKET_TYPE_DIRECTED */
+ 	}
+ 
+-	spin_lock_irqsave(&dev->req_lock, flags);
+-	/*
+-	 * this freelist can be empty if an interrupt triggered disconnect()
+-	 * and reconfigured the gadget (shutting down this queue) after the
+-	 * network stack decided to xmit but before we got the spinlock.
+-	 */
+-	if (list_empty(&dev->tx_reqs)) {
+-		spin_unlock_irqrestore(&dev->req_lock, flags);
++	spin_lock(&dev->req_lock);
++	if (list_empty(&dev->tx_reqs) ||
++	    (dev->bulk_mbps && !bulk_ready(&dev->tx_gate))) {
++		netif_stop_queue(net);
++		spin_unlock(&dev->req_lock);
++		spin_unlock_irqrestore(&dev->lock, flags);
+ 		return NETDEV_TX_BUSY;
+ 	}
+ 
+@@ -591,25 +688,19 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
+ 	/* temporarily stop TX queue when the freelist empties */
+ 	if (list_empty(&dev->tx_reqs))
+ 		netif_stop_queue(net);
+-	spin_unlock_irqrestore(&dev->req_lock, flags);
++	spin_unlock(&dev->req_lock);
+ 
+ 	/* no buffer copies needed, unless the network stack did it
+ 	 * or the hardware can't use skb buffers.
+ 	 * or there's not enough space for extra headers we need
+ 	 */
+ 	if (dev->wrap) {
+-		unsigned long	flags;
+-
+-		spin_lock_irqsave(&dev->lock, flags);
+-		if (dev->port_usb)
+-			skb = dev->wrap(dev->port_usb, skb);
+-		spin_unlock_irqrestore(&dev->lock, flags);
++		skb = dev->wrap(dev->port_usb, skb);
+ 		if (!skb) {
+ 			/* Multi frame CDC protocols may store the frame for
+ 			 * later which is not a dropped frame.
+ 			 */
+-			if (dev->port_usb &&
+-					dev->port_usb->supports_multi_frame)
++			if (dev->port_usb->supports_multi_frame)
+ 				goto multiframe;
+ 			goto drop;
+ 		}
+@@ -621,8 +712,7 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
+ 	req->complete = tx_complete;
+ 
+ 	/* NCM requires no zlp if transfer is dwNtbInMaxSize */
+-	if (dev->port_usb &&
+-	    dev->port_usb->is_fixed &&
++	if (dev->port_usb->is_fixed &&
+ 	    length == dev->port_usb->fixed_in_len &&
+ 	    (length % in->maxpacket) == 0)
+ 		req->zero = 0;
+@@ -653,12 +743,13 @@ static netdev_tx_t eth_start_xmit(struct sk_buff *skb,
+ drop:
+ 		dev->net->stats.tx_dropped++;
+ multiframe:
+-		spin_lock_irqsave(&dev->req_lock, flags);
++		spin_lock(&dev->req_lock);
+ 		if (list_empty(&dev->tx_reqs))
+ 			netif_start_queue(net);
+ 		list_add(&req->list, &dev->tx_reqs);
+-		spin_unlock_irqrestore(&dev->req_lock, flags);
++		spin_unlock(&dev->req_lock);
+ 	}
++	spin_unlock_irqrestore(&dev->lock, flags);
+ 	return NETDEV_TX_OK;
+ }
+ 
+@@ -668,6 +759,11 @@ static void eth_start(struct eth_dev *dev, gfp_t gfp_flags)
+ {
+ 	DBG(dev, "%s\n", __func__);
+ 
++	if (dev->bulk_mbps) {
++		napi_schedule(&dev->napi);
++		return;
++	}
++
+ 	/* fill the rx queue */
+ 	rx_fill(dev, gfp_flags);
+ 
+@@ -683,6 +779,9 @@ static int eth_open(struct net_device *net)
+ 
+ 	DBG(dev, "%s\n", __func__);
+ 	napi_enable(&dev->napi);
++	spin_lock_irq(&dev->lock);
++	dev->opened = true;
++	spin_unlock_irq(&dev->lock);
+ 	if (netif_carrier_ok(dev->net))
+ 		eth_start(dev, GFP_KERNEL);
+ 
+@@ -701,7 +800,10 @@ static int eth_stop(struct net_device *net)
+ 	unsigned long	flags;
+ 
+ 	VDBG(dev, "%s\n", __func__);
++	spin_lock_irqsave(&dev->lock, flags);
++	dev->opened = false;
+ 	netif_stop_queue(net);
++	spin_unlock_irqrestore(&dev->lock, flags);
+ 	napi_disable(&dev->napi);
+ 
+ 	DBG(dev, "stop stats: rx/tx %ld/%ld, errs %ld/%ld\n",
+@@ -841,6 +943,8 @@ struct eth_dev *gether_setup_name(struct usb_gadget *g,
+ 	skb_queue_head_init(&dev->rx_done);
+ 	skb_queue_head_init(&dev->tx_done);
+ 	netif_napi_add(net, &dev->napi, eth_poll);
++	bulk_gate_init(&dev->rx_gate, &dev->napi);
++	bulk_gate_init(&dev->tx_gate, &dev->napi);
+ 
+ 	/* network device setup */
+ 	dev->net = net;
+@@ -916,6 +1020,8 @@ struct net_device *gether_setup_name_default(const char *netname)
+ 	skb_queue_head_init(&dev->rx_done);
+ 	skb_queue_head_init(&dev->tx_done);
+ 	netif_napi_add(net, &dev->napi, eth_poll);
++	bulk_gate_init(&dev->rx_gate, &dev->napi);
++	bulk_gate_init(&dev->tx_gate, &dev->napi);
+ 
+ 	/* network device setup */
+ 	dev->net = net;
+@@ -1180,11 +1286,12 @@ void gether_resume(struct gether *link)
+ 	if (!dev)
+ 		return;
+ 
+-	if (netif_queue_stopped(dev->net))
+-		netif_start_queue(dev->net);
+-
+ 	spin_lock_irqsave(&dev->lock, flags);
+ 	link->is_suspend = false;
++	if (dev->bulk_mbps)
++		napi_schedule(&dev->napi);
++	else if (netif_queue_stopped(dev->net))
++		netif_start_queue(dev->net);
+ 	spin_unlock_irqrestore(&dev->lock, flags);
+ }
+ EXPORT_SYMBOL_GPL(gether_resume);
+@@ -1201,6 +1308,8 @@ void gether_cleanup(struct eth_dev *dev)
+ 		return;
+ 
+ 	unregister_netdev(dev->net);
++	hrtimer_cancel(&dev->rx_gate.timer);
++	hrtimer_cancel(&dev->tx_gate.timer);
+ 	flush_work(&dev->work);
+ 	skb_queue_purge(&dev->rx_done);
+ 	skb_queue_purge(&dev->tx_done);
+@@ -1249,8 +1358,8 @@ struct net_device *gether_connect(struct gether *link)
+ 	}
+ 
+ 	if (result == 0)
+-		result = alloc_requests(dev, link, qlen(dev->gadget,
+-					dev->qmult));
++		result = alloc_requests(dev, link, link->bulk_mbps ? 1 :
++					qlen(dev->gadget, dev->qmult));
+ 
+ 	if (result == 0) {
+ 		dev->zlp = link->is_zlp_ok;
+@@ -1262,6 +1371,7 @@ struct net_device *gether_connect(struct gether *link)
+ 		dev->wrap = link->wrap;
+ 
+ 		spin_lock(&dev->lock);
++		dev->bulk_mbps = link->bulk_mbps;
+ 		dev->port_usb = link;
+ 		if (netif_running(dev->net)) {
+ 			if (link->open)
+diff --git a/drivers/usb/gadget/function/u_ether.h b/drivers/usb/gadget/function/u_ether.h
+index c85a1cf..44ce04d 100644
+--- a/drivers/usb/gadget/function/u_ether.h
++++ b/drivers/usb/gadget/function/u_ether.h
+@@ -67,6 +67,7 @@ struct gether {
+ 	u32				header_len;
+ 	/* NCM requires fixed size bundles */
+ 	bool				is_fixed;
++	u32				bulk_mbps; /* per direction; zero for unpaced functions */
+ 	u32				fixed_out_len;
+ 	u32				fixed_in_len;
+ 	bool				supports_multi_frame;
+diff --git a/drivers/usb/gadget/function/u_ncm.h b/drivers/usb/gadget/function/u_ncm.h
+index 05d413d..b044a67 100644
+--- a/drivers/usb/gadget/function/u_ncm.h
++++ b/drivers/usb/gadget/function/u_ncm.h
+@@ -27,6 +27,7 @@
+  * @lock: Protects the data from concurrent access by configfs read/write
+  *        and create symlink/remove symlink operations.
+  * @refcnt: Reference counter for the function instance.
++ * @bulk_mbps: Per-direction bulk payload budget in decimal Mbit/s.
+  * @max_segment_size: Maximum segment size.
+  * @if_ctrl_name: String of the control interface (its iInterface).
+  */
+@@ -42,6 +43,7 @@ struct f_ncm_opts {
+ 	struct mutex			lock;
+ 	int				refcnt;
+ 
++	u32				bulk_mbps;
+ 	u16				max_segment_size;
+ 	char				if_ctrl_name[USB_MAX_STRING_LEN];
+ };
+diff --git a/net/sched/sch_prio.c b/net/sched/sch_prio.c
+index 9e2b9a4..d6efa65 100644
+--- a/net/sched/sch_prio.c
++++ b/net/sched/sch_prio.c
+@@ -14,6 +14,7 @@
+ #include <linux/string.h>
+ #include <linux/errno.h>
+ #include <linux/skbuff.h>
++#include <net/gso.h>
+ #include <net/netlink.h>
+ #include <net/pkt_sched.h>
+ #include <net/pkt_cls.h>
+@@ -65,6 +66,45 @@ prio_classify(struct sk_buff *skb, struct Qdisc *sch, int *qerr)
+ 	return q->queues[band];
+ }
+ 
++/* Keep the remaining frames in their class FIFO when the device can
++ * accept only one segment at a time. Splitting after dequeue would put
++ * an entire low-priority train on the generic requeue list.
++ */
++static int prio_enqueue_segments(struct sk_buff *skb, struct Qdisc *sch,
++				 struct Qdisc *child, struct sk_buff **to_free)
++{
++	unsigned int len = qdisc_pkt_len(skb), bytes = 0, queued = 0;
++	netdev_features_t features = netif_skb_features(skb);
++	struct sk_buff *segs, *seg, *next;
++	int ret;
++
++	segs = skb_gso_segment(skb, features & ~NETIF_F_GSO_MASK);
++	if (IS_ERR_OR_NULL(segs))
++		return qdisc_drop(skb, sch, to_free);
++
++	skb_list_walk_safe(segs, seg, next) {
++		unsigned int seg_len = seg->len;
++
++		skb_mark_not_on_list(seg);
++		qdisc_skb_cb(seg)->pkt_len = seg_len;
++		qdisc_skb_cb(seg)->pkt_segs = 1;
++		ret = qdisc_enqueue(seg, child, to_free);
++		if (ret == NET_XMIT_SUCCESS) {
++			queued++;
++			bytes += seg_len;
++		} else if (net_xmit_drop_count(ret)) {
++			qdisc_qstats_drop(sch);
++		}
++	}
++	consume_skb(skb);
++	if (!queued)
++		return NET_XMIT_DROP;
++	sch->q.qlen += queued;
++	sch->qstats.backlog += bytes;
++	qdisc_tree_reduce_backlog(sch, 1 - queued, len - bytes);
++	return NET_XMIT_SUCCESS;
++}
++
+ static int
+ prio_enqueue(struct sk_buff *skb, struct Qdisc *sch, struct sk_buff **to_free)
+ {
+@@ -83,6 +123,9 @@ prio_enqueue(struct sk_buff *skb, struct Qdisc *sch, struct sk_buff **to_free)
+ 	}
+ #endif
+ 
++	if (skb_is_gso(skb) && READ_ONCE(qdisc_dev(sch)->tso_max_segs) == 1)
++		return prio_enqueue_segments(skb, sch, qdisc, to_free);
++
+ 	ret = qdisc_enqueue(skb, qdisc, to_free);
+ 	if (ret == NET_XMIT_SUCCESS) {
+ 		sch->qstats.backlog += len;
+-- 
+2.56.1
+

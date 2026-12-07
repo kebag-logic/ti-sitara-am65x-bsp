@@ -1,6 +1,6 @@
 #!/bin/sh
 # Place interrupt and NAPI work to protect real-time media deadlines.
-# Usage: avb-irq.sh [pin|napi|check [seconds]|usbprio|mmcprio|usbnet|status|readback].
+# Usage: avb-irq.sh [pin|napi|napi-verify|check [seconds]|usbprio|mmcprio|usbnet|status|readback].
 # Inputs: AVB_ENV profile and kernel proc/sysfs; default action is pin.
 # Root is required for changes. Output: affinity, priority and status receipts.
 
@@ -27,7 +27,7 @@
 #   event, and the gadget's network transmit (usb0: ssh from the host) takes
 #   it too, from CPU 0. Priority inheritance lends a holder only the waiter's
 #   priority: at the kernel's 50 a holder on CPU 0 stayed behind eth0's NAPI
-#   threads (59) and flexptpd (53) while the isochronous audio requests ran
+#   threads (59) and flexptpd (60) while the isochronous audio requests ran
 #   out. 62 lifts it above them and stays below the playout (69) beside the
 #   controller on AVB_USB_IRQ_CPU. 0 leaves the kernel's priorities.
 #
@@ -35,7 +35,7 @@
 #   The SD card's interrupt threads (AVB_MMC_IRQ_MATCH, mmc1: the root file
 #   system and the saved-state journal in /data) at SCHED_FIFO
 #   AVB_MMC_IRQ_PRIO (30), its threaded half one below: under milan-ctrld
-#   (40), flexptpd (53) and CPU 0's NAPI threads (59), over every task of the
+#   (40), flexptpd (60) and CPU 0's NAPI threads (59), over every task of the
 #   time-shared class. At the kernel's 50 the completions of a login's card
 #   I/O run ahead of milan-ctrld on CPU 0. 0 leaves the kernel's priorities.
 #
@@ -53,47 +53,108 @@
 #   controller's interrupt thread did itself before, so that its softirqs (the
 #   qdisc, NCM's wrap, TCP's transmit) ran on the controller's CPU while the
 #   audio's 500 us of IN requests waited behind them. Exit 1 on a kernel
-#   without the poll. S99usb_gadgets runs pin again once the gadget is up.
+#   without the poll. S99usb_gadgets (early, from S06usb_gadgets) runs pin
+#   again once the gadget is up.
 #   The poll's thread and that CPU's backlog thread (backlog_napi/<cpu>, where
 #   receive packet steering lands usb0's frames and the control relay's
 #   copies) at SCHED_FIFO AVB_RELAY_PRIO (20): the relayed ATDECC (AECP from
 #   a controller on the USB host) above eth0's best effort (AVB_NAPI_BE_PRIO),
-#   below every control thread. 0 leaves them time-shared.
+#   below every control thread. 0 puts them at SCHED_OTHER (time-shared).
+#   All or nothing: the backlog thread must exist and every thread's state be
+#   readable before anything is written; when any step is refused (rps_cpus,
+#   threaded NAPI, a thread's CPU or priority), each RX queue's rps_cpus,
+#   threaded NAPI (off again if this run turned it on) and the threads there
+#   before are put back and read back, it is logged (daemon.err) and usbnet
+#   exits 1. pin exits 1 with it, and S95avb then starts no stack.
+#   Each outcome is recorded in /run/avb/relay (AVB_RUN_DIR): placed,
+#   deferred (no gadget yet) or refused; on a refusal usbnet itself calls
+#   S95avb nostack (AVB_S95), which stops the bridge and gPTP, so a refusal at
+#   S99usb_gadgets, after S95avb started them, fails closed too; S99bootgood
+#   marks no slot good without "placed" (AVB_CONTROL_RELAY=yes).
 #
 # napi
 #   Q8 threaded NAPI: class A TX7 CPU1 / RX2 CPU2 at FIFO68; gPTP TX6
 #   RX5 CPU0 at 66; MRP TX5 RX6 CPU0 at 58; ATDECC TX4 RX4 at 39;
-#   interactive TX1 RX7 at 2; all remaining channels/flows at 1 on CPU0.
+#   interactive TX1 RX7 at 2; all remaining channels/flows, the best effort,
+#   on CPU0 at AVB_NAPI_BE_PRIO, where 0 (the default) is SCHED_OTHER at nice
+#   AVB_NAPI_BE_NICE (19): time-shared below every real-time thread and
+#   weighed against the logins' and the bulk cgroups' (avb-cgroup.sh), so a
+#   best-effort flood cannot starve CPU 0's time-shared work.
 #   RX7 is IP/PCP1 only; untagged interactive IP shares bulk RX1.
 #   DMA IRQs use IRQF_NO_THREAD: no IRQ thread priority exists. INTA may
 #   refuse affinity; NAPI affinity is independently set and read back.
-#   Run after avb-shaper.sh, with streams stopped. Toggle threaded NAPI so
-#   creation order identifies TX threads after the channel count changes.
+#   Run after avb-shaper.sh. Each thread is known by its queue from the
+#   netdev family (milan-napi: queue -> NAPI ID -> thread pid; a TX channel's
+#   NAPI has an ID with the TX NAPI ID patch, ethcap-patches/*-am65-cpsw-tx-
+#   napi-id.patch), never by its name, which every TX channel's shared
+#   ("napi/IF-0") before that patch and which goes stale when a NAPI is
+#   enabled again under a new ID.
+#   The layout (roles below) is checked before anything is written: IF has
+#   exactly AVB_NAPI_RX_QUEUES RX and AVB_NAPI_TX_QUEUES TX queues in sysfs,
+#   every required role names one queue of them, no queue two roles, a queue
+#   is a number, and the priorities are in the owner's order (class A > gPTP >
+#   MRP > ATDECC > the relay, AVB_RELAY_PRIO > interactive > best effort),
+#   within each direction and across both, since one CPU serves both: a tier's
+#   lowest anywhere above the next tier's highest. Then every queue must
+#   name a NAPI ID of its own (milan-napi), before threaded NAPI is turned
+#   on; then a threaded NAPI of its own, every napi/IF-* thread must be one
+#   of them, and each one's state must be readable (to put it back). On any
+#   problem napi changes no thread (threaded NAPI back off if this run turned
+#   it on; a thread that refuses its place, or reads back elsewhere after a
+#   tool exits 0, puts every one back as it was and reads each back, naming
+#   one that did not go back), names each problem on stderr and in the system
+#   log (daemon.err), and exits 1 (S95avb then starts no stack; on an A/B card
+#   the slot is not marked good and S04watchdog reboots it,
+#   docs/traffic-priority.md).
+#
+# napi-verify
+#   The read-back of napi and usbnet's relay: the same layout check, then for
+#   every eth0 NAPI thread (by queue, as napi finds it), every usb0 NAPI
+#   thread and USB_NET_CPU's backlog thread, one line with its policy,
+#   priority, nice, CPU and cgroup against what it should have, then a
+#   verdict; and each direction's priorities in the owner's order (class A >
+#   gPTP > MRP > ATDECC > the relay > interactive > best effort, each tier
+#   below the one above). With usb0 present, its NAPI thread and the backlog
+#   thread must both exist; without usb0, the relay fails unless
+#   AVB_CONTROL_RELAY is not yes. Exit 0 = every line holds, 1 = not.
+#
+# readback
+#   A row per placed thread, for a board check's receipt: each eth0 queue's
+#   interrupt and NAPI thread (milan-napi's rows) and usb0's relay threads,
+#   with their policy, priority, nice and CPU. milan-napi is asked once: the
+#   rows printed are the rows judged. Exit 1, with an "unresolved:" line for
+#   each, when a queue names no NAPI or thread, a row is missing or stale,
+#   usb0's poll or backlog thread is missing (usb0 absent: only when
+#   AVB_CONTROL_RELAY is yes), the layout does not hold, or the priorities
+#   the rows show (and flexptpd's, when it runs) are out of the owner's order.
 #
 # check [seconds]
 #   With the streams running, whether the layout napi set holds: the class A
 #   TX channel's NAPI thread on AVB_RT_CPU and the AVTP RX flow's on
 #   AVB_RX_CPU, each at SCHED_FIFO AVB_NAPI_PRIO, below milan-talker's and
-#   milan-listener's priority. A TX NAPI has no NAPI ID, so the check names a
-#   TX channel's thread by what it does over the window (5 s): ranked by wakes,
-#   the "napi/IF-0" threads pair with the TX channels ranked by interrupts.
-#   The class A channel must take the most, as it does with the streams up.
-#   Exit 0 = the layout holds, 1 = it does not, 2 = no class A traffic to tell.
+#   milan-listener's priority. The threads are the ones milan-napi names for
+#   the channel and the flow. Over the window (5 s), with class A traffic, the
+#   TX threads ranked by wakes must pair with the TX channels ranked by
+#   interrupts: the class A channel's thread the busiest, a cross-check of the
+#   netdev family's naming by what the threads do. Without class A traffic the
+#   cross-check is skipped and said so. Exit 0 = the layout holds, 1 = not.
 #
 # status
 #   Where each interrupt and NAPI thread may run.
 #
-# usage: avb-irq.sh [pin|napi|check [seconds]|usbprio|mmcprio|usbnet|status|readback]
+# usage: avb-irq.sh [pin|napi|napi-verify|check [seconds]|usbprio|mmcprio|usbnet|status|readback]
 
 ENV_FILE=${AVB_ENV:-/etc/avb/avb.env}
 if [ -r "$ENV_FILE" ]; then . "$ENV_FILE"; fi
 
-# sysfs and procfs, chrt, taskset, milan-napi and the check's sleep (tests run
-# napi, check, usbnet and usbprio on trees of their own)
+# sysfs and procfs, chrt, taskset, renice, logger, milan-napi and the check's
+# sleep (tests run napi, check, usbnet and usbprio on trees of their own)
 SYS=${AVB_SYSFS:-/sys}
 PROC=${AVB_PROC:-/proc}
 CHRT=${AVB_CHRT:-chrt}
 TASKSET=${AVB_TASKSET:-taskset}
+RENICE=${AVB_RENICE:-renice}
+LOGGER=${AVB_LOGGER:-logger}
 NAPI_LIST=${AVB_NAPI_LIST:-milan-napi}
 SLEEP=${AVB_SLEEP:-sleep}
 IF=${AVB_INTERFACE:-eth0}
@@ -115,8 +176,27 @@ NETCTL_RX=${AVB_NETCTL_RX_FLOW:-5}
 AVDECC_TX=${AVB_NAPI_AVDECC_TX_CHANNEL:-4}
 AVDECC_RX=${AVB_AVDECC_RX_FLOW:-4}
 AVDECC_NAPI_PRIO=${AVB_NAPI_AVDECC_PRIO:-39}
-BE_NAPI_PRIO=${AVB_NAPI_BE_PRIO:-1}
+# a TX role's priority, when it differs from the RX one's (a layout with
+# fewer TX channels); "-" for the interactive TX channel: none
+NETCTL_TX_PRIO=${AVB_NAPI_NETCTL_TX_PRIO:-$NETCTL_NAPI_PRIO}
+MRP_TX_PRIO=${AVB_NAPI_MRP_TX_PRIO:-$MRP_NAPI_PRIO}
+AVDECC_TX_PRIO=${AVB_NAPI_AVDECC_TX_PRIO:-$AVDECC_NAPI_PRIO}
+INTERACTIVE_TX=${AVB_NAPI_INTERACTIVE_TX_CHANNEL:-1}
+# the queue counts the layout is for (Q8: rx_flows=8, eight TX channels)
+WANT_RXQ=${AVB_NAPI_RX_QUEUES:-8}
+WANT_TXQ=${AVB_NAPI_TX_QUEUES:-8}
+CONTROL_RELAY=${AVB_CONTROL_RELAY:-yes}
+# 0: SCHED_OTHER at BE_NICE
+BE_NAPI_PRIO=${AVB_NAPI_BE_PRIO:-0}
+BE_NICE=${AVB_NAPI_BE_NICE:-19}
 RELAY_PRIO=${AVB_RELAY_PRIO:-20}
+# flexptpd's SCHED_FIFO priority (avb-gptp.sh's -P, every thread of it, on the
+# housekeeping CPU 0 beside the NAPI threads): of gPTP's tier in the order
+GPTP_PRIO=${AVB_GPTP_PRIO:-60}
+# where usbnet records the control relay's state (placed, deferred, refused)
+# for S99bootgood, and the script that stops the AVB stack when it is refused
+RUN=${AVB_RUN_DIR:-/run/avb}
+S95=${AVB_S95:-/etc/init.d/S95avb}
 TX_CPU=${AVB_RT_CPU:-1}
 RX_CPU=${AVB_RX_CPU:-2}
 USB_NET=${AVB_USB_NET:-usb0}
@@ -142,7 +222,7 @@ irqs() {
 # the PIDs of IRQ n's irq/<n>-... threads (the handler's, and a secondary one's)
 pidof_irq() {
 	for c in "$PROC"/[0-9]*/comm; do
-		name=$(cat "$c" 2>/dev/null)
+		comm_of "$c" || continue
 
 		case "$name" in
 		irq/"$1"-*)
@@ -168,75 +248,489 @@ pin() { # <pattern> <cpu>
 	}
 }
 
-# the TX NAPI threads, by channel: TX NAPIs have no NAPI ID (netif_napi_add_tx
-# keeps them out of the NAPI hash), so the netdev family cannot name them, and
-# each thread is "napi/IF-0". Turning threaded NAPI on makes a thread for
-# every NAPI in the device's list, in list order, and a NAPI without an ID
-# joins that list at its head (net/core/dev.c netif_set_threaded,
-# netif_napi_dev_list_add): the TX channels, made 0 .. n-1, are listed the
-# last channel first. So, with the threads made at that switch (napi sees to
-# it), "napi/IF-0" threads sorted by pid are channels n-1 .. 0.
-# <channel> -> its thread's pid
-tx_thread() {
-	n=$(ls -d "$SYS/class/net/$IF"/queues/tx-* 2>/dev/null | wc -l)
+# a process's name from its comm file, read by the shell itself: empty if it
+# has gone
+comm_of() { # <comm file>
+	name=
+	{ IFS= read -r name < "$1"; } 2>/dev/null
+}
+
+# "T <pid> <name>" for every napi/IF-* thread
+napi_threads() {
 	for d in "$PROC"/[0-9]*; do
-		[ "$(cat "$d/comm" 2>/dev/null)" = "napi/$IF-0" ] && echo "${d#"$PROC"/}"
-	done | sort -n | awk -v n="$n" -v c="$1" 'NR == n - c { print }'
+		comm_of "$d/comm"
+		case "$name" in
+		napi/"$IF"-*) echo "T ${d#"$PROC"/} $name" ;;
+		esac
+	done
+}
+
+# IF's NAPI threads by queue, from milan-napi alone: "M <rx|tx> <queue> <NAPI
+# ID> <pid>" for each RX and TX queue in sysfs, when every one names a
+# threaded NAPI of its own (no NAPI ID twice, no pid twice) and every
+# napi/IF-* thread is one of them; otherwise "E <problem>" lines. "ids": the
+# NAPI IDs alone, before threaded NAPI is on (no thread asked for). A thread's
+# name is never its identity: before the TX NAPI ID patch every TX channel's
+# was "napi/IF-0", and a NAPI enabled again gets a new ID while its thread
+# keeps the name it was made with. "given": the rows milan-napi gave the caller
+# already, in $rows (readback judges the rows it printed, not a second reply).
+napi_map() { # [ids] [given]
+	if [ "${2:-}" != given ]; then
+		rows=$($NAPI_LIST "$IF") || { echo "E milan-napi $IF failed (exit $?)"; return 0; }
+	fi
+	nrx=$(ls -d "$SYS/class/net/$IF"/queues/rx-* 2>/dev/null | wc -l)
+	ntx=$(ls -d "$SYS/class/net/$IF"/queues/tx-* 2>/dev/null | wc -l)
+	if [ "${1:-}" = ids ]; then threads=; else threads=$(napi_threads); fi
+	printf '%s\n%s\n' "$rows" "$threads" | awk -v ifc="$IF" -v nrx="$nrx" -v ntx="$ntx" -v ids="${1:-}" '
+		function bad(m) { err[++ne] = m }
+		$1 == "T" { comm[$2] = $3; next }
+		($1 == "rx" || $1 == "tx") && $3 == "napi" && $5 == "pid" && NF == 6 {
+			k = $1; q = $2; id = $4; pid = $6
+			if (q !~ /^[0-9]+$/ || id !~ /^[0-9]+$/ || pid !~ /^[0-9]+$/) { bad("milan-napi line \"" $0 "\" not understood"); next }
+			if (q + 0 >= (k == "rx" ? nrx + 0 : ntx + 0)) { bad(k " " q ": milan-napi names a queue " ifc " does not have (" nrx " RX, " ntx " TX in sysfs)"); next }
+			if (seen[k, q]++) { bad(k " " q ": named twice by milan-napi"); next }
+			if (id == 0) {
+				bad(k " " q ": no NAPI ID" (k == "tx" ? " (a TX channel'"'"'s NAPI has one with the TX NAPI ID patch)" : ""))
+				next
+			}
+			if (id in idq) { bad("NAPI " id " named for both " idq[id] " and " k " " q); next }
+			idq[id] = k " " q
+			if (ids == "") {
+				if (pid == 0) { bad(k " " q ": NAPI " id " has no thread (threaded NAPI off?)"); next }
+				if (pid in owner) { bad("pid " pid " serves both " owner[pid] " and " k " " q); next }
+				owner[pid] = k " " q
+			}
+			line[++n] = "M " k " " q " " id " " pid
+			next
+		}
+		NF { bad("milan-napi line \"" $0 "\" not understood") }
+		END {
+			if (nrx + ntx == 0) bad(ifc " has no RX or TX queue in sysfs")
+			for (q = 0; q < nrx + 0; q++) if (!(("rx" SUBSEP q) in seen)) bad("rx " q ": milan-napi names no NAPI for it")
+			for (q = 0; q < ntx + 0; q++) if (!(("tx" SUBSEP q) in seen)) bad("tx " q ": milan-napi names no NAPI for it")
+			if (ids == "") {
+				for (i = 1; i <= n; i++) {
+					split(line[i], f, " ")
+					if (!(f[5] in comm)) bad(f[2] " " f[3] ": NAPI " f[4] "'"'"'s thread, pid " f[5] ", is no napi/" ifc "-* thread")
+				}
+				for (p in comm) if (!(p in owner)) bad("thread " p " (" comm[p] ") serves no queue milan-napi names: its traffic is unknown")
+			}
+			if (ne) { for (i = 1; i <= ne; i++) print "E " err[i]; exit }
+			for (i = 1; i <= n; i++) print line[i]
+		}'
+}
+
+# The roles of the NAPI layout, in the owner's order, one line each: "<rx|tx>
+# <queue|-> <priority> <CPU> <required 1|0> <variable> <role>". Every queue no
+# role names is the best effort's. A layout with other queue counts (STRICT's
+# four TX channels: class A 3, gPTP 2, MRP 1, ATDECC 0 shared with the best
+# effort) is the same roles with other values in avb.env: AVB_NAPI_TX_QUEUES,
+# the channels, AVB_NAPI_*_TX_PRIO, and "-" for a role it has no queue for.
+# "relay": also the control relay's priority, between ATDECC and interactive,
+# for the order alone: a record of its own kind ("relay - <priority> ..."), so
+# no value of a queue variable can stand for it.
+roles() { # [relay]
+	echo "rx ${RX_FLOW:--} ${NAPI_PRIO:-?} $RX_CPU 1 AVB_NAPI_RX_FLOW class A"
+	echo "rx ${NETCTL_RX:--} ${NETCTL_NAPI_PRIO:-?} 0 1 AVB_NETCTL_RX_FLOW gPTP"
+	echo "rx ${MRP_RX:--} ${MRP_NAPI_PRIO:-?} 0 1 AVB_MRP_RX_FLOW MRP"
+	echo "rx ${AVDECC_RX:--} ${AVDECC_NAPI_PRIO:-?} 0 1 AVB_AVDECC_RX_FLOW ATDECC"
+	echo "rx ${INTERACTIVE_RX:--} ${INTERACTIVE_PRIO:-?} 0 0 AVB_INTERACTIVE_RX_FLOW interactive"
+	echo "tx ${TX_CHANNEL:--} ${NAPI_PRIO:-?} $TX_CPU 1 AVB_NAPI_TX_CHANNEL class A"
+	echo "tx ${NETCTL_TX:--} ${NETCTL_TX_PRIO:-?} 0 1 AVB_NAPI_NETCTL_TX_CHANNEL gPTP"
+	echo "tx ${MRP_TX:--} ${MRP_TX_PRIO:-?} 0 1 AVB_NAPI_MRP_TX_CHANNEL MRP"
+	echo "tx ${AVDECC_TX:--} ${AVDECC_TX_PRIO:-?} 0 1 AVB_NAPI_AVDECC_TX_CHANNEL ATDECC"
+	echo "tx ${INTERACTIVE_TX:--} ${INTERACTIVE_PRIO:-?} 0 0 AVB_NAPI_INTERACTIVE_TX_CHANNEL interactive"
+	[ "${1:-}" != relay ] || echo "relay - ${RELAY_PRIO:-?} $USB_NET_CPU 0 AVB_RELAY_PRIO relay"
+}
+
+# The place of every queue of IF: "P <rx|tx> <queue> <priority> <CPU> <role>"
+# (priority 0: SCHED_OTHER at BE_NICE), and "O <rx|tx> <order>" for each
+# direction; or "E <problem>" lines when the layout does not hold (queue
+# counts, a required role without a queue, a queue out of range or named by
+# two roles, priorities out of the owner's order). The order is the owner's
+# across both directions: every priority of a tier (RX and TX, and the relay
+# between ATDECC and interactive) strictly above every priority of each tier
+# below it, since all of them but class A share CPU 0; and flexptpd, gPTP's
+# daemon on CPU 0 (AVB_GPTP_PRIO), above every tier below gPTP's (MRP,
+# ATDECC, the relay, interactive). Each record of roles must have its
+# fields alone: a value holding a space or empty (a quoted several-word value
+# in avb.env) is refused, not read into the fields after it. Nothing is read
+# but sysfs's queue directories.
+plan() { # [relay]
+	nrx=$(ls -d "$SYS/class/net/$IF"/queues/rx-* 2>/dev/null | wc -l)
+	ntx=$(ls -d "$SYS/class/net/$IF"/queues/tx-* 2>/dev/null | wc -l)
+	{ echo "N $nrx $ntx"; roles "${1:-}"; } | awk -v ifc="$IF" -v wrx="$WANT_RXQ" -v wtx="$WANT_TXQ" -v be="$BE_NAPI_PRIO" \
+		-v nice="$BE_NICE" -v gptpd="$GPTP_PRIO" '
+		function bad(m) { err[++ne] = m }
+		function num(v) { return v ~ /^[0-9]+$/ }
+		$1 == "N" { n["rx"] = $2; n["tx"] = $3; next }
+		# the tiers in the owner'"'"'s order, each with its lowest and highest
+		# priority over both directions
+		function tier(name, p) {
+			if (!(name in tlo)) { tname[++nt] = name; tlo[name] = p; thi[name] = p }
+			if (p < tlo[name]) tlo[name] = p
+			if (p > thi[name]) thi[name] = p
+		}
+		$1 == "relay" {
+			if (NF != 7 || $2 != "-" || $6 != "AVB_RELAY_PRIO" || !num($4)) {
+				bad("relay: AVB_RELAY_PRIO or AVB_USB_NET_CPU holds a space or is empty (the record \"" $0 "\")"); next
+			}
+			if ($3 == "0") { bad("the relay time-shared (AVB_RELAY_PRIO=0), not between ATDECC and interactive (the owner'"'"'s order)"); next }
+			if (!num($3) || $3 + 0 < 1 || $3 + 0 > 99) { bad("relay: priority \"" $3 "\" is not SCHED_FIFO 1-99"); next }
+			relay = $3 + 0
+			next
+		}
+		$1 == "rx" || $1 == "tx" {
+			# "<d> <queue> <priority> <CPU> <1|0> <variable> <role>": the role
+			# is "class A" or one word, every other field one word
+			ca = ($NF == "A" && $(NF - 1) == "class")
+			if (NF != 7 + ca || $5 !~ /^[01]$/ || $6 !~ /^AVB_[A-Z_]+$/ || !num($4)) {
+				bad($1 " " (ca ? "class A" : $NF) ": " $(NF - 1 - ca) " or a value placed with it (its priority, its CPU)" \
+				    " holds a space or is empty (the record \"" $0 "\")")
+				next
+			}
+			d = $1; s = $2; p = $3; c = $4; req = $5; var = $6
+			name = $7; for (i = 8; i <= NF; i++) name = name " " $i
+			if (s == "-") { if (req) bad(d " " name ": no queue (" var "=-), a role every layout needs"); next }
+			if (!num(p) || p + 0 < 1 || p + 0 > 99) { bad(d " " name ": priority \"" p "\" is not SCHED_FIFO 1-99"); next }
+			if (!num(s)) { bad(d " " name ": " var "=\"" s "\" is no queue number"); next }
+			r = ++nr[d]; rname[d, r] = (name == "class A" ? "class_A" : name); rprio[d, r] = p + 0
+			if (s + 0 >= n[d]) { bad(d " " name ": " var "=" s ", but " ifc " has " n[d] " " d " queues"); next }
+			k = d SUBSEP (s + 0)
+			if (k in at) { bad(d " " (s + 0) ": named by two roles, " at[k] " and " name " (" var ")"); next }
+			at[k] = name; pr[k] = p + 0; cpu[k] = c
+		}
+		END {
+			if (!num(wrx) || !num(wtx)) bad("AVB_NAPI_RX_QUEUES=\"" wrx "\", AVB_NAPI_TX_QUEUES=\"" wtx "\": not queue counts")
+			else if (n["rx"] != wrx || n["tx"] != wtx)
+				bad(ifc " has " n["rx"] " RX and " n["tx"] " TX queues in sysfs; the layout is for " wrx " and " wtx \
+				    " (AVB_NAPI_RX_QUEUES, AVB_NAPI_TX_QUEUES)")
+			if (!num(be) || be + 0 > 99) bad("AVB_NAPI_BE_PRIO=\"" be "\" is not 0-99")
+			if (nice !~ /^-?[0-9]+$/ || nice + 0 < -20 || nice + 0 > 19) bad("AVB_NAPI_BE_NICE=\"" nice "\" is not -20..19")
+			# each direction: every role strictly below the one before it, the
+			# relay (with "relay") after ATDECC; then the tiers over both
+			# directions; the best effort below them all
+			for (j = 1; j <= 2; j++) {
+				d = (j == 1 ? "rx" : "tx"); o = ""; last = 100; lname = ""
+				for (r = 1; r <= nr[d]; r++) {
+					o = o rname[d, r] "=" rprio[d, r] " "
+					if (rprio[d, r] >= last) bad(d ": " rname[d, r] " at " rprio[d, r] ", not below " lname "'"'"'s " last " (the owner'"'"'s order)")
+					last = rprio[d, r]; lname = rname[d, r]
+					tier(rname[d, r], rprio[d, r])
+					if (relay != "" && rname[d, r] == "ATDECC") {
+						o = o "relay=" relay " "; tier("relay", relay)
+						if (relay >= last) bad(d ": relay at " relay ", not below ATDECC'"'"'s " last " (the owner'"'"'s order)")
+						last = relay; lname = "relay"
+					}
+				}
+				if (num(be) && be + 0 >= last) bad(d ": the best effort at " be ", not below " lname "'"'"'s " last " (the owner'"'"'s order)")
+				print "O " d " " o "best_effort=" be
+			}
+			# the tiers in the owner'"'"'s order, over both directions
+			split("class_A gPTP MRP ATDECC relay interactive", owner, " ")
+			hi = ""
+			for (i = 1; i <= 6; i++) {
+				t = owner[i]
+				if (!(t in tlo)) continue
+				if (hi != "" && tlo[hi] <= thi[t])
+					bad(hi " at " tlo[hi] " (its lowest over RX and TX), not above " t "'"'"'s " thi[t] \
+					    " (its highest): one CPU serves both directions (the owner'"'"'s order)")
+				hi = t
+			}
+			# flexptpd (gPTP, on CPU 0) above every tier below gPTP'"'"'s, all
+			# on CPU 0 with it
+			if (!num(gptpd) || gptpd + 0 < 1 || gptpd + 0 > 99) bad("AVB_GPTP_PRIO=\"" gptpd "\" is not SCHED_FIFO 1-99 (flexptpd -P)")
+			else for (i = 3; i <= 6; i++) {
+				t = owner[i]
+				if ((t in thi) && gptpd + 0 <= thi[t])
+					bad("flexptpd at " gptpd " (AVB_GPTP_PRIO), not above " t "'"'"'s " thi[t] " (its highest): both on CPU 0 (the owner'"'"'s order)")
+			}
+			if (ne) { for (i = 1; i <= ne; i++) print "E " err[i]; exit }
+			for (j = 1; j <= 2; j++) {
+				d = (j == 1 ? "rx" : "tx")
+				for (q = 0; q < n[d]; q++) {
+					k = d SUBSEP q
+					if (k in at) print "P " d " " q " " pr[k] " " cpu[k] " " at[k]
+					else print "P " d " " q " " be " 0 best effort"
+				}
+			}
+		}'
+}
+
+# "<rx|tx> <queue> <NAPI ID> <pid> <priority> <CPU> <role>" for each M line of
+# $1 (napi_map), by the P lines of $2 (plan)
+placed() { # <map> <plan>
+	printf '%s\n%s\n' "$2" "$1" | awk '
+		$1 == "P" { k = $2 " " $3; pr[k] = $4; cpu[k] = $5; $1 = $2 = $3 = $4 = $5 = ""; sub(/^ +/, ""); role[k] = $0; next }
+		$1 == "M" { k = $2 " " $3; print $2, $3, $4, $5, pr[k], cpu[k], role[k] }'
+}
+
+# the place of a queue's NAPI thread by the plan in $PLAN: sets cpu, prio (0:
+# SCHED_OTHER at BE_NICE) and role
+place_of() { # <rx|tx> <queue>
+	# shellcheck disable=SC2046 # the P line's fields
+	set -- $(printf '%s\n' "$PLAN" | awk -v k="$1" -v q="$2" '$1 == "P" && $2 == k && $3 == q { print; exit }')
+	[ $# -ge 6 ] || return 1
+	prio=$4 cpu=$5
+	shift 5
+	role=$*
+}
+
+# the policy place_of chose, as napi sets it and napi-verify reads it
+policy_name() {
+	if [ "$prio" -gt 0 ]; then echo "SCHED_FIFO $prio"; else echo "SCHED_OTHER nice $BE_NICE"; fi
+}
+
+# a failure, said on stderr and in the system log
+napi_fail() { # <summary>
+	echo "avb-irq: napi: $1" >&2
+	$LOGGER -t avb-irq -p daemon.err "napi: $1" 2>/dev/null
+	return 1
+}
+
+# E lines of $1 on stderr, then the FAIL CLOSED summary
+fail_closed() { # <E lines> <what> <what was undone>
+	echo "$1" | sed -n 's/^E /avb-irq: napi: unresolved: /p' >&2
+	napi_fail "FAIL CLOSED: $(echo "$1" | grep -c '^E ') unresolved $2 ($(echo "$1" | sed -n 's/^E //p' | head -n 1)); $3"
+}
+
+# each thread of "<pid> <policy> <priority> <nice> <cpus> <cgroup>" lines as it
+# was, then read back: notback holds the pids that are not, each said on stderr
+restore_threads() {
+	notback=
+	while read -r p pol pr ni cpus _; do
+		[ -n "$p" ] || continue
+		$TASKSET -pc "$cpus" "$p" > /dev/null 2>&1
+		case "$pol" in
+		1) $CHRT -f -p "$pr" "$p" ;;
+		2) $CHRT -r -p "$pr" "$p" ;;
+		3) $CHRT -b -p 0 "$p" ;;
+		5) $CHRT -i -p 0 "$p" ;;
+		*) $CHRT -o -p 0 "$p" ;;
+		esac > /dev/null 2>&1
+		$RENICE "$ni" -p "$p" > /dev/null 2>&1
+		now=$(thread_state "$p")
+		# shellcheck disable=SC2086 # thread_state's fields
+		set -- $now
+		if [ $# -lt 4 ]; then
+			echo "avb-irq: thread $p not put back: gone" >&2
+			notback="$notback $p"
+		elif [ "$1 $2 $3 $4" != "$pol $pr $ni $cpus" ]; then
+			echo "avb-irq: thread $p not put back: policy $1 priority $2 nice $3 CPU $4, was policy $pol" \
+				"priority $pr nice $ni CPU $cpus" >&2
+			notback="$notback $p"
+		fi
+	done
 }
 
 napi() {
-	t=$SYS/class/net/$IF/threaded
-	# A NAPI added while threaded NAPI is on gets its thread at once, the
-	# channels in the order they are made (netif_napi_add_weight_locked), the
-	# reverse of the list's: after a TX channel count changed under it, the pid
-	# order would name channel 0's thread as channel 1's. Off and on again
-	# makes every thread anew, in list order.
-	if [ "$(cat "$t" 2>/dev/null)" = 1 ]; then
-		echo 0 > "$t" || { echo "avb-irq: $IF refuses threaded NAPI off" >&2; return 1; }
-		echo "avb-irq: $IF threaded NAPI off and on again, each thread made anew in the NAPI list's order"
+	PLAN=$(plan relay)
+	if echo "$PLAN" | grep -q '^E '; then
+		fail_closed "$PLAN" "in the NAPI layout of $IF" "no NAPI thread changed"
+		return 1
 	fi
-	echo 1 > "$t" || { echo "avb-irq: $IF has no threaded NAPI" >&2; return 1; }
-	$SLEEP 0.2
-	out=$($NAPI_LIST "$IF") || return 1
-	[ -n "$out" ] || { echo "avb-irq: $IF names no queue's NAPI (ethcap-patches/0010)" >&2; return 1; }
-	# "<pid> <channel>" of each TX channel's thread
-	ntx=$(ls -d "$SYS/class/net/$IF"/queues/tx-* 2>/dev/null | wc -l)
-	txs=$(c=0; while [ "$c" -lt "$ntx" ]; do echo "$(tx_thread "$c") $c"; c=$((c + 1)); done)
+	t=$SYS/class/net/$IF/threaded
+	turned=
+	if [ "$(cat "$t" 2>/dev/null)" != 1 ]; then
+		# threaded NAPI off: every queue's NAPI ID before a thread is asked for
+		map=$(napi_map ids)
+		if echo "$map" | grep -q '^E '; then
+			fail_closed "$map" "on $IF" "no NAPI thread changed, threaded NAPI left off"
+			return 1
+		fi
+		echo 1 > "$t" || { napi_fail "$IF has no threaded NAPI; no thread changed"; return 1; }
+		turned=1
+		echo "avb-irq: $IF threaded NAPI on"
+		$SLEEP 0.2
+	fi
+	map=$(napi_map)
+	if echo "$map" | grep -q '^E '; then
+		undone="no NAPI thread changed"
+		if [ -n "$turned" ]; then
+			if echo 0 > "$t"; then undone="$undone, threaded NAPI off again (as it was)"
+			else undone="$undone, threaded NAPI left on: $IF refuses it off"; fi
+		fi
+		fail_closed "$map" "on $IF" "$undone"
+		return 1
+	fi
+	rows=$(placed "$map" "$PLAN")
+	# each thread's place before napi, to put back if one refuses its own: all
+	# of them read, or none is changed
+	saved=
+	unread=
+	while read -r k q _ p _; do
+		if s=$(thread_state "$p"); then saved="$saved$p $s
+"
+		else unread="$unread, $k $q (pid $p)"; fi
+	done <<-EOF
+	$rows
+	EOF
+	if [ -n "$unread" ]; then
+		undone="no NAPI thread changed"
+		if [ -n "$turned" ]; then
+			if echo 0 > "$t"; then undone="$undone, threaded NAPI off again (as it was)"
+			else undone="$undone, threaded NAPI left on: $IF refuses it off"; fi
+		fi
+		napi_fail "FAIL CLOSED: the state of the NAPI thread of ${unread#, } cannot be read, so it could not be put back; $undone"
+		return 1
+	fi
 	# every NAPI thread on CPU 0 but the two the media plane needs beside it,
 	# each at its traffic's priority
-	for d in "$PROC"/[0-9]*; do
-		case "$(cat "$d/comm" 2>/dev/null)" in
-		napi/"$IF"-*) p=${d#"$PROC"/} ;;
-		*) continue ;;
-		esac
-		cpu=0
-		prio=$BE_NAPI_PRIO
-		role="best effort"
-		what="tx"
-		rx=$(echo "$out" | awk -v p="$p" '$1 == "rx" && $6 == p { print $2 }')
-		ch=$(echo "$txs" | awk -v p="$p" '$1 == p { print $2 }')
-		if [ -n "$rx" ]; then
-			what="rx $rx"
-			case "$rx" in
-			"$RX_FLOW") cpu=$RX_CPU; prio=$NAPI_PRIO; role="class A" ;;
-			"$MRP_RX") prio=$MRP_NAPI_PRIO; role="MRP" ;;
-			"$INTERACTIVE_RX") prio=$INTERACTIVE_PRIO; role="interactive" ;;
-			"$NETCTL_RX") prio=$NETCTL_NAPI_PRIO; role="gPTP" ;;
-			"$AVDECC_RX") prio=$AVDECC_NAPI_PRIO; role="ATDECC" ;;
-			esac
-		elif [ -n "$ch" ]; then
-			what="tx $ch"
-			case "$ch" in
-			"$TX_CHANNEL") cpu=$TX_CPU; prio=$NAPI_PRIO; role="class A" ;;
-			"$MRP_TX") prio=$MRP_NAPI_PRIO; role="MRP" ;;
-			"$NETCTL_TX") prio=$NETCTL_NAPI_PRIO; role="gPTP" ;;
-			"$AVDECC_TX") prio=$AVDECC_NAPI_PRIO; role="ATDECC" ;;
-			1) prio=$INTERACTIVE_PRIO; role="interactive" ;;
-			esac
+	refused=
+	while read -r k q id p prio cpu role; do
+		if [ "$prio" -gt 0 ]; then
+			$TASKSET -pc "$cpu" "$p" > /dev/null && $CHRT -f -p "$prio" "$p"
+		else
+			$TASKSET -pc "$cpu" "$p" > /dev/null && $CHRT -o -p 0 "$p" && $RENICE "$BE_NICE" -p "$p" > /dev/null
 		fi
-		$TASKSET -pc "$cpu" "$p" >/dev/null && $CHRT -f -p "$prio" "$p" &&
-			echo "avb-irq: NAPI thread $p ($what, $role) on CPU $cpu, SCHED_FIFO $prio"
-	done
+		if [ $? -ne 0 ]; then
+			echo "avb-irq: NAPI thread $p ($k $q, NAPI $id, $role) refuses CPU $cpu, $(policy_name)" >&2
+			refused="$k $q"
+			break
+		fi
+		# a tool that exits 0 without the change does not pass: read it back
+		if ! took "$p" "$prio" "$cpu"; then
+			echo "avb-irq: NAPI thread $p ($k $q, NAPI $id, $role) did not take CPU $cpu, $(policy_name):" \
+				"read back $(thread_state "$p" || echo gone)" >&2
+			refused="$k $q"
+			break
+		fi
+		echo "avb-irq: NAPI thread $p ($k $q, NAPI $id, $role) on CPU $cpu, $(policy_name)"
+	done <<-EOF
+	$rows
+	EOF
+	[ -z "$refused" ] && return 0
+	restore_threads <<-EOF
+	$saved
+	EOF
+	if [ -z "$notback" ]; then undone="every NAPI thread put back as it was (read back)"
+	else undone="NOT every NAPI thread put back: pid${notback} (above)"; fi
+	if [ -n "$turned" ]; then
+		if echo 0 > "$t"; then undone="$undone, threaded NAPI off again (as it was)"
+		else undone="$undone, threaded NAPI left on: $IF refuses it off"; fi
+	fi
+	napi_fail "FAIL CLOSED: the NAPI thread of $refused refused its place (above); $undone"
+}
+
+# "<policy> <priority> <nice> <cpus> <cgroup>" of a pid: stat's fields 41, 40
+# and 19 (counted past the comm, field 2, which is cut away first, as it may
+# hold a space), status's Cpus_allowed_list and the cgroup v2 path
+thread_state() { # <pid>
+	dir=$PROC/$1
+	{ IFS= read -r st < "$dir/stat"; } 2>/dev/null || return 1
+	# Split only fields after the final ')' of comm, as in avb-cgroup.sh.
+	# shellcheck disable=SC2086
+	set -- ${st##*) }
+	[ "$#" -ge 39 ] || return 1
+	cpus=
+	while read -r key value; do
+		[ "$key" != Cpus_allowed_list: ] || { cpus=$value; break; }
+	done 2>/dev/null < "$dir/status"
+	cg=
+	if [ -r "$dir/cgroup" ]; then
+		while IFS= read -r line; do
+			case "$line" in 0::*) cg=${line#0::}; break ;; esac
+		done < "$dir/cgroup"
+	fi
+	echo "${39} ${38} ${17} ${cpus:-?} ${cg:-?}"
+}
+
+# whether a thread reads back at <priority> (0: SCHED_OTHER at BE_NICE) on
+# <cpu> alone, as napi put it
+took() { # <pid> <priority> <cpu>
+	s=$(thread_state "$1") || return 1
+	# shellcheck disable=SC2086 # thread_state's fields
+	set -- "$2" "$3" $s
+	[ "$6" = "$2" ] || return 1
+	if [ "$1" -gt 0 ]; then [ "$3" = 1 ] && [ "$4" = "$1" ]
+	else [ "$3" = 0 ] && [ "$5" = "$BE_NICE" ]; fi
+}
+
+# one napi-verify line: <what> <pid> <want policy 1|0> <want priority> <want cpu>
+verify_line() {
+	s=$(thread_state "$2") || { echo "  FAIL  $1 pid $2: gone"; vfails=$((vfails + 1)); return; }
+	set -- "$1" "$2" "$3" "$4" "$5" $s
+	# a kernel thread, in the root cgroup like every other
+	if [ "$3" = 1 ]; then
+		want="SCHED_FIFO $4 CPU $5 cgroup /"
+		ok=$([ "$6" = 1 ] && [ "$7" = "$4" ] && [ "$9" = "$5" ] && [ "${10}" = / ] && echo 1)
+	else
+		want="SCHED_OTHER nice $4 CPU $5 cgroup /"
+		ok=$([ "$6" = 0 ] && [ "$8" = "$4" ] && [ "$9" = "$5" ] && [ "${10}" = / ] && echo 1)
+	fi
+	case "$6" in 0) have="SCHED_OTHER" ;; 1) have="SCHED_FIFO" ;; 2) have="SCHED_RR" ;; *) have="policy $6" ;; esac
+	if [ -n "$ok" ]; then v="  ok  "; else v="  FAIL"; vfails=$((vfails + 1)); fi
+	echo "$v  $1 pid $2: $have prio $7 nice $8 CPU $9 cgroup ${10}; want $want"
+}
+
+# a napi-verify failure without a thread
+verify_fail() { echo "  FAIL  $*"; vfails=$((vfails + 1)); }
+
+# one relay thread's line
+verify_relay() { # <name> <pid>
+	if [ "$RELAY_PRIO" -gt 0 ] 2>/dev/null; then
+		verify_line "$1 (relay)" "$2" 1 "$RELAY_PRIO" "$USB_NET_CPU"
+	else
+		verify_line "$1 (relay)" "$2" 0 0 "$USB_NET_CPU"
+	fi
+}
+
+napi_verify() {
+	vfails=0
+	# the layout, and the owner's order with the relay in it, each tier
+	# strictly below the one above it, the best effort time-shared or below
+	# every other
+	plan_relay=$(plan relay)
+	if echo "$plan_relay" | grep -q '^E '; then
+		echo "$plan_relay" | sed -n 's/^O \([rt]x\) /  info  \1 priorities: /p'
+		echo "$plan_relay" | sed -n 's/^E /  FAIL  layout: /p'
+		vfails=$((vfails + $(echo "$plan_relay" | grep -c '^E ')))
+	else
+		echo "$plan_relay" | sed -n "s/^O \\([rt]x\\) /  ok    \\1 priorities in the owner's order: /p"
+		PLAN=$(plan)
+		map=$(napi_map)
+		if echo "$map" | grep -q '^E '; then
+			echo "$map" | sed -n 's/^E /  FAIL  unresolved: /p'
+			vfails=$((vfails + $(echo "$map" | grep -c '^E ')))
+		else
+			while read -r k q id p prio cpu role; do
+				if [ "$prio" -gt 0 ]; then
+					verify_line "$IF $k $q NAPI $id ($role)" "$p" 1 "$prio" "$cpu"
+				else
+					verify_line "$IF $k $q NAPI $id ($role)" "$p" 0 "$BE_NICE" "$cpu"
+				fi
+			done <<-EOF
+			$(placed "$map" "$PLAN")
+			EOF
+		fi
+	fi
+	# usbnet's relay: usb0's poll threads and the backlog thread of its CPU,
+	# each required once the gadget is up
+	if [ -d "$SYS/class/net/$USB_NET" ]; then
+		npoll=0
+		nbacklog=0
+		for d in "$PROC"/[0-9]*; do
+			comm_of "$d/comm"
+			case "$name" in
+			napi/"$USB_NET"-*) npoll=$((npoll + 1)) ;;
+			backlog_napi/"$USB_NET_CPU") nbacklog=$((nbacklog + 1)) ;;
+			*) continue ;;
+			esac
+			verify_relay "$name" "${d#"$PROC"/}"
+		done
+		[ "$npoll" -gt 0 ] || verify_fail "no napi/$USB_NET-* thread: $USB_NET's poll is not threaded (avb-irq.sh usbnet)"
+		[ "$nbacklog" -gt 0 ] || verify_fail "no backlog_napi/$USB_NET_CPU thread: where $USB_NET's frames are steered, nothing at the relay's priority"
+	elif [ "$CONTROL_RELAY" = yes ]; then
+		verify_fail "no $USB_NET: the control relay's gadget is not up (AVB_CONTROL_RELAY=yes)"
+	else
+		echo "  info  no $USB_NET and AVB_CONTROL_RELAY=$CONTROL_RELAY: no relay to check"
+	fi
+	if [ "$vfails" -eq 0 ]; then
+		echo "avb-irq: napi-verify: PASS"
+		return 0
+	fi
+	echo "avb-irq: napi-verify: FAIL ($vfails)"
+	return 1
 }
 
 # one sample for check: "T <thread id> <comm> <allowed CPUs> <policy> <priority>
@@ -268,13 +762,23 @@ check_sample() {
 
 check() { # [seconds]
 	s=${1:-5}
-	rx=$($NAPI_LIST "$IF" | awk -v f="$RX_FLOW" '$1 == "rx" && $2 == f { print $6 }')
-	tx=$(tx_thread "$TX_CHANNEL")
+	# the layout, then the threads by queue, as napi takes them (milan-napi),
+	# never by name
+	map=$(plan)
+	echo "$map" | grep -q '^E ' || map=$(napi_map)
+	if echo "$map" | grep -q '^E '; then
+		echo "$map" | sed -n 's/^E /avb-irq: check: unresolved: /p'
+		echo "avb-irq: check: the NAPI threads of $IF are not all named by their queues in the layout: FAIL"
+		return 1
+	fi
+	rx=$(echo "$map" | awk -v f="$RX_FLOW" '$2 == "rx" && $3 == f { print $5 }')
+	tx=$(echo "$map" | awk -v c="$TX_CHANNEL" '$2 == "tx" && $3 == c { print $5 }')
+	txset=$(echo "$map" | awk '$2 == "tx" { printf "%s ", $5 }')
 	before_sample=$(check_sample)
 	$SLEEP "$s"
 	after_sample=$(check_sample)
 	printf '%s\n' "$before_sample" "--" "$after_sample" | awk -v ifc="$IF" -v txc="$TX_CHANNEL" -v rxf="$RX_FLOW" -v rxpid="$rx" \
-		-v txpid="$tx" -v txcpu="$TX_CPU" -v rxcpu="$RX_CPU" -v prio="$NAPI_PRIO" -v s="$s" '
+		-v txpid="$tx" -v txset="$txset" -v txcpu="$TX_CPU" -v rxcpu="$RX_CPU" -v prio="$NAPI_PRIO" -v s="$s" '
 		$1 == "--" { second = 1; next }
 		$1 == "T" {
 			k = $2
@@ -298,36 +802,35 @@ check() { # [seconds]
 			return ok
 		}
 		END {
-			if (irq_delta["tx", txc] <= 0) {
-				printf "avb-irq: check: no interrupt of TX channel %s in %s s: no class A traffic to tell its thread by\n", txc, s
-				exit 2
-			}
-			# the TX channels by interrupts and the napi/IF-0 threads by wakes, each most first
+			fail = 0
+			# the TX threads milan-napi names, by wakes, and the TX channels by
+			# interrupts, each most first: with class A traffic its channel
+			# leads and its thread must be the busiest
+			thread_count = split(txset, ranked_threads, " ")
+			for (i = 1; i <= thread_count; i++) for (j = i + 1; j <= thread_count; j++)
+				if (wake_delta[ranked_threads[j]] > wake_delta[ranked_threads[i]]) { t = ranked_threads[i]; ranked_threads[i] = ranked_threads[j]; ranked_threads[j] = t }
 			channel_count = 0
 			for (c in txs) { channel_count++; ranked_channels[channel_count] = c }
 			for (i = 1; i <= channel_count; i++) for (j = i + 1; j <= channel_count; j++)
 				if (irq_delta["tx", ranked_channels[j]] > irq_delta["tx", ranked_channels[i]]) { t = ranked_channels[i]; ranked_channels[i] = ranked_channels[j]; ranked_channels[j] = t }
-			thread_count = 0
-			for (k in comm) if (comm[k] == "napi/" ifc "-0") { thread_count++; ranked_threads[thread_count] = k }
-			for (i = 1; i <= thread_count; i++) for (j = i + 1; j <= thread_count; j++)
-				if (wake_delta[ranked_threads[j]] > wake_delta[ranked_threads[i]]) { t = ranked_threads[i]; ranked_threads[i] = ranked_threads[j]; ranked_threads[j] = t }
-			if (ranked_channels[1] != txc) {
-				printf "avb-irq: check: TX channel %s took %d interrupts, below channel %s'"'"'s %d: no class A traffic to tell its thread by\n",
+			if (irq_delta["tx", txc] <= 0) {
+				printf "avb-irq: check: no interrupt of TX channel %s in %s s: no class A traffic, its thread'"'"'s wakes not cross-checked\n", txc, s
+			} else if (ranked_channels[1] != txc) {
+				printf "avb-irq: check: TX channel %s took %d interrupts, below channel %s'"'"'s %d: its thread'"'"'s wakes not cross-checked\n",
 					txc, irq_delta["tx", txc], ranked_channels[1], irq_delta["tx", ranked_channels[1]]
-				exit 2
+			} else {
+				for (i = 1; i <= channel_count && i <= thread_count; i++)
+					printf "avb-irq: check: TX channel %s: %d interrupts in %s s; TX NAPI thread pid %s: %d wakes\n",
+						ranked_channels[i], irq_delta["tx", ranked_channels[i]], s, ranked_threads[i], wake_delta[ranked_threads[i]]
+				if (ranked_threads[1] != txpid) {
+					printf "avb-irq: check: TX channel %s'"'"'s thread by its wakes is pid %s, but milan-napi names pid %s: FAIL\n", txc, ranked_threads[1], txpid
+					fail = 1
+				}
 			}
-			fail = 0
-			for (i = 1; i <= channel_count && i <= thread_count; i++)
-				printf "avb-irq: check: TX channel %s: %d interrupts in %s s; napi/%s-0 pid %s: %d wakes\n",
-					ranked_channels[i], irq_delta["tx", ranked_channels[i]], s, ifc, ranked_threads[i], wake_delta[ranked_threads[i]]
-			if (thread_count != channel_count) {
-				printf "avb-irq: check: %d TX channels, %d napi/%s-0 threads: FAIL\n", channel_count, thread_count, ifc
-				fail = 1
-			}
-			k = ranked_threads[1]
-			if (k != txpid) {
-				printf "avb-irq: check: TX channel %s'"'"'s thread is pid %s, but napi takes pid %s for it: FAIL\n", txc, k, txpid
-				fail = 1
+			k = txpid
+			if (!(k in comm)) {
+				printf "avb-irq: check: TX channel %s: thread pid %s not seen: FAIL\n", txc, k
+				exit 1
 			}
 			if (!place("TX channel " txc " (class A)", k, txcpu, talker, "milan-talker")) fail = 1
 			if (rxpid == "" || !(rxpid in comm)) {
@@ -377,13 +880,71 @@ mmcprio() {
 }
 
 # every RX queue of the gadget's network interface steered to USB_NET_CPU, and
-# its NAPI poll's thread there; none to steer before the gadget is up
+# its NAPI poll's thread there; none to steer before the gadget is up. Once it
+# is up, all or nothing: the backlog thread is looked for before anything is
+# written, and on any refusal the RX queues' rps_cpus, threaded NAPI and the
+# threads that were there before go back as they were (read back), the
+# failure goes to the system log (daemon.err) and usbnet exits 1.
+# Each outcome is recorded in $RUN/relay: "placed", "deferred" (no usb0 yet)
+# or "refused". A refusal is fail closed, also when it comes late (the gadget
+# up only at S99usb_gadgets, whose pin's exit nothing reads, after S95avb
+# started gPTP and the bridge): S95avb nostack stops the bridge and gPTP, and
+# S99bootgood marks no slot good without "placed" (AVB_CONTROL_RELAY=yes).
 usbnet() {
+	if usbnet_place; then
+		if [ -d "$SYS/class/net/$USB_NET/queues" ]; then relay_state placed; else relay_state deferred; fi
+		return 0
+	fi
+	relay_state refused
+	if [ -x "$S95" ]; then
+		"$S95" nostack "$USB_NET's control relay not placed (avb-irq.sh usbnet)" ||
+			echo "avb-irq: usbnet: $S95 nostack failed" >&2
+	else
+		echo "avb-irq: usbnet: no $S95 to stop the AVB stack with" >&2
+	fi
+	return 1
+}
+
+# <placed|deferred|refused> into $RUN/relay; a record that cannot be written
+# is said, and the step's exit stays its placement's
+relay_state() {
+	{ mkdir -p "$RUN" && echo "$1" > "$RUN/relay"; } 2>/dev/null ||
+		echo "avb-irq: usbnet: the relay's state ($1) not recorded in $RUN/relay" >&2
+}
+
+usbnet_place() {
 	q=$SYS/class/net/$USB_NET/queues
 	if [ ! -d "$q" ]; then
 		echo "avb-irq: no $USB_NET yet, its receive is steered once the gadget is up"
 		return 0
 	fi
+	bpid=
+	for d in "$PROC"/[0-9]*; do
+		comm_of "$d/comm"
+		[ "$name" = "backlog_napi/$USB_NET_CPU" ] && bpid=${d#"$PROC"/}
+	done
+	if [ -z "$bpid" ]; then
+		usbnet_fail "no backlog_napi/$USB_NET_CPU thread, where $USB_NET's frames are steered: nothing changed"
+		return 1
+	fi
+	t=$SYS/class/net/$USB_NET/threaded
+	was_threaded=$(cat "$t" 2>/dev/null)
+	# what goes back on a refusal: each RX queue's rps_cpus, the backlog
+	# thread and, with threaded NAPI already on, the poll threads
+	saved_rps=
+	for r in "$q"/rx-*; do saved_rps="$saved_rps$r $(cat "$r/rps_cpus" 2>/dev/null)
+"; done
+	saved=
+	for d in "$PROC"/[0-9]*; do
+		comm_of "$d/comm"
+		case "$name" in napi/"$USB_NET"-*|backlog_napi/"$USB_NET_CPU") ;; *) continue ;; esac
+		if s=$(thread_state "${d#"$PROC"/}"); then saved="$saved${d#"$PROC"/} $s
+"
+		else
+			usbnet_fail "the state of $name (${d#"$PROC"/}) cannot be read, so it could not be put back: nothing changed"
+			return 1
+		fi
+	done
 	mask=$(printf '%x' $((1 << USB_NET_CPU)))
 	rc=0
 	for r in "$q"/rx-*; do
@@ -394,62 +955,114 @@ usbnet() {
 			rc=1
 		fi
 	done
-	t=$SYS/class/net/$USB_NET/threaded
-	if [ "$(cat "$t" 2>/dev/null)" != 1 ]; then
+	turned=
+	if [ "$rc" -eq 0 ] && [ "$was_threaded" != 1 ]; then
 		if echo 1 > "$t" 2>/dev/null; then
+			turned=1
 			echo "avb-irq: $USB_NET threaded NAPI on"
 		else
 			echo "avb-irq: $USB_NET has no NAPI poll (u_ether without ncm-patches/0003):" \
 				"its network work stays in the USB controller's interrupt thread" >&2
-			return 1
-		fi
-	fi
-	found=0
-	for d in "$PROC"/[0-9]*; do
-		case "$(cat "$d/comm" 2>/dev/null)" in
-		napi/"$USB_NET"-*) ;;
-		*) continue ;;
-		esac
-		found=1
-		p=${d#"$PROC"/}
-		if $TASKSET -pc "$USB_NET_CPU" "$p" > /dev/null; then
-			echo "avb-irq: $USB_NET NAPI thread $p on CPU $USB_NET_CPU"
-		else
-			echo "avb-irq: $USB_NET NAPI thread $p refuses CPU $USB_NET_CPU" >&2
 			rc=1
 		fi
-	done
-	if [ "$found" -eq 0 ]; then
-		echo "avb-irq: $USB_NET has threaded NAPI but no napi/$USB_NET-* thread" >&2
-		rc=1
 	fi
-	relayprio || rc=1
-	return $rc
+	if [ "$rc" -eq 0 ]; then
+		found=0
+		for d in "$PROC"/[0-9]*; do
+			comm_of "$d/comm"
+			case "$name" in
+			napi/"$USB_NET"-*) ;;
+			*) continue ;;
+			esac
+			found=1
+			p=${d#"$PROC"/}
+			if $TASKSET -pc "$USB_NET_CPU" "$p" > /dev/null; then
+				echo "avb-irq: $USB_NET NAPI thread $p on CPU $USB_NET_CPU"
+			else
+				echo "avb-irq: $USB_NET NAPI thread $p refuses CPU $USB_NET_CPU" >&2
+				rc=1
+			fi
+		done
+		if [ "$found" -eq 0 ]; then
+			echo "avb-irq: $USB_NET has threaded NAPI but no napi/$USB_NET-* thread" >&2
+			rc=1
+		fi
+	fi
+	[ "$rc" -eq 0 ] && { relayprio || rc=1; }
+	[ "$rc" -eq 0 ] && return 0
+	# put back what was there before usbnet, then read it back
+	back=
+	while read -r r m; do
+		[ -n "$r" ] || continue
+		{ echo "$m" > "$r/rps_cpus"; } 2>/dev/null
+		now=$(cat "$r/rps_cpus" 2>/dev/null)
+		if [ "$now" != "$m" ]; then
+			echo "avb-irq: $USB_NET ${r##*/} not put back: rps_cpus $now, was $m" >&2
+			back="$back ${r##*/}"
+		fi
+	done <<-EOF
+	$saved_rps
+	EOF
+	if [ -n "$turned" ]; then
+		{ echo 0 > "$t"; } 2>/dev/null
+		if [ "$(cat "$t" 2>/dev/null)" = 1 ]; then
+			echo "avb-irq: $USB_NET refuses threaded NAPI off" >&2
+			back="$back threaded"
+		fi
+	fi
+	restore_threads <<-EOF
+	$saved
+	EOF
+	[ -z "$notback" ] || back="$back pid$notback"
+	if [ -z "$back" ]; then
+		usbnet_fail "$USB_NET's relay not placed (above): rps_cpus, threaded NAPI${turned:+ (off again)} and the threads there before put back as they were (read back)"
+	else
+		usbnet_fail "$USB_NET's relay not placed (above), and NOT all put back:$back"
+	fi
+	return 1
+}
+
+# a usbnet failure, said on stderr and in the system log
+usbnet_fail() { # <summary>
+	echo "avb-irq: usbnet: FAIL: $1" >&2
+	$LOGGER -t avb-irq -p daemon.err "usbnet: FAIL: $1" 2>/dev/null
 }
 
 # The relay's threads at RELAY_PRIO: usb0's poll and USB_NET_CPU's backlog
 # thread, where receive packet steering hands usb0's frames and the relay's
-# copies on. 0: time-shared, as the kernel makes them.
+# copies on. 0: SCHED_OTHER, time-shared (measured: the relayed ATDECC then
+# misses its bound under a USB flood).
 relayprio() {
-	[ "$RELAY_PRIO" -gt 0 ] || { echo "avb-irq: relay threads time-shared (AVB_RELAY_PRIO=0)"; return 0; }
+	if [ "$RELAY_PRIO" -gt 0 ]; then rset="-f -p $RELAY_PRIO" rwhat="SCHED_FIFO $RELAY_PRIO"
+	else rset="-o -p 0" rwhat="SCHED_OTHER, time-shared (AVB_RELAY_PRIO=0)"; fi
 	rrc=0
-	rfound=0
+	rpoll=0
+	rbacklog=0
 	for d in "$PROC"/[0-9]*; do
-		name=$(cat "$d/comm" 2>/dev/null)
+		comm_of "$d/comm" || continue
 		case "$name" in
 		napi/"$USB_NET"-*|backlog_napi/"$USB_NET_CPU") ;;
 		*) continue ;;
 		esac
-		rfound=1
+		case "$name" in napi/*) rpoll=1 ;; *) rbacklog=1 ;; esac
 		p=${d#"$PROC"/}
-		if $CHRT -f -p "$RELAY_PRIO" "$p" > /dev/null; then
-			echo "avb-irq: $name ($p) at SCHED_FIFO $RELAY_PRIO"
+		# shellcheck disable=SC2086 # rset: chrt's policy and priority, split
+		if $CHRT $rset "$p" > /dev/null; then
+			echo "avb-irq: $name ($p) at $rwhat"
 		else
-			echo "avb-irq: $name ($p) refuses SCHED_FIFO $RELAY_PRIO" >&2
+			echo "avb-irq: $name ($p) refuses $rwhat" >&2
 			rrc=1
 		fi
 	done
-	[ "$rfound" -eq 1 ] || echo "avb-irq: no napi/$USB_NET-* or backlog_napi/$USB_NET_CPU thread to raise"
+	# both are the relay's path: one missing is a failure, not a skip
+	if [ "$rpoll" -eq 0 ]; then
+		echo "avb-irq: no napi/$USB_NET-* thread to set at $rwhat" >&2
+		rrc=1
+	fi
+	if [ "$rbacklog" -eq 0 ]; then
+		echo "avb-irq: no backlog_napi/$USB_NET_CPU thread to set at $rwhat" >&2
+		rrc=1
+	fi
 	return $rrc
 }
 
@@ -466,29 +1079,23 @@ status() {
 		done
 	done
 	echo "threaded NAPI on $IF: $(cat "/sys/class/net/$IF/threaded" 2>/dev/null)"
-	milan-napi "$IF" 2>/dev/null | while read -r type q _ id _ pid; do
-		if [ "$pid" -gt 0 ] 2>/dev/null; then
+	# every RX and TX queue's thread, by the NAPI milan-napi names for it
+	$NAPI_LIST "$IF" 2>/dev/null | while read -r type q _ id _ pid; do
+		if [ "$id" = 0 ]; then
+			echo "$type $q: no NAPI named"
+		elif [ "$pid" -gt 0 ] 2>/dev/null; then
 			cpus=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "/proc/$pid/status")
-			echo "$type $q NAPI $id: pid $pid on CPU $cpus, $(chrt -p "$pid" | tail -1 | sed 's/.*: //')"
+			echo "$type $q NAPI $id: pid $pid on CPU $cpus, $($CHRT -p "$pid" | tail -1 | sed 's/.*: //')"
 		else
 			echo "$type $q NAPI $id: not threaded"
 		fi
-	done
-	n=$(ls -d /sys/class/net/"$IF"/queues/tx-* 2>/dev/null | wc -l)
-	c=0
-	while [ "$c" -lt "$n" ]; do
-		p=$(tx_thread "$c")
-		if [ -n "$p" ]; then
-			cpus=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "/proc/$p/status")
-			echo "tx $c NAPI: pid $p on CPU $cpus, $(chrt -p "$p" | tail -1 | sed 's/.*: //')"
-		fi
-		c=$((c + 1))
 	done
 	for r in "$SYS/class/net/$USB_NET/queues"/rx-*; do
 		[ -r "$r/rps_cpus" ] && echo "$USB_NET ${r##*/} rps_cpus $(cat "$r/rps_cpus")"
 	done
 	for d in "$PROC"/[0-9]*; do
-		case "$(cat "$d/comm" 2>/dev/null)" in
+		comm_of "$d/comm" || continue
+		case "$name" in
 		napi/"$USB_NET"-*)
 			p=${d#"$PROC"/}
 			echo "$USB_NET NAPI: pid $p on CPU $(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "$d/status")," \
@@ -498,42 +1105,148 @@ status() {
 	done
 }
 
-# Stable machine-readable receipt, with TX identification after napi toggled
-# threaded mode. DMA IRQs have no thread (IRQF_NO_THREAD), so record their
-# effective affinity separately instead of inventing an IRQ-thread priority.
+# Stable machine-readable receipt, each RX and TX queue's thread as milan-napi
+# names it ("<rx|tx> <queue> unresolved (...)" for one it names no thread
+# for), then the relay's threads. DMA IRQs have no thread (IRQF_NO_THREAD), so
+# record their effective affinity separately instead of inventing an
+# IRQ-thread priority. Then the same pairing napi and napi-verify use: every
+# RX and TX queue in sysfs named once, each with a NAPI ID and a napi/IF-*
+# thread of its own, and every such thread one of them; with usb0 up, its
+# poll thread and the backlog thread each present (without usb0, the relay is
+# missing unless AVB_CONTROL_RELAY is not yes); then the layout (plan) and
+# the priorities the rows show, with flexptpd's when it runs, in the owner's
+# order (measured_order). milan-napi is asked once, and the rows judged are
+# the rows printed. Each problem is an "unresolved: ..." line after the rows.
+# Exit 1 on any.
 readback() {
 	irqs 'ethernet-(rx|tx)[0-7]$' | while read -r n name; do
 		requested=$(cat "$PROC/irq/$n/smp_affinity_list" 2>/dev/null || echo missing)
 		effective=$(cat "$PROC/irq/$n/effective_affinity_list" 2>/dev/null || echo missing)
+		# INTA dispatches children through shared VINT parents. Its child
+		# chip refuses set_affinity and leaves the effective mask empty.
+		chip=$(cat "$SYS/kernel/irq/$n/chip_name" 2>/dev/null || echo missing)
+		[ -n "$effective" ] || effective=unavailable
 		threads=$(pidof_irq "$n" | tr '\n' ',')
-		echo "irq $n name $name requested $requested effective $effective threads ${threads:-none}"
+		echo "irq $n name $name requested ${requested:-missing} effective $effective threads ${threads:-none} chip $chip"
 	done
-	$NAPI_LIST "$IF" | while read -r type q _ _ _ pid; do
-		[ "$type" = rx ] || continue
-		thread_row rx "$q" "$pid"
+	# milan-napi once: these rows are printed, then judged
+	rows=$($NAPI_LIST "$IF")
+	rrc=$?
+	nfail=$rrc
+	[ "$rrc" -eq 0 ] || echo "avb-irq: readback: milan-napi $IF failed (exit $rrc)" >&2
+	printed=
+	while read -r type q _ id _ pid; do
+		[ -n "$type" ] || continue
+		if [ "${id:-0}" = 0 ]; then
+			echo "$type $q unresolved (no NAPI ID)"
+			rrc=1
+		elif r=$(thread_row "$type" "$q" "$pid"); then
+			echo "$r"
+			printed="$printed$r
+"
+		else
+			echo "$type $q unresolved (NAPI $id, no thread)"
+			rrc=1
+		fi
+	done <<-EOF
+	$rows
+	EOF
+	npoll=0
+	nbacklog=0
+	gptpd=
+	for d in "$PROC"/[0-9]*; do
+		comm_of "$d/comm"
+		case "$name" in
+		napi/"$USB_NET"-*|backlog_napi/"$USB_NET_CPU")
+			r=$(thread_row relay "$name" "${d#"$PROC"/}") || continue
+			echo "$r"
+			printed="$printed$r
+"
+			case "$name" in napi/*) npoll=$((npoll + 1)) ;; *) nbacklog=$((nbacklog + 1)) ;; esac
+			;;
+		flexptpd) gptpd=$(thread_row gptp flexptpd "${d#"$PROC"/}") ;;
+		esac
 	done
-	c=0
-	while [ "$c" -lt 8 ]; do
-		thread_row tx "$c" "$(tx_thread "$c")"
-		c=$((c + 1))
-	done
+	# the rows printed against sysfs and the threads, as napi pairs them
+	problems=$(napi_map "" given | sed -n 's/^E //p')
+	[ "$nfail" -eq 0 ] || problems="$problems
+milan-napi $IF failed (exit $nfail)"
+	# the layout, then the priorities of the rows printed (and flexptpd's) in
+	# the owner's order, each queue's tier by the layout
+	PLAN=$(plan relay)
+	lay=$(printf '%s\n' "$PLAN" | sed -n 's/^E /layout: /p')
+	if [ -n "$lay" ]; then
+		problems="$problems
+$lay"
+	else
+		problems="$problems
+$(printf '%s\n%s\n%s\n' "$PLAN" "$printed" "$gptpd" | measured_order)"
+	fi
+	if [ -d "$SYS/class/net/$USB_NET" ]; then
+		[ "$npoll" -gt 0 ] || problems="$problems
+no napi/$USB_NET-* thread: $USB_NET's poll is not threaded"
+		[ "$nbacklog" -gt 0 ] || problems="$problems
+no backlog_napi/$USB_NET_CPU thread: where $USB_NET's frames are steered"
+	elif [ "$CONTROL_RELAY" = yes ]; then
+		problems="$problems
+no $USB_NET: the control relay's gadget is not up (AVB_CONTROL_RELAY=yes)"
+	fi
+	problems=$(printf '%s\n' "$problems" | sed '/^$/d')
+	if [ -n "$problems" ]; then
+		printf '%s\n' "$problems" | sed 's/^/unresolved: /'
+		rrc=1
+	fi
+	[ "$rrc" -eq 0 ]
 }
+# "order: ..." for each pair of tiers whose priorities, as the rows of
+# readback show them, are out of the owner's order: class A > gPTP (with
+# flexptpd) > MRP > ATDECC > the relay > interactive > the best effort, each
+# tier's lowest above the next ones' highest (SCHED_OTHER counts as 0). Each
+# queue's tier by the P lines of plan; a queue no P line names is unresolved.
+measured_order() {
+	awk '
+		function m(what, t, pol, p,  v) {
+			v = (pol == 1 || pol == 2) ? p + 0 : 0
+			if (!(t in lo) || v < lo[t]) { lo[t] = v; low[t] = what }
+			if (!(t in hi) || v > hi[t]) { hi[t] = v; high[t] = what }
+		}
+		$1 == "P" { k = $2 " " $3; $1 = $2 = $3 = $4 = $5 = ""; sub(/^ +/, ""); role[k] = $0; next }
+		($1 == "rx" || $1 == "tx") && $3 == "pid" {
+			k = $1 " " $2
+			if (!(k in role)) { print "order: " k " is in no role of the layout"; next }
+			t = role[k]; t = (t == "class A" ? "class_A" : (t == "best effort" ? "best_effort" : t))
+			m(k " (" role[k] ")", t, $6, $8); next
+		}
+		$1 == "relay" && $3 == "pid" { m($2, "relay", $6, $8); next }
+		$1 == "gptp" && $3 == "pid" { m("flexptpd (pid " $4 ")", "gPTP", $6, $8); next }
+		END {
+			n = split("class_A gPTP MRP ATDECC relay interactive best_effort", o, " ")
+			for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++)
+				if ((o[i] in lo) && (o[j] in hi) && lo[o[i]] <= hi[o[j]])
+					print "order: " low[o[i]] " at " lo[o[i]] ", not above " high[o[j]] " at " hi[o[j]] \
+					    " (" o[i] " over " o[j] ", the owner'"'"'s order)"
+		}'
+}
+
 thread_row() {
-	[ -r "$PROC/$3/stat" ] || return 1
+	[ "$3" -gt 0 ] 2>/dev/null && [ -r "$PROC/$3/stat" ] || return 1
 	kind=$1 queue=$2 pid=$3
 	set -- $(sed 's/^.*) //' "$PROC/$pid/stat")
+	nice=${17}
 	shift 37
-	echo "$kind $queue pid $pid policy $2 prio $1 cpu $(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "$PROC/$pid/status")"
+	echo "$kind $queue pid $pid policy $2 prio $1 cpu $(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "$PROC/$pid/status") nice $nice"
 }
 
 case "${1:-pin}" in
 readback) readback ;;
+napi-verify) napi_verify ;;
 pin)
 	pin "$MATCH" "$CPU"
 	pin "$USB_MATCH" "$USB_CPU"
 	pin "$MMC_MATCH" "$MMC_CPU"
 	usbprio
 	mmcprio
+	# the control relay's placement decides pin's exit (S95avb stops on it)
 	usbnet
 	;;
 usbprio)
@@ -555,7 +1268,7 @@ status)
 	status
 	;;
 *)
-	echo "usage: $0 [pin|napi|check [seconds]|usbprio|mmcprio|usbnet|status|readback]" >&2
+	echo "usage: $0 [pin|napi|napi-verify|check [seconds]|usbprio|mmcprio|usbnet|status|readback]" >&2
 	exit 1
 	;;
 esac

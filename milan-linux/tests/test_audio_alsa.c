@@ -188,6 +188,36 @@ static void snk_close(void *o)
 	s->close(s);
 }
 
+// The PCM can enter XRUN between delay() and a deliberate backoff stop.
+// A stop must account for that once, before prepare() clears the state.
+static int forced_state = -1;
+extern snd_pcm_state_t __real_snd_pcm_state(snd_pcm_t *pcm);
+extern int __real_snd_pcm_prepare(snd_pcm_t *pcm);
+snd_pcm_state_t __wrap_snd_pcm_state(snd_pcm_t *pcm)
+{
+    return forced_state < 0 ? __real_snd_pcm_state(pcm) : (snd_pcm_state_t)forced_state;
+}
+int __wrap_snd_pcm_prepare(snd_pcm_t *pcm)
+{
+    if (forced_state >= 0) forced_state = SND_PCM_STATE_PREPARED;
+    return __real_snd_pcm_prepare(pcm);
+}
+static void stop_case(struct audio_sink *snk)
+{
+    forced_state = SND_PCM_STATE_RUNNING;
+    snk->stop(snk);
+    check("intentional stop of a running PCM: no underrun", snk->underruns == 0, "");
+    forced_state = SND_PCM_STATE_XRUN;
+    snk->stop(snk);
+    check("real XRUN before backoff: counted", snk->underruns == 1, "");
+    snk->stop(snk);
+    check("repeated stop: the same XRUN is not counted twice", snk->underruns == 1, "");
+    forced_state = SND_PCM_STATE_SUSPENDED;
+    snk->stop(snk);
+    check("suspended PCM before backoff: counted as the write path does", snk->underruns == 2, "");
+    forced_state = -1;
+}
+
 int main(void)
 {
 	struct audio_src *src = audio_alsa_open("null", "fake", 24, 48000);
@@ -196,6 +226,7 @@ int main(void)
 		fprintf(stderr, "test_audio_alsa: alsa-lib's null PCM did not open\n");
 		return 2;
 	}
+	stop_case(snk);
 	pitch_case("Capture Pitch 1000000", src, src_set, src_close, src->pitch_min, src->pitch_max);
 	pitch_case("Playback Pitch 1000000", snk, snk_set, snk_close, snk->pitch_min, snk->pitch_max);
 	printf("test_audio_alsa: %s\n", failures == 0 ? "PASS" : "FAIL");

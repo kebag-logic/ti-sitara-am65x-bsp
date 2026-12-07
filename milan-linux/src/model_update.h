@@ -27,6 +27,9 @@ struct model_update_target {
 // migration must stop boot: creating a blank journal would mask the retry.
 int model_update_import(const char *journal, uint64_t model, const struct model_update_target *target);
 
+// Upgrade .26 identity maps already at eight channels once per journal.
+int model_update_input_maps(const char *path, uint64_t model);
+
 // Whether a saved entity_name record (len octets) is a former factory default.
 // Such a name is not a controller's: the import carries it as it is, and the
 // restore at boot keeps the model's default in its place and saves it again.

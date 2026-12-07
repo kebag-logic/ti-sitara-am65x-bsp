@@ -1,0 +1,66 @@
+dt-bindings: net: ti: k3-am654-cpsw-nuss: TX DMA channel count and strict priority
+
+The TX DMA channel count, the strict scheduling of those channels and the
+host port's fixed priority are set at run time with ethtool today, which
+takes the link down and up once more at boot. Describe them in the device
+tree so that the driver applies them at probe.
+
+ti,tx-dma-strict-priority needs the channel count, at most four channels
+(the packet DMA has four scheduling bins) and the host port in fixed
+priority, so that no two channels share a round robin bin or port.
+
+--- a/Documentation/devicetree/bindings/net/ti,k3-am654-cpsw-nuss.yaml
++++ b/Documentation/devicetree/bindings/net/ti,k3-am654-cpsw-nuss.yaml
+@@ -109,6 +109,27 @@ properties:
+       - const: tx7
+       - const: rx
+ 
++  ti,tx-dma-channels:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    minimum: 1
++    maximum: 8
++    default: 8
++    description:
++      Number of TX DMA channels requested at probe, starting with tx0.
++
++  ti,tx-dma-strict-priority:
++    type: boolean
++    description:
++      Put each TX DMA channel in a DMA scheduling bin of its own, the highest
++      channel in the highest priority bin, so that the DMA serves the channels
++      in strict priority instead of round robin. The DMA has four bins.
++
++  ti,host-port-fixed-priority:
++    type: boolean
++    description:
++      Serve the host port's TX DMA channels in fixed priority, the highest
++      channel first, instead of round robin.
++
+   ethernet-ports:
+     type: object
+     properties:
+@@ -186,6 +207,9 @@ patternProperties:
+     description:
+       CPSW Common Platform Time Sync (CPTS) module.
+ 
++dependencies:
++  ti,tx-dma-strict-priority: [ 'ti,tx-dma-channels', 'ti,host-port-fixed-priority' ]
++
+ required:
+   - compatible
+   - reg
+@@ -239,6 +263,14 @@ allOf:
+                   minimum: 1
+                   maximum: 2
+ 
++  - if:
++      required:
++        - ti,tx-dma-strict-priority
++    then:
++      properties:
++        ti,tx-dma-channels:
++          maximum: 4
++
+ additionalProperties: false
+ 
+ examples:

@@ -183,10 +183,38 @@
 	status = "disabled";
 };
 
+/*
+ * Strict priority on the packet DMA (docs/traffic-priority.md): each of the
+ * CPSW's four TX channels is alone in a scheduling bin, and a bin is served
+ * round robin among its channels (AM62x TRM SPRUIV7D Table 14-17634). The
+ * security accelerator (SA3UL, driver sa2ul) would take a packet DMA TX
+ * channel left in the reset bin 0, class A's. Disabled here, it is never
+ * probed, whatever loads modules; the kernel's crypto API uses the ARMv8
+ * Crypto Extensions instead. Its TRNG child (rng@40910000) is reserved for
+ * OP-TEE in the stock tree; Linux never drove it.
+ */
+&crypto {
+	status = "disabled";
+};
+
 &cpsw3g {
 	pinctrl-names = "default";
 	pinctrl-0 = <&main_rgmii2_ethcap_pins_default
 		     &main_rgmii2_ethcap_partner_park_pins>;
+	/*
+	 * Strict priority from probe, no ethtool down/up at boot: four TX DMA
+	 * channels, each in a DMA scheduling bin of its own (channel 3, class A,
+	 * in bin 0), and the host port serving the highest channel first.
+	 * Every DMA channel on a bus priority level of its own (0 the highest),
+	 * so that the DMA's bus interface never serves two of them round robin:
+	 * TX channel 3 (class A) 0, the RX channel 1, TX channel 2 (gPTP) 2,
+	 * TX channel 1 (MRP) 3, TX channel 0 (shared) 4.
+	 */
+	ti,tx-dma-channels = <4>;
+	ti,tx-dma-strict-priority;
+	ti,host-port-fixed-priority;
+	ti,dma-bus-priority-levels;
+	ti,rx-dma-bus-priority = <1>;
 	status = "okay";
 };
 

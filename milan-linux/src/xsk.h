@@ -3,9 +3,10 @@
 //
 // xsk.h - AF_XDP sockets for the media plane's streams, without libbpf.
 //
-// Q8 talker: TX queue 7; shared class-A listener: RX flow 2.
-// Zero-copy RX is enabled only on flow 2 (zc_rx_flows=4); the TX7 socket
-// must not take RX7's interactive traffic. The XDP program redirects AVTP
+// Strict priority: talker on TX queue 3 (the class A channel); shared class-A
+// listener: RX flow 2. Zero-copy RX is enabled only on flow 2 (zc_rx_flows=4);
+// the TX3 socket must not take RX3's reserved traffic, and the driver lets
+// AF_XDP transmit on the class A channel only (ethcap 0027). The XDP program redirects AVTP
 // Stream Data (<0x80), including AAF and CRF, only on the selected RX flow.
 // The listener demuxes CRF to crf-rx. Other queues and control subtypes pass
 // to the stack. Packet-socket fallback remains available.

@@ -4,6 +4,7 @@
 // binding_log.c - see binding_log.h.
 
 #define _GNU_SOURCE
+#include "diagnostics.h"
 #include "binding_log.h"
 
 #include <errno.h>
@@ -103,6 +104,7 @@ static int make_file(int fd, size_t bytes)
 int binding_log_open(struct binding_log *l, const char *path, uint64_t model_id, unsigned n_sinks)
 {
 	memset(l, 0, sizeof *l);
+	l->diagnostics = diagnostics_requested();
 	l->fd = -1;
 	l->model_id = model_id;
 	l->n_sinks = n_sinks;
@@ -145,15 +147,17 @@ int binding_log_open(struct binding_log *l, const char *path, uint64_t model_id,
 	return 0;
 }
 
-void binding_log_close(struct binding_log *l)
+int binding_log_close_within(struct binding_log *l, unsigned budget_ms)
 {
 	if (l->started) {
 		pthread_mutex_lock(&l->mu);
 		l->stop = true;
 		pthread_cond_signal(&l->cv);
 		pthread_mutex_unlock(&l->mu);
-		pthread_join(l->writer, NULL);
 		l->started = false;
+		if (thread_join_within(l->writer, &l->writer_end, budget_ms) != 0) {
+			return -ETIMEDOUT;     // the file, the lock and the condition stay the writer's
+		}
 	}
 	if (l->fd >= 0) {
 		close(l->fd);
@@ -161,6 +165,12 @@ void binding_log_close(struct binding_log *l)
 	l->fd = -1;
 	pthread_cond_destroy(&l->cv);
 	pthread_mutex_destroy(&l->mu);
+	return 0;
+}
+
+void binding_log_close(struct binding_log *l)
+{
+	(void)binding_log_close_within(l, THREAD_END_FOREVER);
 }
 
 static int64_t now_ns(void)
@@ -191,16 +201,17 @@ static int stage(struct binding_log *l, unsigned sink, const uint8_t payload[BIN
 	put(slot + AT_LEN, BINDING_LOG_PAYLOAD, 2);
 	memcpy(slot + AT_PAYLOAD, payload, BINDING_LOG_PAYLOAD);
 	put(slot + AT_CRC, crc_of(slot), 4);
-	int64_t t0 = now_ns();
+	int64_t t0 = l->diagnostics ? now_ns() : 0;
 	ssize_t done = pwrite(l->fd, slot, sizeof slot, slot_at(sink, k));
-	int64_t took = now_ns() - t0;
+	int64_t took = l->diagnostics ? now_ns() - t0 : 0;
 	if (done != (ssize_t)sizeof slot) {
 		l->write_errors++;
 		return done < 0 ? -errno : -EIO;
 	}
 	l->seq = seq;
 	l->writes++;
-	l->worst_ns = took > l->worst_ns ? took : l->worst_ns;
+	if (l->diagnostics && took > l->worst_ns)
+		l->worst_ns = took;
 	return 0;
 }
 
@@ -284,7 +295,7 @@ static void *writer(void *arg)
 		l->writing = true;
 		pthread_mutex_unlock(&l->mu);
 
-		int64_t t0 = now_ns();
+		int64_t t0 = l->diagnostics ? now_ns() : 0;
 		uint32_t staged = 0;
 		for (unsigned k = 0; k < l->n_sinks; ++k) {
 			unsigned sink = (next + k) % l->n_sinks;
@@ -297,7 +308,7 @@ static void *writer(void *arg)
 		}
 		next = (next + 1u) % l->n_sinks;
 		int synced = staged != 0 && fdatasync(l->fd) != 0 ? -errno : 0;
-		int64_t t1 = now_ns();
+		int64_t t1 = l->diagnostics || synced || staged != ready ? now_ns() : 0;
 		for (unsigned sink = 0; sink < l->n_sinks; ++sink) {
 			if (staged & (1u << sink)) {
 				result[sink] = synced;
@@ -320,7 +331,7 @@ static void *writer(void *arg)
 			}
 			if (result[sink] == 0) {
 				l->retry_at[sink] = 0;
-				if (t1 - posted_at[sink] > l->worst_behind_ns) {
+				if (l->diagnostics && t1 - posted_at[sink] > l->worst_behind_ns) {
 					l->worst_behind_ns = t1 - posted_at[sink];
 				}
 			} else if ((l->posted & (1u << sink)) == 0 && !l->stop) {
@@ -332,6 +343,7 @@ static void *writer(void *arg)
 		}
 	}
 	pthread_mutex_unlock(&l->mu);
+	thread_end_mark(&l->writer_end);
 	return NULL;
 }
 
@@ -343,13 +355,19 @@ int binding_log_start(struct binding_log *l, binding_log_report_fn report, void 
 	l->report = report;
 	l->ctx = ctx;
 	l->stop = false;
+	int rc = thread_end_init(&l->writer_end);
+	if (rc != 0) {
+		return -rc;
+	}
 	// the writer takes no signal: they reach the caller's loop
 	sigset_t all, was;
 	sigfillset(&all);
 	pthread_sigmask(SIG_SETMASK, &all, &was);
-	int rc = pthread_create(&l->writer, NULL, writer, l);
+	rc = pthread_create(&l->writer, NULL, writer, l);
 	pthread_sigmask(SIG_SETMASK, &was, NULL);
 	if (rc != 0) {
+		pthread_cond_destroy(&l->writer_end.cv);
+		pthread_mutex_destroy(&l->writer_end.mu);
 		return -rc;
 	}
 	l->started = true;
@@ -371,7 +389,7 @@ void binding_log_post(struct binding_log *l, unsigned sink, const uint8_t payloa
 		l->replaced++;
 	}
 	memcpy(l->record[sink], payload, BINDING_LOG_PAYLOAD);
-	l->posted_at[sink] = now_ns();
+	l->posted_at[sink] = l->diagnostics ? now_ns() : 0;
 	l->retry_at[sink] = 0;
 	l->posted |= 1u << sink;
 	l->posts++;

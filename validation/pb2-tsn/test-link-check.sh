@@ -37,6 +37,12 @@ cat > "$T/bin/ethtool" <<'FAKE'
 #!/bin/sh
 S=$FAKE_STATE
 case "$1" in
+-r)
+	echo restart >> "$FAKE_LOG"
+	[ ! -e "$S/restart-fail" ] || exit 1
+	[ ! -e "$S/restart-stuck" ] || exit 0
+	sed -i 's/^0 .*/0 0x1000/' "$S/regs"
+	;;
 -a)
 	set -- $(cat "$S/pause")
 	printf 'Pause parameters for %s:\nAutonegotiate:\t%s\nRX:\t\t%s\nTX:\t\t%s\n' eth0 "$1" "$2" "$3"
@@ -47,6 +53,7 @@ case "$1" in
 -*) ;;
 *)
 	printf 'Settings for %s:\n\tAdvertised link modes:  100baseT/Full \n\t                        1000baseT/Full \n' "$1"
+	printf '\tAuto-negotiation: %s\n' "${TEST_AUTONEG:-on}"
 	printf '\tAdvertised pause frame use: %s\n\tSpeed: 1000Mb/s\n' "$(cat "$S/padv")"
 	;;
 esac
@@ -144,6 +151,10 @@ go check; r=$?
 want "EEE advertised, not the partner" 1 "PHY MMD 7.60: 0x0004: EEE advertised (bit 1 100BASE-TX 0, bit 2 1000BASE-T 1): FAIL" \
 	"RESULT: FAIL (1)"
 
+board "off off off" No bad 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
+go check; r=$?
+want "malformed local register without a partner" 1 "PHY register 4: unreadable" "RESULT: FAIL"
+
 PCS=0x0c40 board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
 go check; r=$?
 want "LPI received both ways since the last read (EEE was active)" 1 \
@@ -174,6 +185,10 @@ board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "rx_crc_
 go check; r=$?
 want "no pause counter to read" 1 "PAUSE frames: no pause counter in ethtool -S eth0: FAIL"
 
+board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "netlink error: Input/output error" "rx_pause_frames: 0" 0
+go check; r=$?
+want "unknown EEE state and missing port counter" 1 "ethtool --show-eee: unreadable" "incomplete port counters" "RESULT: FAIL (2)"
+
 board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
 touch "$T/state/phyreg-fail"
 go check; r=$?
@@ -195,4 +210,42 @@ go status; r=$?
 want "status: the same lines and verdict" 1 "pause settings: autonegotiate rx tx = on off off" "RESULT: FAIL (3)"
 also "status: nothing kept or logged" "[ ! -e '$T/run/link-check' ] && ! grep -q logger '$T/log' && [ ! -s '$T/kmsg' ]"
 
+# Training depends only on the local port and its actual MDIO registers.
+training_regs() {
+	printf '0 %s\n4 %s\n9 %s\n7.60 %s\n' "$@" > "$T/state/regs"
+}
+board "off off off" No 0x0101 0 "$GOOD_LP" 0 "$NOT_SUPPORTED" "$OK_STATS" 0
+echo 'held 0' > "$T/sys/class/net/eth0/avb_policy"
+training_regs 0x1140 0x0101 0x1a00 0x0000
+go train; r=$?
+want "AN already enabled on the held port" 0 "PHY training enabled, MAC held"
+also "active training preserved" "! grep -qx restart '$T/log'"
+TEST_AUTONEG=off go train; r=$?
+want "require AN for the production profile" 1 "requires PHY autonegotiation"
+AVB_LINK_ADVERTISE=phy TEST_AUTONEG=off go train; r=$?
+want "preserve a forced-speed owner profile" 0 "retaining configured forced-speed profile"
+for bmcr in 0x0000 0x1400; do
+	training_regs "$bmcr" 0x0101 0x0200 0x0000
+	go train; r=$?
+	want "arm AN from BMCR $bmcr" 0 "BMCR 0x1000"
+done
+[ "$(grep -cx restart "$T/log")" = 2 ] || rc=1
+for regs in "0x1800 0x0101 0x0200 0x0000" "0x1000 0x0501 0x0200 0x0000" \
+	"0x1000 0x0101 0x0000 0x0000" "0x1000 0x0101 0x0200 0x0006" \
+	"0x1000 0x01e1 0x0200 0x0000" "0x1000 0x0101 missing 0x0000"; do
+	training_regs $regs
+	go train; r=$?
+	want "refuse local registers $regs" 1
+done
+training_regs 0x0400 0x0101 0x0200 0x0000
+touch "$T/state/restart-fail"
+go train; r=$?
+want "MDIO restart refused" 1
+rm "$T/state/restart-fail"
+touch "$T/state/restart-stuck"
+go train; r=$?
+want "MDIO restart ignored" 1 "PHY did not enable AN"
+echo 'armed 0x7f8000' > "$T/sys/class/net/eth0/avb_policy"
+go train; r=$?
+want "refuse training on an admitted MAC" 1 "requires a held MAC"
 exit "$rc"

@@ -72,6 +72,46 @@ const void *shmblk_open(const char *name, size_t size, uint32_t magic, uint32_t 
 	return blk;
 }
 
+// A size check followed by mmap cannot protect against a later ftruncate.
+// Control-plane readers use file reads so truncation is a failed sample, not
+// SIGBUS. Reopening also follows an unlinked/recreated publisher's new inode.
+bool shmblk_read(const char *name, void *out, size_t size, uint32_t magic, uint32_t version)
+{
+	if (name == NULL || size < sizeof(struct shmblk_hdr)) {
+		return false;
+	}
+	int fd = shm_open(name, O_RDONLY | O_CLOEXEC, 0);
+	if (fd < 0) {
+		return false;
+	}
+	struct stat st;
+	bool ok = false;
+	if (fstat(fd, &st) != 0 || st.st_size < 0 || (uintmax_t)st.st_size < size) {
+		goto done;
+	}
+	for (int tries = 0; tries < 1000; ++tries) {
+		uint32_t before, after;
+		if (pread(fd, &before, sizeof before, offsetof(struct shmblk_hdr, seq)) != sizeof before) {
+			break;
+		}
+		if (before & 1u) {
+			break;                 // keep the last sample until the next poll
+		}
+		if (pread(fd, out, size, 0) != (ssize_t)size ||
+		    pread(fd, &after, sizeof after, offsetof(struct shmblk_hdr, seq)) != sizeof after) {
+			break;
+		}
+		const struct shmblk_hdr *h = out;
+		if (before == after && h->seq == before) {
+			ok = h->magic == magic && h->version == version;
+			break;
+		}
+	}
+ done:
+	close(fd);
+	return ok;
+}
+
 void shmblk_begin(void *blk)
 {
 	uint32_t seq = atomic_load_explicit(seq_of(blk), memory_order_relaxed);

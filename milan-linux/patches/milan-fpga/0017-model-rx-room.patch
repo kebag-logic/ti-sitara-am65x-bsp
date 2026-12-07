@@ -1,0 +1,40 @@
+--- a/sw/firmware/ctrl/host/mbx_model.c
++++ b/sw/firmware/ctrl/host/mbx_model.c
+@@ -547,6 +547,24 @@
+ 	ch->rx_pass = (uint16_t)(ch->rx_pass + 1u);
+ 	ch->tokens--;
+ 	return true;
++}
++
++// Native socket intake can leave a frame queued until the consumer makes room.
++// This query has no side effects; filtering, oversize and token-bucket rejection
++// remain the authority of mbx_model_rx, including the RTL's rate-drop behavior.
++bool mbx_model_rx_full(const struct mbx_model *m, const uint8_t *frame, size_t len, unsigned interface)
++{
++	bool mismatch;
++	int found = classify(m, frame, len, interface, &mismatch);
++	if (found < 0 || ((m->filter_en >> found) & 1u) == 0u ||
++	    len > max_frame[found] || !rule_passes(m, (unsigned)found, frame, len, interface)) {
++		return false;
++	}
++	const struct mbx_model_channel *ch = &m->ch[found];
++	uint32_t committed = (uint16_t)(ch->rx_head - ch->rx_tail);
++	uint32_t used = (uint16_t)(ch->rx_head + ch->rx_held_words - ch->rx_tail);
++	uint32_t free_words = used > rx_words[found] || committed > rx_words[found] ? 0u : rx_words[found] - used;
++	return MBX_RX_HDR_WORDS + (len + 3u) / 4u > free_words;
+ }
+ 
+ bool mbx_model_rx(struct mbx_model *m, const uint8_t *frame, size_t len, unsigned interface)
+--- a/sw/firmware/ctrl/host/mbx_model.h
++++ b/sw/firmware/ctrl/host/mbx_model.h
+@@ -212,6 +212,10 @@
+ // committed by the channel's next refill in mbx_model_advance_ms.
+ bool mbx_model_rx(struct mbx_model *m, const uint8_t *frame, size_t len, unsigned interface);
+ 
++// True only for an otherwise admissible frame that lacks ring space. Native
++// callers may leave it on their bounded socket queue and service the loop.
++bool mbx_model_rx_full(const struct mbx_model *m, const uint8_t *frame, size_t len, unsigned interface);
++
+ // Hold the TX merge (records stay in their rings) or let it drain.
+ void mbx_model_tx_pause(struct mbx_model *m, bool paused);
+ 

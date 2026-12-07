@@ -1,0 +1,3 @@
+Current hardware settings:
+RX: 8
+TX: 4

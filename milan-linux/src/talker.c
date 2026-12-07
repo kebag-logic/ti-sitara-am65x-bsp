@@ -432,6 +432,11 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 
 		long level = src->avail(src);
 		if (level < 0) {
+			if (media_diagnostics) {
+				for (unsigned i = 0; i < n; ++i)
+					if (outs[i].active)
+						media_diag_note(i, MEDIA_CAPTURE_XRUN, 1);
+			}
 			level = 0;
 		}
 		// a host that stopped can leave a few frames, fewer than a PDU: what
@@ -442,15 +447,19 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		// are not an excess: judge, and steer, the level the slot's wake saw
 		long lag = woke > 0 ? (long)(woke * 48 / 1000000) : 0;
 		long seen = level > lag ? level - lag : 0;
+		uint64_t diag_over = 0;
 		if (seen > (long)c->level_max) {
 			long excess = seen - (long)c->level_target;
 			discard(src, excess);
 			taken += (uint64_t)excess;
 			overruns += (uint64_t)excess;
+			diag_over = (uint64_t)excess;
 			level -= excess;
 			seen = c->level_target;
 		}
 
+		bool diag_running = fifo.state == TFIFO_RUNNING ||
+				    (fifo.state == TFIFO_PRIMING && fifo.resuming);
 		bool have = false;
 		switch (tfifo_slot(&fifo, total, level)) {
 		case TFIFO_TAKE:
@@ -475,6 +484,14 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		}
 		case TFIFO_SILENCE:
 			break;
+		}
+		if (media_diagnostics) {
+			for (unsigned i = 0; i < n; ++i)
+				if (outs[i].active) {
+					media_diag_note(i, MEDIA_TX_RING_OVER, diag_over);
+					if (!have && diag_running)
+						media_diag_note(i, MEDIA_TX_RING_UNDER, fpp);
+				}
 		}
 		if (!have) {
 			memset(usb, 0, sizeof(int32_t) * fpp * c->usb_channels);
@@ -597,19 +614,23 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		}
 
 		// how long after the slot's time its PDUs went to the interface
-		int64_t sent = gptp_now(c->clk) - t;
-		if (sent > c->late_ns) {
-			late++;
-		}
-		if (sent > late_max) {
-			late_max = sent > INT32_MAX ? INT32_MAX : (int32_t)sent;
+		if (media_diagnostics) {
+			int64_t sent = gptp_now(c->clk) - t;
+			if (sent > c->late_ns) {
+				late++;
+			}
+			if (sent > late_max) {
+				late_max = sent > INT32_MAX ? INT32_MAX : (int32_t)sent;
+			}
 		}
 		if (fifo.state == TFIFO_RUNNING) {
 			level_sum += (double)seen;
 			level_n++;
-			for (unsigned i = 0; i < n; ++i) {
-				rep->t[i].level_min = seen < rep->t[i].level_min ? (int32_t)seen : rep->t[i].level_min;
-				rep->t[i].level_max = seen > rep->t[i].level_max ? (int32_t)seen : rep->t[i].level_max;
+			if (media_diagnostics) {
+				for (unsigned i = 0; i < n; ++i) {
+					rep->t[i].level_min = seen < rep->t[i].level_min ? (int32_t)seen : rep->t[i].level_min;
+					rep->t[i].level_max = seen > rep->t[i].level_max ? (int32_t)seen : rep->t[i].level_max;
+				}
 			}
 		}
 

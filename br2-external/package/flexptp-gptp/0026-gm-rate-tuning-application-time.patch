@@ -1,0 +1,239 @@
+diff --git a/src/flexptp/gptp.c b/src/flexptp/gptp.c
+index 563708f..7ada82c 100644
+--- a/src/flexptp/gptp.c
++++ b/src/flexptp/gptp.c
+@@ -119,10 +119,24 @@ void ptp_gptp_init(void) {
+ 
+ // ---- our time base as grandmaster ----
+ 
+-void ptp_gptp_sync_sample(int64_t localNs, int64_t errorNs, double tuningPpb) {
++void ptp_gptp_sync_sample(int64_t localNs, int64_t errorNs, double tuningPpb,
++                          int64_t appliedNs, double previousTuningPpb) {
+     PtpGptpSyncHistory *h = &S.gptp.syncHist;
+ 
+-    h->s[h->next] = (PtpGptpSyncSample){.localNs = localNs, .errorNs = errorNs, .tuningPpb = tuningPpb};
++    if (appliedNs < localNs) {
++        ptp_gptp_sync_history_clear();
++        return;
++    }
++    if (h->n) {
++        const PtpGptpSyncSample *prev = &h->s[(h->next + PTP_GPTP_SYNC_HISTORY - 1) % PTP_GPTP_SYNC_HISTORY];
++        // A step or a queued Sync from before the preceding adjustment cannot
++        // be integrated with this one-transition-per-interval history.
++        if (localNs <= prev->localNs || localNs < prev->appliedNs) {
++            ptp_gptp_sync_history_clear();
++        }
++    }
++    h->s[h->next] = (PtpGptpSyncSample){.localNs = localNs, .errorNs = errorNs, .tuningPpb = tuningPpb,
++                                       .appliedNs = appliedNs, .previousTuningPpb = previousTuningPpb};
+     h->next = (h->next + 1) % PTP_GPTP_SYNC_HISTORY;
+ 
+     if (h->n < PTP_GPTP_SYNC_HISTORY) {
+@@ -173,6 +187,10 @@ static bool gm_rate_ppb(double *pPpb, int64_t *pLastErrorNs) {
+         if (k > 0) {
+             const PtpGptpSyncSample *prev = &h->s[(first + k - 1) % PTP_GPTP_SYNC_HISTORY];
+             added += prev->tuningPpb * 1e-9 * (double)(sample->localNs - prev->localNs);
++            // The Sync timestamp predates Follow_Up processing and the servo.
++            // Until the adjustment, the clock still ran at its previous tuning.
++            added -= (prev->tuningPpb - prev->previousTuningPpb) * 1e-9 *
++                     (double)(prev->appliedNs - prev->localNs);
+         }
+ 
+         double tSec = (double)(sample->localNs - tLast) * 1e-9; // our time from the last Sync, s (<= 0)
+@@ -225,7 +243,7 @@ void ptp_gptp_new_time_base(void) {
+ 
+         own->scaledLastGmFreqChange = (int32_t)((scaled > 2147483647.0)    ? 2147483647.0
+                                                 : (scaled < -2147483648.0) ? -2147483648.0
+-                                                                           : llround(scaled));
++                                                                           : floor(scaled));
+ 
+         // lastGmPhaseChange, ScaledNs (96 bits, ns x 2^16, two's complement), big-endian: our time minus the
+         // grandmaster's at its last Sync
+diff --git a/src/flexptp/gptp.h b/src/flexptp/gptp.h
+index d32eb89..863b494 100644
+--- a/src/flexptp/gptp.h
++++ b/src/flexptp/gptp.h
+@@ -276,10 +276,11 @@ const uint8_t *ptp_gptp_find_tlv(const uint8_t *pData, uint32_t size, uint32_t f
+ 
+ /**
+  * A Sync the slave followed: its receipt time on our clock, our time error at it (our time minus the grandmaster's)
+- * and the tuning our clock runs at from it on. Kept for the frequency and phase change of our time base when we take
+- * over as grandmaster.
++ * and both tunings on either side of the later adjustment at appliedNs. Kept for
++ * the frequency and phase change of our time base when we take over as grandmaster.
+  */
+-void ptp_gptp_sync_sample(int64_t localNs, int64_t errorNs, double tuningPpb);
++void ptp_gptp_sync_sample(int64_t localNs, int64_t errorNs, double tuningPpb,
++                          int64_t appliedNs, double previousTuningPpb);
+ 
+ /**
+  * Forget the Syncs followed: the clock was stepped or its servo reset, so they no longer tell its rate.
+diff --git a/src/flexptp/ptp_types.h b/src/flexptp/ptp_types.h
+index e31ec81..d19e546 100644
+--- a/src/flexptp/ptp_types.h
++++ b/src/flexptp/ptp_types.h
+@@ -665,7 +665,9 @@ typedef struct {
+ typedef struct {
+     int64_t localNs;   ///< its receipt time on our clock [ns]
+     int64_t errorNs;   ///< our time minus the grandmaster's at it [ns]
+-    double tuningPpb;  ///< our clock's tuning from it on [ppb]
++    double tuningPpb;  ///< our clock's tuning from appliedNs on [ppb]
++    int64_t appliedNs; ///< local time just before applying this tuning [ns]
++    double previousTuningPpb; ///< tuning between Sync reception and appliedNs [ppb]
+ } PtpGptpSyncSample;
+ 
+ /**
+diff --git a/src/flexptp/slave.c b/src/flexptp/slave.c
+index 4f446a7..45b40e9 100644
+--- a/src/flexptp/slave.c
++++ b/src/flexptp/slave.c
+@@ -259,13 +259,24 @@ static void ptp_perform_correction() {
+     // run controller
+     float corr_ppb = PTP_SERVO_RUN(nsI(&d), &saux);
+ 
++    // The correction takes effect after Follow_Up/servo processing, not at
++    // the hardware RX timestamp of Sync. Keep that interval at the old rate.
++#ifdef PTP_HLT_INTERFACE
++    TimestampU tuningTime = {0};
++    double previousTuningPpb = S.hwclock.tuning_ppb;
++    if (S.gptp.enabled) {
++        PTP_HW_GET_TIME(&tuningTime);
++    }
++#endif
++
+     // set clock tuning
+     ptp_tune_clock(corr_ppb);
+ 
+ #ifdef PTP_HLT_INTERFACE
+     // the grandmaster's rate, should we take over from it (IEEE 802.1AS-2011 10.2.8.2.1 l))
+     if (S.gptp.enabled) {
+-        ptp_gptp_sync_sample(nsI(&syncSl), nsI(&d), S.hwclock.tuning_ppb);
++        ptp_gptp_sync_sample(nsI(&syncSl), nsI(&d), S.hwclock.tuning_ppb,
++                            (int64_t)nsU(&tuningTime), previousTuningPpb);
+     }
+ #endif
+ 
+diff --git a/tests/linux/Makefile b/tests/linux/Makefile
+index 26dc59b..512a05a 100644
+--- a/tests/linux/Makefile
++++ b/tests/linux/Makefile
+@@ -30,9 +30,16 @@ all: check
+ 
+ check: unit netns
+ 
+-unit: $(O)/test_txts $(O)/test_pdelay_negative
++unit: $(O)/test_txts $(O)/test_pdelay_negative $(O)/test_gmchange
+ 	$(O)/test_txts
+ 	$(O)/test_pdelay_negative
++	$(O)/test_gmchange
++
++$(O)/test_gmchange: test_gmchange.c $(wildcard $(TOP)/src/flexptp/*.[ch])
++	@mkdir -p $(O)
++	$(CC) $(PDELAY_FLAGS) -I$(TOP)/src/flexptp -ffunction-sections -fdata-sections \
++		-o $@ test_gmchange.c $(TOP)/src/flexptp/timeutils.c \
++		$(TOP)/src/flexptp/format_utils.c -Wl,--gc-sections -lm
+ 
+ $(O)/test_txts: test_txts.c $(TXTS) $(TOP)/src/flexptp/port/example_netstack_drivers/nsd_linux_txts.h
+ 	@mkdir -p $(O)
+diff --git a/tests/linux/test_gmchange.c b/tests/linux/test_gmchange.c
+new file mode 100644
+index 0000000..825a13e
+--- /dev/null
++++ b/tests/linux/test_gmchange.c
+@@ -0,0 +1,96 @@
++/* SPDX-License-Identifier: MIT
++ * Exercise the real slave correction and GM estimator against an independent
++ * piecewise-linear clock. The ratios are from gptp-gmchange-7l/run.log; the
++ * settling trajectory and processing delays are synthetic, not a board trace.
++ */
++#include <stdio.h>
++#include <stdarg.h>
++#include "slave.c"
++#include "gptp.c"
++
++PtpCoreState gPtpCoreState;
++const TimestampI zeroTs = {0, 0};
++static double now, local, applied, target, delay;
++static unsigned failures;
++
++int flexptpd_printf(const char *fmt, ...) { (void)fmt; return 0; }
++void ptp_collect_stats(int64_t d) { (void)d; }
++void kalman_filter_reset(void) {}
++
++static void advance(double t) {
++    local += (t - now) * (1.0 + applied * 1e-9);
++    now = t;
++}
++
++void linux_get_time(TimestampU *t) {
++    int64_t n = llround(local * 1e9);
++    t->sec = n / 1000000000;
++    t->nanosec = n % 1000000000;
++}
++
++void linux_set_time(uint32_t s, uint32_t ns) { local = s + ns * 1e-9; }
++void linux_adjust_clock(double ppb) { applied = ppb; }
++
++float kalman_filter_run(int32_t d, PtpServoAuxInput *a) {
++    (void)d; (void)a;
++    advance(now + delay);
++    return target - S.hwclock.tuning_ppb;
++}
++
++static void check(const char *name, bool ok) {
++    printf("%s %s\n", ok ? "PASS" : "FAIL", name);
++    failures += !ok;
++}
++
++static void run(const char *name, double rr, double gm, double startup, double lag, int cycles) {
++    double final = (rr * gm - 1.0) * 1e9;
++    memset(&S, 0, sizeof(S));
++    S.gptp.enabled = true;
++    S.gptp.pdelay.delayValid = true;
++    S.slave.coarseLimit = PTP_DEFAULT_COARSE_TRIGGER_NS;
++    S.gptp.ownInfo.gmTimeBaseIndicator = 6;
++    // Neither ratio alone supplies the post-servo clock frequency. The Sync
++    // timestamps already describe the GM timescale, including cumulative rate.
++    S.gptp.rateRatio = 1.01;
++    S.gptp.pdelay.nrr = .99;
++    now = local = 1;
++    applied = S.hwclock.tuning_ppb = final + startup;
++    for (int k = 0; k <= cycles; ++k) {
++        double t = 1.0 + k * 0.125;
++        advance(t);
++        nsToTsI(&S.slave.scd.t[T1], llround((1 + (t - 1) * gm) * 1e9));
++        nsToTsI(&S.slave.scd.t[T2], llround(local * 1e9));
++        target = k == cycles ? final : final + startup * exp(-(t-1)/4);
++        delay = lag < 0 ? (k % 2 ? .001 : .04) : lag;
++        ptp_perform_correction();
++    }
++    // Measured independently from the virtual clock's actual held tuning.
++    double measured = (1 + applied * 1e-9) / gm;
++    double expected = TWO_POW_41 * (measured - 1);
++    double estimatedGm;
++    int64_t phase;
++    check("history supplies a rate", gm_rate_ppb(&estimatedGm, &phase));
++    double encoded = floor((S.hwclock.tuning_ppb - estimatedGm) * 1e-9 * TWO_POW_41);
++    ptp_gptp_new_time_base();
++    int got = S.gptp.ownInfo.scaledLastGmFreqChange;
++    printf("%s: rr=%.15f expected=%.3f got=%d error=%.3f ppb\n",
++           name, measured, expected, got, (got-expected)/TWO_POW_41*1e9);
++    // The feature's 50% tolerance is unchanged; no software-timestamp floor.
++    check(name, fabs(got-expected) <= .5*fabs(expected));
++    check("time base increments and history is consumed",
++          S.gptp.ownInfo.gmTimeBaseIndicator == 7 && S.gptp.syncHist.n == 0);
++    check("11.4.4.3.9 rounds toward the next smaller signed integer", got == encoded);
++}
++
++int main(void) {
++    const double slow = 0.999999992641193;
++    const double fast = 0.9999999879784353;
++    run("7l slower GM, immediate tuning", slow, 1-10e-6, -20000, 0, 256);
++    run("7l slower GM, delayed tuning", slow, 1-10e-6, -20000, .01, 256);
++    run("7l faster GM, delayed tuning", fast, 1+10e-6, 20000, .05, 256);
++    run("positive frequency change", 1 + (1-slow), 1-10e-6, 20000, .01, 256);
++    run("variable processing delay", slow, 1-10e-6, -20000, -1, 256);
++    run("wrapped history", slow, 1-10e-6, -20000, .01, 512);
++    run("unsettled takeover", slow, 1-10e-6, -20000, .01, 64);
++    return failures != 0;
++}

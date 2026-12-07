@@ -5,8 +5,8 @@
 
 # Dynamic maps and the presentation time offset on a running 4x4 + CRF media
 # path, between two bridges on a veth pair (tests/maps.py says what is graded).
-# Bridge A (veth0) sends the 24-channel counting ramp of a simulated USB host
-# as four AAF streams of 8, 8, 4 and 4 channels; bridge B (veth1), each
+# Bridge A (veth0) sends the 32-channel counting ramp of a simulated USB host
+# as four AAF streams of 8, 8, 8 and 8 channels; bridge B (veth1), each
 # STREAM_INPUT k bound to A's STREAM_OUTPUT k, records them to a WAV file.
 # Once B's inputs are locked, maps.py edits A's output maps and B's input
 # maps with every stream running, grades the recording, then sets one of A's
@@ -51,10 +51,10 @@ PIDS="$!"
 "$B/milan-ctrld" -i veth1 -e "$E" -g none -n -d "$DPB" -m "$MDB" -N "$TMP/b.bin" > "$TMP/ctrld-b.log" 2>&1 &
 PIDS="$PIDS $!"
 # as run-netns-4x4.sh: a 50 ms PTO and loose bounds absorb the host's stalls
-"$B/milan-mediad" -i veth0 -r talker,crfout -c 24 -t 8,8,4,4 -S 80 -P 0 -M 2400 -o 50000000 \
+"$B/milan-mediad" -i veth0 -r talker,crfout -c 32 -t 8,8,8,8 -S 80 -P 0 -M 2400 -o 50000000 \
 	-d "$DPA" -m "$MDA" > "$TMP/mediad-a.log" 2>&1 &
 PIDS="$PIDS $!"
-"$B/milan-mediad" -i veth1 -r listener,crf -c 24 -l 8,8,4,4 -S -50 -W "$TMP/b.wav" -P 0 -o 50000000 -Q 20000000 \
+"$B/milan-mediad" -i veth1 -r listener,crf -c 32 -l 8,8,8,8 -S -50 -W "$TMP/b.wav" -P 0 -o 50000000 -Q 20000000 \
 	-T 100000000 -d "$DPB" -m "$MDB" > "$TMP/mediad-b.log" 2>&1 &
 MEDIAD_B=$!
 PIDS="$PIDS $MEDIAD_B"

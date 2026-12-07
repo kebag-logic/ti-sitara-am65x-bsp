@@ -1,0 +1,114 @@
+filter protocol all pref 48001 bpf chain 0
+filter protocol all pref 48001 bpf chain 0 handle 0x1 not_in_hw bytecode '8,32 0 0 4294963248,21 0 5 0,40 0 0 12,21 3 0 33024,21 2 0 34984,21 0 0 0,6 0 0 1,6 0 0 0'
+	action order 1: skbedit  priority none continue
+	 index 1 ref 1 bind 1
+
+filter protocol all pref 48002 bpf chain 0
+filter protocol all pref 48002 bpf chain 0 handle 0x1 not_in_hw bytecode '13,32 0 0 4294963248,21 2 0 0,32 0 0 4294963244,21 4 4 0,40 0 0 12,21 1 0 33024,21 0 5 34984,40 0 0 14,116 0 0 13,21 2 0 3,21 1 0 2,6 0 0 1,6 0 0 0'
+	action order 1: skbedit  priority none continue
+	 index 2 ref 1 bind 1
+
+filter protocol all pref 48003 bpf chain 0
+filter protocol all pref 48003 bpf chain 0 handle 0x1 not_in_hw bytecode '45,32 0 0 4294963248,21 18 0 0,32 0 0 4294963244,116 0 0 13,21 39 0 3,21 38 0 2,40 0 0 12,21 3 0 33024,21 2 0 34984,21 33 0 35063,21 33 33 0,40 0 0 14,116 0 0 13,21 30 0 3,21 29 0 2,40 0 0 16,21 27 0 33024,21 26 0 34984,21 24 0 35063,21 24 24 0,40 0 0 12,21 3 0 33024,21 2 0 34984,21 19 0 35063,21 19 19 0,40 0 0 14,116 0 0 13,21 16 0 3,21 15 0 2,40 0 0 16,21 3 0 33024,21 2 0 34984,21 10 0 35063,21 10 10 0,40 0 0 18,116 0 0 13,21 7 0 3,21 6 0 2,40 0 0 20,21 4 0 33024,21 3 0 34984,21 1 0 35063,21 1 1 0,6 0 0 1,6 0 0 0'
+	action order 1: skbedit  priority :7 continue
+	 index 3 ref 1 bind 1
+
+filter protocol all pref 48004 bpf chain 0
+filter protocol all pref 48004 bpf chain 0 handle 0x1 not_in_hw bytecode '70,32 0 0 4294963248,21 28 0 0,32 0 0 4294963244,116 0 0 13,21 64 0 3,21 63 0 2,40 0 0 12,21 8 0 33024,21 7 0 34984,21 0 59 8944,48 0 0 14,21 56 0 250,21 55 0 251,21 54 0 252,21 53 0 254,21 53 53 0,40 0 0 14,116 0 0 13,21 50 0 3,21 49 0 2,40 0 0 16,21 47 0 33024,21 46 0 34984,21 0 45 8944,48 0 0 18,21 42 0 250,21 41 0 251,21 40 0 252,21 39 0 254,21 39 39 0,40 0 0 12,21 8 0 33024,21 7 0 34984,21 0 35 8944,48 0 0 14,21 32 0 250,21 31 0 251,21 30 0 252,21 29 0 254,21 29 29 0,40 0 0 14,116 0 0 13,21 26 0 3,21 25 0 2,40 0 0 16,21 8 0 33024,21 7 0 34984,21 0 21 8944,48 0 0 18,21 18 0 250,21 17 0 251,21 16 0 252,21 15 0 254,21 15 15 0,40 0 0 18,116 0 0 13,21 12 0 3,21 11 0 2,40 0 0 20,21 9 0 33024,21 8 0 34984,21 0 7 8944,48 0 0 22,21 4 0 250,21 3 0 251,21 2 0 252,21 1 0 254,21 1 1 0,6 0 0 1,6 0 0 0'
+	action order 1: skbedit  priority :6 continue
+	 index 4 ref 1 bind 1
+
+filter protocol all pref 48005 bpf chain 0
+filter protocol all pref 48005 bpf chain 0 handle 0x1 not_in_hw bytecode '55,32 0 0 4294963248,21 22 0 0,32 0 0 4294963244,116 0 0 13,21 49 0 3,21 48 0 2,40 0 0 12,21 5 0 33024,21 4 0 34984,21 43 0 8938,21 42 0 35061,21 41 0 35062,21 41 41 0,40 0 0 14,116 0 0 13,21 38 0 3,21 37 0 2,40 0 0 16,21 35 0 33024,21 34 0 34984,21 32 0 8938,21 31 0 35061,21 30 0 35062,21 30 30 0,40 0 0 12,21 5 0 33024,21 4 0 34984,21 25 0 8938,21 24 0 35061,21 23 0 35062,21 23 23 0,40 0 0 14,116 0 0 13,21 20 0 3,21 19 0 2,40 0 0 16,21 5 0 33024,21 4 0 34984,21 14 0 8938,21 13 0 35061,21 12 0 35062,21 12 12 0,40 0 0 18,116 0 0 13,21 9 0 3,21 8 0 2,40 0 0 20,21 6 0 33024,21 5 0 34984,21 3 0 8938,21 2 0 35061,21 1 0 35062,21 1 1 0,6 0 0 1,6 0 0 0'
+	action order 1: skbedit  priority :4 continue
+	 index 5 ref 1 bind 1
+
+filter protocol ip pref 48006 flower chain 0
+filter protocol ip pref 48006 flower chain 0 handle 0x1
+  eth_type ipv4
+  ip_proto icmp
+  skip_hw
+  not_in_hw
+	action order 1: skbedit  priority :1 continue
+	 index 6 ref 1 bind 1
+
+filter protocol ip pref 48006 flower chain 0 handle 0x2
+  eth_type ipv4
+  ip_proto tcp
+  src_port 22
+  skip_hw
+  not_in_hw
+	action order 1: skbedit  priority :1 continue
+	 index 7 ref 1 bind 1
+
+filter protocol ip pref 48006 flower chain 0 handle 0x3
+  eth_type ipv4
+  ip_proto udp
+  src_port 123
+  skip_hw
+  not_in_hw
+	action order 1: skbedit  priority :1 continue
+	 index 8 ref 1 bind 1
+
+filter protocol ip pref 48006 flower chain 0 handle 0x4
+  eth_type ipv4
+  ip_proto tcp
+  dst_port 22
+  skip_hw
+  not_in_hw
+	action order 1: skbedit  priority :1 continue
+	 index 9 ref 1 bind 1
+
+filter protocol ip pref 48006 flower chain 0 handle 0x5
+  eth_type ipv4
+  ip_proto udp
+  dst_port 123
+  skip_hw
+  not_in_hw
+	action order 1: skbedit  priority :1 continue
+	 index 10 ref 1 bind 1
+
+filter protocol ipv6 pref 48007 flower chain 0
+filter protocol ipv6 pref 48007 flower chain 0 handle 0x1
+  eth_type ipv6
+  ip_proto icmpv6
+  skip_hw
+  not_in_hw
+	action order 1: skbedit  priority :1 continue
+	 index 11 ref 1 bind 1
+
+filter protocol ipv6 pref 48007 flower chain 0 handle 0x2
+  eth_type ipv6
+  ip_proto tcp
+  src_port 22
+  skip_hw
+  not_in_hw
+	action order 1: skbedit  priority :1 continue
+	 index 12 ref 1 bind 1
+
+filter protocol ipv6 pref 48007 flower chain 0 handle 0x3
+  eth_type ipv6
+  ip_proto udp
+  src_port 123
+  skip_hw
+  not_in_hw
+	action order 1: skbedit  priority :1 continue
+	 index 13 ref 1 bind 1
+
+filter protocol ipv6 pref 48007 flower chain 0 handle 0x4
+  eth_type ipv6
+  ip_proto tcp
+  dst_port 22
+  skip_hw
+  not_in_hw
+	action order 1: skbedit  priority :1 continue
+	 index 14 ref 1 bind 1
+
+filter protocol ipv6 pref 48007 flower chain 0 handle 0x5
+  eth_type ipv6
+  ip_proto udp
+  dst_port 123
+  skip_hw
+  not_in_hw
+	action order 1: skbedit  priority :1 continue
+	 index 15 ref 1 bind 1

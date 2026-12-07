@@ -10,8 +10,8 @@
     ramp-stream.py gen SECONDS CHANNELS   > raw S32_LE frames of the ramp (ramplib.py, shift 0)
     ramp-stream.py check CHANNELS         < raw S32_LE frames: checked as they come
 
-    python3 -I ramp-stream.py gen 3600 24 | aplay -D hw:N,0 -f S32_LE -c 24 -r 48000 -t raw
-    arecord -D hw:N,0 -f S32_LE -c 24 -r 48000 -t raw | python3 -I ramp-stream.py check 24
+    python3 -I ramp-stream.py gen 3600 32 | aplay -D hw:N,0 -f S32_LE -c 32 -r 48000 -t raw
+    arecord -D hw:N,0 -f S32_LE -c 32 -r 48000 -t raw | python3 -I ramp-stream.py check 32
 
 check skips the leading silence, then holds every frame to the next counter on
 every channel; silence after the last ramp frame is the end, not a defect. It

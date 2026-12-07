@@ -45,10 +45,10 @@ for suffix in ('seq_mismatch','late_timestamp','stream_interrupted','media_unloc
 a['crf_locked']=z['crf_locked']=1;a['crf_pdus']=0;z['crf_pdus']=5000
 for name,v in [('before',a),('after',z)]:
  (bench/f'media-{name}.txt').write_text(''.join(f'{k}={val}\n' for k,val in v.items()))
- (bench/f'stats-{name}.txt').write_text(''.join(f'tx_pri{q}: {100 if name=="after" else 0}\ntx_pri{q}_drop: 0\n' for q in range(8)))
+ (bench/f'stats-{name}.txt').write_text(''.join(f'tx_pri{q}: {100 if name=="after" and q>=4 else 0}\ntx_pri{q}_drop: 0\n' for q in range(8)))
 for name,content in [('duration.txt','10'),('speed.txt','1000'),('readback.txt','RESULT: PASS'),
  ('logread.txt',''),('ssh.log','Q8\n'*10),('iperf.json','{"end":{"sum_sent":{"bits_per_second":900000000}}}'),
- ('qdisc.txt','qdisc cbs 8001: parent 100:8 idleslope 59648 offload 1 ')]:
+ ('qdisc.txt','qdisc cbs 8001: parent 100:4 idleslope 59648 offload 1 ')]:
  (bench/name).write_text(content)
 spec=importlib.util.spec_from_file_location('stress',Path(__file__).with_name('check-q8-stress.py'))
 stress=importlib.util.module_from_spec(spec);spec.loader.exec_module(stress)

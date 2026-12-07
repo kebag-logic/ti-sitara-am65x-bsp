@@ -1,0 +1,57 @@
+--- a/drivers/usb/gadget/function/u_audio.c
++++ b/drivers/usb/gadget/function/u_audio.c
+@@ -76,6 +76,10 @@
+   spinlock_t lock; /* lock for control transfers */
+ 
+ };
++
++static bool diagnostics;
++module_param(diagnostics, bool, 0644);
++MODULE_PARM_DESC(diagnostics, "Record completion errors for newly bound gadgets");
+ 
+ struct uac_completion_diag {
+ 	u64 start_ns;
+@@ -165,7 +169,7 @@
+ static void uac_completion_note(struct snd_uac_chip *uac, unsigned int ep, int status)
+ {
+ 	unsigned long flags;
+-	if (!status)
++	if (!status || !uac->diag)
+ 		return;
+ 	spin_lock_irqsave(&uac->diag->lock, flags);
+ 	uac_diag_note(&uac->diag->ep[ep], status, ktime_get_ns());
+@@ -1247,14 +1251,17 @@
+ 		return -ENOMEM;
+ 	g_audio->uac = uac;
+ 	uac->audio_dev = g_audio;
+-	uac->diag = kvzalloc(sizeof(*uac->diag), GFP_KERNEL);
+-	if (!uac->diag) {
+-		kfree(uac);
+-		g_audio->uac = NULL;
+-		return -ENOMEM;
+-	}
+-	spin_lock_init(&uac->diag->lock);
+-	uac->diag->start_ns = ktime_get_ns();
++	if (diagnostics) {
++		uac->diag = kvzalloc(sizeof(*uac->diag), GFP_KERNEL);
++		if (!uac->diag) {
++			kfree(uac);
++			g_audio->uac = NULL;
++			return -ENOMEM;
++		}
++		spin_lock_init(&uac->diag->lock);
++		uac->diag->start_ns = ktime_get_ns();
++	}
++
+ 
+ 	params = &g_audio->params;
+ 	p_channels = params->p_channels;
+@@ -1483,6 +1490,8 @@
+ 
+ 	if (!err) {
+ 		char name[32];
++		if (!uac->diag)
++			return 0;
+ 		snprintf(name, sizeof(name), "uac2-card%d", card->number);
+ 		uac->diag_dir = debugfs_create_dir(name, NULL);
+ 		debugfs_create_file("completions", 0444, uac->diag_dir, uac, &uac_completions_fops);

@@ -1,0 +1,46 @@
+adp: use the link-up draw when MAAP readiness follows a link loss
+
+--- a/third_party/tsn-c-stack/include/adp.h
++++ b/third_party/tsn-c-stack/include/adp.h
+@@ -192,6 +192,8 @@
+ 
+ // Milan v1.2 5.6.3.5.1; Milan v1.2 5.6.3.5.2
+ void adp_set_enable(struct adp *a, bool enable);
++/* Re-enable after link loss once all source addresses have been reacquired. */
++void adp_enable_after_link_up(struct adp *a);
+ 
+ // IEEE 1722.1-2021 6.2.2.18
+ void adp_set_current_configuration(struct adp *a, uint16_t index);
+--- a/third_party/tsn-c-stack/src/adp.c
++++ b/third_party/tsn-c-stack/src/adp.c
+@@ -235,7 +235,7 @@
+ 	}
+ }
+ 
+-void adp_set_enable(struct adp *a, bool enable)
++static void set_enable(struct adp *a, bool enable, enum adp_draw draw)
+ {
+ 	if (reject_reentry()) {
+ 		return;
+@@ -253,10 +253,20 @@
+ 	a->link_up = a->ports->link_up(a->ports->ctx, a->interface);
+ 	port_active = false;
+ 	if (a->link_up) {
+-		leave_down(a, ADP_DRAW_STARTUP);                        // Milan v1.2 5.6.3.5.2
++		leave_down(a, draw);
+ 	} else {
+ 		a->state = ADP_STATE_DOWN;                              // Milan v1.2 5.6.3.5.1
+ 	}
++}
++
++void adp_set_enable(struct adp *a, bool enable)
++{
++	set_enable(a, enable, ADP_DRAW_STARTUP);
++}
++
++void adp_enable_after_link_up(struct adp *a)
++{
++	set_enable(a, true, ADP_DRAW_DELAY);
+ }
+ 
+ void adp_link_change(struct adp *a, bool up)

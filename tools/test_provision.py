@@ -15,8 +15,9 @@ class ProvisionTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for name in ['etc/network', 'etc/ssh', 'data', 'run']:
+        for name in ['etc/network', 'etc/ssh', 'etc/milan', 'data', 'run']:
             (self.root / name).mkdir(parents=True, exist_ok=True)
+        (self.root / 'etc/milan/entity.conf').write_bytes((ROOT / 'milan-linux/config/entity.conf').read_bytes())
         self.soc = self.root / 'soc-id'
         self.soc.write_text('123456abcdef')
         self.env = dict(os.environ, ROOT=str(self.root), SOC_ID_FILE=str(self.soc))
@@ -37,6 +38,8 @@ class ProvisionTests(unittest.TestCase):
             self.assertEqual(len(mac.split(':')), 6)
             self.assertEqual(int(mac[:2], 16) & 3, 2)
         self.assertEqual(fields['TDM8_USB0_IP'], "''")
+        model = dict(line.split('=', 1) for line in (ROOT / 'milan-linux/config/entity.conf').read_text().splitlines() if line and not line.startswith('#'))['entity_model_id'][2:].upper()
+        self.assertTrue(fields['TDM8_SERIAL'].strip("'").startswith(model + '-'))
 
     def test_owner_precedence_and_write_once(self):
         first = self.run_boot()
@@ -86,6 +89,22 @@ class ProvisionTests(unittest.TestCase):
         self.assertEqual((self.root / 'etc/network/interfaces').read_bytes(), network.read_bytes())
         self.assertEqual((self.root / 'etc/hostname').read_text(), 'bosphorus-owner\n')
         self.assertFalse((self.root / 'data/etc/ssh/authorized_keys').exists())
+
+    def test_hostname_alone(self):
+        (self.root / 'data/etc').mkdir()
+        (self.root / 'data/etc/hostname').write_text('bosphorus-owner\n')
+        self.run_boot('hostname')
+        self.assertEqual((self.root / 'etc/hostname').read_text(), 'bosphorus-owner\n')
+        self.assertFalse((self.root / 'run/avb/identity.env').exists())
+        self.assertFalse((self.root / 'data/etc/ssh').exists())
+
+    def test_hostname_before_syslogd(self):
+        # Buildroot's S01syslogd: syslogd tags each line with the hostname it started with
+        init = SCRIPT.parents[2] / 'etc/init.d'
+        early = [p.name for p in init.iterdir()
+                 if p.name < 'S01syslogd' and '/usr/sbin/bridge-provision.sh hostname' in p.read_text()]
+        self.assertEqual(early, ['S00hostname'])
+        self.assertTrue((init / 'S00hostname').stat().st_mode & 0o111)
 
     def test_ssh_without_writable_data(self):
         unavailable = self.root / 'unavailable'

@@ -1,0 +1,8 @@
+#!/bin/sh
+# BusyBox supplies the same environment as an interfaces stanza hook.
+[ "${IFACE:-}/${ADDRFAM:-}" = eth0/inet ] || exit 0
+[ -e /proc/device-tree/bus@f0000/ethernet@8000000/ti,tx-dma-strict-priority ] || exit 0
+case "$1" in
+prepare|complete|abort) exec /etc/init.d/S95avb "$1-ifup" ;;
+*) exit 1 ;;
+esac

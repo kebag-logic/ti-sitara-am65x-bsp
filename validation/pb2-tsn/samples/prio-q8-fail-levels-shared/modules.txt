@@ -1,0 +1,2 @@
+ti_k3_r5_remoteproc 32768 0 - Live 0x0000000000000000
+snd_soc_kl_tdm8_dummy 12288 1 - Live 0x0000000000000000

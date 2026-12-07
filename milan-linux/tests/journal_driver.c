@@ -28,7 +28,7 @@ static enum nvm_apply settle(void *ctx) { (void)ctx; return NVM_APPLIED; }
 static int rollback(void *ctx, enum nvm_walk w) { (void)ctx; (void)w; return 0; }
 static void report(const char *s) { puts(s); }
 uint32_t milan_nvm_entity_id_lo = 0xfe000002u, milan_nvm_entity_id_hi = 0x020000ffu;
-uint32_t milan_nvm_model_id_lo = 0xee031384u, milan_nvm_model_id_hi = 0x001bc5bbu;
+uint32_t milan_nvm_model_id_lo = MILAN_NVM_SHAPE_MODEL_ID_LO, milan_nvm_model_id_hi = MILAN_NVM_SHAPE_MODEL_ID_HI;
 int main(int argc, char **argv)
 {
 	if (argc != 2) return 2;

@@ -6,8 +6,9 @@
 # Host test of the login confinement (avb-cgroup.sh), on a procfs and a
 # cgroup2 tree of its own, with mount, ionice and taskset that only record:
 #
-#   - setup makes "sessions" on CPU 0 (cpu.weight 20, half the RAM, 1024
-#     tasks) and "system" on CPU 0; moves sshd's listener and every process of
+#   - setup makes "sessions" on CPU 0 (cpu.weight 100, half the RAM, 1024
+#     tasks), "system" on CPU 0 and "bulk" on every CPU at cpu.weight 10;
+#     moves sshd's listener and every process of
 #     a login (under the listener, or led by getty, login or a shell) into
 #     sessions, the other daemons into system; leaves init, the kernel's
 #     threads, its own parents, the real-time processes and the Milan daemons
@@ -16,8 +17,14 @@
 #   - daemons takes a login's shell back to the root cgroup with the CPUs it
 #     had and the I/O class of no login, and fails when it cannot;
 #   - check passes a confined board, a login's process that exits while it
-#     runs not counted, and fails one where a login, sshd's listener or a
-#     Milan daemon is out of place;
+#     runs not counted, and an ssh login's load worker in bulk on bulk's
+#     CPUs (avb-management.sh exec) accepted, a load's four workers pinned one
+#     to each CPU and an unrestricted server beside them accepted, and fails
+#     one where a login, sshd's listener or a Milan daemon is out of place, a
+#     bulk worker beyond bulk's CPUs, bulk workers all held to the sessions'
+#     CPU 0, sessions or bulk has another weight, or bulk is not on
+#     every CPU the root has (restricted, or no effective list);
+#   - groups with AVB_CGROUPS=no makes nothing and says so, exit 1;
 #   - post-build.sh starts the serial console's getty in sessions, once;
 #   - S95avb, avb-gptp.sh, the control relay and milan-bridge.sh leave a
 #     login's cgroup before they start anything.
@@ -82,12 +89,15 @@ board() { # <boot|confined> [mounted]
 	[ "${2:-1}" = 1 ] && echo "cgroup2 $T/cg cgroup2 rw,nosuid,nodev,noexec,relatime,nsdelegate 0 0" > "$T/proc/mounts"
 	[ "${2:-1}" = 1 ] || : > "$T/proc/mounts"
 	echo "MemTotal:         491520 kB" > "$T/proc/meminfo"
+	echo 0-3 > "$T/cg/cpuset.cpus.effective"
 	if [ "$1" = confined ]; then
 		S=/sessions Y=/system
-		mkdir -p "$T/cg/sessions" "$T/cg/system"
+		mkdir -p "$T/cg/sessions" "$T/cg/system" "$T/cg/bulk"
 		echo "+cpuset +cpu +memory +pids" > "$T/cg/cgroup.subtree_control"
 		echo 0 > "$T/cg/sessions/cpuset.cpus.effective"
-		echo 20 > "$T/cg/sessions/cpu.weight"
+		echo 0-3 > "$T/cg/bulk/cpuset.cpus.effective"
+		echo 10 > "$T/cg/bulk/cpu.weight"
+		echo 100 > "$T/cg/sessions/cpu.weight"
 		echo 251658240 > "$T/cg/sessions/memory.max"
 		echo 1024 > "$T/cg/sessions/pids.max"
 	else
@@ -157,9 +167,10 @@ esac
 v="$(cat "$T/cg/sessions/cpuset.cpus" 2>/dev/null) $(cat "$T/cg/sessions/cpu.weight" 2>/dev/null)"
 v="$v $(cat "$T/cg/sessions/memory.max" 2>/dev/null) $(cat "$T/cg/sessions/pids.max" 2>/dev/null)"
 v="$v $(cat "$T/cg/system/cpuset.cpus" 2>/dev/null)"
-[ "$v" = "0 20 251658240 1024 0" ] &&
-	ok "setup: sessions on CPU 0, weight 20, half of 480 MiB, 1024 tasks; system on CPU 0" ||
-	bad "setup: sessions cpus/weight/memory/pids, system cpus: '$v'"
+v="$v $(cat "$T/cg/bulk/cpuset.cpus" 2>/dev/null) $(cat "$T/cg/bulk/cpu.weight" 2>/dev/null)"
+[ "$v" = "0 100 251658240 1024 0 0-3 10" ] &&
+	ok "setup: sessions on CPU 0, weight 100, half of 480 MiB, 1024 tasks; system on CPU 0; bulk on CPUs 0-3, weight 10" ||
+	bad "setup: sessions cpus/weight/memory/pids, system cpus, bulk cpus/weight: '$v'"
 s=$(procs_of "$T/cg/sessions")
 [ "$s" = "120 400 401 500 600" ] && ok "setup: sshd's listener, the ssh login, getty and a console shell into sessions" ||
 	bad "setup: sessions holds '$s', not '120 400 401 500 600'"
@@ -173,6 +184,35 @@ n=$(grep -c '^ionice -c 3 -p ' "$T/ops.log")
 [ "$n" = 5 ] && ok "setup: idle I/O class for the five session processes" || bad "setup: $n ionice -c 3 calls"
 grep -q "200 milan-ctrld stays" "$T/out" && grep -q "210 milan-mediad stays" "$T/out" &&
 	grep -q "220 flexptpd stays" "$T/out" && ok "setup: says which daemons stay" || bad "setup: output $(say)"
+
+# The sweep's pipeline can list its own transient children. Synchronize at
+# the end of enumeration, then model cgroup.procs rejecting their stale PIDs.
+board confined
+mkp 701 awk 1 1 / 0
+mkp 702 sh 120 400 / 0
+mkdir -p "$T/snapshot" "$T/cg/system/cgroup.procs" "$T/cg/sessions/cgroup.procs"
+real_awk=$(command -v awk)
+cat > "$T/snapshot/awk" <<EOF
+#!/bin/sh
+"$real_awk" "\$@" || exit 1
+case "\$2" in sshd=*) rm -r "\$AVB_PROC/701" "\$AVB_PROC/702" ;; esac
+EOF
+chmod +x "$T/snapshot/awk"
+if PATH="$T/snapshot:$PATH" run "$T/avb.env" setup &&
+   [ ! -e "$T/proc/701" ] && [ ! -e "$T/proc/702" ]; then
+	ok "setup: processes that exit after the snapshot need no placement"
+else
+	bad "setup: exited processes failed placement: $(say)"
+fi
+for grp in system sessions; do
+	case "$grp" in system) parent=1 ;; sessions) parent=120 ;; esac
+	mkp 701 worker "$parent" 1 / 0
+	if run "$T/avb.env" setup || ! grep -q "701 worker refuses $grp" "$T/out"; then
+		bad "setup: refused move of a live $grp process must fail: $(say)"
+	else
+		ok "setup: refused move of a live $grp process fails"
+	fi
+done
 
 # --- setup with the switch off ---
 board boot 0
@@ -189,6 +229,20 @@ if run "$T/avb.env" exec sessions sh -c 'echo ran' && grep -qx ran "$T/out" &&
 	ok "exec sessions: the command runs in sessions, idle I/O"
 else
 	bad "exec sessions: $(say) procs '$(procs_of "$T/cg/sessions")' ops $(tr '\n' ';' < "$T/ops.log")"
+fi
+# exec-required is used by sshd. Even a successful cgroup.procs write
+# needs a matching procfs readback before the listener can fork.
+mkp 302 avb-cgroup.sh 1 302 /sessions 0
+if run "$T/avb.env" exec-required sessions sh -c 'echo ran' && grep -qx ran "$T/out"; then
+	ok "placed service runs in sessions"
+else
+	bad "service placement: $(say)"
+fi
+echo '0::/' > "$T/proc/302/cgroup"
+if run "$T/avb.env" exec-required sessions sh -c 'echo ran' || grep -qx ran "$T/out"; then
+	bad "service escaped sessions"
+else
+	ok "service inhibited on refused placement"
 fi
 rm -rf "$T/cg/sessions"
 if run "$T/avb.env" exec sessions sh -c 'echo ran' && grep -qx ran "$T/out"; then
@@ -270,6 +324,107 @@ if ! run "$T/avb.env" check && grep -q "FAIL  210 milan-mediad in /sessions" "$T
 	ok "check: milan-mediad in sessions fails"
 else
 	bad "check: milan-mediad in sessions passed: $(say)"
+fi
+board confined
+echo 20 > "$T/cg/sessions/cpu.weight"
+if ! run "$T/avb.env" check && grep -q "FAIL  sessions' limits: cpu.weight '20'" "$T/out"; then
+	ok "check: sessions at 3.96.11's cpu.weight 20 fails"
+else
+	bad "check: sessions at cpu.weight 20 passed: $(say)"
+fi
+board confined
+rm -rf "$T/cg/bulk"
+if ! run "$T/avb.env" check && grep -q "FAIL  bulk at cpu.weight 'no bulk group', not 10" "$T/out"; then
+	ok "check: no bulk group fails"
+else
+	bad "check: no bulk group passed: $(say)"
+fi
+board confined
+echo 0 > "$T/cg/bulk/cpuset.cpus.effective"
+if ! run "$T/avb.env" check && grep -q "FAIL  bulk on CPU '0', not every CPU the root has ('0-3')" "$T/out"; then
+	ok "check: bulk at weight 10 but on CPU 0 alone fails"
+else
+	bad "check: bulk restricted to CPU 0 passed: $(say)"
+fi
+board confined
+rm "$T/cg/bulk/cpuset.cpus.effective"
+if ! run "$T/avb.env" check && grep -q "FAIL  bulk on CPU 'none'" "$T/out"; then
+	ok "check: bulk without an effective CPU list fails"
+else
+	bad "check: bulk without cpuset.cpus.effective passed: $(say)"
+fi
+# a load worker an ssh login started through avb-management.sh exec: in bulk
+# on bulk's CPUs, beside its shell in sessions
+board confined
+mkp 403 iperf3 401 400 /bulk 0-3
+if run "$T/avb.env" check && grep -q "ok    5 processes of logins, all in sessions on CPU 0 but 1 bulk workers on CPU 0-3" "$T/out"; then
+	ok "check: an ssh login's iperf3 in bulk on CPUs 0-3 (avb-management.sh exec) passes"
+else
+	bad "check: an ssh login's bulk worker failed: $(say)"
+fi
+mkp 404 stress 401 400 / 0-3
+if ! run "$T/avb.env" check && grep -q "FAIL  404 stress, a login's, in /$" "$T/out" && ! grep -q "403 iperf3" "$T/out"; then
+	ok "check: beside that bulk worker, a login's process escaped to the root cgroup still fails"
+else
+	bad "check: an escaped login process beside a bulk worker: $(say)"
+fi
+board confined
+mkp 403 iperf3 401 400 /bulk 0
+if ! run "$T/avb.env" check &&
+	grep -q "FAIL  the logins' 1 bulk workers may run on CPU 0 alone, the sessions' (CPU 0), not across bulk's 0-3" "$T/out"; then
+	ok "check: a bulk worker held to CPU 0 (its login's CPU) fails"
+else
+	bad "check: a bulk worker held to the sessions' CPU 0 passed: $(say)"
+fi
+board confined
+mkp 403 iperf3 401 400 /bulk 0
+mkp 404 iperf3 401 400 /bulk 0
+if ! run "$T/avb.env" check && grep -q "FAIL  the logins' 2 bulk workers may run on CPU 0 alone" "$T/out"; then
+	ok "check: two bulk workers both held to CPU 0 fail"
+else
+	bad "check: two bulk workers held to CPU 0 passed: $(say)"
+fi
+# a qualified load (stress/reconnect-board-load.py): one busy worker pinned to
+# each CPU, all in bulk; beside them an unrestricted iperf3 server
+board confined
+for core in 0 1 2 3; do mkp $((470 + core)) sh 401 401 /bulk "$core"; done
+if run "$T/avb.env" check && grep -q "ok    8 processes of logins, all in sessions on CPU 0 but 4 bulk workers on CPU 0-3" "$T/out"; then
+	ok "check: a load's four workers in bulk, one pinned to each CPU, pass"
+else
+	bad "check: a load's four per-CPU bulk workers failed: $(say)"
+fi
+mkp 403 iperf3 401 400 /bulk 0-3
+if run "$T/avb.env" check && grep -q "but 5 bulk workers on CPU 0-3" "$T/out"; then
+	ok "check: those four and an unrestricted iperf3 server in bulk pass"
+else
+	bad "check: four per-CPU workers and an iperf3 server failed: $(say)"
+fi
+mkp 404 stress 401 400 / 0-3
+if ! run "$T/avb.env" check && grep -q "FAIL  404 stress, a login's, in /$" "$T/out" && ! grep -q "47[0-3] sh" "$T/out"; then
+	ok "check: beside them, a login's process escaped to the root cgroup still fails (and only it)"
+else
+	bad "check: an escaped login process beside the per-CPU workers: $(say)"
+fi
+board confined
+for core in 0 1 2 3; do mkp $((470 + core)) sh 401 401 /bulk "$core"; done
+echo 0 > "$T/cg/bulk/cpuset.cpus.effective"
+if ! run "$T/avb.env" check && grep -q "FAIL  bulk on CPU '0', not every CPU the root has ('0-3')" "$T/out"; then
+	ok "check: the per-CPU workers in a bulk group restricted to CPU 0 fail (the group)"
+else
+	bad "check: per-CPU workers in a bulk restricted to CPU 0 passed: $(say)"
+fi
+board confined
+mkp 403 iperf3 401 400 /bulk 2-5
+if ! run "$T/avb.env" check && grep -q "FAIL  403 iperf3, a login's bulk worker, may run on CPU 2-5, not within bulk's 0-3" "$T/out"; then
+	ok "check: a bulk worker on CPUs beyond bulk's fails"
+else
+	bad "check: a bulk worker beyond bulk's CPUs passed: $(say)"
+fi
+board confined
+if ! run "$T/avb-no.env" groups && grep -q "AVB_CGROUPS=no, no groups made" "$T/out"; then
+	ok "groups with AVB_CGROUPS=no: said, exit 1"
+else
+	bad "groups with AVB_CGROUPS=no: $(say)"
 fi
 board confined 0
 if ! run "$T/avb.env" check; then ok "check: no cgroup2 fails"; else bad "check: no cgroup2 passed"; fi

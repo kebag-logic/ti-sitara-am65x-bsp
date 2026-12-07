@@ -15,7 +15,7 @@ modprobe libcomposite
 mkdir -p /sys/kernel/config/usb_gadget/g
 echo 0x1d6b > /sys/kernel/config/usb_gadget/g/idVendor  # Linux Foundation
 echo 0x0104 > /sys/kernel/config/usb_gadget/g/idProduct # Multifunction Composite Gadget
-echo 0x0100 > /sys/kernel/config/usb_gadget/g/bcdDevice # v1.0.0
+/usr/sbin/usb-bcd-device /etc/os-release > /sys/kernel/config/usb_gadget/g/bcdDevice || exit 1
 echo 0x0300 > /sys/kernel/config/usb_gadget/g/bcdUSB    # USB 3.0
 echo 0x01 > /sys/kernel/config/usb_gadget/g/bDeviceClass
 echo 0x02 > /sys/kernel/config/usb_gadget/g/bDeviceSubClass
@@ -28,6 +28,12 @@ echo "Bosphorus" > /sys/kernel/config/usb_gadget/g/strings/0x409/product
 
 # Audio (UAC2)
 mkdir -p /sys/kernel/config/usb_gadget/g/functions/uac2.usb0
+# Select completion recording before binding the audio function.
+if [ -w /sys/module/u_audio/parameters/diagnostics ]; then
+	enabled=N
+	[ ! -x /usr/sbin/avb-diag ] || ! /usr/sbin/avb-diag enabled || enabled=Y
+	echo "$enabled" > /sys/module/u_audio/parameters/diagnostics || exit 1
+fi
 echo 0xff > /sys/kernel/config/usb_gadget/g/functions/uac2.usb0/c_chmask
 echo 96000 > /sys/kernel/config/usb_gadget/g/functions/uac2.usb0/c_srate
 echo 3 > /sys/kernel/config/usb_gadget/g/functions/uac2.usb0/c_ssize

@@ -8,7 +8,7 @@ SRP admits each declared Talker's bandwidth, and the sum is the idle slope of th
 creates; here run-netns-shaper.sh creates it on veth0 (software, offload 0), at a marker rate no step expects.
 
 Steps: nothing declared, so the slope is 0; a PROBE_TX_COMMAND to STREAM_OUTPUT 0 declares it (16576 kb/s, Milan
-v1.2 Table 4.4); to the four others too (59648 kb/s in all). At each step the qdisc's idle slope, send slope and
+v1.2 Table 4.4); to the four others too (71936 kb/s in all). At each step the qdisc's idle slope, send slope and
 credits (Annex L, 1522-octet frames, the -L 1000 link) must match the idle slope milan-ctrld published. Then a
 Listener Ready licenses source 0: the slope already carries its bandwidth, and licensing leaves it as it was. Last,
 the Listener leaves and the probes' answers age out (15 s, acmp.c acmp_declaring), so every declaration is withdrawn
@@ -25,6 +25,9 @@ import json
 import os
 import socket
 import struct
+import runpy
+from pathlib import Path as _ExitPath
+wait_exit = runpy.run_path(str(_ExitPath(__file__).with_name("process_exit.py")))["wait_exit"]
 import subprocess
 import sys
 import time
@@ -36,8 +39,8 @@ import srp  # noqa: E402
 PARENT = "100:2"
 LINK_KBPS = 1_000_000
 MAX_FRAME_OCTETS = 1522
-# Milan v1.2 Table 4.4 at 48 kHz, class A: AAF PCM32 8 channels, 8, 4, 4, and CRF
-SOURCE_KBPS = (16576, 16576, 10432, 10432, 5632)
+# Milan v1.2 Table 4.4 at 48 kHz, class A: AAF PCM32 8 channels each, and CRF
+SOURCE_KBPS = (16576, 16576, 16576, 16576, 5632)
 
 
 def cbs_of(dev: str) -> dict | None:
@@ -156,7 +159,7 @@ def main() -> int:
     finally:
         mrp.stop = True
         proc.terminate()
-        proc.wait(5)
+        wait_exit(proc, 5)
         log.close()
         try:
             os.unlink("/dev/shm" + shm)

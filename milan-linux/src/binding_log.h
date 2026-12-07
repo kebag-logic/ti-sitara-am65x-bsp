@@ -48,6 +48,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "thread_end.h"
+
 #define BINDING_LOG_SLOT 64u            // octets a record's slot takes in the file
 #define BINDING_LOG_PAYLOAD 20u         // ACMP_BINDING_BYTES
 #define BINDING_LOG_MAX_SINKS 32u       // a bit a sink of the writer's masks
@@ -68,10 +70,12 @@ struct binding_log {
 	uint64_t write_errors;
 	int64_t worst_ns;               // the longest durable write
 	// the writer (binding_log_start): the records posted and not yet written, a sink's newest only
+	bool diagnostics;
 	bool started;
 	bool stop;
 	bool writing;                   // the writer holds a record it has not written
 	pthread_t writer;
+	struct thread_end writer_end;   // the writer has ended (binding_log_close_within)
 	pthread_mutex_t mu;             // priority inheritance: the loop never waits behind a preempted writer
 	pthread_cond_t cv;
 	uint32_t posted;                // a bit a sink with a record waiting
@@ -92,6 +96,13 @@ int binding_log_open(struct binding_log *l, const char *path, uint64_t model_id,
 // Stop the writer, if it runs, once it has written every record posted; then
 // close the file.
 void binding_log_close(struct binding_log *l);
+// The same, waiting at most budget_ms for the writer: 0 when it ended and the
+// file is closed; -ETIMEDOUT when it did not (a sync the medium holds), and
+// the writer goes on with the file until the process exits (milan-ctrld's
+// exit: a record it has not synced is lost as a power cut would lose it).
+// Either way the writer is detached, so l must outlive the process (static;
+// thread_end.h) and is not opened again.
+int binding_log_close_within(struct binding_log *l, unsigned budget_ms);
 
 // The binding of sink, on the medium when this returns 0; -errno otherwise.
 // It blocks for the medium's write, however long that is: the writer's, and

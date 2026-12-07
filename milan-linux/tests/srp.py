@@ -14,7 +14,7 @@ entity declares against IEEE 802.1Q-2018 clause 35 and Milan v1.2 4.3.3:
            4.3.3.1); then one Talker Advertise for every STREAM_OUTPUT probed:
            stream_id the MAC then the index, destination MAAP base + n,
            VID 2, and the TSpec of Milan v1.2 Table 4.4 for its format
-           (8 channels 217, 4 channels 121, CRF 29; MaxIntervalFrames 1;
+           (8 channels 217, CRF 29; MaxIntervalFrames 1;
            priority 3, rank 1), and the admitted idle slope in the datapath
            block; the SR class A Domain (6, 3, 2)
   licence  no source licensed before a Listener Ready; a Listener Ready
@@ -42,6 +42,9 @@ import argparse
 import os
 import socket
 import struct
+import runpy
+from pathlib import Path as _ExitPath
+wait_exit = runpy.run_path(str(_ExitPath(__file__).with_name("process_exit.py")))["wait_exit"]
 import subprocess
 import sys
 import threading
@@ -62,7 +65,7 @@ NEW, JOIN_IN, IN, JOIN_MT, MT, LV = range(6)
 DECLARED = (NEW, JOIN_IN, JOIN_MT)
 READY = 2
 # the TSpec Table 4.4 gives each STREAM_OUTPUT of the 4x4 model
-TSPECS = {0: 217, 1: 217, 2: 121, 3: 121, 4: 29}
+TSPECS = {0: 217, 1: 217, 2: 217, 3: 217, 4: 29}
 PRIORITY_AND_RANK = 0x70
 # the peer's Talker for STREAM_INPUT 0: the latency the bridge accumulated, and, declared Failed, its failure
 PEER_LATENCY_NS = 100000
@@ -362,7 +365,7 @@ def check_talker_failed(g, a, wire, mrp: Mrp, gptp_name: str, eid: int, mac: int
     finally:
         proc.terminate()
         try:
-            proc.wait(5)
+            wait_exit(proc, 5)
         except subprocess.TimeoutExpired:
             proc.kill()
         ctl.stop = True
@@ -517,8 +520,8 @@ def main() -> int:
         g.check("datapath: every probed source declared, none licensed without a Listener Ready",
                 all("declared:1 " in dp.get(f"source{n}", "") + " " and "licensed:0" in dp.get(f"source{n}", "")
                     for n in range(5)), str([dp.get(f"source{n}") for n in range(5)]))
-        g.check("datapath: the idle slope of the five declared talkers, Milan v1.2 4.3.3.2 (2 x 16576 + 2 x 10432 "
-                "+ 5632 kb/s)", dp.get("idle_slope_bps") == str(2 * 16576000 + 2 * 10432000 + 5632000),
+        g.check("datapath: the idle slope of the five declared talkers, Milan v1.2 4.3.3.2 (4 x 16576 "
+                "+ 5632 kb/s)", dp.get("idle_slope_bps") == str(4 * 16576000 + 5632000),
                 str(dp.get("idle_slope_bps")))
         dom = mrp.wait(MSRP, lambda v: v["attr"] == DOMAIN and declared(v), 3.0, t0)
         g.check("MSRP: the SR class A Domain declared (class 6, priority 3, VID 2; 802.1Q-2018 35.2.2.8.7)",
@@ -692,7 +695,7 @@ def main() -> int:
                 and all("vlan:5 " in dp.get(f"source{n}", "") for n in range(5)),
                 f"{dp.get('sr_adopted')} {dp.get('sr_vid')} {[dp.get(f'source{n}') for n in range(5)]}")
         proc.terminate()
-        proc.wait(5)
+        wait_exit(proc, 5)
         check_talker_failed(g, a, wire, mrp, gptp_name, eid, mac)
     finally:
         if proc.poll() is None:

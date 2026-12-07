@@ -22,6 +22,7 @@ static bool last_mr;
 static unsigned last_seq;
 static bool dropped;
 static unsigned attempts;
+static uint64_t idle_under;
 static struct media_clock clock_source;
 
 static struct milan_counters *counters(void)
@@ -39,10 +40,10 @@ int64_t test_sleep(const struct gptp_time *clk, int64_t target)
 {
 	(void)clk;
 	assert(++sleeps < 1000);
-	if (mode >= 6 && sleeps == 39) {
+	if (mode >= 6 && mode < 9 && sleeps == 39) {
 		media_clock_follow(&clock_source, MEDIA_CLOCK_INTERNAL, NULL, target);
 	}
-	if (sleeps == 40) {
+	if (mode < 9 && sleeps == 40) {
 		// Forward step, backwards during sleep, or backwards before sleep.
 		now_ns = target + (mode % 3 == 0 ? 100000000 : -100000000);
 		return mode % 3 == 2 ? 100000000 : 0;
@@ -65,7 +66,7 @@ int test_send(int fd, struct mmsghdr *msgs, unsigned n, int flags)
 	assert(counters()->value[MILAN_SO_STREAM_STOP] == 0);
 	assert(counters()->value[MILAN_SO_FRAMES_TX] == packets);
 	assert(seq == (uint8_t)attempts++);
-	if (sleeps > 40 && !dropped) {
+	if (mode < 9 && sleeps > 40 && !dropped) {
 		dropped = true;
 		assert(counters()->value[MILAN_SO_MEDIA_RESET] == 0);
 		return -1; // the reset is still owed after a failed transmission
@@ -75,13 +76,17 @@ int test_send(int fd, struct mmsghdr *msgs, unsigned n, int flags)
 	}
 	last_seq = seq;
 	last_mr = mr_bit;
-	if (++packets == (subject->cfg.crf ? 12u : 64u)) {
+	if (mode == 9 && packets == 100)
+		idle_under = media_diag_read(0, MEDIA_TX_RING_UNDER).count;
+	if (mode == 9 && packets == 120)
+		assert(media_diag_read(0, MEDIA_TX_RING_UNDER).count == idle_under);
+	if (++packets == (mode == 9 ? 128u : subject->cfg.crf ? 12u : 64u)) {
 		atomic_store(&subject->stop, true);
 	}
 	return 1;
 }
 
-static long available(struct audio_src *s) { (void)s; return 0; }
+static long available(struct audio_src *s) { (void)s; return mode == 9 && sleeps == 0 ? 6 : 0; }
 static long read_audio(struct audio_src *s, int32_t *p, unsigned n)
 {
 	(void)s;
@@ -92,7 +97,8 @@ static int set_pitch(struct audio_src *s, long p) { (void)s; (void)p; return 0; 
 
 int main(void)
 {
-	for (mode = 0; mode < 9; ++mode) {
+	media_diagnostics = true;
+	for (mode = 0; mode < 10; ++mode) {
 		struct audio_src src = {.avail = available, .read = read_audio, .set_pitch = set_pitch,
 			.channels = 1, .pitch_min = 999000, .pitch_max = 1001000};
 		struct milan_dp dp = {.n_sources = 1};
@@ -102,7 +108,7 @@ int main(void)
 		struct gptp_time clk = {0};
 		struct talker tk = {.cfg = {.src = &src, .dp = &dp, .clk = &clk,
 			.n_streams = 1, .channels = {1}, .usb_channels = 1, .frames_per_pdu = 6,
-			.lead_ns = 125000, .level_max = 288}};
+			.lead_ns = 125000, .level_max = 288, .level_target = mode == 9 ? 6u : 0u}};
 		struct report rep = {0};
 		media_clock_init(&tk.clock);
 		media_clock_init(&clock_source);
@@ -128,6 +134,11 @@ int main(void)
 			mode, packets, transitions, counters()->value[MILAN_SO_MEDIA_RESET],
 			counters()->value[MILAN_SO_STREAM_START], counters()->value[MILAN_SO_STREAM_STOP]);
 		fflush(stdout);
+		if (mode == 9) {
+			assert(packets == 128 && !dropped && transitions == 0);
+			assert(idle_under > 0);
+			continue;
+		}
 		assert(packets == (tk.cfg.crf ? 12u : 64u));
 		assert(dropped);
 		assert(transitions == 1);

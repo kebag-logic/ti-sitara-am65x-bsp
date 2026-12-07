@@ -56,7 +56,7 @@ Npcap is the separate capture prerequisite for the controller, not a USB network
    Capture both-way ADP/ACMP multicast and AECP unicast on the USB adapter; IP ping alone cannot prove this.
 
    Avoid another active network route/interface masking a broken USB path.
-6. Verify 24-channel 48 kHz S32_LE audio in both directions and run the existing bit-exact USB-hour procedure with the controller and normal control traffic active.
+6. Verify 32-channel 48 kHz S32_LE audio in both directions and run the existing bit-exact USB-hour procedure with the controller and normal control traffic active.
 
    Before any stream bind, read both formats, adapt the listener to the talker, read back, and restore the original after the test.
 
@@ -64,7 +64,7 @@ Npcap is the separate capture prerequisite for the controller, not a USB network
 
 Failure triage: record driver store, descriptor and SetupAPI evidence before making changes.
 
-VID/PID remain the development values, while bcdDevice is bumped to 0x0101 to separate the descriptor revision.
+VID/PID retain the development values. PB2 derives bcdDevice from the image minor and patch at boot, as described in README.md.
 
 A stale cached device or previous third-party driver association is not a successful fresh-install test.
 

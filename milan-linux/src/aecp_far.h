@@ -83,7 +83,6 @@ struct aecp_far {
 	struct aecp_far_config cfg;
 	struct softfab *fab;
 	const struct milan_dp *dp;
-	const struct milan_media *media;            // NULL until milan-mediad publishes it
 	struct milan_media media_copy;
 	bool media_valid;
 	bool link_up, gptp_locked, as_capable;

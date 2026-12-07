@@ -1,0 +1,32 @@
+8 RX rings available
+Total 9 rules
+Filter: 14
+ VLAN: 0x6000 mask: 0x1fff
+ Action: Direct to queue 0
+Filter: 15
+ Ethertype: 0x22f0 mask: 0x0
+ VLAN: 0x6000 mask: 0x1fff
+ Action: Direct to queue 2
+Filter: 16
+ Ethertype: 0x88f7 mask: 0x0
+ Action: Direct to queue 5
+Filter: 17
+ Ethertype: 0x22ea mask: 0x0
+ Action: Direct to queue 6
+Filter: 18
+ Ethertype: 0x88f5 mask: 0x0
+ Action: Direct to queue 6
+Filter: 19
+ Ethertype: 0x22f0 mask: 0x0
+ Action: Direct to queue 4
+Filter: 20
+ Ethertype: 0x800 mask: 0x0
+ VLAN: 0x2000 mask: 0x1fff
+ Action: Direct to queue 7
+Filter: 21
+ Ethertype: 0x86dd mask: 0x0
+ VLAN: 0x2000 mask: 0x1fff
+ Action: Direct to queue 7
+Filter: 22
+ Ethertype: 0x88f6 mask: 0x0
+ Action: Direct to queue 6

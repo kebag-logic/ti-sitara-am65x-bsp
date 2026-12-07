@@ -1,0 +1,58 @@
+#!/bin/sh
+
+# SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+# SPDX-License-Identifier: Apache-2.0
+
+# Usage: S97milan-obs {start|stop|restart|status}.
+# The outside observer: PRU0 and PRU1 sample the cores' interrupt state and
+# and USB/audio. The persistent diagnostics setting selects all probes.
+DEFAULTS=${MILAN_OBS_DEFAULTS:-/etc/milan-obs/milan-obs.env}
+BIN=${MILAN_OBS_BIN:-/usr/sbin/milan-obs}
+RUN=${MILAN_OBS_RUN:-/run/milan-obs}
+export MILAN_OBS_RUN=$RUN
+[ ! -r "$DEFAULTS" ] || . "$DEFAULTS"
+PIDF=$RUN/cpustated.pid
+
+cpustated_up() {
+	# it pins itself to the CPUs (and fails if it cannot)
+	"$BIN" cpustated -p "${MILAN_OBS_CPUSTATE_PERIOD_US:-1000}" -c "${MILAN_OBS_CPUSTATE_CPUS:-0}" \
+		< /dev/null > /dev/null 2>&1 &
+	echo $! > "$PIDF"
+}
+
+start() {
+	if ! "${AVB_DIAG_BIN:-/usr/sbin/avb-diag}" enabled; then
+		echo "milan-obs: diagnostics off"
+		return 0
+	fi
+	mkdir -p "$RUN"
+	# shellcheck disable=SC2086 # options, split on purpose
+	"$BIN" start $MILAN_OBS_START_ARGS || return 1
+	cpustated_up
+}
+
+stop() {
+	if [ -r "$PIDF" ]; then
+		kill "$(cat "$PIDF")" 2> /dev/null
+		rm -f "$PIDF"
+	fi
+	[ -e "$RUN/found" ] || return 0
+	"$BIN" stop
+}
+
+case "$1" in
+start) start ;;
+stop) stop ;;
+restart)
+	stop
+	start
+	;;
+status)
+	[ -e "$RUN/found" ] || { echo "milan-obs: not running"; exit 3; }
+	"$BIN" summary
+	;;
+*)
+	echo "usage: $0 {start|stop|restart|status}" >&2
+	exit 1
+	;;
+esac

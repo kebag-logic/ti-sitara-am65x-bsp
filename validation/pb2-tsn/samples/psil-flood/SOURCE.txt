@@ -1,0 +1,21 @@
+Real output of the B5 flood commands, for test-grade-psil.py.
+
+iperf-520[123].json: test-strict-psil.sh's client command
+  iperf3 -c PEER -u -b 200M -l 1472 -t 3 -p PORT -J --get-server-output
+against the peer servers BOARD-CHECK B5 starts (iperf3 -s -p PORT -D), the
+three clients at once; iperf 3.21 (the BSP's, built from its source tarball,
+sha256 656e4405ebd620121de7ceca3eaf43a88f79ea1b857d041a6a0b1314801acdd8)
+on loopback. The receiver's numbers are in the client's end.sum_received;
+the server's own text is in server_output_text.
+iperf-json-server.json: the same client against a server run with -J
+(iperf3 -s -J -1): server_output_json, whose end.sum reads 0 bytes, 0 b/s
+in 3.21; end.sum_received is the receiver's.
+Re-indented; start.system_info replaced by "Linux".
+
+filters.txt, filters-after.txt: "tc -s filter show dev IF egress" of the
+bench's two egress filters (pref 90: udp dst port 5202, skb priority 7;
+pref 91: udp dst port 5203, priority 4, as test-strict-psil.sh's steer()
+installs them; the bytecode is what tcpdump -ddd prints for "udp dst port
+N"), iproute2 7.3.0, on a dummy device in a private network namespace,
+before and after 1234 datagrams to 5202, 567 to 5203 and 89 to 5201.
+Trailing blanks and the final blank line removed.

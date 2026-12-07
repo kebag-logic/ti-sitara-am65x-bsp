@@ -32,10 +32,14 @@ if [ "$1" = --check ]; then
 fi
 TREE=$(cd "${1:-$HERE/.milan-fpga}" && pwd)
 YAML=$(realpath "${2:-$HERE/config/endstation_pb2_bridge.yaml}")
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+python3 -B "$HERE/tools/model-config.py" "$YAML" "$HERE/config/entity.conf" "$WORK/$(basename "$YAML")"
+YAML=$WORK/$(basename "$YAML")
 OUT=$HERE/config
 if [ "$CHECK" = yes ]; then
-	OUT=$(mktemp -d)
-	trap 'rm -rf "$OUT"' EXIT
+	OUT=$WORK/generated
+	mkdir "$OUT"
 fi
 CTRL=$TREE/sw/firmware/ctrl
 

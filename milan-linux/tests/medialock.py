@@ -46,6 +46,9 @@ import argparse
 import os
 import signal
 import struct
+import runpy
+from pathlib import Path as _ExitPath
+wait_exit = runpy.run_path(str(_ExitPath(__file__).with_name("process_exit.py")))["wait_exit"]
 import subprocess
 import sys
 import time
@@ -366,7 +369,7 @@ def main() -> int:
             if p is not None and p.poll() is None:
                 p.send_signal(signal.SIGTERM)
                 try:
-                    p.wait(timeout=5)
+                    wait_exit(p, 5)
                 except subprocess.TimeoutExpired:
                     p.kill()
         c.stop = True

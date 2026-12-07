@@ -4,15 +4,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The 4x4 + CRF media path end to end on the host, between two bridges, at the
-# board's 24 USB channels each way. Bridge A (veth0) talks: a simulated USB
-# host 80 ppm fast plays the 24-channel counting ramp, which A sends as four
-# AAF streams of 8, 8, 4 and 4 channels (STREAM_OUTPUT 0..3) and the CRF
+# board's 32 USB channels each way. Bridge A (veth0) talks: a simulated USB
+# host 80 ppm fast plays the 32-channel counting ramp, which A sends as four
+# AAF streams of 8, 8, 8 and 8 channels (STREAM_OUTPUT 0..3) and the CRF
 # stream (STREAM_OUTPUT 4). A controller binds each of bridge B's
 # STREAM_INPUTs 0..4 to the STREAM_OUTPUT of the same index. B plays the four
-# AAF streams into one 24-channel playout to its own simulated host, 50 ppm
+# AAF streams into one 32-channel playout to its own simulated host, 50 ppm
 # slow, which records it.
 #
-# The recording must be the 24-channel ramp bit for bit: every sample carries
+# The recording must be the 32-channel ramp bit for bit: every sample carries
 # its channel's index (ramplib.py), so a channel in the wrong stream, at the
 # wrong offset, or a stream a frame off another, fails it. B's counters must
 # show each AAF input at 8000 PDUs/s and the CRF input at 500/s, with no
@@ -59,10 +59,10 @@ PIDS="$!"
 PIDS="$PIDS $!"
 # the host's stalls are absorbed by a 50 ms PTO and drop level and a 100 ms
 # interruption threshold, as in run-netns-listener.sh
-"$B/milan-mediad" -i veth0 -r talker,crfout -c 24 -t 8,8,4,4 -S 80 -P 0 -M 2400 -o 50000000 \
+"$B/milan-mediad" -i veth0 -r talker,crfout -c 32 -t 8,8,8,8 -S 80 -P 0 -M 2400 -o 50000000 \
 	-d "$DPA" -m "$MDA" > "$TMP/mediad-a.log" 2>&1 &
 PIDS="$PIDS $!"
-"$B/milan-mediad" -i veth1 -r listener,crf -c 24 -l 8,8,4,4 -S -50 -W "$TMP/b.wav" -P 0 -o 50000000 -Q 20000000 \
+"$B/milan-mediad" -i veth1 -r listener,crf -c 32 -l 8,8,8,8 -S -50 -W "$TMP/b.wav" -P 0 -o 50000000 -Q 20000000 \
 	-T 100000000 -d "$DPB" -m "$MDB" > "$TMP/mediad-b.log" 2>&1 &
 MEDIAD_B=$!
 PIDS="$PIDS $MEDIAD_B"
@@ -93,10 +93,12 @@ for k in 0 1 2 3 4; do
 done
 
 i=0
-while [ "$i" -lt 30 ] && [ "$(fb listener_locked)$(fb listener1_locked)$(fb listener2_locked)$(fb listener3_locked)" != 1111 ]; do
+while [ "$i" -lt 30 ] && [ "$(fb listener_locked)$(fb listener1_locked)$(fb listener2_locked)$(fb listener3_locked)$(fb playout_locked)" != 11111 ]; do
 	sleep 1; i=$((i + 1))
 done
 echo "[INFO] B's inputs locked: $(fb listener_locked)$(fb listener1_locked)$(fb listener2_locked)$(fb listener3_locked) after ${i} s, playback pitch $(fb playout_pitch)"
+# Stream lock describes CRF recovery; the USB feedback servo settles separately.
+check "playback servo settled before measuring feedback" "$([ "$(fb playout_locked)" = 1 ]; echo $?)" "after ${i} s"
 # one read of B's blocks per snapshot (and of A's, for its talkers' counters), timed: on a loaded host the
 # 25 separate reads a snapshot once took stretched the window past SECS, and the rates read high (8100+/s)
 snap() { "$B/milan-dp" "$DPB" "$MDB" 2>/dev/null > "$1"; "$B/milan-dp" "$DPA" "$MDA" 2>/dev/null > "$1.a"; date +%s.%N; }
@@ -106,7 +108,9 @@ per_s() { awk -v a="$1" -v b="$2" -v s="$SECS_MEASURED" -v lo="$3" -v hi="$4" 'B
 g() { sed -n "s/^$2=//p" "$1"; }
 rows() { for k in 0 1 2 3; do for f in frames_rx seq_mismatch late_timestamp jumps stream_interrupted underruns; do
 	printf '%s ' "$(g "$1" "$(key listener "$k" "$f")")"; done; done; }
-t0=$(snap "$TMP/dp0"); sleep "$SECS"; t1=$(snap "$TMP/dp1")
+t0=$(snap "$TMP/dp0")
+p=$(python3 -I "$HERE/playout-pitch.py" "$B/milan-dp" "$DPB" "$MDB" "$SECS")
+t1=$(snap "$TMP/dp1")
 s0=$(rows "$TMP/dp0"); c0=$(g "$TMP/dp0" crf_pdus)
 s1=$(rows "$TMP/dp1"); c1=$(g "$TMP/dp1" crf_pdus)
 SECS_MEASURED=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
@@ -133,9 +137,8 @@ for k in 0 1 2 3 4; do
 		"$((v1 - v0)) in $SECS_MEASURED s"
 done
 check "CRF input locked on the 2 ms grid" "$([ "$(fb crf_locked)" = 1 ]; echo $?)" "step error max $(fb crf_step_err_max_ns) ns"
-p=$(fb playout_pitch)
 check "playback pitch cancels the host's -50 ppm" "$([ "${p:-0}" -ge 1000000 ] && [ "${p:-0}" -le 1000100 ]; echo $?)" \
-	"pitch $p (1000050 +/- 50 expected)"
+	"window mean pitch $p (1000050 +/- 50 expected)"
 
 kill "$MEDIAD_B"
 wait "$MEDIAD_B" 2>/dev/null || true
@@ -151,7 +154,7 @@ hdr = d[:40] + struct.pack("<I", len(keep))
 hdr = hdr[:4] + struct.pack("<I", 36 + len(keep)) + hdr[8:]
 open(dst, "wb").write(hdr + keep)
 PY
-echo "--- ramp-check of the last $((SECS - 1)) s of B's 24-channel recording ---"
+echo "--- ramp-check of the last $((SECS - 1)) s of B's 32-channel recording ---"
 python3 -I "$KIT/ramp-check.py" "$TMP/tail.wav" --min-seconds "$((SECS - 2))" || fail=1
 
 if [ "$fail" -ne 0 ]; then

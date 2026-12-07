@@ -1,0 +1,114 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: a classifier entry rewritten in place, never cleared on the way
+
+cpsw_ale_policer_set_thread() wrote the entry cleared, with its thread
+disabled, and then wrote it again. am65_cpsw_steer_sync() rewrites every
+RX steering rule after each rx-mode update, which every multicast join
+or leave on the port makes. Disabling wrote thread 0 while the entry was
+still enabled, then cleared the enable. For that moment every rule's
+frames went to RX flow 0, then to the next lower classifier entry that
+matched them: class A AVTP (RX flow 2, AF_XDP) to the ATDECC rule's RX
+flow 4, which the XDP program passes to the stack, and gPTP, MSRP, MVRP,
+ATDECC and the interactive rules' frames to best effort. The listener
+received the class A PDUs out of order with the ring, or not at all
+through a socket filter not yet updated: SEQ_NUM_MISMATCH on the inputs
+of a board whose binding changes join and leave stream groups, under
+load, when the update was preempted inside that moment.
+
+The entry is now built whole in the policer registers and written once,
+and its thread mapping is changed in place (THREADMAPVAL writes the
+selected classifier's). An entry written again as it was leaves the
+classifier as it was: each register is written with the value it holds.
+A cleared entry still has its thread disabled before it is written. An
+entry whose match changes in place (ethtool -N on an occupied location)
+sends the frames of its new match to its old thread until the thread is
+written; clearing it first sent them to thread 0 and the lower entries.
+
+THREADMAPVAL is written a field at a time: an entry is now disabled
+before its thread value changes and enabled after, so the thread of an
+enabled entry never passes through 0. The entry is no longer read before
+it is cleared: every word of it is overwritten.
+---
+--- a/drivers/net/ethernet/ti/cpsw_ale.c
++++ b/drivers/net/ethernet/ti/cpsw_ale.c
+@@ -1720,27 +1720,19 @@
+ 	writel_relaxed(idx, ale->params.ale_regs + ALE_POLICER_TBL_CTL);
+ }
+ 
+-/* enables/disables the custom thread value for the specified policer index */
++/* enables/disables the custom thread value for the specified policer index. THREADMAPVAL is written a field at a
++ * time, so an entry is disabled before its thread value changes and enabled after: the thread of an enabled entry
++ * goes from one it was given to the next, never through thread 0 as disabling one did.
++ */
+ static void cpsw_ale_policer_thread_idx_enable(struct cpsw_ale *ale, u32 idx,
+ 					       u32 thread_id, bool enable)
+ {
+ 	regmap_field_write(ale->fields[ALE_THREAD_CLASS_INDEX], idx);
++	if (!enable)
++		regmap_field_write(ale->fields[ALE_THREAD_ENABLE], 0);
+ 	regmap_field_write(ale->fields[ALE_THREAD_VALUE], thread_id);
+-	regmap_field_write(ale->fields[ALE_THREAD_ENABLE], enable ? 1 : 0);
+-}
+-
+-/* one policer entry cleared: every match field and the thread mapping (TI's cpsw_ale_policer_reset_entry(), net-next
+- * v5 5/9)
+- */
+-static void cpsw_ale_policer_reset_entry(struct cpsw_ale *ale, u32 idx)
+-{
+-	int i;
+-
+-	cpsw_ale_policer_read_idx(ale, idx);
+-	for (i = 0; i < CPSW_ALE_POLICER_ENTRY_WORDS; i++)
+-		writel_relaxed(0, ale->params.ale_regs + ALE_POLICER_PORT_OUI + 4 * i);
+-	cpsw_ale_policer_thread_idx_enable(ale, idx, 0, 0);
+-	cpsw_ale_policer_write_idx(ale, idx);
++	if (enable)
++		regmap_field_write(ale->fields[ALE_THREAD_ENABLE], 1);
+ }
+ 
+ /* classifier entry idx sends to host thread (RX flow) thread_id the frames whose destination address matches ALE
+@@ -1750,16 +1742,29 @@
+  * port maps it, or else the port's default. On multiple matches the highest-numbered entry with its thread enabled is
+  * used (AM62x TRM 12.3.1.4.6.1.12.2, as TI measured), so an entry above the 8 PCP ones of
+  * cpsw_ale_classifier_setup_default() overrides them for what it matches.
++ *
++ * The entry is built whole in the policer registers and written to the table once, and its thread mapping is changed in
++ * place (THREADMAPVAL writes the selected classifier's, TRM 14.8.3.1.3.371). An entry written again as it was leaves
++ * the classifier as it was, each of its registers written with the value it holds (am65_cpsw_steer_sync() writes every
++ * steering rule again after every rx-mode update). One whose thread alone changes moves its frames from the old thread
++ * to the new one. Writing it cleared with its thread disabled first (TI's cpsw_ale_policer_reset_entry(), net-next v5
++ * 5/9) sent every rule's frames to thread 0 and then to the next lower entry that matched them, for that moment: a
++ * class A stream to the ATDECC flow, gPTP and MRP to best effort. An entry whose match changes sends the frames of its
++ * new match to its old thread between the entry's write and the thread's, where clearing it first sent them to thread
++ * 0 and the lower entries. A cleared entry has its thread disabled before it is written, so it is never enabled
++ * matching nothing.
+  */
+ void cpsw_ale_policer_set_thread(struct cpsw_ale *ale, u32 idx, int dst_idx, int etype_idx, int pri,
+ 				 u32 thread_id)
+ {
+-	cpsw_ale_policer_reset_entry(ale, idx);
++	bool match = dst_idx >= 0 || etype_idx >= 0 || pri >= 0;
++	int i;
+ 
+-	if (dst_idx < 0 && etype_idx < 0 && pri < 0)
+-		return;
++	if (!match)
++		cpsw_ale_policer_thread_idx_enable(ale, idx, 0, 0);
+ 
+-	cpsw_ale_policer_read_idx(ale, idx);
++	for (i = 0; i < CPSW_ALE_POLICER_ENTRY_WORDS; i++)
++		writel_relaxed(0, ale->params.ale_regs + ALE_POLICER_PORT_OUI + 4 * i);
+ 	if (dst_idx >= 0) {
+ 		regmap_field_write(ale->fields[POL_DST_INDEX], dst_idx);
+ 		regmap_field_write(ale->fields[POL_DST_MEN], 1);
+@@ -1773,7 +1778,9 @@
+ 		regmap_field_write(ale->fields[POL_PRI_MEN], 1);
+ 	}
+ 	cpsw_ale_policer_write_idx(ale, idx);
+-	cpsw_ale_policer_thread_idx_enable(ale, idx, thread_id, 1);
++
++	if (match)
++		cpsw_ale_policer_thread_idx_enable(ale, idx, thread_id, 1);
+ }
+ EXPORT_SYMBOL_GPL(cpsw_ale_policer_set_thread);
+ 

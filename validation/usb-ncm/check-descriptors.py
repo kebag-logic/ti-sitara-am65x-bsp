@@ -36,7 +36,10 @@ def check(dump):
     require(not files["functions/ncm.usb0/os_desc/interface.ncm/sub_compatible_id"].rstrip("\0\n"), "sub-ID must be empty")
     require(int(files["bcdUSB"], 0) >= 0x0201, "BOS not discoverable")
     # UAC2 AC plus one AS interface for each enabled direction.
-    ncm_first_interface = 1 + bool(int(files["functions/uac2.0/p_chmask"], 0)) + bool(int(files["functions/uac2.0/c_chmask"], 0))
+    def audio_enabled(direction):
+        prefix = f"functions/uac2.0/{direction}_"
+        return bool(int(files.get(prefix + "channels", "0"), 0) or int(files[prefix + "chmask"], 0))
+    ncm_first_interface = 1 + audio_enabled("p") + audio_enabled("c")
     bos, os20_descriptor, setup = (bytes.fromhex(dump[k]) for k in ("bos_hex", "ms_os_20_hex", "setup_hex"))
     require(len(bos) >= BOS_HEADER_LENGTH and bos[:2] == b"\x05\x0f", "missing BOS header")
     require(struct.unpack_from("<H", bos, 2)[0] == len(bos), "BOS total length")

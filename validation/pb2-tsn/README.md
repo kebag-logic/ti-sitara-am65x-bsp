@@ -19,11 +19,20 @@ Each script prints the measured values. Exit status is 0 for pass, 1 for failure
 | `test-cushion.sh` | any host with `cc` | the talker's cushion and drop level (`AVB_TALKER_LEVEL`, `AVB_TALKER_LEVEL_MAX`, as the bridge passes them) against a modelled host that stops for 2 ms: no silent PDU, no drop, no overrun of the gadget's capture buffer, relocked within 30 s; a 3 ms stop is past the 3 ms cushion (milan-linux `test_cushion`) |
 | `test-shaper-phy.sh` | any host (run by `selftest.sh`) | `avb-shaper.sh start`: the PHY advertises 100BASE-TX and 1000BASE-T full duplex only, also after its own eth0 down/up; flow control off (pause autonegotiation, RX and TX off, no PAUSE advertised) whatever `AVB_LINK_ADVERTISE` says, and a refused `ethtool -A` fails the start |
 | `test-link-check.sh` | any host (run by `selftest.sh`) | `avb-link.sh check` and `status`, the link policy's boot check ([docs/link-policy.md](../../docs/link-policy.md)): PASS only with pause autonegotiation, RX and TX off, no PAUSE or ASYM_PAUSE advertised (ethtool and the PHY's register 4), no EEE advertised (MMD 7.60) or negotiated, `--show-eee` not enabled and no PAUSE frame counted; a register that cannot be read FAILs; a FAIL goes to syslog and the kernel log; with ethtool, `milan-phyreg` and logger faked |
+| `test-gptp-start.sh` | any host (run by `selftest.sh`) | `avb-gptp.sh start`: at boot (no status block yet) back as soon as `flexptpd` has made its block, not a second later; with an earlier block (a restart) the second waited as before; a `flexptpd` exiting at once fails the start |
+| `test-bridge-start.sh` | any host with `python3` (run by `selftest.sh`) | `milan-bridge.sh start`: `milan-ctrld` at SCHED_FIFO and `milan-mediad` started as soon as its datapath block is there, not a second later; a daemon exiting at once fails the start as before, and a `milan-mediad` started for a `milan-ctrld` that then exits is stopped |
+| `test-usb-gadgets-early.sh` | any host (run by `selftest.sh`) | `S06usb_gadgets` and `S99usb_gadgets early`: the AVB gadget made once before udev and marked, the boot's `S99usb_gadgets start` then leaving it; a failed early gadget or a TDM8 label left to `S99usb_gadgets start` as before; `stop` unchanged |
 | `test-irq-usbnet.sh` | any host (run by `selftest.sh`) | `avb-irq.sh usbnet` and `pin`: `usb0`'s receive steered to `AVB_USB_NET_CPU` alone, on a sysfs tree of its own (F5.6); the control relay's threads (`napi/usb0-*`, `backlog_napi/<cpu>`) at `AVB_RELAY_PRIO` |
 | `test-irq-usbprio.sh` | any host (run by `selftest.sh`) | `avb-irq.sh usbprio` and `pin`: the USB device controller's interrupt threads at `AVB_USB_IRQ_PRIO` and one below, the host controller's left alone, on a procfs tree of its own |
-| `test-cgroups.sh` | any host (run by `selftest.sh`) | `avb-cgroup.sh` setup, exec, daemons and check: every login (sshd's listener and all under it, the serial console's getty and its shells) in the `sessions` cgroup on CPU 0, the other daemons in `system`, the Milan daemons left in the root cgroup; S95avb, `avb-gptp.sh`, the control relay and `milan-bridge.sh` leave a login's cgroup before they start one; on procfs and cgroup2 trees of their own. On the board, `avb-cgroup.sh check` asks the same of the running system |
+| `test-cgroups.sh` | any host (run by `selftest.sh`) | `avb-cgroup.sh` setup, exec, daemons and check: every login (sshd's listener and all under it, the serial console's getty and its shells) in the `sessions` cgroup on CPU 0, the other daemons in `system`, the Milan daemons left in the root cgroup; S95avb, `avb-gptp.sh`, the control relay and `milan-bridge.sh` leave a login's cgroup before they start one; `bulk` on every CPU the root has, and a login's worker in `bulk` on those CPUs accepted; on procfs and cgroup2 trees of their own. On the board, `avb-cgroup.sh check` asks the same of the running system |
 | `test-irq-mmcprio.sh` | any host (run by `selftest.sh`) | `avb-irq.sh mmcprio` and `pin`: the SD card's interrupt on `AVB_MMC_IRQ_CPU` and its threads at `AVB_MMC_IRQ_PRIO` and one below, under `milan-ctrld`; the card-detect GPIO's left alone, on a procfs tree of its own |
-| `test-irq-napi.sh` | any host (run by `selftest.sh`) | `avb-irq.sh napi` and `check`: the class A TX channel's NAPI thread on `AVB_RT_CPU` and the AVTP RX flow's on `AVB_RX_CPU`, below the talker and the listener; gPTP/MRP's TX channel and RX flow at `AVB_NAPI_PRIO`, ATDECC's at `AVB_NAPI_AVDECC_PRIO`, every other at `AVB_NAPI_BE_PRIO`; `check` names a TX channel's thread by its wakes against the channel's interrupts and fails each misplacement |
+| `test-irq-napi.sh` | any host (run by `selftest.sh`) | `avb-irq.sh napi`, `napi-verify`, `check` and `readback` on procfs and sysfs trees of their own, every thread known by its queue through a faked `milan-napi`, also with every TX thread named `napi/eth0-0` (3.96.11): class A's TX channel on `AVB_RT_CPU` and RX flow on `AVB_RX_CPU`, class A at `AVB_NAPI_PRIO`, gPTP at `AVB_NAPI_NETCTL_PRIO`, MRP at `AVB_NAPI_MRP_PRIO`, ATDECC at `AVB_NAPI_AVDECC_PRIO`, interactive at 2, the best effort at SCHED_OTHER nice 19 (`AVB_NAPI_BE_PRIO=0`); `napi` fails closed (no thread changed, `FAIL CLOSED` on stderr and daemon.err, S95avb stops) when a queue names no NAPI, a NAPI has no thread, a thread serves two queues or none, one NAPI ID names two queues, or `milan-napi` fails; the layout is checked first (queue counts `AVB_NAPI_RX_QUEUES`/`AVB_NAPI_TX_QUEUES`, a selector out of range, two roles on one queue, a required role without one, priorities out of the owner's order), and STRICT-PRIO's four TX channels are placed by `avb.env` alone; a failed `napi` turns threaded NAPI off again when it turned it on, and a thread that refuses its place puts every thread back; `napi-verify` fails each thread off its policy, priority, nice, CPU or cgroup, a relay thread off `AVB_RELAY_PRIO`, and either relay thread missing; the layout also refuses a selector that is no number and an order broken across RX and TX or around the relay; each thread put back is read back, and one that did not go back is named; `readback` prints an `unresolved:` line and fails for a queue without its NAPI or thread, a missing, empty or stale row, and a missing relay thread; S95avb stops when `pin` fails |
+| `test-management.py` | any host (run by `selftest.sh`) | `avb-management.sh setup`, `check` and `exec` through the real `avb-irq.sh` and `avb-cgroup.sh`: on 3.96.11's tree setup fails closed and touches no thread, weight or group; on the TX NAPI ID patch's tree it demotes exactly RX 0 1 3 and TX 0 2 3 by queue, sets `sessions` to cpu.weight 100 and makes `bulk` at 10 |
+| `test-milan-napi.sh` | any host with `cc` and `unshare -rnm` (run by `selftest.sh`) | `milan-napi` against the running kernel on a veth in a namespace of its own: a line for every queue (`napi 0 pid 0` for one that names no NAPI), and the NAPI_GET by ID that gives each `napi/<if>-<id>` thread's pid; `avb-irq.sh napi` on a real veth whose queues name no NAPI leaves threaded NAPI off (and makes no thread) when it was off, and leaves it on with its threads as they were when it was on (GRO on both); `avb-irq.sh usbnet` on a real veth standing in for `usb0` puts everything back when refused |
+| `test-boot-chain.sh` | any host (run by `selftest.sh`) | what a fail-closed S95avb leads to on an A/B card, boot after boot, with the tree's S95avb, S99bootgood, S04watchdog and U-Boot's slot chooser (`res/ab/pb2-boot.cmd.in`): not marked good, rebooted at the deadline, the other slot after three boots, up without a stack when the other slot has no attempts left, `pin` failing alike; a healthy boot marked good; no deadline without `rauc.slot=` |
+| `test-napi-dump.py` | any host with `cc` and a patched kernel tree (run by `tools/local-ci.sh`) | the kernel's own `netdev_nl_napi_dump_one()` with ethcap 0023: every NAPI ID once, in descending order, with no warning, for the driver's order, queue restarts, a down/up and random list orders, in one message and split at every point |
+| `test-ethcap-signal.py` | any host with `patch` (run by `selftest.sh`) | `res/tdm8-pb2/apply-ethcap-kernel.sh` stopped by SIGTERM or SIGINT at each of its writes into a stand-in kernel tree, the write done or cut short, in its final check and before its first write: every file as it was (one the series makes gone, none that was there removed), said so, and a run after it applies the series; with the copies it kept aside removed first, the files it cannot put back named and left, never removed |
+| `test-relay-late.sh` | any host (run by `selftest.sh`) | `usb0`'s control relay placed late, at `S99usb_gadgets` (board/common), after `S95avb` started gPTP and the bridge, with the tree's `S95avb`, `S99bootgood`, `S99usb_gadgets` and `avb-irq.sh pin`: refused there, gPTP and the bridge stopped (`S95avb nostack`), recorded `refused` in `/run/avb/relay` and the slot not marked good; placed there, recorded `placed` and marked good only then; the gadget never up, not marked good with `AVB_CONTROL_RELAY=yes` |
 | `test-prio-netns.sh` | any host with `unshare -rnm`, `tc` and `python3` (run by `selftest.sh`) | the traffic order: `avb-shaper.sh`'s layout and `avb-prio.sh` on a veth, both class B settings, on kernels with and without ethcap 0013; each frame kind's TX queue, port FIFO and RX flow, and a DSCP-marked IP flood kept on the best effort's RX flow (`docs/traffic-priority.md` §4) |
 
 Python scripts use only the standard library, invoked as `python3 -I script.py`. Each adds its own directory to `sys.path` for shared modules.
@@ -131,6 +140,10 @@ not its `SO_PRIORITY`: `check-prio.sh` checks the classes in that order.
 
 `p0-rx-ptype-rrobin` must be off. Otherwise all host packets enter FIFO 0, bypassing class A/B shaping.
 
+Under strict priority (ethcap 0025) the kernel refuses the `bw_rlimit`
+shaper: class A's `cbs` is the only one. Judge that layout with
+`check-prio.sh`.
+
 Over `--interval`, every expected `tx_priN` counter must advance. mqprio maps traffic class N to port priority N.
 
 `--no-drops` also fails on any `tx_priN_drop` increment.
@@ -142,35 +155,64 @@ Over `--interval`, every expected `tx_priN` counter must advance. mqprio maps tr
 ./check-prio.sh --dev eth0 --expect-class-a --expect-avdecc --interval 10
 ```
 
-The order (`docs/traffic-priority.md`) is class A, then gPTP and MRP, then
-ATDECC and MAAP, then best effort.
+The order (`docs/traffic-priority.md`) is strict at every arbitration point,
+highest first: class A, gPTP, MRP, ATDECC and MAAP, interactive, bulk. The
+kernel must carry ethcap 0024-0034 and boot the ethcap device tree, which sets
+the strict TX DMA layout and the DMA bus priority levels at probe.
 
 **Pass** requires all of the following:
 
+* **Kernel.** `rx_flows=8 zc_rx_flows=4 dscp_map=N q8_layout=Y`, four TX
+  channels, the private flags `p0-rx-ptype-rrobin` off and
+  `tx-dma-strict-bins` on, and `ethtool -S` showing the bins sent in channel
+  configurations the firmware accepted (what the driver sent, not a register
+  readback): `tx_dma_sched_bins_sent` 1, `tx0_dma_sched_bin_sent` to
+  `tx3_dma_sched_bin_sent` 3, 2, 1, 0 (TX channel 3, class A, alone in PKTDMA
+  scheduling bin 0; channel 2 in bin 1; 1 in 2; 0 in 3). The private flag
+  `dma-bus-levels` on, every DMA channel on a bus priority level of its own,
+  shown the same way: `dma_bus_levels_sent` 1, `rx_dma_bus_level_sent` 1,
+  `tx0_dma_bus_level_sent` to `tx3_dma_bus_level_sent` 4, 3, 2, 0. No RPS on the port's
+  RX queues, and `sa2ul` not loaded (no other PKTDMA channel in a bin).
+* **Registers** (`check-q8-regs.awk`, `ethtool -d raw`): every port in fixed
+  priority, P0 control and receive map as left, P2 `TX_PRI_MAP` `0x00007654`
+  (channel c on FIFO c + 4), P0 `TX_PRI_MAP` `0x00007600` (toward the host,
+  class A first, then priority 2, the untagged control frames), P2 with
+  `DSCP_IPV4_EN` and `DSCP_IPV6_EN` on, an all-zero DSCP map (untagged IP at
+  priority 0) and port priority 2 in `PORT_VLAN` (untagged non-IP frames at
+  2; ethcap 0031), the P2 CIR and EIR of FIFOs 0 to 6 zero, FIFO 7's EIR
+  zero and its CIR the one the driver writes for class A's `cbs` idle slope
+  (rounded up, in units of CPPI_ICLK / 32768 bit/s; CPPI_ICLK read from
+  debugfs `clk:13:0`, else 250 MHz), and no host channel rate (P0 CIR) set.
 * **Root `mqprio`.** It is offloaded, with `avb-shaper.sh layout`'s class
-  count, map and queues.
-* **`cbs`.** One sits on class A's queue (`100:4`), offloaded, and on no
-  queue but the SR classes'.
-* **`avb-prio.sh`'s filters.** All four egress filters (prefs 48001 to 48004)
-  are present; their match counts are printed.
-* **Steering rules.** With ethcap patch 0013, the six EtherType rules:
-  * AVTP at PCP 3 and at PCP 2 to RX flow 2;
-  * gPTP, MSRP and MVRP to RX flow 5;
-  * every other AVTP frame (ADP, AECP, ACMP, MAAP) to RX flow 4.
-
-  The streams' rules must sit at lower locations than ATDECC's, and the
-  port's DSCP map must be off (`ti_am65_cpsw_nuss.dscp_map` N).
-
-  On a kernel without 0013 the rules go by destination instead:
-  gPTP/MSRP's and MVRP's to RX flow 5, ADP/ACMP's and MAAP's to RX flow 4.
+  count (4), map and queues.
+* **`cbs`.** One sits on class A's queue (`100:4`), offloaded; no other
+  shaper (`tbf`, `htb`, `taprio`, ...) anywhere.
+* **The shared queue.** A `prio` qdisc `10:` on `100:1` with three bands and
+  `avb-shaper.sh`'s priomap (ATDECC/MAAP, then interactive, then bulk), and
+  the queue's BQL `limit_max` at `AVB_BE_BQL_BYTES` (3028).
+* **`avb-prio.sh`'s filters.** All seven egress filters (prefs 48001 to 48007)
+  are present with their skb priority; their match counts are printed.
+* **Steering rules** (ethcap patch 0013): AVTP at PCP 3 to RX flow 2,
+  before ATDECC's, and no rule by PCP 2 (it would take untagged ATDECC at
+  the port's priority 2); gPTP to flow 5; MSRP, MVRP and MMRP to
+  flow 6; every other AVTP frame (ADP, AECP, ACMP, MAAP) to flow 4; IP at
+  PCP 1 to flow 7. The driver's RFC 8325 DSCP map must be off
+  (`ti_am65_cpsw_nuss.dscp_map` N). Any other rule must have an exact
+  EtherType none of those classes or IP has (ARP, LLDP): a rule by
+  destination or source MAC, by another VID, or on one of those EtherTypes
+  with other keys can take some class's frames (a stream on any MAAP
+  address, one talker) and is WRONG wherever it sits.
 * **Over `--interval`:**
-  * `tx_pri2` (gPTP/MRP) moves. So does `tx_pri1` (ATDECC) with
-    `--expect-avdecc`, and class A's FIFO with `--expect-class-a`.
-  * No `tx_priN_drop` above `tx_pri0` moves.
+  * `tx_pri6` (gPTP) moves. So does `tx_pri4` (the shared channel) with
+    `--expect-avdecc`, and `tx_pri7` (class A) with `--expect-class-a`.
+  * `tx_pri0` to `tx_pri3` stay still (no channel), and no `tx_priN_drop`
+    moves.
   * RX flow 5 takes interrupts, and flow 4 does with `--expect-avdecc`.
-* **RX flow NAPI threads.** Each is at its level's SCHED_FIFO priority: 59
-  for flows 2 and 5, 39 for flow 4, 1 for the others (`avb.env`'s
-  `AVB_NAPI_*`).
+* **NAPI threads.** Each RX flow's and TX channel's thread is at its tier's
+  SCHED_FIFO priority and CPU (`avb.env`'s `AVB_NAPI_*`): class A 68 (TX on
+  CPU 1, RX on CPU 2); on CPU 0 gPTP 66 (RX) and 64 (TX), MRP 58 and 57,
+  ATDECC 39, the shared TX channel 38, interactive 4, bulk 3, reserved 2,
+  spare 1. No two threads on one CPU share a priority.
 
 `--files DIR` judges saved outputs. The TX channels' threads are listed by
 `avb-irq.sh status`.
@@ -302,6 +344,9 @@ When the bench produces real outputs, add them next to these and extend the self
 | `gptp-watch-pass.txt` / `-fail.txt` | `check-gptp.sh --watch-file` | pass (flexptpd, 10 min, p99 26 ns) / fail (another stack, 87.5 % within 100 ns) |
 | `shaper-pass/`, `shaper-fail-{rrobin,nooffload,notmoving}/` | `check-shaper.sh --files` | pass / fail each |
 | `usbnet-pass/`, `usbnet-fail-{unsteered,woken,rps,notraffic,nopoll,napicpu,napiidle}/` | `check-usbnet.sh --files` | pass / fail each |
+| `prio-q8-pass/`, `prio-q8-fail-{layout,nocbs,drops,steer,napi,affinity,dscp,registers,bins,p0map,shared,tbf,tie,sa2ul,unused-fifo}/` | `check-prio.sh --files` | pass / fail each (strict priority, ethcap 0025) |
+| `prio-q8-fail-{eir7,eir7-missing,cir7-one,cir7-other}/` | `check-prio.sh --files` | fail each: FIFO 7's EIR nonzero or missing, its CIR not the cbs idle slope's |
+| `prio-q8-fail-rule-{classa-maap-dst,classa-dst2,classa-pool-dst,talker-src,gm-src-drop,classa-vid,aecp-unicast,interactive-vid}/`, `prio-q8-pass-extra-{rule,arp-dst}/` | `check-prio.sh --files` | fail each: a rule at 14 that can meet some owner class's frames; pass: ARP rules |
 | `prio-pass/`, `prio-fail-{layout,nocbs,drops,steer,napi}/` | `check-prio.sh --files` | pass / fail each (destination rules, a kernel without ethcap 0013) |
 | `prio-pass-ethertype/`, `prio-fail-{dscp,etype-order,etype-steer}/` | `check-prio.sh --files` | pass / fail each (EtherType rules, ethcap 0013) |
 | `aaf-pass.pcap` | `aaf-analyze.py` (+ `ramp-check.py` on its payload) | pass |
@@ -316,3 +361,12 @@ cases); the old map is a failing plant. `test-prio-netns.sh` models 1152 IP
 frames across both IP versions, all DSCPs, untagged and all eight PCPs. Its
 RX result is a model, not a hardware measurement; the board plan in
 `docs/traffic-priority.md` remains required.
+
+The early-boot fixtures include `test-avb-early.sh` for policy and service failures and
+`test-avb-ifup.sh /path/to/pb2-patched-host-busybox` for both traffic directions, custom ifup and management IPv4.
+Run `python3 test-avb-policy.py PATCHED_KERNEL OUTPUT_DIRECTORY` for the CPSW admission and ALE allocation model.
+The egress fixture `samples/prio-q8-pass/filters-tc.txt` is the output of `tc filter show dev eth0 egress`
+after running the shipped classifier on a private veth. The ADP wire suite runs with `make check-adp-ready`.
+Run `test-avb-egress.sh` on a Linux host with unprivileged user/network namespaces and tc.
+It sends two gPTP frames and checks both queue counters, the marked USB relay policy and refusal of conflicting filters.
+The PB2 kernel build runs the driver model after applying the Ethernet Cap patch series.

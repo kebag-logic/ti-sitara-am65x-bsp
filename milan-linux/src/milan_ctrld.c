@@ -24,8 +24,8 @@
 //   8    the mailbox opens with ADP held (ctrl_app_open_held), and AECP is
 //        released at the store's accepted terminal with the face
 //        acknowledged (ctrl_app_open_aecp);
-//   9    ADP starts last, once AECP and ACMP accept requests
-//        (ctrl_app_release_adp; Milan v1.2 5.6.1).
+//   9    Ethernet ADP starts when AECP and ACMP accept requests and MAAP
+//        has an address for every source (Milan v1.2 5.6.1).
 // Two of the platform's parts have no counterpart: SRP is not attached (the
 // bridge has no SRP yet, #14), and the receive monitor's per-input format
 // contexts (#946) are fabric registers for AAF inputs above 0, of which this
@@ -60,20 +60,24 @@
 // What the media plane needs is in the datapath block (datapath.h).
 
 #define _GNU_SOURCE
+#include "diagnostics.h"
 #include <errno.h>
 #include <getopt.h>
 #include <inttypes.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <syslog.h>
+#include <sys/timex.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "acmp_nvm.h"
 #include "binding_log.h"
+#include "maap_store.h"
 #include "crc32.h"
 #include "aecp_entity_gen.h"
 #include "aecp_far.h"
@@ -88,12 +92,26 @@
 #include "nvm_file.h"
 #include "nvm_store.h"
 #include "softfab.h"
+#include "usb_control.h"
 #include "srp_mbx.h"
 #include "wire.h"
 
 #define DEFAULT_VLAN 2u                 // Milan v1.2 4.2.7: the SR class default VID
 #define CLASS_A_PCP 3u                  // the talker's PCP, SR class A (avb.env AVB_CLASS_A_PRIO)
 #define SHUTDOWN_MS 200u                // service time left for ENTITY_DEPARTING
+// At the exit, the longest wait for the journal's writer to put the last save
+// on the card (nvm_file_drain); on the board under load a sync takes up to
+// 140 ms. Every wait of the exit after the departure (the binding log's and
+// MAAP's writers, that drain, the identify and USB link workers' joins) ends
+// no later than EXIT_DEADLINE_MS after the SIGTERM: a worker not done by then
+// is left running, the process exiting. The departure summary follows, a few
+// lines: the exit ends about EXIT_DEADLINE_MS after the SIGTERM at the latest,
+// inside milan-bridge.sh's grace before SIGKILL (30 polls of 0.1 s, 3 s or more).
+#define NVM_DRAIN_MS 1500u
+#define EXIT_DEADLINE_MS 2300u
+// The most store steps the exit takes to finish a save (settle_store): a save
+// is a few hundred, each a few microseconds on the file port.
+#define SETTLE_STEPS 20000u
 #define STREAM_PORT_INPUT 0x000Eu       // IEEE 1722.1-2021 Table 7-1, the maps' port types
 #define STREAM_PORT_OUTPUT 0x000Fu
 
@@ -112,6 +130,8 @@ static struct {
 	unsigned aecp_burst;            // -R: the AECP ingress bucket
 	unsigned aecp_refill_ms;
 	uint32_t cbs_parent;            // -Q: the class A cbs qdisc's parent class, 0 for none
+	const char *firmware_version;   // -F: the ENTITY's firmware_version, NULL or "" for the generated one
+	const char *serial_number;      // -S: the ENTITY's serial_number, NULL or "" for the generated one
 	bool use_syslog;
 	bool no_srp;
 	int verbose;
@@ -138,6 +158,10 @@ static bool tk_owed[ACMP_MAX_SINKS];
 
 static volatile sig_atomic_t stop_requested;
 static volatile sig_atomic_t dump_requested;
+// when the first SIGTERM or SIGINT came (CLOCK_MONOTONIC, us), for the exit's
+// timing line and deadline; lock-free, so safe in the handler, on 64-bit targets
+// (the PocketBeagle 2's arm64; check atomic_is_lock_free on a 32-bit one)
+static _Atomic int64_t stop_at_us;
 
 static struct softfab fab;
 static struct ctrl_app app;
@@ -148,6 +172,7 @@ static struct acmp_config acmp_cfg;
 static struct milan_dp *dp;
 static struct nvm_flash journal_port;
 static struct binding_log blog;         // each binding, durable within its window after its answer
+static struct maap_store maap_saved;
 _Static_assert(BINDING_LOG_PAYLOAD == ACMP_BINDING_BYTES, "a binding log record holds ACMP's binding record");
 static struct aecp_far far;
 
@@ -281,6 +306,8 @@ static void env_srp(void *ctx, unsigned sink, const struct acmp_stream *stream)
 	}
 }
 
+static bool diagnostics;
+
 static int64_t mono_us(void)
 {
 	struct timespec ts;
@@ -315,6 +342,8 @@ static void env_persist(void *ctx, unsigned sink)
 static void binding_saved(void *ctx, unsigned sink, int rc, int64_t write_ns, int64_t posted_ns)
 {
 	(void)ctx;
+	if (!diagnostics && rc == 0)
+		return;
 	if (rc == 0) {
 		say(LOG_INFO, "sink %u: binding saved in %lld us, %lld us after its answer", sink,
 		    (long long)(write_ns / 1000), (long long)(posted_ns / 1000));
@@ -377,10 +406,36 @@ static const struct acmp_env acmp_env = {
 	NULL, env_locked, env_source, env_srp, env_persist, env_changed,
 };
 
+// The Linux media fabric has one Ethernet interface. USB owns a separate
+// PAAD-AE instance. Drive the Ethernet instance through its public enable
+// transition so an armed DELAY always expires through the normal machine.
+static bool ethernet_control_ready;
+static bool ethernet_link_recovery;
+
+static void update_ethernet_adp(unsigned interface)
+{
+	bool addressed = !dp->n_sources || (dp->maap_valid && dp->maap_count >= dp->n_sources);
+	struct adp *a = &app.adp.ifs[interface].adp;
+
+	if (ethernet_control_ready && !addressed && a->enabled && !fab.link_up) {
+		/* MAAP and ADP consume the same carrier edge. Handle either
+		 * delivery order without sending a departure on a dead link.
+		 */
+		adp_link_change(a, false);
+		ethernet_link_recovery = true;
+	}
+	if (ethernet_control_ready && addressed && ethernet_link_recovery) {
+		adp_enable_after_link_up(a);
+		ethernet_link_recovery = false;
+	} else {
+		adp_set_enable(a, ethernet_control_ready && addressed);
+	}
+}
+
 static void maap_allocated(void *ctx, unsigned interface, uint64_t base, uint16_t count, bool valid)
 {
 	(void)ctx;
-	(void)interface;
+	if (valid) maap_store_allocated(&maap_saved, base, count);
 	milan_dp_begin(dp);
 	dp->maap_valid = valid;
 	dp->maap_base = base;
@@ -391,6 +446,7 @@ static void maap_allocated(void *ctx, unsigned interface, uint64_t base, uint16_
 		s->dest_mac = s->dest_mac_valid ? base + i : 0u;
 	}
 	milan_dp_end(dp);
+	update_ethernet_adp(interface);
 	if (valid) {
 		say(LOG_INFO, "MAAP: %u addresses from %012llx", count, (unsigned long long)base);
 	} else {
@@ -407,19 +463,129 @@ static uint32_t random_value(void *ctx)
 
 // ---- status ------------------------------------------------------------------
 
+// The board has no RTC: until NTP sets the clock, syslog stamps a line in
+// January 1970. The line therefore says when it was logged since boot, and
+// whether the wall clock was synchronised (adjtimex), or that the read failed.
 static void report_store(const char *when)
 {
+	if (!diagnostics)
+		return;
 	const struct nvm_status *s = nvm_store_status();
+	struct timespec up;
+	clock_gettime(CLOCK_BOOTTIME, &up);
+	struct timex clock = {.modes = 0};
+	int state = adjtimex(&clock);
+	const char *wall = state == -1 ? "state unknown" : state == TIME_ERROR ? "not synchronised" : "synchronised";
 	say(LOG_INFO,
 	    "saved state %s (%s): slot %s seq %u (A %u, B %u) | bindings %s, rest %s | phase %d dirty %d pending %d "
-	    "| commits %u ok, %u failed, %u skipped | unread 0x%x read faults %u legacy 0x%x",
+	    "| commits %u ok, %u failed, %u skipped | unread 0x%x read faults %u legacy 0x%x "
+	    "| %lld.%03ld s since boot, wall clock %s",
 	    when, opt.journal != NULL ? opt.journal : "in memory", s->auth == 0 ? "A" : s->auth == 1 ? "B" : "none",
 	    s->seq, s->seq_a, s->seq_b,
 	    s->bind_terminal == NVM_T_COMPLETE ? "restored" : s->bind_terminal == NVM_T_BLANK ? "blank" : "other",
 	    s->terminal == NVM_T_CLOSED ? "closed" : s->terminal == NVM_T_COMPLETE ? "restored"
 	    : s->terminal == NVM_T_BLANK ? "blank" : "other", (int)s->phase,
 	    s->dirty, s->pending, s->commits_ok, s->commits_failed, s->commits_skipped, s->unread, s->read_faults,
-	    s->legacy);
+	    s->legacy, (long long)up.tv_sec, up.tv_nsec / 1000000L, wall);
+}
+
+// The journal's writer (nvm_file.h): what it put in the file and on the media;
+// how: "drained" or "NOT drained in N ms" at the exit, "writer running" for
+// SIGUSR1.
+static void report_media(const char *how)
+{
+	struct nvm_file_stats m;
+	nvm_file_stats(&m);
+	// the card's own state: the store's commits count saves in RAM, not on the card
+	char card[64] = "ok";
+	if (m.failing != NULL) {
+		snprintf(card, sizeof card, "%s failing for %u ms", m.failing, m.failing_ms);
+	}
+	say(LOG_INFO,
+	    "saved state media: %s | %llu operations, %llu in the file, %llu synced | write errors %lu refused %lu "
+	    "| longest pwrite %u ms fdatasync %u ms | card: %s",
+	    how, (unsigned long long)m.issued,
+	    (unsigned long long)m.written, (unsigned long long)m.synced, m.write_errors, m.refused,
+	    (m.write_max_us + 999u) / 1000u, (m.sync_max_us + 999u) / 1000u, card);
+}
+
+// Where the exit's time went, from the SIGTERM: the instants the exit passed,
+// in its order (exit_mark), each phase in whole milliseconds. With the
+// departure summary after it, a receipt of the exit's last four lines accounts
+// for the whole of milan-bridge.sh's grace.
+enum { EXIT_SIGNAL, EXIT_LOOP, EXIT_IDENTIFY, EXIT_DEPART, EXIT_SAVE, EXIT_LOGS, EXIT_MEDIA, EXIT_WORKERS, EXIT_MARKS };
+static int64_t exit_at_us[EXIT_MARKS];
+
+static void exit_mark(int which)
+{
+	if (diagnostics || which == EXIT_LOOP)
+		exit_at_us[which] = mono_us();
+}
+
+// The exit's deadline (CLOCK_MONOTONIC, us): EXIT_DEADLINE_MS after the SIGTERM
+static int64_t exit_deadline_us;
+
+// What is left of it, in ms
+static unsigned exit_left_ms(void)
+{
+	int64_t left = (exit_deadline_us - mono_us()) / 1000;
+	return left <= 0 ? 0u : (unsigned)left;
+}
+
+// The exit's timing line; workers left running at the deadline are named
+static void report_exit(const char *const *left, unsigned n_left)
+{
+	if (!diagnostics) {
+		for (unsigned k = 0; k < n_left; ++k)
+			say(LOG_WARNING, "worker still running: %s", left[k]);
+		return;
+	}
+	exit_at_us[EXIT_SIGNAL] = atomic_load(&stop_at_us);
+	if (exit_at_us[EXIT_SIGNAL] == 0) {
+		exit_at_us[EXIT_SIGNAL] = exit_at_us[EXIT_LOOP];
+	}
+	unsigned ms[EXIT_MARKS];
+	for (int k = 1; k < EXIT_MARKS; ++k) {
+		ms[k] = (unsigned)((exit_at_us[k] - exit_at_us[k - 1] + 500) / 1000);
+	}
+	char running[64] = "";
+	for (unsigned k = 0; k < n_left; ++k) {
+		size_t at = strlen(running);
+		snprintf(running + at, sizeof running - at, "%s%s", k == 0 ? " | left running: " : ", ", left[k]);
+	}
+	say(LOG_INFO,
+	    "exit timing: %u ms from the SIGTERM | loop %u identify %u departing %u save %u logs %u media %u "
+	    "workers %u%s",
+	    (unsigned)((exit_at_us[EXIT_WORKERS] - exit_at_us[EXIT_SIGNAL] + 500) / 1000), ms[EXIT_LOOP],
+	    ms[EXIT_IDENTIFY], ms[EXIT_DEPART], ms[EXIT_SAVE], ms[EXIT_LOGS], ms[EXIT_MEDIA], ms[EXIT_WORKERS],
+	    running);
+}
+
+// The saved state at the exit. A change still inside the store's debounce
+// (DR2a), or a save the loop had under way, is saved now, the store's steps
+// taken back to back: on the file port every flash operation ends in the RAM
+// image (src/nvm_file.h), so a whole save is a few hundred bounded steps,
+// about a millisecond, and the card is then the writer's (nvm_file_drain).
+// Nothing else is served meanwhile, so no change joins. The store keeps its
+// rules: one forced attempt, refused inside a failed one's backoff or for an
+// abandoned work set (nvm_store_commit_now), and report_store says what is
+// left. A writer HELD at boot (an unread slot) writes nothing.
+static void settle_store(void)
+{
+	const struct nvm_status *s = nvm_store_status();
+	bool forced = false;
+	for (unsigned k = 0; k < SETTLE_STEPS; ++k) {
+		if (s->phase == NVM_P_OFF || s->phase == NVM_P_HELD) {
+			return;
+		}
+		if (s->phase == NVM_P_IDLE) {
+			if ((!s->dirty && !s->pending) || forced || !nvm_store_commit_now()) {
+				return;
+			}
+			forced = true;
+		}
+		nvm_store_service();
+	}
 }
 
 // A lower idle slope waits this long. A withdrawn stream's frames go on until
@@ -562,9 +728,8 @@ static uint16_t copy_rows(const struct aecp_map *m, struct milan_dp_mapping *row
 // AECP's dynamic maps (the core's own rows) into the datapath block, each
 // STREAM_PORT_INPUT's and STREAM_PORT_OUTPUT's at its index: at start, after
 // the saved state is applied, and after each finished edit
-static void publish_maps(void)
+static void copy_maps(void)
 {
-	milan_dp_begin(dp);
 	dp->n_ports = 0;
 	dp->n_output_ports = 0;
 	for (unsigned k = 0; k < AECP_ENTITY_MAPS; ++k) {
@@ -585,7 +750,34 @@ static void publish_maps(void)
 		}
 	}
 	dp->map_seq++;
-	milan_dp_end(dp);
+}
+
+// Two ports grew from four to eight clusters in the 32-channel model. When
+// the controller widens a four-channel stream, extend its old identity map
+// only if it still matches the complete four-channel factory routing.
+static bool widen_input_map(unsigned port, uint64_t before, uint64_t after)
+{
+	if ((port != 2u && port != 3u) || before != UINT64_C(0x0205022001006000) ||
+	    after != UINT64_C(0x0205022002006000)) return false;
+	for (unsigned k = 0; k < AECP_ENTITY_MAPS; ++k) {
+		struct aecp_map *m = &maps[k];
+		if (m->type != STREAM_PORT_INPUT || m->index != port ||
+		    m->configuration != aecp.core.configuration) continue;
+		if (m->default_count != 8u || m->capacity < 8u || m->count != 4u) return false;
+		unsigned present = 0;
+		for (size_t r = 0; r < m->count; ++r) {
+			const struct aecp_mapping *row = &m->rows[r];
+			if (row->stream != port || row->channel >= 4u || row->cluster != row->channel ||
+			    row->cluster_channel != 0u) return false;
+			present |= 1u << row->channel;
+		}
+		if (present != 15u) return false;
+		for (unsigned ch = 4; ch < 8; ++ch)
+			m->rows[m->count++] = (struct aecp_mapping){port, ch, ch, 0};
+		aecp_nvm_changed(&state, AECP_CHANGE_MAP, m->type, m->index);
+		return true;
+	}
+	return false;
 }
 
 // The face's committed settings (aecp_far.c commit) for the media plane: the
@@ -600,13 +792,16 @@ static void publish_settings(void)
 	milan_dp_begin(dp);
 	dp->clock_source = far.clock_source;
 	dp->clock_changes += clock ? 1u : 0u;
+	bool widened = false;
 	for (unsigned k = 0; k < dp->n_sinks && k < MILAN_DP_MAX_SINKS && k < AECP_FAR_STREAMS; ++k) {
+		widened |= widen_input_map(k, dp->sinks[k].format, far.input_format[k]);
 		dp->sinks[k].format = far.input_format[k];
 	}
 	for (unsigned k = 0; k < dp->n_sources && k < MILAN_DP_MAX_SOURCES && k < AECP_FAR_STREAMS; ++k) {
 		dp->sources[k].pto_set = far.pto_set[k] ? 1u : 0u;
 		dp->sources[k].pto_ns = far.pto_ns[k];
 	}
+	if (widened) copy_maps();
 	milan_dp_end(dp);
 	if (clock) {
 		say(LOG_INFO, "CLOCK_DOMAIN 0: clock source %u", far.clock_source);
@@ -626,8 +821,12 @@ static void publish_gptp(void)
 	}
 }
 
-static void dump(void)
+// The state, to syslog: on SIGUSR1 with the saved state's line (with_store);
+// at the exit without it, which then comes last (main).
+static void dump(bool with_store)
 {
+	if (!diagnostics)
+		return;
 	const struct ctrl_loop_stats *l = &app.loop.stats;
 	const struct softfab_stats *s = &fab.stats;
 	say(LOG_INFO,
@@ -657,7 +856,10 @@ static void dump(void)
 	    fab.model.ch[MBX_CH_MAAP].rx_drop, fab.model.ch[MBX_CH_SRP].rx_drop);
 	say(LOG_INFO, "MAAP %s base %012llx count %u", dp->maap_valid ? "valid" : "none",
 	    (unsigned long long)dp->maap_base, dp->maap_count);
-	report_store("now");
+	if (with_store) {
+		report_media("writer running");
+		report_store("now");
+	}
 	for (unsigned k = 0; k < acmp_cfg.n_sinks; ++k) {
 		const struct acmp_sink *x = &app.acmp.acmp.sinks[k];
 		say(LOG_INFO, "sink %u: state %d bound %d talker %016llx/%u started %d status %u", k, (int)x->state,
@@ -671,6 +873,11 @@ static void on_signal(int sig)
 	if (sig == SIGUSR1) {
 		dump_requested = 1;
 	} else {
+		if (!stop_requested) {
+			struct timespec ts;     // clock_gettime is async-signal-safe
+			clock_gettime(CLOCK_MONOTONIC, &ts);
+			atomic_store(&stop_at_us, (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000);
+		}
 		stop_requested = 1;
 	}
 }
@@ -690,6 +897,9 @@ static void on_signal(int sig)
 #define ENTITY_TALKER_CAPS_AT 26u
 #define ENTITY_SINKS_AT 28u
 #define ENTITY_LISTENER_CAPS_AT 30u
+#define ENTITY_FIRMWARE_VERSION_AT 116u
+#define ENTITY_SERIAL_NUMBER_AT 244u
+#define ENTITY_STRING_OCTETS 64u        // a 64-octet AEM string, NUL-padded: one of 64 octets has no NUL
 #define AVB_MAC_AT 70u
 #define AVB_CLOCK_ID_AT 78u
 #define STREAM_FORMAT_AT 74u            // a STREAM_INPUT's or STREAM_OUTPUT's current_format (Table 7-8)
@@ -731,6 +941,28 @@ static bool image_agrees(const struct aecp_descriptor *e)
 	return true;
 }
 
+// An ENTITY string field given at run time, NUL-padded; none or "" keeps the
+// generated one. A longer value is cut to the field's 64 octets, before a UTF-8
+// character that would not fit whole, and said so: an identity string never
+// keeps the daemon from starting.
+static void put_string(uint8_t *field, const char *value, const char *what, char option)
+{
+	if (value == NULL || value[0] == '\0') {
+		return;
+	}
+	size_t n = strlen(value), kept = n;
+	if (n > ENTITY_STRING_OCTETS) {
+		kept = ENTITY_STRING_OCTETS;
+		while (kept > 0 && ((unsigned char)value[kept] & 0xC0u) == 0x80u) {
+			--kept;         // value[kept] continues a character that began before it
+		}
+		say(LOG_WARNING, "-%c: the %s is %zu octets, the ENTITY's field %u: its first %zu kept", option, what,
+		    n, ENTITY_STRING_OCTETS, kept);
+	}
+	memset(field, 0, ENTITY_STRING_OCTETS);
+	memcpy(field, value, kept);
+}
+
 static bool load_image(void)
 {
 	// the generated image, as aecp_entity.py emitted it, against its generated CRC
@@ -740,7 +972,7 @@ static bool load_image(void)
 		return false;
 	}
 	const struct aecp_descriptor *e = find(DESC_ENTITY, 0), *avb = find(DESC_AVB_INTERFACE, 0);
-	if (e == NULL || avb == NULL || e->length < ENTITY_LISTENER_CAPS_AT + 2u ||
+	if (e == NULL || avb == NULL || e->length < ENTITY_SERIAL_NUMBER_AT + ENTITY_STRING_OCTETS ||
 	    avb->length < AVB_CLOCK_ID_AT + 8u || !image_agrees(e)) {
 		say(LOG_ERR, "the generated AEM image has no ENTITY or AVB_INTERFACE 0 of the expected form");
 		return false;
@@ -769,14 +1001,19 @@ static bool load_image(void)
 	wire_put_be(board_image + ent + ENTITY_ID_AT, econf.entity.entity_id, 8);
 	wire_put_be(board_image + mac + AVB_MAC_AT, econf.entity.mac, 6);
 	wire_put_be(board_image + mac + AVB_CLOCK_ID_AT, entity_id_from_mac(fab.mac), 8);
+	// the release this image is and the board's serial number, given at run time (milan-bridge.sh)
+	put_string(board_image + ent + ENTITY_FIRMWARE_VERSION_AT, opt.firmware_version, "firmware_version", 'F');
+	put_string(board_image + ent + ENTITY_SERIAL_NUMBER_AT, opt.serial_number, "serial_number", 'S');
 	if (!aecp_image_load(&model, board_image, sizeof board_image, crc32(board_image, sizeof board_image),
 			     descriptors, AECP_ENTITY_DESCRIPTORS, values, sizeof values)) {
 		say(LOG_ERR, "the board's AEM image refused");
 		return false;
 	}
 	say(LOG_INFO, "AEM image: %zu bytes, %zu descriptors, generated CRC %08x verified; this board's identity "
-	    "%016llx, CRC %08x", sizeof board_image, model.count, (unsigned)AECP_ENTITY_CRC,
-	    (unsigned long long)econf.entity.entity_id, (unsigned)crc32(board_image, sizeof board_image));
+	    "%016llx, firmware_version \"%.64s\", serial_number \"%.64s\", CRC %08x", sizeof board_image, model.count,
+	    (unsigned)AECP_ENTITY_CRC, (unsigned long long)econf.entity.entity_id,
+	    (const char *)(board_image + ent + ENTITY_FIRMWARE_VERSION_AT),
+	    (const char *)(board_image + ent + ENTITY_SERIAL_NUMBER_AT), (unsigned)crc32(board_image, sizeof board_image));
 	return true;
 }
 
@@ -1020,9 +1257,23 @@ static bool boot(void)
 		return false;
 	}
 
+	rc = model_update_input_maps(opt.journal, e->entity_model_id);
+	if (rc < 0) {
+		say(LOG_ERR, "input map upgrade: %s", strerror(-rc));
+		return false;
+	}
+	if (rc > 0) say(LOG_INFO, "upgraded legacy identity routes on eight-channel inputs");
+
+	nvm_file_set_log(say);
 	rc = nvm_file_open(opt.journal, &journal_port);
 	if (rc != 0) {
 		say(LOG_ERR, "saved state %s: %s", opt.journal, strerror(-rc));
+		return false;
+	}
+	rc = maap_store_open(&maap_saved, opt.journal, e->entity_model_id, e->mac,
+			     e->talker_stream_sources, &app_cfg.maap_preferred);
+	if (rc != 0) {
+		say(LOG_ERR, "MAAP persistence: %s", strerror(-rc));
 		return false;
 	}
 	restore_port = binding.port;
@@ -1087,9 +1338,12 @@ static bool boot(void)
 	}
 	aecp_far_open(&far);
 	// the maps in force, the saved state's or the model's, before any stream is bound
-	publish_maps();
+	milan_dp_begin(dp);
+	copy_maps();
+	milan_dp_end(dp);
 	// step 9: ADP last, once AECP and ACMP accept requests (Milan v1.2 5.6.1)
-	ctrl_app_release_adp(&app);
+	ethernet_control_ready = true;
+	update_ethernet_adp(0);
 	return true;
 }
 
@@ -1117,6 +1371,11 @@ static void usage(FILE *to)
 		"             idle slope follows the bandwidth SRP admits (802.1Q-2018 34.3), not with -n\n"
 		"  -n         no SRP (a direct link to a peer without MSRP): a settled sink's talker counts as\n"
 		"             registered, and every source with a destination streams\n"
+		"  -F VERSION the ENTITY's firmware_version (IEEE 1722.1-2021 7.2.1) instead of the generated\n"
+		"             image's: milan-bridge.sh gives the release, /etc/bsp-version\n"
+		"  -S SERIAL  the ENTITY's serial_number: milan-bridge.sh gives the USB gadget's serial\n"
+		"             number, TDM8_SERIAL. Each field holds 64 octets; a longer value is cut\n"
+		"             there, at a UTF-8 character's boundary, with a warning\n"
 		"  -s         log to syslog\n"
 		"  -v         more logging (twice: the firmware's own prints)\n"
 		"SIGUSR1 logs the state; SIGTERM or SIGINT departs (ENTITY_DEPARTING) and exits.\n");
@@ -1125,7 +1384,7 @@ static void usage(FILE *to)
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:e:g:d:m:N:V:R:L:Q:B:I:nsvh")) != -1) {
+	while ((c = getopt(argc, argv, "i:e:g:d:m:N:V:R:L:Q:B:I:F:S:nsvh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'B': opt.identify_input = optarg; break;
@@ -1159,6 +1418,10 @@ static int parse(int argc, char **argv)
 				return -1;
 			}
 			break;
+		case 'F':
+		case 'S':
+			*(c == 'F' ? &opt.firmware_version : &opt.serial_number) = optarg;
+			break;
 		case 's': opt.use_syslog = true; break;
 		case 'n': opt.no_srp = true; break;
 		case 'v': opt.verbose++; break;
@@ -1171,6 +1434,7 @@ static int parse(int argc, char **argv)
 
 int main(int argc, char **argv)
 {
+	diagnostics = diagnostics_requested();
 	if (parse(argc, argv) != 0) {
 		return 2;
 	}
@@ -1212,6 +1476,15 @@ int main(int argc, char **argv)
 	    econf.entity.listener_stream_sinks, opt.no_srp ? ", no SRP domain" : "");
 	say(LOG_INFO, "AECP ingress: %u commands at once, then one per %u ms", opt.aecp_burst, opt.aecp_refill_ms);
 
+	// static: the exit may leave its link worker running (usb_control_close_within),
+	// and that worker must not hold a pointer into main's frame, which exit() reuses
+	static struct usb_control usb;
+	int usb_rc = usb_control_open(&usb, &fab, &econf.entity);
+	if (usb_rc) {
+		say(LOG_ERR, "USB link monitor: %s", strerror(usb_rc));
+		return 1;
+	}
+
 	struct sigaction sa = {.sa_handler = on_signal};
 	sigemptyset(&sa.sa_mask);
 	sigaction(SIGTERM, &sa, NULL);
@@ -1233,28 +1506,39 @@ int main(int argc, char **argv)
 		}
 		publish_started();
 		softfab_pump(&fab, handled == 0u);
+		usb_control_pump(&usb);
 		publish_gptp();
 		aecp_far_poll(&far);
 		publish_settings();
 		identify_service(&aecp.core, econf.entity.identify_control_index);
 		if (far.map_edits != far_map_edits) {
 			far_map_edits = far.map_edits;
-			publish_maps();
+			milan_dp_begin(dp);
+			copy_maps();
+			milan_dp_end(dp);
 		}
 		if (!opt.no_srp) {
 			publish_srp();
 			shaper_poll();
 		}
+		// the journal writer's failures, told here: it never logs itself
+		nvm_file_report();
 		if (dump_requested) {
 			dump_requested = 0;
-			dump();
+			dump(true);
 		}
 	}
 
-	identify_stop();
+	exit_mark(EXIT_LOOP);
+	// the workers wind down during the departure; their joins below wait at
+	// most to the exit's deadline
+	identify_request_stop();
+	usb_control_stop(&usb);
+	exit_mark(EXIT_IDENTIFY);
 
 	// shut ADP down and serve the loop long enough for ENTITY_DEPARTING
-	adp_mbx_set_enable(&app.adp, false);
+	ethernet_control_ready = false;
+	update_ethernet_adp(0);
 	uint64_t until = softfab_now_ms(&fab) + SHUTDOWN_MS;
 	while (softfab_now_ms(&fab) < until) {
 		unsigned handled = ctrl_loop_service(&app.loop);
@@ -1263,21 +1547,43 @@ int main(int argc, char **argv)
 			usleep(1000);
 		}
 	}
-	// a change still inside the store's debounce is written before the exit
-	const struct nvm_status *s = nvm_store_status();
-	if (s->dirty || s->pending) {
-		nvm_store_commit_now();
-		until = softfab_now_ms(&fab) + 3000u;
-		while (softfab_now_ms(&fab) < until && (s->dirty || s->pending || s->phase != NVM_P_IDLE)) {
-			ctrl_loop_service(&app.loop);
-			softfab_pump(&fab, false);
-			usleep(1000);
-		}
+	exit_mark(EXIT_DEPART);
+	// a change still inside the store's debounce, or a save under way, is saved
+	// now; then the card gets it, within NVM_DRAIN_MS and EXIT_DEADLINE_MS
+	settle_store();
+	exit_mark(EXIT_SAVE);
+	exit_deadline_us = (atomic_load(&stop_at_us) != 0 ? atomic_load(&stop_at_us) : exit_at_us[EXIT_LOOP]) +
+			   (int64_t)EXIT_DEADLINE_MS * 1000;
+	const char *left[4];
+	unsigned n_left = 0;
+	if (binding_log_close_within(&blog, exit_left_ms()) != 0) {
+		left[n_left++] = "binding log";
 	}
-	binding_log_close(&blog);
-	nvm_file_close();
-	dump();
+	if (maap_store_close_within(&maap_saved, exit_left_ms()) != 0) {
+		left[n_left++] = "MAAP log";
+	}
+	exit_mark(EXIT_LOGS);
+	unsigned budget_ms = exit_left_ms() < NVM_DRAIN_MS ? exit_left_ms() : NVM_DRAIN_MS;
+	int drained = nvm_file_drain(budget_ms);
+	exit_mark(EXIT_MEDIA);
+	char how[40] = "drained";
+	if (drained != 0) {
+		snprintf(how, sizeof how, "NOT drained in %u ms", budget_ms);
+	}
+	nvm_file_report();      // what the writer posted until now; nothing after the summary
+	dump(false);
+	if (identify_stop_within(exit_left_ms()) != 0) {
+		left[n_left++] = "identify";
+	}
+	if (usb_control_close_within(&usb, exit_left_ms()) != 0) {
+		left[n_left++] = "USB link";
+	}
 	softfab_close(&fab);
+	exit_mark(EXIT_WORKERS);
+	// the departure summary last, where a receipt of the exit's last lines reads it
+	report_exit(left, n_left);
+	report_media(how);
+	report_store("now");
 	say(LOG_INFO, "departed");
 	return 0;
 }

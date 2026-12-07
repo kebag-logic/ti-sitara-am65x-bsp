@@ -4,6 +4,7 @@
 // crf_rx.c - see crf_rx.h.
 
 #define _GNU_SOURCE
+#include "thread_best_effort.h"
 #include "crf_rx.h"
 
 #include <arpa/inet.h>
@@ -89,6 +90,31 @@ static void membership(int fd, int ifindex, uint64_t mac, bool add)
 	(void)setsockopt(fd, SOL_PACKET, add ? PACKET_ADD_MEMBERSHIP : PACKET_DROP_MEMBERSHIP, &mr, sizeof mr);
 }
 
+// Multicast operations may wait for RTNL. This ordinary-policy worker owns
+// them and the socket filter. A stopped stream retains its bound membership;
+// the receive thread keeps draining it but counts no packets until START.
+static void *membership_main(void *arg)
+{
+	struct crf_rx *x = arg;
+	uint64_t current = 0;
+	thread_make_best_effort("milan-crf-mcast");
+	while (!atomic_load(&x->stop)) {
+		int fd = atomic_load_explicit(&x->membership_fd, memory_order_acquire);
+		struct milan_dp_sink k;
+		if (fd >= 0 && sink_of(x, &k)) {
+			uint64_t mac = k.bound ? k.dest_mac : 0;
+			if (mac != current) {
+				if (mac) membership(fd, x->membership_ifindex, mac, true);
+				(void)set_filter(fd, mac);
+				if (current) membership(fd, x->membership_ifindex, current, false);
+				current = mac;
+			}
+		}
+		usleep(10000);
+	}
+	return NULL;
+}
+
 // The lock on the stream's media clock (MEDIA_LOCKED), and the end of the
 // board's reference to it when it ends (media_clock.h)
 static void set_locked(struct crf_rx *x, struct milan_media_crf *r, bool locked)
@@ -121,6 +147,13 @@ struct grid {
 static void interrupt(struct crf_rx *x, struct milan_media_crf *r, enum cstate *state, bool *have_seq,
 		      struct grid *g)
 {
+	// The binding poll precedes the receive wait. Revalidate at expiry:
+	// UNBIND_RX/STOP_STREAMING is not packet loss on a receiving stream.
+	struct milan_dp_sink k;
+	if (!sink_of(x, &k) || !milan_dp_sink_receives(&k) ||
+	    k.stream_id != r->stream_id || k.binds != r->milan.binds) {
+		return;
+	}
 	r->stream_interrupted++;
 	r->milan.value[MILAN_SI_STREAM_INTERRUPTED]++;
 	set_locked(x, r, false);
@@ -143,6 +176,7 @@ static void other_pdu(struct crf_rx *x, struct milan_media_crf *r, struct milan_
 	milan_count_pdu(&r->milan, MILAN_SI_FRAMES_RX);
 	if (*have_seq && seq != (uint8_t)(*last_seq + 1u)) {
 		r->seq_mismatch++;
+		media_diag_note(x->cfg.sink, MEDIA_RX_SEQ_GAP, 1);
 		milan_obs_note(obs, &r->milan, MILAN_SI_SEQ_NUM_MISMATCH, at);
 	}
 	*last_seq = seq;
@@ -243,6 +277,8 @@ static void *crf_rx_main(void *arg)
 		live_update(x, &rep);
 		return NULL;
 	}
+	x->membership_ifindex = ifindex;
+	atomic_store_explicit(&x->membership_fd, fd, memory_order_release);
 	rep.milan.valid = MILAN_SI_VALID;       // this thread counts all ten (media.h)
 	live_update(x, &rep);
 	int one = 1;
@@ -273,7 +309,6 @@ static void *crf_rx_main(void *arg)
 			bool rebound = read && k.binds != rep.milan.binds;
 			if (rebound || !listening || k.stream_id != cur_stream || k.dest_mac != cur_mac) {
 				if (state != C_NONE) {
-					membership(fd, ifindex, cur_mac, false);
 					set_locked(x, &rep, false);
 					rep.active = 0;
 				}
@@ -288,19 +323,17 @@ static void *crf_rx_main(void *arg)
 					atomic_fetch_add_explicit(&c->others->generation, 1, memory_order_acq_rel);
 					atomic_store_explicit(&c->others->tail, atomic_load_explicit(&c->others->head, memory_order_acquire), memory_order_release);
 				}
-				set_filter(fd, 0);
 				// what the socket holds from before is not this binding's to count
 				while (recv(fd, frame, sizeof frame, MSG_DONTWAIT) > 0) {
 				}
 				if (listening) {
 					cur_stream = k.stream_id;
 					cur_mac = k.dest_mac;
+
 					if (c->others != NULL) {
 						atomic_store_explicit(&c->others->dest_mac, cur_mac, memory_order_relaxed);
 						atomic_store_explicit(&c->others->stream_id, cur_stream, memory_order_release);
 					}
-					set_filter(fd, k.dest_mac);
-					membership(fd, ifindex, k.dest_mac, true);
 					rep.stream_id = k.stream_id;
 					state = C_WAITING;
 					have_seq = have_mr = false;
@@ -356,12 +389,17 @@ static void *crf_rx_main(void *arg)
 			n = recv(fd, frame, sizeof frame, MSG_DONTWAIT);
 			now = gptp_now(c->clk);
 		}
+		// The worker's filter may still name the previous destination. Check
+		// it here too, before parsing/counting a rebound stream with the same ID.
+		uint64_t destination = 0;
+		if (n >= 6) for (unsigned j = 0; j < 6; ++j) destination = (destination << 8) | frame[j];
+		bool receiving = state != C_NONE && destination == cur_mac;
 		struct crf_pdu pdu;
-		bool parsed = n > 0 && state != C_NONE && crf_parse(frame, (size_t)n, &pdu);
+		bool parsed = n > 0 && receiving && crf_parse(frame, (size_t)n, &pdu);
 		bool ours = parsed && pdu.stream_id == cur_stream;
 		// a Stream Data AVTPDU of the stream in a subtype other than CRF (other_pdu)
 		struct avtp_stream_hdr other;
-		if (n > 0 && state != C_NONE && !parsed && avtp_stream_peek(frame, (size_t)n, &other) &&
+		if (n > 0 && receiving && !parsed && avtp_stream_peek(frame, (size_t)n, &other) &&
 		    other.stream_id == cur_stream) {
 			other_pdu(x, &rep, &obs, &state, &have_seq, &last_seq, last_rx, &g, other.seq, now);
 			continue;
@@ -381,6 +419,12 @@ static void *crf_rx_main(void *arg)
 				continue;
 			}
 		}
+		if (media_diagnostics) {
+			struct media_trace_record trace = {.word = {pdu.stream_id, pdu.seq, pdu.timestamps[0],
+				(uint64_t)now, 0, 0, MEDIA_TRACE_CRF, 1 | (pdu.tu << 1) | (pdu.mr << 2),
+				0, rep.milan.binds}};
+			media_trace_note(c->sink, &trace);
+		}
 		// received, whatever is in it; then its header, as the AAF listener reads one
 		rep.pdus++;
 		milan_count_pdu(&rep.milan, MILAN_SI_FRAMES_RX);
@@ -389,6 +433,7 @@ static void *crf_rx_main(void *arg)
 		bool skipped = have_seq && pdu.seq != (uint8_t)(last_seq + 1u);
 		if (skipped) {
 			rep.seq_mismatch++;
+			media_diag_note(c->sink, MEDIA_RX_SEQ_GAP, 1);
 			milan_obs_note(&obs, &rep.milan, MILAN_SI_SEQ_NUM_MISMATCH, at);
 		}
 		last_seq = pdu.seq;
@@ -425,8 +470,10 @@ static void *crf_rx_main(void *arg)
 			}
 			continue;
 		}
-		int32_t m32 = margin < INT32_MIN ? INT32_MIN : margin > INT32_MAX ? INT32_MAX : (int32_t)margin;
-		rep.margin_min_ns = m32 < rep.margin_min_ns ? m32 : rep.margin_min_ns;
+		if (media_diagnostics) {
+			int32_t m32 = margin < INT32_MIN ? INT32_MIN : margin > INT32_MAX ? INT32_MAX : (int32_t)margin;
+			rep.margin_min_ns = m32 < rep.margin_min_ns ? m32 : rep.margin_min_ns;
+		}
 		last_rx = now;
 		state = C_RUNNING;
 		rep.active = 1;
@@ -447,8 +494,10 @@ static void *crf_rx_main(void *arg)
 		uint8_t dseq = (uint8_t)(pdu.seq - g.seq);
 		int64_t err = (int64_t)(ts - g.ts) - (int64_t)(dseq * step_ns);
 		int64_t abs_err = err < 0 ? -err : err;
-		rep.step_err_max_ns = abs_err > rep.step_err_max_ns ? (int32_t)(abs_err > INT32_MAX ? INT32_MAX : abs_err)
-								 : rep.step_err_max_ns;
+		if (media_diagnostics) {
+			rep.step_err_max_ns = abs_err > rep.step_err_max_ns ? (int32_t)(abs_err > INT32_MAX ? INT32_MAX : abs_err)
+									 : rep.step_err_max_ns;
+		}
 		if (dseq == 0u || abs_err > CRF_RX_STEP_TOL_NS) {
 			// off the grid: the clock this stream carries is not the one it was
 			rep.grid_breaks++;
@@ -470,7 +519,6 @@ static void *crf_rx_main(void *arg)
 			rep.rate_ppb = (int64_t)(((double)(ts - g.run_ts) / nominal - 1.0) * 1e9);
 		}
 	}
-	close(fd);
 	return NULL;
 }
 
@@ -478,6 +526,7 @@ int crf_rx_start(struct crf_rx *x, const struct crf_rx_cfg *cfg)
 {
 	memset(x, 0, sizeof *x);
 	x->cfg = *cfg;
+	atomic_init(&x->membership_fd, -1);
 	if (cfg->others && !cfg->others->wake) {
 		int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 		if (fd < 0) return errno;
@@ -486,6 +535,20 @@ int crf_rx_start(struct crf_rx *x, const struct crf_rx_cfg *cfg)
 	pthread_attr_t attr;
 	pthread_attr_init(&attr);
 	pthread_attr_setstacksize(&attr, 256u * 1024u);
+	// Start on the creator's housekeeping affinity, explicitly outside RT.
+	pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
+	pthread_attr_setschedpolicy(&attr, SCHED_OTHER);
+	struct sched_param housekeeping = {.sched_priority = 0};
+	pthread_attr_setschedparam(&attr, &housekeeping);
+	int helper_rc = pthread_create(&x->membership_thread, &attr, membership_main, x);
+	if (helper_rc) {
+		pthread_attr_destroy(&attr);
+		if (cfg->others && cfg->others->wake) {
+			close(cfg->others->wake - 1);
+			cfg->others->wake = 0;
+		}
+		return helper_rc;
+	}
 	if (cfg->rt_priority > 0) {
 		struct sched_param sp = {.sched_priority = cfg->rt_priority};
 		pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
@@ -500,6 +563,10 @@ int crf_rx_start(struct crf_rx *x, const struct crf_rx_cfg *cfg)
 	}
 	int rc = pthread_create(&x->thread, &attr, crf_rx_main, x);
 	pthread_attr_destroy(&attr);
+	if (rc) {
+		atomic_store(&x->stop, true);
+		pthread_join(x->membership_thread, NULL);
+	}
 	if (rc && cfg->others && cfg->others->wake) {
 		close(cfg->others->wake - 1);
 		cfg->others->wake = 0;
@@ -511,6 +578,9 @@ void crf_rx_stop(struct crf_rx *x)
 {
 	atomic_store(&x->stop, true);
 	pthread_join(x->thread, NULL);
+	pthread_join(x->membership_thread, NULL);
+	int fd = atomic_load(&x->membership_fd);
+	if (fd >= 0) close(fd);
 	if (x->cfg.others && x->cfg.others->wake) {
 		close(x->cfg.others->wake - 1);
 		x->cfg.others->wake = 0;

@@ -39,7 +39,7 @@ through milan-fpga's generators. `make check` refuses a stale file.
 
 ADP advertises 5 sources and 5 sinks.
 
-The entity_model_id is pinned in `config/endstation_pb2_bridge.yaml` (IEEE 1722.1-2021 7.2.1: controllers cache the model by it).
+The entity_model_id is read from `config/entity.conf` by the descriptor generator (IEEE 1722.1-2021 7.2.1: controllers cache the model by it).
 
 It is the shape's hash plus one: the strings changed, and IEEE 1722.1-2021 6.2.2.8 then asks for a new ID.
 

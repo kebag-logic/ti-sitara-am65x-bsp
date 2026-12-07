@@ -168,6 +168,7 @@ shim() {
 	# the Ethernet Cap's CPSW patches: AF_XDP zero-copy transmit, RX flows at
 	# probe, DMA IRQs not threaded (res/tdm8-pb2/apply-ethcap-kernel.sh)
 	"$HERE/res/tdm8-pb2/apply-ethcap-kernel.sh" "$KSRC"
+	python3 -I "$HERE/validation/pb2-tsn/test-avb-policy.py" "$KSRC" "$OUTDIR/avb-policy-test" "$KSRC"
 	"$HERE/res/tdm8-pb2/apply-ncm-kernel.sh" "$KSRC"
 	"$HERE/res/tdm8-pb2/apply-uac2-kernel.sh" "$KSRC"
 }

@@ -9,7 +9,7 @@
 # VLAN-tagged frame veth0 sends, the streams, straight back (tc mirred). The
 # untagged control frames are not mirrored, as the board's ALE drops a looped
 # frame carrying its own MAC: MAAP would see its own probes as a conflict. A simulated USB host 80 ppm fast plays
-# the 24-channel counting ramp, and the same bridge's playout records it. The
+# the 32-channel counting ramp, and the same bridge's playout records it. The
 # recording must be the ramp bit for bit, every input at 8000 PDUs/s and the
 # CRF input at 500/s, with no sequence error, late PDU, interruption or jump.
 #
@@ -48,7 +48,7 @@ E="$HERE/../config/entity.conf"
 grep -q '^talker_stream_sources=0x5$' "$E" || { echo "loop: the config is not the 4x4 + CRF model"; exit 1; }
 "$B/milan-ctrld" -i veth0 -e "$E" -g none -n -d "$DPB" -N "$TMP/b.bin" > "$TMP/ctrld.log" 2>&1 &
 PIDS="$!"
-"$B/milan-mediad" -i veth0 -X -c 24 -t 8,8,4,4 -l 8,8,4,4 -S 80 -W "$TMP/b.wav" -P 0 -M 2400 -o 50000000 \
+"$B/milan-mediad" -i veth0 -X -c 32 -t 8,8,8,8 -l 8,8,8,8 -S 80 -W "$TMP/b.wav" -P 0 -M 2400 -o 50000000 \
 	-Q 20000000 -T 100000000 -d "$DPB" -m "$MDB" > "$TMP/mediad.log" 2>&1 &
 MEDIAD_B=$!
 PIDS="$PIDS $MEDIAD_B"
@@ -61,16 +61,20 @@ fb() { "$B/milan-dp" "$DPB" "$MDB" 2>/dev/null | sed -n "s/^$1=//p"; }
 key() { if [ "$2" -eq 0 ]; then echo "$1_$3"; else echo "$1$2_$3"; fi; }
 
 i=0
-while [ "$i" -lt 30 ] && [ "$(fb listener_locked)$(fb listener1_locked)$(fb listener2_locked)$(fb listener3_locked)" != 1111 ]; do
+while [ "$i" -lt 30 ] && [ "$(fb listener_locked)$(fb listener1_locked)$(fb listener2_locked)$(fb listener3_locked)$(fb playout_locked)" != 11111 ]; do
 	sleep 1; i=$((i + 1))
 done
 echo "[INFO] inputs locked: $(fb listener_locked)$(fb listener1_locked)$(fb listener2_locked)$(fb listener3_locked) after ${i} s, capture pitch $(fb talker_pitch), playback pitch $(fb playout_pitch)"
+# Stream lock describes CRF recovery; the USB feedback servo settles separately.
+check "playback servo settled before measuring feedback" "$([ "$(fb playout_locked)" = 1 ]; echo $?)" "after ${i} s"
 # one read of the blocks per snapshot, timed (as run-netns-4x4.sh: separate reads stretched the window)
 snap() { "$B/milan-dp" "$DPB" "$MDB" 2>/dev/null > "$1"; date +%s.%N; }
 g() { sed -n "s/^$2=//p" "$1"; }
 rows() { for k in 0 1 2 3; do for f in frames_rx seq_mismatch late_timestamp jumps stream_interrupted underruns; do
 	printf '%s ' "$(g "$1" "$(key listener "$k" "$f")")"; done; done; }
-t0=$(snap "$TMP/dp0"); sleep "$SECS"; t1=$(snap "$TMP/dp1")
+t0=$(snap "$TMP/dp0")
+p=$(python3 -I "$HERE/playout-pitch.py" "$B/milan-dp" "$DPB" "$MDB" "$SECS")
+t1=$(snap "$TMP/dp1")
 s0=$(rows "$TMP/dp0"); c0=$(g "$TMP/dp0" crf_pdus)
 s1=$(rows "$TMP/dp1"); c1=$(g "$TMP/dp1" crf_pdus)
 SECS_MEASURED=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
@@ -86,9 +90,8 @@ done
 check "CRF input at 500 PDUs/s" "$(awk -v a="$c0" -v b="$c1" -v s="$SECS_MEASURED" 'BEGIN { r = (b - a) / s; exit !(r > 490 && r < 510) }'; echo $?)" \
 	"$((c1 - c0)) PDUs in $SECS_MEASURED s, locked $(fb crf_locked), grid breaks $(fb crf_grid_breaks)"
 check "CRF input locked on the 2 ms grid" "$([ "$(fb crf_locked)" = 1 ]; echo $?)" "step error max $(fb crf_step_err_max_ns) ns"
-p=$(fb playout_pitch)
 check "playback pitch cancels the host's +80 ppm" "$([ "${p:-0}" -ge 999870 ] && [ "${p:-0}" -le 999970 ]; echo $?)" \
-	"pitch $p (999920 +/- 50 expected)"
+	"window mean pitch $p (999920 +/- 50 expected)"
 
 kill "$MEDIAD_B"
 wait "$MEDIAD_B" 2>/dev/null || true
@@ -104,7 +107,7 @@ hdr = d[:40] + struct.pack("<I", len(keep))
 hdr = hdr[:4] + struct.pack("<I", 36 + len(keep)) + hdr[8:]
 open(dst, "wb").write(hdr + keep)
 PY
-echo "--- ramp-check of the last $((SECS - 1)) s of B's 24-channel recording ---"
+echo "--- ramp-check of the last $((SECS - 1)) s of B's 32-channel recording ---"
 python3 -I "$KIT/ramp-check.py" "$TMP/tail.wav" --min-seconds "$((SECS - 2))" || fail=1
 
 if [ "$fail" -ne 0 ]; then

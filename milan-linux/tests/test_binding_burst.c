@@ -47,7 +47,8 @@ static int64_t now(void)
 int main(int argc, char **argv)
 {
 	assert(argc == 2);
-	struct binding_log l;
+	// static: the last case leaves its writer running (binding_log_close_within)
+	static struct binding_log l;
 	uint8_t rec[BINDING_LOG_PAYLOAD] = {1}, got[BINDING_LOG_PAYLOAD];
 	assert(binding_log_open(&l, argv[1], 123, 5) == 0);
 	assert(binding_log_write(&l, 0, rec) == 0);
@@ -99,5 +100,21 @@ int main(int argc, char **argv)
 	}
 	binding_log_close(&l);
 	printf("PASS five sinks durable with one stalled fdatasync, %.1f ms (five stalls would take 2000 ms)\n", elapsed / 1e6);
+
+	// A medium holding the writer's sync for 3 s: a close within 200 ms returns at
+	// 200 ms, the writer left running (milan-ctrld's exit and its deadline)
+	assert(binding_log_open(&l, argv[1], 123, 5) == 0);
+	assert(binding_log_start(&l, NULL, NULL) == 0);
+	atomic_store(&delay_us, 3000000);
+	before = atomic_load(&syncs);
+	rec[1] = 30;
+	binding_log_post(&l, 0, rec);
+	while (atomic_load(&syncs) == before) usleep(1000);
+	start = now();
+	int rc = binding_log_close_within(&l, 200);
+	elapsed = now() - start;
+	assert(rc == -ETIMEDOUT && elapsed >= 190000000 && elapsed < 600000000);
+	printf("PASS a close within 200 ms on a sync held 3 s returns after %.1f ms, the writer left running\n",
+	       elapsed / 1e6);
 	return 0;
 }

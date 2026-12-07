@@ -24,78 +24,212 @@
 #   0014  guarded Q8 mqprio layout: DMA determines FIFO; PCP3 preserved on wire
 #
 #   0015  allow arm64 to append slot-local Q8 parameters without forcing a root device or RAUC slot
+#   0016  restore the Q8 TX map after port and qdisc lifecycle events
+#   0017  dump the queried external port, including CPSW port 2
+#   0022  a classifier entry rewritten in place: an RX steering rule never stops matching while the rx-mode update
+#         writes it again
 #
-# Idempotent and all-or-nothing: the patches touch the same functions, so the
-# series is recognised as applied as a whole: all of them reverse, last first,
-# on a scratch copy of the files they touch. Otherwise each is dry-run before it is applied, and one that
-# does not fit stops the script instead of half-patching the tree.
+#   0023  the TX NAPI ID patch: each TX channel's NAPI has an ID, so netdev netlink names its thread (milan-napi,
+#         avb-irq.sh napi), and the netdev family's NAPI dump lists every ID once, whatever the order of the
+#         device's NAPI list (validation/pb2-tsn/test-napi-dump.py)
+#   0024  device tree binding: ti,tx-dma-channels, ti,tx-dma-strict-priority, ti,host-port-fixed-priority
+#   0025  a K3 UDMA glue TX channel's DMA scheduling bin, sent through TISCI at channel request
+#   0026  strict TX DMA priority from the device tree at probe, changed with the tx-dma-strict-bins
+#         private flag (ethtool --set-priv-flags); ethtool -S shows the bins sent, not a readback
+#   0027  with Q8 and strict priority: FIFOs 4-7, class A first toward the host, cbs on class A only
+#   0028  device tree binding: ti,dma-bus-priority-levels, ti,rx-dma-bus-priority
+#   0029  a K3 UDMA glue TX or RX channel's bus priority level, sent through TISCI at channel request
+#   0030  every CPSW DMA channel on a bus priority level of its own, from the device tree or the
+#         dma-bus-levels private flag; ethtool -S shows the levels sent
+#   0031  under strict priority, the external port's priority 2 and an all-zero DSCP map: toward the host,
+#         class A first, untagged non-IP control second (P0 TX_PRI_MAP 0x00007600), IP last
+#   0032  a refused channel change (ethtool --set-priv-flags or -L) rebuilds the old channels from an empty
+#         state; when that fails too, no channel, IRQ or NAPI is left and ndo_open refuses the interface
+#   0033  XDP_TX from the page-pool RX path on the same channel as every other XDP transmit (channel 0 strict)
+#   0034  tx-dma-bins-reset: the strict layout with every TX channel in scheduling bin 0 (a bench A/B only)
+#   0035  after a failed change whose restore failed too, ethtool -l shows no channel, so the counts asked for
+#         again reach the driver and rebuild (the ethtool core skips a request equal to the counts shown)
+#   0036  ethtool -L refused below an attached mqprio's traffic classes (class A's tc would be mapped to tc 0)
+#
+# Idempotent and all-or-nothing, from any prefix of the series: the patches
+# touch the same functions, so a tree is taken as carrying the first k
+# patches only when all k reverse, last first, on a scratch copy of the files
+# the series touches (k = every patch: already applied). From the longest
+# such prefix, the rest is applied in order to another scratch copy; only
+# when every one fits are the files copied back into the tree. Otherwise the
+# first patch that does not fit is named and nothing is written. Before the
+# first file is written, each one that changes must be writable and its
+# original is kept aside; a write that fails or does not read back puts every
+# file written back as it was (read back), so a failed run leaves the tree as
+# it found it and the next run starts from the same prefix. A patch added to
+# this directory needs no step of its own here.
 # Usage: apply-ethcap-kernel.sh [<linux-src>]   (default: ../../linux)
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 KSRC=${1:-$(cd "$HERE/../.." && pwd)/linux}
-PATCHES="$HERE/ethcap-patches"
+# The NCM series also overlaps its own earlier patches. Its entry point
+# uses the same prefix check and rollback when upgrading a cached tree.
+case ${2:-ethcap} in
+ethcap) PATCHES="$HERE/ethcap-patches"; series_name="Ethernet Cap" ;;
+ncm) PATCHES="$HERE/ncm-patches"; series_name="NCM" ;;
+*) echo "unknown patch series: $2" >&2; exit 2 ;;
+esac
+# cp(1) for the files written into the tree (a test makes one fail)
+CP=${ETHCAP_CP:-cp}
 
 [ -f "$KSRC/Makefile" ] || { echo "not a kernel tree: $KSRC" >&2; exit 1; }
+command -v patch >/dev/null 2>&1 || { echo "no patch(1): cannot apply $PATCHES" >&2; exit 1; }
 
-if [ -e "$KSRC/.git" ]; then
-	patch_applied() { git -C "$KSRC" apply --reverse --check "$1" >/dev/null 2>&1; }
-	patch_fits()    { git -C "$KSRC" apply --check "$1" >/dev/null 2>&1; }
-	patch_apply()   { git -C "$KSRC" apply "$1"; }
-else
-	command -v patch >/dev/null 2>&1 || { echo "no patch(1): cannot apply $PATCHES" >&2; exit 1; }
-	patch_applied() { patch -d "$KSRC" -p1 -F0 -R -f -s --dry-run < "$1" >/dev/null 2>&1; }
-	patch_fits()    { patch -d "$KSRC" -p1 -F0 -f -s --dry-run < "$1" >/dev/null 2>&1; }
-	patch_apply()   { patch -d "$KSRC" -p1 -F0 -f -s < "$1"; }
-fi
+SERIES=$(ls "$PATCHES"/*.patch)
+N=$(echo "$SERIES" | wc -l)
+FILES=$(sed -n 's|^+++ b/||p' $SERIES | sort -u)
+WORK=$(mktemp -d)
+# The scratch directory goes at the exit, and only then. A signal (INT, TERM,
+# HUP) stops the run, exit 1: before the first write into the tree with
+# nothing written; from the first write until the whole series is verified in
+# the tree after putting every file back as a failed write does (putback,
+# below); after that, with the series complete in the tree.
+phase=
+stopped() { # <signal>
+	trap '' INT TERM HUP
+	case "$phase" in
+	writing)
+		echo "patch: stopped by SIG$1 while writing $KSRC: putting back the files written" >&2
+		putback
+		;;
+	done) echo "patch: stopped by SIG$1 after the whole series was written into $KSRC and verified" >&2 ;;
+	*) echo "patch: stopped by SIG$1 before writing $KSRC: nothing written" >&2 ;;
+	esac
+	exit 1
+}
+trap 'rm -rf "$WORK"' EXIT
+trap 'stopped INT' INT
+trap 'stopped TERM' TERM
+trap 'stopped HUP' HUP
 
-# applied as a whole: every patch reverses, last first, on a copy of the
-# files the series touches
-applied() {
-	scratch=$(mktemp -d)
-	for f in $(sed -n 's|^+++ b/||p' "$PATCHES"/*.patch | sort -u); do
-		[ -f "$KSRC/$f" ] || { rm -rf "$scratch"; return 1; }
-		mkdir -p "$scratch/$(dirname "$f")"
-		cp "$KSRC/$f" "$scratch/$f"
+# the k-th patch of the series (1-based), its number
+nth() { echo "$SERIES" | sed -n "${1}p"; }
+num() { n=${1##*/}; echo "${n%%-*}"; }
+
+# a fresh copy of the touched files as the tree has them in <dir>
+copy() { # <dir>
+	rm -rf "$1"
+	mkdir -p "$1"
+	for f in $FILES; do
+		[ -f "$KSRC/$f" ] || continue
+		mkdir -p "$1/$(dirname "$f")"
+		cp -p "$KSRC/$f" "$1/$f"
 	done
-	for p in $(ls -r "$PATCHES"/*.patch); do
-		case "${1:-all}:${p##*/}" in
-		through13:0014-*|through13:0015-*|through14:0015-*) continue ;;
-		esac
-		patch -d "$scratch" -p1 -F0 -R -f -s < "$p" >/dev/null 2>&1 || { rm -rf "$scratch"; return 1; }
-	done
-	rm -rf "$scratch"
 }
 
-if applied; then
-	echo "Ethernet Cap kernel patches already applied to $KSRC"
+# the tree carries the first <k> patches: they reverse, last first, on a copy
+carries() { # <k>
+	copy "$WORK/r"
+	i=$1
+	while [ "$i" -ge 1 ]; do
+		patch -d "$WORK/r" -p1 -F0 -R -f -s < "$(nth "$i")" > /dev/null 2>&1 || return 1
+		i=$((i - 1))
+	done
+}
+
+if carries "$N"; then
+	echo "$series_name kernel patches already applied to $KSRC"
 	exit 0
 fi
+k=$((N - 1))
+while [ "$k" -gt 0 ] && ! carries "$k"; do k=$((k - 1)); done
+if [ "$k" -gt 0 ]; then from="the complete $(num "$(nth 1)")-$(num "$(nth "$k")") prefix"; else from="no prefix of the series"; fi
 
-# Safe incremental transition from a verified complete preceding series: never
-# mistake one matching hunk for a fully applied prefix.
-q8="$PATCHES/0014-am65-cpsw-q8-dma-priority.patch"
-if applied through13 && patch_fits "$q8"; then
-	patch_apply "$q8"
-	echo "patch: applied 0014 after verifying the complete 0001-0013 prefix"
-fi
-
-cmdline="$PATCHES/0015-arm64-cmdline-extend.patch"
-if applied through14 && patch_fits "$cmdline"; then
-	patch_apply "$cmdline"
-	echo "patch: applied 0015 after verifying the complete 0001-0014 prefix"
-	exit 0
-fi
-
-for p in "$PATCHES"/*.patch; do
-	[ -f "$p" ] || continue
-	n=$(basename "$p")
-	if patch_fits "$p"; then
-		patch_apply "$p"
-		echo "patch: applied $n"
-	else
-		echo "patch: $n neither applies to $KSRC nor is already applied" >&2
+# the rest on a copy, in order; the first one that does not fit stops it all
+copy "$WORK/f"
+i=$((k + 1))
+while [ "$i" -le "$N" ]; do
+	p=$(nth "$i")
+	if ! patch -d "$WORK/f" -p1 -F0 -f -s < "$p" > "$WORK/err" 2>&1; then
+		echo "patch: ${p##*/} does not apply after $from on $KSRC (checked on a copy: nothing written)" >&2
+		sed 's/^/  /' "$WORK/err" >&2
 		exit 1
 	fi
+	i=$((i + 1))
 done
-
-echo "Ethernet Cap kernel patches applied to $KSRC"
+# the files that change, each writable, its original kept aside: all checked
+# before the first write. Whether each was there, and the checksum of each
+# that was, are kept in the shell too (NEW, SUMS), apart from the copies in
+# the scratch directory: the put-back judges by them.
+CHANGED=
+NEW=
+SUMS=
+mkdir -p "$WORK/b"
+for f in $FILES; do
+	[ -f "$WORK/f/$f" ] || continue
+	! cmp -s "$WORK/f/$f" "$KSRC/$f" 2>/dev/null || continue
+	if [ -e "$KSRC/$f" ]; then
+		if [ ! -w "$KSRC/$f" ] || ! { mkdir -p "$WORK/b/$(dirname "$f")" && cp -p "$KSRC/$f" "$WORK/b/$f"; }; then
+			echo "patch: $KSRC/$f cannot be written or kept aside: nothing written" >&2
+			exit 1
+		fi
+		SUMS="$SUMS$f $(cksum < "$KSRC/$f")
+"
+	else
+		NEW="$NEW $f "
+	fi
+	CHANGED="$CHANGED $f"
+done
+# <file>: its checksum at the preflight
+was() { printf '%s' "$SUMS" | awk -v f="$1" '$1 == f { $1 = ""; sub(/^ /, ""); print; exit }'; }
+# Every file the run changes back as it was, each read back against the
+# checksum the preflight took: one that was there is copied back from the
+# copy kept aside; one the series makes (not there at the preflight) is
+# removed; one that was there and cannot be put back (its copy gone or not
+# written) is named and left, never removed. Then the exit, 1.
+putback() {
+	trap '' INT TERM HUP
+	notback=
+	for g in $CHANGED; do
+		case "$NEW" in
+		*" $g "*)
+			rm -f "$KSRC/$g" && [ ! -e "$KSRC/$g" ] || notback="$notback $g"
+			continue
+			;;
+		esac
+		want=$(was "$g")
+		[ "$(cksum 2>/dev/null < "$KSRC/$g")" != "$want" ] || continue
+		{ [ -f "$WORK/b/$g" ] && cp -p "$WORK/b/$g" "$KSRC/$g" && [ "$(cksum 2>/dev/null < "$KSRC/$g")" = "$want" ]; } 2>/dev/null ||
+			notback="$notback $g"
+	done
+	if [ -z "$notback" ]; then
+		echo "patch: nothing written: every file of $KSRC back as it was (read back)" >&2
+	else
+		echo "patch: NOT put back in $KSRC:$notback (its original: $WORK/b, kept)" >&2
+		trap - EXIT
+	fi
+	exit 1
+}
+# a write that failed: the run's files back as they were
+unwrite() { # <the file that failed>
+	echo "patch: writing $KSRC/$1 failed (above): putting back the files written" >&2
+	putback
+}
+phase=writing
+for f in $CHANGED; do
+	{ mkdir -p "$KSRC/$(dirname "$f")" && $CP -p "$WORK/f/$f" "$KSRC/$f" && cmp -s "$WORK/f/$f" "$KSRC/$f"; } || unwrite "$f"
+done
+# the whole series, verified in the tree, ends the writing; a tree that does
+# not carry it is put back too
+carries "$N" || { echo "patch: $KSRC does not carry the whole series after it was applied: putting back the files written" >&2; putback; }
+phase=done
+# each patch written, against what it went onto (the tree carried 0001-<k>,
+# and every patch from there was applied in order; the whole series is
+# verified above): "patch: applied 0023 after verifying the complete
+# 0001-0022 prefix"; from a tree with no prefix, its file name
+i=$((k + 1))
+while [ "$i" -le "$N" ]; do
+	p=$(nth "$i")
+	if [ "$k" -gt 0 ]; then
+		echo "patch: applied $(num "$p") after verifying the complete $(num "$(nth 1)")-$(num "$(nth $((i - 1)))") prefix"
+	else
+		echo "patch: applied ${p##*/}"
+	fi
+	i=$((i + 1))
+done
+echo "$series_name kernel patches applied to $KSRC"

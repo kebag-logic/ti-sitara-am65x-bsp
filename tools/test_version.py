@@ -73,6 +73,15 @@ class VersionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.check(self.base, self.root)
 
+    def test_entity_firmware_version_bypass(self):
+        bridge = self.root / 'milan-linux/scripts/milan-bridge.sh'
+        bridge.parent.mkdir(parents=True)
+        bridge.write_text('VERSION_FILE=${AVB_VERSION_FILE:-/etc/bsp-version}\n')
+        module.check(self.base, self.root)
+        bridge.write_text('firmware=1.2.3\n')
+        with self.assertRaises(ValueError):
+            module.check(self.base, self.root)
+
 
 if __name__ == '__main__':
     unittest.main()

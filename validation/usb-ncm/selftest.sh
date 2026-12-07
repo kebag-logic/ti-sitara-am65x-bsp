@@ -13,6 +13,14 @@ OUT=${2:?usage: selftest.sh PATCHED_KERNEL NEW_OUTPUT_DIRECTORY}
 BSP_ROOT=${BSP_ROOT:-$(CDPATH= cd -- "$HERE/../.." && pwd)}
 export BSP_ROOT PYTHONDONTWRITEBYTECODE=1
 mkdir "$OUT"
+for band in control data; do
+    prog=$(printf '%s' "$band" | tr '[:lower:]' '[:upper:]')
+    installed="$BSP_ROOT/br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/usb-net-$band.bpf"
+    python3 "$BSP_ROOT/validation/pb2-tsn/prio_bpf.py" "USB_$prog" > "$OUT/$band.bpf"
+    cmp "$OUT/$band.bpf" "$installed"
+done
+python3 "$HERE/test-ntb.py" "$KERNEL" "$OUT"
+sh "$HERE/test-bcd-device.sh" "$OUT/bcd-device"
 python3 "$HERE/test-gadget.py" --out "$OUT/gadget"
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -I"$KERNEL/drivers/usb/gadget" "$HERE/test-ms-os-20.c" -o "$OUT/test-ms-os-20"

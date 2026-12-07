@@ -15,4 +15,19 @@ for prop in eee-broken-100tx eee-broken-1000t; do
 	# Boolean properties have zero length; successful lookup is the test.
 	fdtget "$dtb" "$phy" "$prop" >/dev/null || fail "$phy lacks $prop"
 done
+# Strict TX DMA priority from probe (docs/traffic-priority.md): four channels.
+cpsw=/bus@f0000/ethernet@8000000
+for prop in ti,tx-dma-strict-priority ti,host-port-fixed-priority; do
+	fdtget "$dtb" "$cpsw" "$prop" >/dev/null || fail "$cpsw lacks $prop"
+done
+[ "$(fdtget -t u "$dtb" "$cpsw" ti,tx-dma-channels 2>/dev/null)" = 4 ] ||
+	fail "$cpsw: ti,tx-dma-channels is not 4"
+# Every DMA channel on a bus priority level of its own, the RX channel at 1.
+fdtget "$dtb" "$cpsw" ti,dma-bus-priority-levels >/dev/null || fail "$cpsw lacks ti,dma-bus-priority-levels"
+[ "$(fdtget -t u "$dtb" "$cpsw" ti,rx-dma-bus-priority 2>/dev/null)" = 1 ] ||
+	fail "$cpsw: ti,rx-dma-bus-priority is not 1"
+# No other packet DMA TX channel in the CPSW's bins: the security accelerator
+# disabled, so that no module load can probe it.
+[ "$(fdtget -t s "$dtb" /bus@f0000/crypto@40900000 status 2>/dev/null)" = disabled ] ||
+	fail "/bus@f0000/crypto@40900000 is not disabled"
 echo "ethcap DTB policy: PASS $dtb" >&2

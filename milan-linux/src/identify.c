@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include "aecp.h"
+#include "thread_end.h"
 
 // The heartbeat trigger's idle period (ledtrig-heartbeat.c: 300 + 6720 / 7 =
 // 1260 ms) over five, in equal halves: 126 ms on, 126 ms off
@@ -36,6 +37,7 @@
 #define POLL_MS 10                      // the worker's longest wait for a key event
 
 static pthread_t worker;
+static struct thread_end worker_end;    // the worker has ended (identify_stop_within)
 static bool started;
 static const char *input_path;          // -B: "auto" or an evdev path (a glob pattern)
 static const char *led_path;            // -I: "auto" or an LED's sysfs directory
@@ -333,6 +335,7 @@ static void *run(void *unused)
 	if (led_restore(&led) != 0) {
 		syslog(LOG_ERR, "identify: LED restore failed: %s", strerror(errno));
 	}
+	thread_end_mark(&worker_end);
 	return NULL;
 }
 
@@ -360,10 +363,19 @@ int identify_start(const char *input, const char *led)
 	if (rc == 0) {
 		rc = pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
 	}
+	bool end_made = false;
+	if (rc == 0) {
+		rc = thread_end_init(&worker_end);
+		end_made = rc == 0;
+	}
 	if (rc == 0) {
 		rc = pthread_create(&worker, &attr, run, NULL);
 	}
 	pthread_attr_destroy(&attr);
+	if (rc != 0 && end_made) {
+		pthread_cond_destroy(&worker_end.cv);
+		pthread_mutex_destroy(&worker_end.mu);
+	}
 	if (rc != 0) {
 		errno = rc;
 		return -1;
@@ -384,12 +396,22 @@ void identify_service(struct aecp *a, uint16_t index)
 	atomic_store(&desired, a->identify != 0);
 }
 
-void identify_stop(void)
+void identify_request_stop(void)
+{
+	atomic_store(&stopping, true);
+}
+
+int identify_stop_within(unsigned budget_ms)
 {
 	if (!started) {
-		return;
+		return 0;
 	}
 	atomic_store(&stopping, true);
-	pthread_join(worker, NULL);
 	started = false;
+	return thread_join_within(worker, &worker_end, budget_ms);
+}
+
+void identify_stop(void)
+{
+	(void)identify_stop_within(THREAD_END_FOREVER);
 }

@@ -1,0 +1,121 @@
+net: ethernet: ti: am65-cpsw: tx-dma-bins-reset, the strict layout with every bin at reset
+
+The bins cannot be compared alone through tx-dma-strict-bins: that flag
+also selects the FIFO map, the host map, the port priority and the XDP
+channel, so turning it off moves the traffic itself.
+
+tx-dma-bins-reset, off by default and refused without tx-dma-strict-bins,
+keeps all of that and the bus levels, and only sends scheduling bin 0 for
+every TX channel, the reset value (TCHAN_TST_SCHED, round robin within one
+bin). It changes, like the other flags, only while the interface is down,
+by requesting the channels again. ethtool -S shows the bins sent.
+
+It is for a bench A/B of the PKTDMA scheduler under load, not for service.
+
+--- a/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
+@@ -378,6 +378,8 @@ static const char am65_cpsw_ethtool_priv_flags[][ETH_GSTRING_LEN] = {
+ 	"tx-dma-strict-bins",
+ #define	AM65_CPSW_PRIV_DMA_BUS_LEVELS		BIT(2)
+ 	"dma-bus-levels",
++#define	AM65_CPSW_PRIV_TX_DMA_BINS_RESET	BIT(3)
++	"tx-dma-bins-reset",
+ };
+ 
+ /* After the hardware statistics: the DMA scheduling bin sent for each TX
+@@ -826,6 +828,8 @@ static u32 am65_cpsw_get_ethtool_priv_flags(struct net_device *ndev)
+ 		priv_flags |= AM65_CPSW_PRIV_TX_DMA_STRICT_BINS;
+ 	if (common->pf_dma_bus_levels)
+ 		priv_flags |= AM65_CPSW_PRIV_DMA_BUS_LEVELS;
++	if (common->pf_tx_dma_bins_reset)
++		priv_flags |= AM65_CPSW_PRIV_TX_DMA_BINS_RESET;
+ 
+ 	return priv_flags;
+ }
+@@ -844,12 +848,13 @@ static bool am65_cpsw_any_mqprio(struct am65_cpsw_common *common)
+ static int am65_cpsw_set_ethtool_priv_flags(struct net_device *ndev, u32 flags)
+ {
+ 	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
+-	bool rrobin, strict, levels;
++	bool rrobin, strict, levels, reset;
+ 	int ret;
+ 
+ 	rrobin = !!(flags & AM65_CPSW_PRIV_P0_RX_PTYPE_RROBIN);
+ 	strict = !!(flags & AM65_CPSW_PRIV_TX_DMA_STRICT_BINS);
+ 	levels = !!(flags & AM65_CPSW_PRIV_DMA_BUS_LEVELS);
++	reset = !!(flags & AM65_CPSW_PRIV_TX_DMA_BINS_RESET);
+ 
+ 	if (common->usage_count)
+ 		return -EBUSY;
+@@ -882,6 +887,12 @@ static int am65_cpsw_set_ethtool_priv_flags(struct net_device *ndev, u32 flags)
+ 		return -EINVAL;
+ 	}
+ 
++	/* a bench A/B of the bins alone: the strict layout, bins at reset */
++	if (reset && !strict) {
++		netdev_err(ndev, "tx-dma-bins-reset needs tx-dma-strict-bins on\n");
++		return -EINVAL;
++	}
++
+ 	/* Q8: the strict flag also moves the traffic classes to FIFOs 4-7; an
+ 	 * mqprio laid out for the other mode would keep the wrong FIFO map
+ 	 */
+@@ -892,20 +903,25 @@ static int am65_cpsw_set_ethtool_priv_flags(struct net_device *ndev, u32 flags)
+ 	}
+ 
+ 	if (strict != common->pf_tx_dma_strict_bins ||
+-	    levels != common->pf_dma_bus_levels) {
++	    levels != common->pf_dma_bus_levels ||
++	    reset != common->pf_tx_dma_bins_reset) {
+ 		bool old_strict = common->pf_tx_dma_strict_bins;
+ 		bool old_levels = common->pf_dma_bus_levels;
++		bool old_reset = common->pf_tx_dma_bins_reset;
+ 
+ 		/* bins and levels are set when the channels are requested */
+ 		common->pf_tx_dma_strict_bins = strict;
+ 		common->pf_dma_bus_levels = levels;
++		common->pf_tx_dma_bins_reset = reset;
+ 		ret = am65_cpsw_nuss_update_tx_rx_chns(common, common->tx_ch_num,
+ 						       common->rx_ch_num_flows);
+ 		if (ret) {
+-			netdev_err(ndev, "tx-dma-strict-bins %s, dma-bus-levels %s: %d\n",
+-				   strict ? "on" : "off", levels ? "on" : "off", ret);
++			netdev_err(ndev, "tx-dma-strict-bins %s, dma-bus-levels %s, tx-dma-bins-reset %s: %d\n",
++				   strict ? "on" : "off", levels ? "on" : "off",
++				   reset ? "on" : "off", ret);
+ 			common->pf_tx_dma_strict_bins = old_strict;
+ 			common->pf_dma_bus_levels = old_levels;
++			common->pf_tx_dma_bins_reset = old_reset;
+ 			/* the failed update left no channel: rebuild the old
+ 			 * ones from that empty state; if that fails too, the
+ 			 * interface stays down (ndo_open refuses it)
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -3588,11 +3588,14 @@ static int am65_cpsw_nuss_init_tx_chns(struct am65_cpsw_common *common)
+ 		tx_chn->bus_level = -1;
+ 
+ 		/* strict: the highest channel in bin 0, the host port serving
+-		 * the highest channel first too; otherwise bin 0, as at reset
++		 * the highest channel first too; otherwise bin 0, as at reset.
++		 * tx-dma-bins-reset (a bench A/B) keeps the strict layout with
++		 * every channel in bin 0.
+ 		 */
+ 		tx_cfg.tx_sched_valid = common->pf_tx_dma_strict_bins ||
+ 					common->tx_sched_bins_set;
+-		tx_cfg.tx_sched_priority = common->pf_tx_dma_strict_bins ?
++		tx_cfg.tx_sched_priority = common->pf_tx_dma_strict_bins &&
++					   !common->pf_tx_dma_bins_reset ?
+ 					   common->tx_ch_num - 1 - i : 0;
+ 		/* a bus level of its own, else level 0, as at reset */
+ 		tx_cfg.tx_prio_valid = common->pf_dma_bus_levels ||
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.h
+@@ -236,6 +236,8 @@ struct am65_cpsw_common {
+ 	bool			pf_tx_dma_strict_bins;
+ 	/* a scheduling bin was set: set every bin at channel request */
+ 	bool			tx_sched_bins_set;
++	/* bench only: strict, but every TX channel in bin 0, as at reset */
++	bool			pf_tx_dma_bins_reset;
+ 	/* every DMA channel on a bus priority level of its own */
+ 	bool			pf_dma_bus_levels;
+ 	/* a bus level was set: set every level at channel request */

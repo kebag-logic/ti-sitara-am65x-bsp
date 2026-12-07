@@ -22,6 +22,9 @@ from __future__ import annotations
 import signal
 import socket
 import struct
+import runpy
+from pathlib import Path as _ExitPath
+wait_exit = runpy.run_path(str(_ExitPath(__file__).with_name("process_exit.py")))["wait_exit"]
 import subprocess
 import sys
 import time
@@ -66,7 +69,7 @@ def main() -> int:
     finally:
         proc.send_signal(signal.SIGTERM)
         try:
-            proc.wait(5)
+            wait_exit(proc, 5)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()

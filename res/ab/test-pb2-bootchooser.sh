@@ -165,9 +165,10 @@ fi
 : > "$W/card.cmd"
 "$(dirname "$MKIMAGE")/dumpimage" -T flat_dt -p 0 -o "$W/card.cmd" "$W/card.scr" >/dev/null 2>&1 || true
 
+# ab_boot_vfat also renders the placeholders in comments. Compare commands.
+script_body() { sed '/^#/d; /^setenv cargs /d' "$1"; }
 text_ok=0
-if diff -q <(grep -v '^setenv cargs ' "$W/card.cmd") \
-           <(grep -v '^setenv cargs ' "$HERE/pb2-boot.cmd.in") >/dev/null; then
+if diff -q <(script_body "$W/card.cmd") <(script_body "$HERE/pb2-boot.cmd.in") >/dev/null; then
 	text_ok=1
 fi
 
@@ -182,10 +183,27 @@ echo "fresh environment, 8 failing boots: $slots"
 
 check B1 "A A A B B B, refill, A" "$([ "$slots" = "A A A B B B refill A " ] && echo 1 || echo 0)"
 
-kernel=$(echo "$out" | awk '$1 == "A" || $1 == "B" { print $2 }' | sort -u)
-dtb=$(echo "$out" | awk '$1 == "A" || $1 == "B" { print $3 }' | sort -u)
-check B2 "every boot read the kernel ($kernel bytes) and the device tree ($dtb bytes)" \
-	"$([ -n "$kernel" ] && [ "$kernel" != 0 ] && [ "$(echo "$kernel" | wc -l)" = 1 ] && [ -n "$dtb" ] && [ "$dtb" != 0 ] && echo 1 || echo 0)"
+# A rootfs update can pair a compact kernel with the previous larger one.
+# Read the reference sizes from each partition independently of the chooser.
+for slot in A B; do
+	case "$slot" in A) part=2 ;; B) part=3 ;; esac
+	files="host bind 0 $IMG"
+	for file in /boot/Image.gz /boot/k3-am62-pocketbeagle2-ethcap.dtb; do
+		files="$files; if size host 0:$part $file; then echo SIZE=\${filesize}; fi"
+	done
+	mapfile -t sizes < <("$O/u-boot" -D -c "$files" 2>&1 |
+		sed 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g; /^SIZE=[0-9a-fA-F]\+$/!d; s/^SIZE=//')
+	got=$(awk -v slot="$slot" '$1 == slot { print $2, $3 }' <<< "$out" | sort -u)
+	ok=0
+	if [[ ${#sizes[@]} -eq 2 ]]; then
+		kernel=$((16#${sizes[0]}))
+		dtb=$((16#${sizes[1]}))
+		if [[ $kernel -gt 0 && $dtb -gt 0 && $got == "$kernel $dtb" ]]; then
+			ok=1
+		fi
+	fi
+	check B2 "slot $slot read its kernel and device tree ($got bytes)" "$ok"
+done
 
 # ---- B3 ----
 

@@ -1,7 +1,7 @@
 # EtherTypes: 0x0800 IPv4, 0x0806 ARP, 0x86dd IPv6, 0x22f0 AVTP.
 # AVDECC subtypes: 0xfa ADP, 0xfb AECP, 0xfc ACMP; media is excluded.
 # Inline VLAN tags add 32 bits each. Ethernet payload starts at bit 112;
-# one tag moves it to 144, two to 176. PCP 2/3 are reserved for streams.
+# one tag moves it to 144, two to 176. ATDECC is admitted at every PCP.
 # SPDX-License-Identifier: Apache-2.0
 # Only virtual ports join this bridge. Physical eth0/usb0 keep their addresses,
 # packet sockets, XDP program, queues and IRQ placement.
@@ -33,16 +33,17 @@ table bridge control_relay {
         counter drop
     }
     chain tagged {
-        # PCP 2/3 are SR class B/A, including priority tags (VID zero).
+        @ll,128,16 0x22f0 @ll,144,8 { 0xfa, 0xfb, 0xfc } goto avdecc
+        @ll,128,16 { 0x8100, 0x88a8 } goto double_tagged
         @ll,112,16 & 0xc000 == 0x4000 counter drop
         @ll,128,16 { 0x0800, 0x0806, 0x86dd } goto shared
-        @ll,128,16 0x22f0 @ll,144,8 { 0xfa, 0xfb, 0xfc } goto avdecc
-        @ll,128,16 { 0x8100, 0x88a8 } jump double_tagged
+        counter drop
     }
     chain double_tagged {
+        @ll,160,16 0x22f0 @ll,176,8 { 0xfa, 0xfb, 0xfc } goto avdecc
+        @ll,112,16 & 0xc000 == 0x4000 counter drop
         @ll,144,16 & 0xc000 == 0x4000 counter drop
         @ll,160,16 { 0x0800, 0x0806, 0x86dd } goto shared
-        @ll,160,16 0x22f0 @ll,176,8 { 0xfa, 0xfb, 0xfc } goto avdecc
         # Unknown encapsulations / more than two VLAN tags fail closed.
         counter drop
     }

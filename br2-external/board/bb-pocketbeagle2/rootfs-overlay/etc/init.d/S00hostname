@@ -1,0 +1,8 @@
+#!/bin/sh
+# The owner's hostname before S01syslogd: syslogd tags every line with the one
+# it started with, which was the image's on a slot's first boot.
+case "$1" in
+start) /usr/sbin/bridge-provision.sh hostname ;;
+stop) : ;;
+*) echo "Usage: $0 {start|stop}" >&2; exit 1 ;;
+esac

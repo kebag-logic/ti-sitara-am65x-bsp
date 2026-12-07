@@ -28,6 +28,7 @@ python3 tools/version.py check --base "${1:-origin/main}"
 python3 tools/test_version.py
 python3 tools/test_provision.py
 python3 tools/test_runtime_cleanup.py
+python3 validation/pb2-tsn/test-board-findings.py
 python3 tools/test_boot_tree.py
 as_root python3 tools/test_growrootfs.py
 python3 tools/test_doc_checks.py
@@ -35,6 +36,20 @@ python3 tools/check_doc_links.py
 python3 tools/check_doc_style.py
 python3 validation/pb2-tsn/test-linkpol-dt.py "$CI_OUTPUT_DIR/linkpol-dt"
 sh validation/pb2-tsn/selftest.sh
+python3 validation/pb2-tsn/test-cpsw-q8.py "$PATCHED_KERNEL"
+python3 validation/pb2-tsn/test-q8-lifecycle.py "$PATCHED_KERNEL"
+python3 validation/pb2-tsn/test-cbs-restore.py "$PATCHED_KERNEL"
+python3 validation/pb2-tsn/test-q8-regdump.py "$PATCHED_KERNEL"
+python3 validation/pb2-tsn/test-q8-patch-prefix.py "$PATCHED_KERNEL"
+python3 validation/pb2-tsn/test-napi-dump.py "$PATCHED_KERNEL"
+python3 validation/pb2-tsn/test-ale-classifier.py "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/ale-classifier"
+python3 validation/pb2-tsn/test-cpsw-strict.py "$PATCHED_KERNEL"
+python3 validation/pb2-tsn/test-cpsw-lifecycle.py "$PATCHED_KERNEL"
+python3 validation/pb2-tsn/test-management.py
 sh validation/usb-ncm/selftest.sh "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/usb-ncm"
+cc -std=c11 -O2 -Wall -Wextra -Werror -I"$PATCHED_KERNEL/drivers/usb/gadget/function" \
+    validation/pb2-tsn/test-uac-diag.c -o "$CI_OUTPUT_DIR/test-uac-diag"
+"$CI_OUTPUT_DIR/test-uac-diag"
+python3 validation/pb2-tsn/test-uac-completion-hooks.py "$PATCHED_KERNEL/drivers/usb/gadget/function/u_audio.c" "$CI_OUTPUT_DIR/uac-hooks"
 python3 validation/control-relay/test_verifiers.py --output "$CI_OUTPUT_DIR/relay-verifiers"
 as_root unshare -nm python3 validation/control-relay/test_netns.py --output "$CI_OUTPUT_DIR/relay-netns"

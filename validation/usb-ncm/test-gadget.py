@@ -21,10 +21,16 @@ PROVISIONED = dict(TDM8_SERIAL="fixture-device", TDM8_USB0_IP="192.0.2.2/24",
                    TDM8_ECM_DEV_ADDR="02:00:00:00:00:01", TDM8_ECM_HOST_ADDR="02:00:00:00:00:02")
 
 
-def run_builder(bsp_root, out, identity, stderr=None):
+def run_builder(bsp_root, out, identity, stderr=None, profile=None):
     """Run gadget-up against a fake configfs in OUT; return the gadget, its files, the log and the env."""
     out.mkdir(parents=True)
     script = (bsp_root / "br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh").read_text()
+    script = script.replace("/usr/sbin/usb-net-priority.sh", "usb_priority")
+    overlay = bsp_root / "br2-external/board/common/rootfs-overlay"
+    release = out / "os-release"
+    release.write_text(f'VERSION_ID="{(bsp_root / "VERSION").read_text().strip()}"\n')
+    script = script.replace("/etc/os-release", str(release))
+    script = script.replace("/usr/sbin/usb-bcd-device", str(overlay / "usr/sbin/usb-bcd-device"))
     # Replace every kernel/runtime path before execution. Only regular files exist.
     script = script.replace("/sys/", str(out / "sys") + "/")
     script = script.replace("/proc/", str(out / "proc") + "/")
@@ -42,6 +48,8 @@ def run_builder(bsp_root, out, identity, stderr=None):
             */functions/ncm.usb0)
                 command mkdir -p "$arg/os_desc/interface.ncm"
                 : > "$arg/ifname"
+                [ -n "${FAKE_NO_BULK_MBPS:-}" ] || echo 50 > "$arg/bulk_mbps"
+                printf '5\n' > "$arg/qmult"  # u_ether's QMULT_DEFAULT
                 # a kernel without the NCM interface string patch lacks if_ctrl_name
                 [ -n "${FAKE_NO_IF_CTRL_NAME:-}" ] || : > "$arg/if_ctrl_name" ;;
             */functions/uac2.0)
@@ -56,6 +64,7 @@ def run_builder(bsp_root, out, identity, stderr=None):
     }
     echo() {
         if [ "$*" = fixture-udc ] && [ -f "$G/functions/ncm.usb0/ifname" ]; then
+            printf 'bcdDevice before UDC bind: %s\n' "$(cat "$G/bcdDevice")" >> "$TEST_LOG"
             # u_ether requires exactly one %d in a requested name template.
             [ "$(cat "$G/functions/ncm.usb0/ifname")" = 'usb%d' ] || exit 77
             printf 'usb0\n' > "$G/functions/ncm.usb0/ifname"
@@ -63,6 +72,7 @@ def run_builder(bsp_root, out, identity, stderr=None):
         command echo "$@"
     }
     ln() { echo "$*" >> "$TEST_LOG"; command ln "$@"; }
+    usb_priority() { echo "priority $*" >> "$TEST_LOG"; }
     ip() { echo "ip $*" >> "$TEST_LOG"; }
     modprobe() { :; }
     mount() { :; }
@@ -76,8 +86,9 @@ def run_builder(bsp_root, out, identity, stderr=None):
     (out / "proc/mounts").write_text("")
     (out / "builder.sh").write_text(script)
     env = {k: v for k, v in os.environ.items() if not k.startswith("TDM8_")}
-    env.update(identity, TDM8_ENV=str(bsp_root / PROFILE), TDM8_UDC="fixture-udc",
-               TEST_LOG=str(out / "operations.log"))
+    env.update(identity, TDM8_ENV=str(profile or bsp_root / PROFILE), TDM8_UDC="fixture-udc",
+               TEST_LOG=str(out / "operations.log"),
+               TDM8_ENTITY_CONF=str(bsp_root / "milan-linux/config/entity.conf"))
     subprocess.run(["sh", str(out / "builder.sh"), "gadget-up"], env=env, check=True, stderr=stderr, text=True)
     gadget_dir = out / "sys/kernel/config/usb_gadget/g"
     files = {str(p.relative_to(gadget_dir)): p.read_text().strip() for p in gadget_dir.rglob("*")
@@ -97,7 +108,8 @@ def check_fresh(bsp_root, out):
         _, files, log, _ = run_builder(bsp_root, out / f"fresh-{k}", dict(TDM8_STATE_DIR=str(link)))
         runs.append((files, log))
     serials = [f["strings/0x409/serialnumber"] for f, _ in runs]
-    assert re.fullmatch(r"[0-9A-F]{12}", serials[0]), serials[0]
+    model = dict(line.split("=", 1) for line in (bsp_root / "milan-linux/config/entity.conf").read_text().splitlines() if line and not line.startswith("#"))["entity_model_id"][2:].upper()
+    assert re.fullmatch(model + r"-[0-9A-F]{12}", serials[0]), serials[0]
     assert serials[0] == serials[1], serials
     for role in ("dev_addr", "host_addr"):
         macs = [f["functions/ncm.usb0/" + role] for f, _ in runs]
@@ -164,6 +176,33 @@ def main():
     (args.out / "configfs.json").write_text(json.dumps(dump, indent=2) + "\n")
     assert links == ["uac2.0", "ncm.usb0"], links
     assert files["functions/ncm.usb0/ifname"] == "usb0"
+    assert files["functions/ncm.usb0/bulk_mbps"] == "50"
+    ops = (args.out / "operations.log").read_text().splitlines()
+    _, minor, patch = (int(v) for v in (bsp_root / "VERSION").read_text().split("."))
+    expected = f"0x{minor:02}{patch:02}" if max(minor, patch) <= 99 else "0x0000"
+    assert files["bcdDevice"] == expected
+    assert f"bcdDevice before UDC bind: {expected}" in ops
+    assert files["UDC"] == "fixture-udc"
+    assert ops.index("priority usb0") < ops.index("ip link set usb0 up")
+    # Private overlays can still carry the previous release's complete profile.
+    legacy = args.out / "legacy.env"
+    legacy.write_text(re.sub(r"^TDM8_NCM_BULK_MBPS=.*\n", "", profile.read_text(), flags=re.M))
+    for label, rate in [("default", "50"), ("override", "7")]:
+        env = dict(PROVISIONED)
+        if label == "override":
+            env["TDM8_NCM_BULK_MBPS"] = rate
+        _, config, log, _ = run_builder(bsp_root, args.out / label, env, profile=legacy)
+        assert config["functions/ncm.usb0/bulk_mbps"] == rate
+        assert log.splitlines().index("priority usb0") < log.splitlines().index("ip link set usb0 up")
+    try:
+        run_builder(bsp_root, args.out / "no-cap", dict(PROVISIONED, FAKE_NO_BULK_MBPS="1"), profile=legacy,
+                    stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        assert "bulk_mbps" in error.stderr
+        assert not (args.out / "no-cap/sys/kernel/config/usb_gadget/g/UDC").exists()
+    else:
+        raise AssertionError("gadget bound without endpoint pacing")
+    assert files["functions/ncm.usb0/qmult"] == "1", files["functions/ncm.usb0/qmult"]
     assert files["functions/ncm.usb0/if_ctrl_name"] == "KL-Bosphorus Usb Ethernet"
     assert files["os_desc/use"] == "1"
     assert files["os_desc/use_ms_os_20"] == "1"
@@ -174,7 +213,7 @@ def main():
     assert (gadget_dir / "os_desc/c.1").resolve() == (gadget_dir / "configs/c.1").resolve()
     assert int(files["bcdUSB"], 0) >= 0x0201
     assert files["strings/0x409/product"] == "Kebag-logic - Bosphorus bridge"
-    for attr, value in dict(p_chmask="0xffffff", c_chmask="0xffffff", p_srate="48000",
+    for attr, value in dict(p_chmask="0", c_chmask="0", p_channels="32", c_channels="32", p_srate="48000",
                             c_srate="48000", p_ssize="4", c_ssize="4",
                             p_hs_bint="1", c_hs_bint="1", req_number="4").items():
         assert files["functions/uac2.0/" + attr] == value, attr
@@ -184,7 +223,7 @@ def main():
     # microphone; host -> board keeps f_uac2's default Speaker
     assert int(files["functions/uac2.0/c_terminal_type"] or "0", 0) == 0x0603, files["functions/uac2.0/c_terminal_type"]
     assert files["functions/uac2.0/p_terminal_type"] == "", files["functions/uac2.0/p_terminal_type"]
-    print("PASS: configfs NCM + MS OS 2.0 opt-in, usb0, its interface named, UAC2 first and unchanged,"
+    print("PASS: configfs NCM + MS OS 2.0 opt-in, usb0, its interface named, qmult 1, UAC2 first and unchanged,"
           " its capture terminal a line input")
     check_fresh(bsp_root, args.out)
     check_unnamed_kernel(bsp_root, args.out)

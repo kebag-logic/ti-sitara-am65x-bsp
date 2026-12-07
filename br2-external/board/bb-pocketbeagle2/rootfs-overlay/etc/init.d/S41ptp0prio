@@ -12,7 +12,7 @@
 # it waits behind the NIC's IRQ and NAPI threads, and under stream load past
 # flexptpd's 20 ms timestamp timeout: on the bench, 30-38 lost transmit
 # timestamps per 2 minutes with 16 streams each way, none at FIFO 65. 65 is
-# above flexptpd (AVB_GPTP_PRIO, 53) and NAPI (AVB_NAPI_PRIO, 59).
+# above flexptpd (AVB_GPTP_PRIO, 60) and NAPI (AVB_NAPI_PRIO, 59).
 # CPSW DMA interrupts run as hard IRQs, without a thread priority.
 #
 # Undo at run time: chrt -o -p 0 <the ptp0 pid>.
@@ -21,10 +21,18 @@ PRIO=${PTP0_PRIO:-65}
 
 case "$1" in
 start|restart|"")
+	# the shell's own read, not a cat for each of the ~350 processes at boot
 	for d in /proc/[0-9]*; do
-		[ "$(cat "$d/comm" 2>/dev/null)" = ptp0 ] || continue
-		chrt -f -p "$PRIO" "${d#/proc/}" && echo "ptp0 (pid ${d#/proc/}) at SCHED_FIFO $PRIO"
+		name=
+		{ IFS= read -r name < "$d/comm"; } 2>/dev/null
+		[ "$name" = ptp0 ] || continue
+		chrt -f -p "$PRIO" "${d#/proc/}" || exit 1
+		echo "ptp0 (pid ${d#/proc/}) at SCHED_FIFO $PRIO"
+		exit 0
 	done
+	[ ! -e /proc/device-tree/bus@f0000/ethernet@8000000/ti,tx-dma-strict-priority ] && exit 0
+	echo "S41ptp0prio: no ptp0 worker" >&2
+	exit 1
 	;;
 stop)
 	;;

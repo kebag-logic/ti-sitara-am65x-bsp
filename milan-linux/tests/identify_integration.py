@@ -21,6 +21,9 @@ import importlib.util
 import os
 from pathlib import Path
 import struct
+import runpy
+from pathlib import Path as _ExitPath
+wait_exit = runpy.run_path(str(_ExitPath(__file__).with_name("process_exit.py")))["wait_exit"]
 import subprocess
 import sys
 import time
@@ -183,10 +186,10 @@ try:
     (led / "delay_off").write_text("919")
     command(a.SET_CONTROL, struct.pack(">HHB", a.D_CONTROL, 0, 255))
     wait(lambda: (led / "delay_on").read_text() == "126")
-    proc.terminate(); assert proc.wait(timeout=5) == 0
+    proc.terminate(); assert wait_exit(proc, 5) == 0
     assert (led / "trigger").read_text() == "timer"
     assert (led / "delay_on").read_text() == "713" and (led / "delay_off").read_text() == "919"
     print("PASS: controller SET/no-op, GET, off/heartbeat/timer restore, SIGTERM restore", flush=True)
 finally:
-    if proc.poll() is None: proc.terminate(); proc.wait(timeout=5)
+    if proc.poll() is None: proc.terminate(); wait_exit(proc, 5)
     c.stop = True; wire.stop = True; os.close(fd); log.close()

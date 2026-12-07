@@ -88,6 +88,7 @@ TDM8_NET_FUNCTION=${TDM8_NET_FUNCTION:-ecm}
 # NCM only: the network interface's own USB string (iInterface), which a host
 # may show as the interface's description. Empty keeps the kernel's default.
 TDM8_NCM_NAME=${TDM8_NCM_NAME:-}
+TDM8_NCM_BULK_MBPS=${TDM8_NCM_BULK_MBPS:-50}
 TDM8_ECM=${TDM8_ECM:-yes}
 TDM8_USB0_IP=${TDM8_USB0_IP:-}
 TDM8_ECM_DEV_ADDR=${TDM8_ECM_DEV_ADDR:-}
@@ -126,6 +127,12 @@ fresh_identity() {
 			mv "$f.new" "$f"
 		fi
 		TDM8_SERIAL=$(cat "$f")
+        if [ -n "${TDM8_ENTITY_CONF:-}" ]; then
+            model=$(sed -n 's/^entity_model_id=0[xX]//p' "$TDM8_ENTITY_CONF" | tr a-f A-F)
+            case "$model" in ''|*[!0-9A-F]*) echo "invalid entity model for USB serial" >&2; exit 1;; esac
+            [ "${#model}" = 16 ] || { echo "invalid entity model width" >&2; exit 1; }
+            TDM8_SERIAL=$model-$TDM8_SERIAL
+        fi
 	fi
 	if [ -z "$TDM8_ECM_DEV_ADDR" ]; then
 		TDM8_ECM_DEV_ADDR=$(derived_mac device)
@@ -217,13 +224,18 @@ gadget_up() {
 	*) die "unsupported TDM8_NET_FUNCTION=$TDM8_NET_FUNCTION" ;;
 	esac
 	ssize=$(ssize_for "$TDM8_FORMAT")
-	chmask=$(printf '0x%x' $(((1 << TDM8_CHANNELS) - 1)))
-	# f_uac2 drops a direction entirely when its channel mask is 0, which is
-	# how a capture-only board still presents a valid UAC2 interface.
+	# A zero location mask with an explicit count selects non-predefined channels.
+	if [ "${TDM8_NON_PREDEFINED_CHANNELS:-no}" = yes ]; then
+		chmask=0
+		count=$TDM8_CHANNELS
+	else
+		chmask=$(printf '0x%x' $(((1 << TDM8_CHANNELS) - 1)))
+		count=0
+	fi
 	case "$TDM8_DIRECTION" in
-	duplex)   p_chmask=$chmask; c_chmask=$chmask ;;
-	capture)  p_chmask=$chmask; c_chmask=0 ;;
-	playback) p_chmask=0;       c_chmask=$chmask ;;
+	duplex)   p_chmask=$chmask; c_chmask=$chmask; p_count=$count; c_count=$count ;;
+	capture)  p_chmask=$chmask; c_chmask=0;       p_count=$count; c_count=0 ;;
+	playback) p_chmask=0;       c_chmask=$chmask; p_count=0;      c_count=$count ;;
 	*) die "unsupported TDM8_DIRECTION=$TDM8_DIRECTION (use duplex, capture or playback)" ;;
 	esac
 
@@ -243,7 +255,7 @@ gadget_up() {
 	mkdir -p "$G"
 	echo 0x1d6b > "$G/idVendor"		# Linux Foundation
 	echo 0x0104 > "$G/idProduct"		# Multifunction Composite Gadget
-	echo 0x0100 > "$G/bcdDevice"
+	/usr/sbin/usb-bcd-device /etc/os-release > "$G/bcdDevice"
 	echo 0x0200 > "$G/bcdUSB"		# USB 2.0: this board has no USB3 PHY
 	if [ "$TDM8_ECM" = yes ]; then
 		# Miscellaneous / Common / Interface Association Descriptor: the
@@ -260,12 +272,28 @@ gadget_up() {
 
 	f=$G/functions/uac2.0
 	mkdir -p "$f"
+	# Select completion recording before binding the audio function.
+	if [ -w /sys/module/u_audio/parameters/diagnostics ]; then
+		enabled=N
+		[ ! -x /usr/sbin/avb-diag ] || ! /usr/sbin/avb-diag enabled || enabled=Y
+		echo "$enabled" > /sys/module/u_audio/parameters/diagnostics || exit 1
+	fi
+	if [ "$count" != 0 ]; then
+		echo "$p_count" > "$f/p_channels"
+		echo "$c_count" > "$f/c_channels"
+	fi
 	echo "$p_chmask"  > "$f/p_chmask"	# board -> host (USB IN)
 	echo "$c_chmask"  > "$f/c_chmask"	# host -> board (USB OUT)
 	echo "$TDM8_RATE" > "$f/p_srate"
 	echo "$TDM8_RATE" > "$f/c_srate"
 	echo "$ssize"     > "$f/p_ssize"
 	echo "$ssize"     > "$f/c_ssize"
+	if [ "${TDM8_HOST_VOLUME:-no}" = yes ]; then
+		# Let the host handle gain and mute in both audio directions.
+		for control in p_volume_present p_mute_present c_volume_present c_mute_present; do
+			echo 0 > "$f/$control"
+		done
+	fi
 	# explicit feedback on the OUT endpoint: the host rate-adapts to the FPGA
 	if [ -e "$f/c_sync" ];     then echo async              > "$f/c_sync";     fi
 	if [ -e "$f/fb_max" ];     then echo "$TDM8_FB_MAX"     > "$f/fb_max";     fi
@@ -307,8 +335,13 @@ gadget_up() {
 			[ -e "$G/os_desc/use_ms_os_20" ] || die "kernel lacks MS OS 2.0 configfs support"
 			# u_ether requires a %d template, then assigns the free index.
 			echo 'usb%d' > "$net/ifname"
+			[ -e "$net/bulk_mbps" ] || die "NCM kernel lacks bulk_mbps"
+			echo "$TDM8_NCM_BULK_MBPS" > "$net/bulk_mbps"
+			[ "$(cat "$net/bulk_mbps")" = "$TDM8_NCM_BULK_MBPS" ] ||
+				die "NCM bulk_mbps readback failed"
+			# qmult also bounds received NTBs waiting for the NAPI thread.
+			echo 1 > "$net/qmult"
 			echo 0x0210 > "$G/bcdUSB"
-			echo 0x0101 > "$G/bcdDevice" # new descriptor revision for host caches
 			echo 1 > "$G/os_desc/use"
 			echo 0xbc > "$G/os_desc/b_vendor_code"
 			echo MSFT100 > "$G/os_desc/qw_sign"
@@ -340,6 +373,7 @@ gadget_up() {
 	echo "$udc" > "$G/UDC"
 	if [ "$TDM8_ECM" = yes ] && [ "$TDM8_NET_FUNCTION" = ncm ]; then
 		[ "$(cat "$net/ifname")" = usb0 ] || die "NCM did not get reserved interface usb0"
+		/usr/sbin/usb-net-priority.sh usb0 || die "cannot install NCM priority bands"
 	fi
 
 	# usb0 comes up with its IPv6 link-local address; IPv4 only if provisioned
@@ -447,7 +481,7 @@ status() {
 	if [ -d "$G" ]; then
 		echo "UDC:        $(cat "$G/UDC" 2>/dev/null)"
 		echo "functions:  $(ls "$G/functions" 2>/dev/null | tr '\n' ' ')"
-		for a in p_chmask c_chmask p_srate c_srate p_ssize c_ssize c_sync fb_max req_number \
+		for a in p_channels c_channels p_chmask c_chmask p_srate c_srate p_ssize c_ssize c_sync fb_max req_number \
 		         c_req_number p_hs_bint c_hs_bint; do
 			if [ -e "$G/functions/uac2.0/$a" ]; then
 				echo "uac2.$a = $(cat "$G/functions/uac2.0/$a")"

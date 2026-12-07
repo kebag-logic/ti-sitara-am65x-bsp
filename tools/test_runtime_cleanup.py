@@ -13,7 +13,7 @@ class CleanupTests(unittest.TestCase):
     def test_post_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp)
-            keep = ['usr/sbin/bridge-provision.sh', 'etc/init.d/S02provision',
+            keep = ['usr/sbin/bridge-provision.sh', 'etc/init.d/S00hostname', 'etc/init.d/S02provision',
                     'usr/lib/libexample.so', 'usr/bin/example']
             remove = ['usr/lib/libexample.so-gdb.py', 'usr/lib/libexample.a',
                       'usr/include/example.h', 'usr/share/doc/example/README',

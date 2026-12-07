@@ -29,6 +29,9 @@ import os
 import signal
 import socket
 import struct
+import runpy
+from pathlib import Path as _ExitPath
+wait_exit = runpy.run_path(str(_ExitPath(__file__).with_name("process_exit.py")))["wait_exit"]
 import subprocess
 import sys
 import threading
@@ -495,7 +498,7 @@ def main() -> int:
         r = wire.wait(is_sub(SUB_ADP, ADP_DEPARTING), 1.0, t)
         g.check("ADP: ENTITY_DEPARTING on SIGTERM", r is not None,
                 f"after {(r[0] - t) * 1000:.0f} ms" if r else "none")
-        rc = proc.wait(timeout=3)
+        rc = wait_exit(proc, 3)
         g.check("milan-ctrld exits 0", rc == 0, f"rc {rc}")
     finally:
         if proc.poll() is None:

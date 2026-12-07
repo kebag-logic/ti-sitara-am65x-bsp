@@ -1,0 +1,44 @@
+dt-bindings: net: ti: k3-am654-cpsw-nuss: a bus priority level per DMA channel
+
+The DMA's bus interface arbitrates transactions of one priority level
+round robin. ti,dma-bus-priority-levels gives every DMA channel of the port
+a level of its own, the TX channels in the order of their scheduling bins;
+ti,rx-dma-bus-priority places the RX channel (default 1).
+
+--- a/Documentation/devicetree/bindings/net/ti,k3-am654-cpsw-nuss.yaml
++++ b/Documentation/devicetree/bindings/net/ti,k3-am654-cpsw-nuss.yaml
+@@ -130,6 +130,25 @@ properties:
+       Serve the host port's TX DMA channels in fixed priority, the highest
+       channel first, instead of round robin.
+ 
++  ti,dma-bus-priority-levels:
++    type: boolean
++    description:
++      Give every DMA channel of the port a bus priority level of its own, so
++      that the DMA's bus interface never arbitrates two of them round robin.
++      The TX channels take the levels in the order of their scheduling bins,
++      the highest channel level 0 (the highest), skipping the RX channel's
++      level.
++
++  ti,rx-dma-bus-priority:
++    $ref: /schemas/types.yaml#/definitions/uint32
++    minimum: 0
++    maximum: 7
++    default: 1
++    description:
++      Bus priority level of the RX DMA channel with
++      ti,dma-bus-priority-levels, 0 being the highest. The default, 1, puts
++      the RX channel right below the highest TX channel.
++
+   ethernet-ports:
+     type: object
+     properties:
+@@ -209,6 +228,8 @@ patternProperties:
+ 
+ dependencies:
+   ti,tx-dma-strict-priority: [ 'ti,tx-dma-channels', 'ti,host-port-fixed-priority' ]
++  ti,dma-bus-priority-levels: [ 'ti,tx-dma-strict-priority' ]
++  ti,rx-dma-bus-priority: [ 'ti,dma-bus-priority-levels' ]
+ 
+ required:
+   - compatible

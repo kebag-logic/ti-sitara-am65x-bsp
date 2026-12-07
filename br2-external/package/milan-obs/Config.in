@@ -1,0 +1,37 @@
+config BR2_PACKAGE_MILAN_OBS
+	bool "milan-obs (PocketBeagle 2 outside observer)"
+	depends on BR2_aarch64
+	depends on BR2_PACKAGE_HOST_ARM_GNU_TOOLCHAIN_SUPPORTS
+	help
+	  An observer of the A53 cores from outside them, from
+	  milan-obs/ in this BSP. PRU0 samples each core's pending
+	  timer and IPI interrupts at the GIC; PRU1 the USB (DWC3 event
+	  backlog, its interrupt) and McASP0 state. The M4F puts their
+	  records on Linux's clock and keeps a flight recorder that
+	  freezes on a trigger and outlives a Linux stall. milan-obs
+	  starts it, reads it and dumps the recorder; avb-trace saves
+	  frozen recorders next to its record.
+
+	  Installed off: nothing runs until /data/etc/milan-obs.env sets
+	  MILAN_OBS=on (S97milan-obs). Loaded through remoteproc only.
+
+	  Builds GNU binutils for pru-elf and uses Arm's arm-none-eabi
+	  toolchain on the build host.
+
+if BR2_PACKAGE_MILAN_OBS
+
+config BR2_PACKAGE_MILAN_OBS_DTBO
+	bool "reserved-memory overlay (built, not applied)"
+	select BR2_PACKAGE_HOST_DTC
+	help
+	  k3-am62-pocketbeagle2-milan-obs.dtbo: the observer's 2 MiB
+	  as a reserved-memory node of its own, cut from the top of
+	  the M4F's carve-out. Not needed: milan-obs uses the same
+	  2 MiB without it. Installed to images/milan-obs/ and
+	  /usr/share/milan-obs/; applying it is a boot change
+	  (extlinux fdtoverlays).
+
+endif
+
+comment "milan-obs needs an aarch64 target and an x86_64 or aarch64 build host"
+	depends on !BR2_aarch64 || !BR2_PACKAGE_HOST_ARM_GNU_TOOLCHAIN_SUPPORTS

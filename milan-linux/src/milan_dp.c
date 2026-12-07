@@ -137,6 +137,19 @@ int main(int argc, char **argv)
 	if (mb == NULL || !milan_media_snapshot(mb, &m)) {
 		return 0;
 	}
+	if (m.diag_start_ns) {
+		printf("DIAG_CLOCK mono_ns=%llu\n", (unsigned long long)milan_mono_ns());
+		for (unsigned path = 0; path < MILAN_MEDIA_DIAG_PATHS; ++path) {
+			for (unsigned k = 0; k < MEDIA_DIAG_KINDS; ++k) {
+				const struct media_diag_value *v = &m.diag[path][k];
+				printf("MEDIA_DIAG v=1 pid=%u start_ns=%llu mono_ns=%llu path=%u event=%s count=%llu "
+				       "last_ns=%llu\n",
+				       m.writer_pid, (unsigned long long)m.diag_start_ns,
+				       (unsigned long long)m.diag_snapshot_ns, path, media_diag_names[k],
+				       (unsigned long long)v->count, (unsigned long long)v->last_ns);
+			}
+		}
+	}
 	printf("maps_supported=%u\nmedia_map_seq=%u\n", m.maps_supported, m.map_seq);
 	printf("talker_maps_supported=%u\ntalker_map_seq=%u\ncrftx_pto_ns=%u\n", m.talker_maps_supported,
 	       m.talker_map_seq, m.crf_tx_pto_ns);

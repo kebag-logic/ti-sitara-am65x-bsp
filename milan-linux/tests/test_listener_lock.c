@@ -88,7 +88,7 @@ static void setup(unsigned n)
 	memset(&dpb, 0, sizeof dpb);
 	memset(&pob, 0, sizeof pob);
 	memset(refs, 0, sizeof refs);
-	pob.cfg.channels = 24;
+	pob.cfg.channels = 32;
 	ls.cfg.n_streams = n;
 	for (unsigned i = 0; i < n; ++i) {
 		ls.cfg.channels[i] = CH;
@@ -135,14 +135,14 @@ static void sink_bind(unsigned k, uint64_t sid)
 {
 	dpb.sinks[k] = (struct milan_dp_sink){.stream_id = sid, .dest_mac = 0x91e0f0009c09ull + k, .vlan_id = 2,
 					      .listening = 1, .bound = 1, .binds = dpb.sinks[k].binds + 1, .started = 1};
-	follow(&ls, &st, -1, 0);
+	follow(&ls, &st);
 }
 
 static void sink_unbind(unsigned k)
 {
 	dpb.sinks[k].listening = 0;
 	dpb.sinks[k].bound = 0;
-	follow(&ls, &st, -1, 0);
+	follow(&ls, &st);
 }
 
 // n PDUs of s to input k, each received PTO ahead of its presentation time
@@ -318,6 +318,8 @@ static void test_other_source(void)
 	sink_bind(0, SID0);
 	struct peer_stream s = stream(SID0, 0);
 	// CLOCK_SOURCE 1, the CRF input, followed at the nominal period
+	dpb.clock_source = MEDIA_CLOCK_CRF;
+	follow(&ls, &st);
 	ls.clock.source = MEDIA_CLOCK_CRF;
 	ls.clock.following = 1;
 	ls.clock.locked = 1;
@@ -335,6 +337,32 @@ static void test_other_source(void)
 	expect("the CRF lost, the media clock holding over: input 0's PDUs still on it, still locked", 0, 1, 0);
 }
 
+// SET_CLOCK_SOURCE and BIND_RX can both arrive before the media thread's
+// 100 ms tick. The binding follower already has the requested clock source.
+static void test_source_pending(void)
+{
+	setup(1);
+	servo(true);
+	dpb.clock_source = MEDIA_CLOCK_AAF0;
+	sink_bind(0, SID0);
+	struct peer_stream s = stream(SID0, 0);
+	feed(0, &s, 400);
+	report();
+	expect("selected this input, media thread still on INTERNAL: no premature lock", 0, 0, 0);
+	ls.clock.source = MEDIA_CLOCK_AAF0;
+	ls.clock.locked = 0;
+	feed(0, &s, 400);
+	report();
+	expect("selection applied, reference not followed yet: no unlock", 0, 0, 0);
+	ls.clock.following = 1;
+	ls.clock.locked = 1;
+	ls.clock.ref_source = MEDIA_CLOCK_AAF0;
+	ls.clock.run = refs[0].run;
+	feed(0, &s, 40);
+	report();
+	expect("selected reference followed: exactly one lock", 0, 1, 0);
+}
+
 static void test_source(void)
 {
 	setup(1);
@@ -342,6 +370,8 @@ static void test_source(void)
 	sink_bind(0, SID0);
 	struct peer_stream s = stream(SID0, 0);
 	// CLOCK_SOURCE 2, this input: the timeline still on the grid, not yet following it
+	dpb.clock_source = MEDIA_CLOCK_AAF0;
+	follow(&ls, &st);
 	ls.clock.source = MEDIA_CLOCK_AAF0;
 	ls.clock.locked = 0;
 	feed(0, &s, 400);
@@ -394,6 +424,8 @@ static void driven(unsigned n, unsigned src)
 	servo(false);
 	media_clock_init(&mc);
 	source = src;
+	dpb.clock_source = src;
+	follow(&ls, &st);
 	next_report = next_follow = now_ns;
 }
 
@@ -544,6 +576,7 @@ int main(void)
 	test_interrupt_mr_rebind();
 	test_other_source();
 	test_source();
+	test_source_pending();
 	test_one_fault();
 	test_tu();
 	printf("test_listener_lock: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);

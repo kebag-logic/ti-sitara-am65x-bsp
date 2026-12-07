@@ -14,6 +14,9 @@
 #   - daemon: flexptpd restarted under another pid;
 #   - probe: cyclictest's worst wake latency at flexptpd's priority and CPU;
 #   - log: the syslog's lines from the boot's first, and flexptpd's log's;
+#   - obs: milan-obs's summary while it runs; its frozen recorder saved
+#     next to the record and re-armed; one save per OBS_SAVE_S, the rest
+#     re-armed and counted;
 #   - the record: on the "microSD" within a flush, kept through a kill -9;
 #     a restart in the same boot appends and copies no log line twice; a
 #     SIGTERM writes what is pending; two files of MAX_KB at most.
@@ -27,6 +30,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 BSP=${1:-$(cd "$HERE/../.." && pwd)}
 TRACE=$BSP/br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-trace.sh
 T=$(mktemp -d) && [ -n "$T" ] && [ -d "$T" ] || { echo "$0: no temporary directory (mktemp): not run" >&2; exit 1; }
+export AVB_DIAG_FILE="$T/diag.env" AVB_DIAG_BIN="${TRACE%/*}/avb-diag"
+"$AVB_DIAG_BIN" on || exit 1
 RUNNER=
 cleanup() {
 	[ -n "$RUNNER" ] && { pkill -9 -P "$RUNNER" 2>/dev/null; kill -9 "$RUNNER" 2>/dev/null; }
@@ -91,7 +96,19 @@ while [ \$# -gt 0 ]; do [ "\$1" = -D ] && d=\$2; shift; done
 sleep "\$d"
 echo "T: 0 ( 999) P:53 I:5000 C:    200 Min:      4 Act:    9 Avg:    7 Max:    6123"
 EOF
-chmod +x "$T/bin/flexptpd-status" "$T/bin/cyclictest"
+# milan-obs: its recorder's state in obs.state, its calls in obs.calls
+cat > "$T/bin/milan-obs" <<EOF
+#!/bin/sh
+echo "\$1" >> "$T/obs.calls"
+case "\$1" in
+summary) echo "recorder state=\$(cat "$T/obs.state") records=12 triggers=1 reason=held"; echo "chan cpu2.timer runs=5" ;;
+dump) echo "# recorder frozen; trigger held src=2 arg=4242" ;;
+rearm) echo armed > "$T/obs.state" ;;
+esac
+EOF
+echo armed > "$T/obs.state"
+mkdir -p "$T/obsrun"
+chmod +x "$T/bin/flexptpd-status" "$T/bin/cyclictest" "$T/bin/milan-obs"
 port() { # gmIdentity locked steps
 	printf 'portState SLAVE\nlinkUp 1\nasCapable 1\ngmPresent 1\nlocked %s\ngmIdentity %s\nsteps %s\n' \
 		"$2" "$1" "$3" > "$T/gptp.txt.new"
@@ -107,7 +124,9 @@ export AVB_ENV=/dev/null AVB_INTERFACE=eth0 AVB_TRACE_DIR="$KEEP" AVB_TRACE_RUN=
 	AVB_TRACE_FLUSH_S=1 AVB_TRACE_PROBE_S=1 AVB_TRACE_WAIT_MS=20 AVB_TRACE_PROC="$P" \
 	AVB_TRACE_PIDS="flexptpd=$T/run/flexptpd.pid milan-ctrld=$T/run/milan-ctrld.pid milan-mediad=$T/run/milan-mediad.pid" \
 	AVB_TRACE_STATUS="$T/bin/flexptpd-status" AVB_TRACE_CYCLICTEST="$T/bin/cyclictest" \
-	AVB_TRACE_SYSLOG="$T/messages" AVB_GPTP_LOG="$T/flexptpd.log"
+	AVB_TRACE_SYSLOG="$T/messages" AVB_GPTP_LOG="$T/flexptpd.log" \
+	AVB_TRACE_OBS="$T/bin/milan-obs" AVB_TRACE_OBS_S=1 AVB_TRACE_OBS_SAVE_S=3600 \
+	MILAN_OBS_RUN="$T/obsrun"
 
 start_runner() {
 	sh "$TRACE" run > "$T/runner.out" 2>&1 &
@@ -185,6 +204,22 @@ expect "flexptpd restarted under another pid" " daemon flexptpd pid 101 -> 111"
 echo "Dec  3 05:01:00 bridge milan-ctrld[202]: grandmaster 3cc0c6fffe0b0002" >> "$T/messages"
 expect "a syslog line as it comes" " log syslog Dec  3 05:01:00 bridge milan-ctrld\[202\]: grandmaster"
 expect "the wall clock with each flush" " clock 20[0-9-]*T[0-9:]*Z"
+
+[ -s "$T/obs.calls" ] && bad "milan-obs asked while it was not running" ||
+	ok "milan-obs not asked while it does not run"
+touch "$T/obsrun/found"
+expect "the observer's summary while it runs" " obs recorder state=armed records=12"
+expect "each line of it" " obs chan cpu2.timer runs=5"
+echo frozen > "$T/obs.state"
+expect "a frozen recorder, saved and re-armed" " obs recorder state=frozen .*; saved as obs-100.00.txt, re-armed"
+grep -q "trigger held src=2" "$KEEP/obs-100.00.txt" 2>/dev/null && grep -q rearm "$T/obs.calls" &&
+	ok "the recorder's dump next to the record, then re-armed" || bad "no saved dump or no re-arm"
+echo frozen > "$T/obs.state"
+expect "frozen again within OBS_SAVE_S: re-armed, counted, not saved" \
+	" obs 1 frozen recorder(s) re-armed unsaved (one save per 3600 s)"
+[ "$(grep -c '^dump' "$T/obs.calls")" = 1 ] && [ "$(grep -c '^rearm' "$T/obs.calls")" = 2 ] &&
+	ok "one dump for two triggers" || bad "dumps: $(grep -c '^dump' "$T/obs.calls"), want 1"
+rm -f "$T/obsrun/found"
 
 echo "--- kept through a kill -9 ---"
 before=$(wc -l < "$KEEP/trace.log")

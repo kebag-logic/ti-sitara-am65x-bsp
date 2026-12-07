@@ -4,8 +4,8 @@
 # Requires root and a kernel with cgroup2 (cpuset, cpu, memory, pids).
 # Confines logins and the system daemons to CPU 0 (avb-cgroup.sh setup).
 
-# After S50sshd, whose listener it moves into the "sessions" cgroup, and before
-# S95avb, whose daemons stay in the root cgroup. inittab starts the serial
+# S07 runs setup before starting AVB. The ordinary pass after S50sshd
+# moves its listener into sessions and keeps the AVB daemons in root. inittab starts the serial
 # console's getty in sessions (post-build.sh), once rcS is done.
 
 case "$1" in

@@ -1,0 +1,109 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: give each TX channel's NAPI an ID
+
+Each TX channel's NAPI was added with netif_napi_add_tx(), which keeps
+it out of the NAPI hash: it has no NAPI ID, the netdev netlink family
+reports no NAPI for a TX queue, and with threaded NAPI every channel's
+thread is named "napi/<dev>-0". A real-time layout then cannot tell the
+channels' threads apart, except by the order the kernel happens to
+create them in.
+
+Add it with netif_napi_add() instead. It gets an ID when it is enabled,
+the TX queue names it (netif_queue_set_napi, ethcap 0010), and
+NETDEV_CMD_NAPI_GET for that ID reports its thread's pid; the thread is
+"napi/<dev>-<id>". Socket and epoll busy polling follow the NAPI ID a
+received skb carries, and none carries a TX NAPI's, so they never poll
+one. io_uring's static NAPI tracking (IORING_REGISTER_NAPI) can still
+name its ID and poll it from the registering task.
+
+With an ID, a TX NAPI is also in the NETDEV_CMD_NAPI_GET dump. That
+dump resumed from the last ID it put in a message on the premise that
+the device's NAPI list is in descending ID order, which holds only for
+NAPIs with a config. The CPSW's have none: each is added at the list's
+head, the TX channels' before the RX flows', and takes its ID when it
+is enabled, the RX flows' first, and a restarted queue takes a new ID
+where it stands in the list. The dump warned and left out every TX
+NAPI. At each step, dump instead the highest valid ID below the last
+one dumped: each ID once, in descending order, whatever the list's
+order, also when the dump is split across messages.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -3427,8 +3427,16 @@ static int am65_cpsw_nuss_ndev_add_tx_napi(struct am65_cpsw_common *common)
+ 		hrtimer_setup(&tx_chn->tx_hrtimer, &am65_cpsw_nuss_tx_timer_callback,
+ 			      CLOCK_MONOTONIC, HRTIMER_MODE_REL_PINNED);
+ 
+-		netif_napi_add_tx(common->dma_ndev, &tx_chn->napi_tx,
+-				  am65_cpsw_nuss_tx_poll);
++		/* A NAPI ID of its own (netif_napi_add, not _tx): the netdev
++		 * netlink family then names the channel's NAPI and its thread
++		 * (NETDEV_A_QUEUE_NAPI_ID, NETDEV_A_NAPI_PID), and that thread
++		 * is napi/<dev>-<id> instead of every channel's napi/<dev>-0.
++		 * Socket and epoll busy polling follow a received skb's
++		 * NAPI ID, never a TX NAPI's; io_uring's static NAPI
++		 * tracking can still name this one and poll it.
++		 */
++		netif_napi_add(common->dma_ndev, &tx_chn->napi_tx,
++			       am65_cpsw_nuss_tx_poll);
+ 
+ 		ret = devm_request_irq(dev, tx_chn->irq,
+ 				       am65_cpsw_nuss_tx_irq,
+--- a/net/core/netdev-genl.c
++++ b/net/core/netdev-genl.c
+@@ -262,31 +262,38 @@ netdev_nl_napi_dump_one(struct net_device *netdev, struct sk_buff *rsp,
+ 			const struct genl_info *info,
+ 			struct netdev_nl_dump_ctx *ctx)
+ {
+-	struct napi_struct *napi;
+-	unsigned int prev_id;
+-	int err = 0;
++	struct napi_struct *napi, *next;
++	unsigned int below;
++	int err;
+ 
+ 	if (!netdev->up)
+-		return err;
+-
+-	prev_id = UINT_MAX;
+-	list_for_each_entry(napi, &netdev->napi_list, dev_list) {
+-		if (!napi_id_valid(napi->napi_id))
+-			continue;
+-
+-		/* Dump continuation below depends on the list being sorted */
+-		WARN_ON_ONCE(napi->napi_id >= prev_id);
+-		prev_id = napi->napi_id;
++		return 0;
+ 
+-		if (ctx->napi_id && napi->napi_id >= ctx->napi_id)
+-			continue;
++	/* The device's list is not in NAPI ID order: a NAPI without a
++	 * config is added at its head and takes its ID when enabled, a new
++	 * one each time it is. Each step dumps the highest ID below the
++	 * last one dumped, so every ID is dumped once, in descending order,
++	 * whatever the list's order, and a dump split across messages
++	 * resumes where it stopped.
++	 */
++	for (;;) {
++		below = ctx->napi_id ?: UINT_MAX;
++		next = NULL;
++		list_for_each_entry(napi, &netdev->napi_list, dev_list) {
++			if (!napi_id_valid(napi->napi_id) ||
++			    napi->napi_id >= below)
++				continue;
++			if (!next || napi->napi_id > next->napi_id)
++				next = napi;
++		}
++		if (!next)
++			return 0;
+ 
+-		err = netdev_nl_napi_fill_one(rsp, napi, info);
++		err = netdev_nl_napi_fill_one(rsp, next, info);
+ 		if (err)
+ 			return err;
+-		ctx->napi_id = napi->napi_id;
++		ctx->napi_id = next->napi_id;
+ 	}
+-	return err;
+ }
+ 
+ int netdev_nl_napi_get_dumpit(struct sk_buff *skb, struct netlink_callback *cb)

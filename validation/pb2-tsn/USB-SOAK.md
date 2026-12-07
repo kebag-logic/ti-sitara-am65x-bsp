@@ -2,7 +2,7 @@
 
 A soak of the board's USB audio path.
 
-A host plays a 24-channel counting ramp to the board's USB audio device, records the board's USB capture at the same time, and checks every recorded frame.
+A host plays a 32-channel counting ramp to the board's USB audio device, records the board's USB capture at the same time, and checks every recorded frame.
 
 Meanwhile the board's own glitch counters are read.
 
@@ -10,11 +10,11 @@ The same checker, `usb-ramp.py`, runs on Linux and on Windows.
 
 ## What is looped
 
-The board plays the host's 24 channels into its AAF talkers (8, 8, 4 and 4 channels) and records its AAF listeners into the host's 24 capture channels.
+The board plays the host's 32 channels into its AAF talkers (8, 8, 8 and 8 channels) and records its AAF listeners into the host's 32 capture channels.
 
 The looping peer binds its inputs to the device’s outputs and returns each input on its matching output. Device inputs bind to those peer outputs.
 
-Any loop that returns the 24 channels unchanged and in order will do.
+Any loop that returns the 32 channels unchanged and in order will do.
 
 Before a run, check on the board (`milan-dp`) that each input's format and audio map carries all its channels.
 
@@ -65,8 +65,8 @@ The check needs WASAPI in exclusive mode: shared mode mixes in floating point an
    - untick "Enable audio enhancements" where it is offered;
    - Levels: 100, not muted.
 4. Find the board's name: `py usb-ramp.py list`. A part of the name is enough for `--device`; the checker takes the
-   WASAPI device with 24 channels each way.
-5. Run: `py usb-ramp.py run --backend sounddevice --device "<part of the name>" --channels 24 --seconds 3600 --out soak.json --progress soak.log`
+   WASAPI device with 32 channels each way.
+5. Run: `py usb-ramp.py run --backend sounddevice --device "<part of the name>" --channels 32 --seconds 3600 --out soak.json --progress soak.log`
 6. Close every other application that uses the board's audio first: exclusive mode refuses a device in use.
 
 The board's counters from Windows: `ssh root@<the board's address> milan-dp`, with the OpenSSH client built into Windows, over the NCM control interface after the [Windows NCM acceptance checks](../usb-ncm/WINDOWS.md).

@@ -17,7 +17,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 if [ "$1" != --inside ]; then
 	CTRLD=$(realpath "${1:?usage: run-netns-acmp-bind-probe.sh <milan-ctrld> [entity.conf]}")
 	ENTITY=$(realpath "${2:-$HERE/../config/entity.conf}")
-	exec unshare -rn sh "$0" --inside "$CTRLD" "$ENTITY"
+	exec timeout --kill-after=10s 300s unshare -rn sh "$0" --inside "$CTRLD" "$ENTITY"
 fi
 CTRLD=$2; ENTITY=$3
 TMP=$(mktemp -d)

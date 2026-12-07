@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# Usage: S99usb_gadgets {start|stop}.
+# Usage: S99usb_gadgets {start|stop|early}.
 # Requires root, configfs, a USB device controller and the selected audio devices.
 # Reads /etc/tdm8/tdm8.env or the AVB gadget profile selected by avb.env.
 # Creates or removes gadget functions; prints setup diagnostics.
@@ -27,17 +27,42 @@ avb_gadget() {
 		[ -n "$AVB_INTERFACE" ] && [ -d "/sys/class/net/$AVB_INTERFACE" ]
 }
 
+# early (S06usb_gadgets, the PocketBeagle 2): the AVB gadget before udev,
+# so the host sees the board early in the boot, with or without an Ethernet
+# link. It leaves EARLY_MARK, and the boot's own start here then leaves the
+# gadget as it is: a second gadget-up would unbind it from the host. Any other
+# shape, or a failed gadget, is left to start at its usual place.
+EARLY_MARK=/run/usb_gadgets.early
+
+up_avb() {
+	TDM8_ENV="$AVB_GADGET_ENV" /usr/sbin/tdm8-uac2.sh gadget-up || return 1
+	# the USB controller's IRQ, requested again as the gadget binds, back
+	# beside the playout (avb.env AVB_USB_IRQ_CPU), and the gadget's
+	# network interface, which exists from now on, received on the
+	# housekeeping CPU (AVB_USB_NET_CPU)
+	if [ "${1:-}" != early-bind ] && [ -x /usr/sbin/avb-irq.sh ]; then
+		/usr/sbin/avb-irq.sh pin
+	fi
+	return 0
+}
+
 case "$1" in
+early|early-bind)
+	rm -f "$EARLY_MARK"
+	avb_gadget || exit 0
+	# Parallel rcS places IRQs after both the gadget and the port exist.
+	up_avb "$1" || exit 1
+	: > "$EARLY_MARK"
+	exit 0
+	;;
 start)
+	if [ -e "$EARLY_MARK" ]; then
+		rm -f "$EARLY_MARK"
+		echo "S99usb_gadgets: the gadget is up since S06usb_gadgets"
+		exit 0
+	fi
 	if avb_gadget; then
-		TDM8_ENV="$AVB_GADGET_ENV" /usr/sbin/tdm8-uac2.sh gadget-up || exit 1
-		# the USB controller's IRQ, requested again as the gadget binds, back
-		# beside the playout (avb.env AVB_USB_IRQ_CPU), and the gadget's
-		# network interface, which exists from now on, received on the
-		# housekeeping CPU (AVB_USB_NET_CPU)
-		if [ -x /usr/sbin/avb-irq.sh ]; then
-			/usr/sbin/avb-irq.sh pin
-		fi
+		up_avb || exit 1
 	elif [ "$TDM8_ENABLE" = yes ]; then
 		/usr/sbin/tdm8-uac2.sh gadget-up || exit 1
 		# the bridge waits for both ALSA cards, so park it in the

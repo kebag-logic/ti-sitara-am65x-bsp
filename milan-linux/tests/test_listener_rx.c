@@ -45,7 +45,7 @@
 #define T0 1700000000000000000ll        // gPTP ns, a multiple of 125 us
 #define TICK 125000ll                   // the listener's AF_XDP tick
 #define PTO_NS 2000000ll
-#define USB_CH 24u
+#define USB_CH 32u
 #define RING_FRAMES 4096u
 #define TAKE_AHEAD_NS 1000000ll         // the playout's USB IN pipeline plus its queue (milan-mediad's defaults)
 #define FMT_4CH 0x0205022001006000ull   // Milan v1.2 Table 6.2
@@ -145,7 +145,7 @@ static void sink_set(unsigned k, uint64_t sid, uint64_t dmac, uint64_t format)
 {
 	dpb.sinks[k] = (struct milan_dp_sink){.stream_id = sid, .dest_mac = dmac, .vlan_id = 2, .listening = 1,
 					      .bound = 1, .binds = dpb.sinks[k].binds + 1, .format = format, .started = 1};
-	follow(&ls, &st, -1, 0);
+	follow(&ls, &st);
 }
 
 // USB channels off..off+n-1 carry channels 0..n-1 of the stream tagged `tag`
@@ -313,7 +313,7 @@ static void run_ms(unsigned ms)
 		interruptions(&ls, &st, now_ns);
 		writer(now_ns);
 		if ((now_ns - T0) % 10000000 == 0) {
-			follow(&ls, &st, -1, 0);
+			follow(&ls, &st);
 		}
 		if ((now_ns - T0) % 50000000 == 0) {
 			for (unsigned i = 0; i < ls.cfg.n_streams; ++i) {
@@ -346,7 +346,7 @@ static void reset_talkers(void)
 
 static void test_fanout(void)
 {
-	const unsigned runs[4] = {8, 8, 4, 4};
+	const unsigned runs[4] = {8, 8, 8, 8};
 	setup(4, runs);
 	reset_talkers();
 	// the board at 19:57: sinks 0 to 3 adapted to 4 channels, all on the REFERENCE's stream
@@ -444,11 +444,12 @@ static void test_fanout(void)
 
 static void reference_run(unsigned n_inputs, unsigned source, unsigned secs, const char *what, bool expect_slips)
 {
-	const unsigned runs[4] = {8, 8, 4, 4};
+	const unsigned runs[4] = {8, 8, 8, 8};
 	setup(4, runs);
 	reset_talkers();
 	// clock recovery's order: SET_CLOCK_SOURCE, then the bind
 	clock_source = source;
+	dpb.clock_source = source;
 	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, REFERENCE_PPM);
 	// tu on 8 PDUs at 30 s, as the REFERENCE set it on its CRF around a gPTP event (77 in 843 291)
 	tk[0].tu_from = 240000;
@@ -499,7 +500,7 @@ static void reference_run(unsigned n_inputs, unsigned source, unsigned secs, con
 
 static void test_narrowed(void)
 {
-	const unsigned runs[4] = {8, 8, 4, 4};
+	const unsigned runs[4] = {8, 8, 8, 8};
 	char d[256];
 
 	// a. input 0 (8 channels) adapted to 4, its dynamic map pruned to channels 0-3
@@ -522,7 +523,7 @@ static void test_narrowed(void)
 		leak += usb[u].frames + usb[u].wrong;
 	}
 	snprintf(d, sizeof d,
-		 "USB 0: %llu frames %llu slips %llu holes; USB 4-23: %llu samples; STREAM_INTERRUPTED %u, UNSUPPORTED_FORMAT %u",
+		 "USB 0: %llu frames %llu slips %llu holes; USB 4-31: %llu samples; STREAM_INTERRUPTED %u, UNSUPPORTED_FORMAT %u",
 		 (unsigned long long)usb[0].frames, (unsigned long long)usb[0].slips, (unsigned long long)usb[0].holes,
 		 (unsigned long long)leak, q(0, MILAN_SI_STREAM_INTERRUPTED), q(0, MILAN_SI_UNSUPPORTED_FORMAT));
 	check("a 4-channel stream into an 8-channel input adapted to 4: channels 0-3 bit-exact, 4-7 silent",
@@ -578,7 +579,7 @@ static void test_narrowed(void)
 
 static void test_destination(void)
 {
-	const unsigned runs[4] = {8, 8, 4, 4};
+	const unsigned runs[4] = {8, 8, 8, 8};
 	setup(1, runs);
 	reset_talkers();
 	sink_set(0, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);

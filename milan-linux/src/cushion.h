@@ -16,7 +16,7 @@
 // Between two slots the level can rise by what arrives while the talker's wake
 // is late. CUSHION_SPARE frames, 2 ms at 48 kHz, stay free above `max` for it.
 //
-// u_audio caps the buffer at 64 KiB: 682 frames of 24 channels of 32 bits.
+// u_audio caps the buffer at 64 KiB: 512 frames of 32 channels of 32 bits.
 
 #ifndef MILAN_CUSHION_H
 #define MILAN_CUSHION_H

@@ -5,7 +5,7 @@
 
 # Usage: S96avb-trace {start|stop|restart|status}.
 # The AVB daemons' record on the microSD (avb-trace.sh), from after S95avb
-# started them; AVB_TRACE=no in /etc/avb/avb.env turns it off. Stopped first
+# started them. The diagnostics setting enables recording. Stopped first
 # at shutdown, it writes what it holds before the daemons go.
 
 case "$1" in

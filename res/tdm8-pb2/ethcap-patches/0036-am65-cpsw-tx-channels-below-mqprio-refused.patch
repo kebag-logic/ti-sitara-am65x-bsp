@@ -1,0 +1,59 @@
+net: ethernet: ti: am65-cpsw: no TX channel count below an mqprio's classes
+
+ethtool -L could lower the TX channel count while the interface was down
+with an mqprio qdisc kept. At the next open, netif_set_real_num_tx_queues()
+finds the classes past the new count invalid and maps their priorities to
+tc 0 (netif_setup_tc). Under strict priority with Q8, class A's tc 3 is
+queue 3: with three TX channels, class A then leaves on channel 0, the
+shared one, outside FIFO 7 and its CBS. The private flag already refused a
+change under mqprio; the channel count did not.
+
+set_channels now refuses, before any channel is released, a TX count that
+would cut any port's mqprio traffic class, and names the qdisc to remove.
+A count that keeps every class, or no mqprio at all, is unchanged.
+
+--- a/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
+@@ -456,6 +456,24 @@ static void am65_cpsw_get_channels(struct net_device *ndev,
+ 	}
+ }
+ 
++/* every traffic class of every port's mqprio within <num_tx> TX queues */
++static bool am65_cpsw_mqprio_fits(struct am65_cpsw_common *common, int num_tx)
++{
++	int i, tc;
++
++	for (i = 0; i < common->port_num; i++) {
++		struct net_device *ndev = common->ports[i].ndev;
++
++		if (!ndev)
++			continue;
++		for (tc = 0; tc < netdev_get_num_tc(ndev); tc++)
++			if (ndev->tc_to_txq[tc].offset +
++			    ndev->tc_to_txq[tc].count > num_tx)
++				return false;
++	}
++	return true;
++}
++
+ static int am65_cpsw_set_channels(struct net_device *ndev,
+ 				  struct ethtool_channels *chs)
+ {
+@@ -479,6 +497,17 @@ static int am65_cpsw_set_channels(struct net_device *ndev,
+ 		return -EINVAL;
+ 	}
+ 
++	/* fewer TX queues than an mqprio's classes use: at open,
++	 * netif_set_real_num_tx_queues() would map each priority of a class
++	 * past the new count to tc 0 (netif_setup_tc), and class A would
++	 * leave on the shared channel, past its CBS
++	 */
++	if (!am65_cpsw_mqprio_fits(common, chs->tx_count)) {
++		netdev_err(ndev, "%u TX channels: an mqprio qdisc uses more, remove it first\n",
++			   chs->tx_count);
++		return -EBUSY;
++	}
++
+ 	if (common->pf_dma_bus_levels &&
+ 	    !am65_cpsw_dma_bus_levels_ok(common, chs->tx_count)) {
+ 		netdev_err(ndev, "dma-bus-levels: two DMA channels would share a bus level\n");
