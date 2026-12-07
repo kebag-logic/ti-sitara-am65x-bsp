@@ -1,19 +1,19 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: Apache-2.0
 #
-# The PocketBeagle 2 USB-to-Milan bridge's end-station config at 24x24 USB
+# The PocketBeagle 2 USB-to-Milan bridge's end-station config at 32x32 USB
 # channels: milan-fpga's descriptor-only host profile (board.target host,
 # milan-fpga#983). Every file milan-ctrld reads about its entity is GENERATED
 # from this one by tools/gen-config.sh.
 #
 # The stream inventory:
-#   STREAM_INPUT 0..3   AAF, 48 kHz, 32-bit, 8, 8, 4 and 4 channels: what
+#   STREAM_INPUT 0..3   AAF, 48 kHz, 32-bit, 8, 8, 8 and 8 channels: what
 #                       milan-mediad plays to USB host capture channels 1-8,
-#                       9-16, 17-20 and 21-24 (dynamic maps, Milan v1.2 5.3.3.9)
+#                       9-16, 17-24 and 25-32 (dynamic maps, Milan v1.2 5.3.3.9)
 #   STREAM_INPUT 4      CRF, a media clock source (Milan v1.2 7.2.2)
 #   STREAM_OUTPUT 0..3  AAF, the same formats: what milan-mediad sends from USB
-#                       host playback channels, by default 1-8, 9-16, 17-20 and
-#                       21-24 (dynamic maps, Milan v1.2 5.3.3.9 and 5.3.9.1)
+#                       host playback channels, by default 1-8, 9-16, 17-24 and
+#                       25-32 (dynamic maps, Milan v1.2 5.3.3.9 and 5.3.9.1)
 #   STREAM_OUTPUT 4     CRF, the media clock output Milan v1.2 7.2.3 asks of an
 #                       entity with two or more AAF inputs
 # Clock sources: INTERNAL 0, CRF 1, AAF input k at 2 + k.
@@ -24,14 +24,9 @@ schema_version: "1.3.0"
 
 entity:
   name: "Kebag-logic - Bosphorus bridge"   # the USB product string too (uac2-milan.env)
-  # PINNED, not hash-derived (Milan v1.2 7.2.2, 7.2.3; IEEE 1722.1-2021
-  # 7.2.1): controllers cache the model by this id, so it moves only with a
-  # reviewed change of the model.
+  # tools/gen-config.sh injects the model ID from config/entity.conf.
+  # Kebag-Logic prototype prefix: locally administered, not IEEE-assigned.
   entity_model_id: hash-derived
-  # 0x001BC5BBEE031384: this shape's hash-derived 0x001BC5BBEE031383, one up
-  # for the new name strings (IEEE 1722.1-2021 6.2.2.8: a changed string is
-  # a changed model). src/model_update.h carries 0x...83's saved state over.
-  model_id_pin: "0x001BC5BBEE031384"
   entity_id: mac-derived             # eth0's MAC, expanded, at run time
   vendor_name: "Kebag Logic"
   locale: "en-US"                    # IEEE 1722.1-2021 7.2.11: ISO 639 language, ISO 3166-1 region
@@ -82,17 +77,17 @@ clocking:
 
 audio_interface:
   kind: usb_audio                    # the UAC2 gadget (uac2-milan.env)
-  channels: 24
+  channels: 32
   word_length_bits: 32
 
 streams:
   listeners:
     - { name: "Stream In 0", channels: 8, map_mode: dynamic }
     - { name: "Stream In 1", channels: 8, map_mode: dynamic }
-    - { name: "Stream In 2", channels: 4, map_mode: dynamic }
-    - { name: "Stream In 3", channels: 4, map_mode: dynamic }
+    - { name: "Stream In 2", channels: 8, map_mode: dynamic }
+    - { name: "Stream In 3", channels: 8, map_mode: dynamic }
   talkers:
     - { name: "Stream Out 0", channels: 8, map_mode: dynamic }
     - { name: "Stream Out 1", channels: 8, map_mode: dynamic }
-    - { name: "Stream Out 2", channels: 4, map_mode: dynamic }
-    - { name: "Stream Out 3", channels: 4, map_mode: dynamic }
+    - { name: "Stream Out 2", channels: 8, map_mode: dynamic }
+    - { name: "Stream Out 3", channels: 8, map_mode: dynamic }

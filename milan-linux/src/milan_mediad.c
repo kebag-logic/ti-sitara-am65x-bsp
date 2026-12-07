@@ -8,7 +8,7 @@
 // (crf_rx.h).
 //
 // The gadget's channels are split into runs, one per stream: -t for the
-// outputs, -l for the inputs (8,8,4,4: 24 channels as 4 streams each way).
+// outputs, -l for the inputs (8,8,8,8: 32 channels as 4 streams each way).
 // Output k is STREAM_OUTPUT k and the CRF output the one after them; input k
 // is STREAM_INPUT k and the CRF input the one after them.
 //
@@ -22,6 +22,8 @@
 // for the talker's pace (talker.h); and it publishes the reports.
 
 #define _GNU_SOURCE
+#include "diagnostics.h"
+#include "thread_best_effort.h"
 #include <errno.h>
 #include <getopt.h>
 #include <limits.h>
@@ -169,6 +171,37 @@ static uint64_t link_bps(const char *ifname)
 	return (uint64_t)req.s.speed * 1000000u;
 }
 
+// Driver polling must never hold up counter publication. Only this helper
+// calls ethtool; the publisher reads its last completed result atomically.
+static pthread_t link_thread;
+static atomic_bool link_stop;
+static _Atomic uint64_t link_rate;
+
+static void *link_main(void *arg)
+{
+	(void)arg;
+	thread_make_best_effort("milan-link");
+	for (unsigned tick = 0; !atomic_load(&link_stop); ++tick) {
+		if (tick % 10 == 0)
+			atomic_store_explicit(&link_rate, link_bps(opt.ifname), memory_order_relaxed);
+		usleep(100000);
+	}
+	return NULL;
+}
+
+static int link_start(void)
+{
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
+	pthread_attr_setschedpolicy(&attr, SCHED_OTHER);
+	struct sched_param sp = {.sched_priority = 0};
+	pthread_attr_setschedparam(&attr, &sp);
+	int rc = pthread_create(&link_thread, &attr, link_main, NULL);
+	pthread_attr_destroy(&attr);
+	return rc;
+}
+
 static uint64_t pace_bps;               // the link rate the talker's pace is from, 0 before the first
 
 // The talker's pace from the AVB interface's link rate (talker.h), when that
@@ -177,7 +210,7 @@ static uint64_t pace_bps;               // the link rate the talker's pace is fr
 // take it: a pace no longer than a slower link's.
 static bool pace_from_link(int64_t *pace)
 {
-	uint64_t bps = opt.link_mbps != 0u ? opt.link_mbps * 1000000ull : link_bps(opt.ifname);
+	uint64_t bps = opt.link_mbps != 0u ? opt.link_mbps * 1000000ull : atomic_load_explicit(&link_rate, memory_order_relaxed);
 	bool reported = bps != 0u;
 	if (!reported) {
 		bps = pace_bps != 0u ? pace_bps : 1000000000u;
@@ -275,7 +308,7 @@ static int roles(const char *arg)
 	return 0;
 }
 
-// -t, -l: the channels of each stream, "8,8,4,4"; without one, one stream of
+// -t, -l: the channels of each stream, "8,8,8,8"; without one, one stream of
 // all the gadget's channels. The count, or -1 when they do not fit.
 static int runs(const char *arg, unsigned out[MILAN_MEDIA_MAX_AAF])
 {
@@ -366,6 +399,8 @@ static int parse(int argc, char **argv)
 // shows them.
 static void loop_report(void)
 {
+	if (!media_diagnostics)
+		return;
 	struct audio_sim_loop_counts n;
 	if (audio_sim_loop_counts(&n)) {
 		say(LOG_INFO, "loop: delay %u frames | level %llu, at least %llu since the last report | "
@@ -375,8 +410,26 @@ static void loop_report(void)
 	}
 }
 
+// Emitted by the housekeeping thread on SIGUSR1 and at shutdown. A sampler
+// requests these alongside milan-dp and gadget completion stats.
+static void diagnostic_report(void)
+{
+	uint64_t sample = (uint64_t)milan_mono_ns();
+	for (unsigned p = 0; p < MILAN_MEDIA_DIAG_PATHS; ++p) {
+		for (unsigned k = 0; k < MEDIA_DIAG_KINDS; ++k) {
+			struct media_diag_value v = media_diag_read(p, k);
+			say(LOG_INFO, "MEDIA_DIAG v=1 pid=%ld mono_ns=%llu path=%u event=%s count=%llu last_ns=%llu",
+			    (long)getpid(), (unsigned long long)sample, p, media_diag_names[k],
+			    (unsigned long long)v.count, (unsigned long long)v.last_ns);
+		}
+	}
+}
+
 static void report(const struct milan_media *m, const struct gptp_time *clk)
 {
+	if (!media_diagnostics)
+		return;
+	diagnostic_report();
 	if (opt.crf) {
 		const struct milan_media_crf *x = &m->crf;
 		say(LOG_INFO,
@@ -395,7 +448,7 @@ static void report(const struct milan_media *m, const struct gptp_time *clk)
 		say(LOG_INFO,
 		    "listener %u %s%s stream %016llx | FRAMES_RX %llu SEQ_NUM_MISMATCH %llu LATE %llu EARLY %llu "
 		    "UNSUPPORTED %llu MEDIA_LOCKED %llu MEDIA_UNLOCKED %llu jumps %llu STREAM_INTERRUPTED %llu tu %llu "
-		    "mr toggles %llu | lost %llu | presentation error %d..%d avg %d ns, least margin %d ns",
+		    "mr toggles %llu | write_rejected %llu | presentation error %d..%d avg %d ns, least margin %d ns",
 		    i, l->active ? "active" : "idle", l->locked ? ", locked" : "", (unsigned long long)l->stream_id,
 		    (unsigned long long)l->frames_rx, (unsigned long long)l->seq_mismatch,
 		    (unsigned long long)l->late_timestamp, (unsigned long long)l->early_timestamp,
@@ -445,7 +498,13 @@ static void follow_clock_source(struct media_clock *mc, const struct milan_dp *d
 				unsigned n_inputs, int64_t now)
 {
 	struct milan_dp d;
-	unsigned source = dp != NULL && milan_dp_snapshot(dp, &d) ? d.clock_source : MEDIA_CLOCK_INTERNAL;
+	// Contention is not a request for INTERNAL. A transient fallback can
+	// prematurely lock an AAF input before its selected reference is ready,
+	// then unlock it again when the next complete datapath sample arrives.
+	if (dp != NULL && !milan_dp_snapshot(dp, &d)) {
+		return;
+	}
+	unsigned source = dp != NULL ? d.clock_source : MEDIA_CLOCK_INTERNAL;
 	const struct media_ref *ref = NULL;
 	if (source == MEDIA_CLOCK_CRF && crf) {
 		ref = &refs[0];
@@ -460,6 +519,7 @@ int main(int argc, char **argv)
 	if (parse(argc, argv) != 0) {
 		return 2;
 	}
+	media_diagnostics = diagnostics_requested();
 	if (opt.use_syslog) {
 		openlog("milan-mediad", LOG_PID, LOG_DAEMON);
 	}
@@ -589,9 +649,19 @@ int main(int argc, char **argv)
 	static struct media_ref refs[1 + MILAN_MEDIA_MAX_AAF];
 	media_clock_init(&mclock);
 
+	int trace_rc = media_diagnostics ? media_trace_start(opt.media_name) : 0;
+	if (trace_rc) {
+		say(LOG_ERR, "receive trace: %s", strerror(trace_rc));
+		return 1;
+	}
 	static struct talker tk;
 	int64_t pace = opt.pace_ns;
 	if (need_src && pace < 0) {
+		int rc = opt.link_mbps ? 0 : link_start();
+		if (rc) {
+			say(LOG_ERR, "link polling: %s", strerror(rc));
+			return 1;
+		}
 		pace_from_link(&pace);
 	} else if (need_src) {
 		say(LOG_INFO, "talker: paced at %lld ns (-G)", (long long)pace);
@@ -712,6 +782,8 @@ int main(int argc, char **argv)
 	bool told = false;
 	static struct milan_media m;
 	memset(&m, 0, sizeof m);
+	if (media_diagnostics)
+		m.diag_start_ns = (uint64_t)milan_mono_ns();
 	m.n_talkers = tcfg.n_streams;
 	m.n_listeners = opt.listener ? (unsigned)nl : 0u;
 	for (unsigned tick = 0; !stop_requested; ++tick) {
@@ -776,6 +848,13 @@ int main(int argc, char **argv)
 		m.clock.locked = mclock.locked;
 		m.clock.rate_ppb = media_clock_rate_ppb(&mclock);
 		m.clock.restarts = mclock.restarts;
+		// Start of the read interval: consumers can prove an after-event bracket.
+		if (media_diagnostics) {
+			m.diag_snapshot_ns = (uint64_t)milan_mono_ns();
+			for (unsigned p = 0; p < MILAN_MEDIA_DIAG_PATHS; ++p)
+				for (unsigned k = 0; k < MEDIA_DIAG_KINDS; ++k)
+					m.diag[p][k] = media_diag_read(p, k);
+		}
 		milan_media_begin(media);
 		uint32_t hdr[4];
 		memcpy(hdr, media, sizeof hdr);
@@ -794,6 +873,8 @@ int main(int argc, char **argv)
 		}
 		if (dump_requested) {
 			dump_requested = 0;
+			if (media_diagnostics)
+				media_trace_request();
 			report(&m, &clk);
 		}
 		if (tick % 100u == 99u) {
@@ -801,6 +882,10 @@ int main(int argc, char **argv)
 		}
 	}
 	loop_report();
+	if (need_src && opt.pace_ns < 0 && !opt.link_mbps) {
+		atomic_store(&link_stop, true);
+		pthread_join(link_thread, NULL);
+	}
 	if (need_src) {
 		talker_stop(&tk);
 		talker_report(&tk, &m);
@@ -816,6 +901,8 @@ int main(int argc, char **argv)
 		crf_rx_report(&crf, &m.crf);
 	}
 	report(&m, &clk);
+	if (media_diagnostics)
+		media_trace_stop();
 	if (src != NULL) {
 		src->close(src);
 	}

@@ -1,0 +1,345 @@
+net: ethernet: ti: am65-cpsw: strict TX DMA priority from the device tree and ethtool
+
+Read the TX DMA layout from the device tree at probe and send each TX
+channel's scheduling bin with every channel request, the highest channel
+in bin 0, so that the DMA serves the channels in strict priority. The
+tx-dma-strict-bins private flag changes it at run time, refused with more
+than four channels or with the host port in round robin; ethtool -L above
+four channels is refused while it is on.
+
+ethtool -S shows the bins sent in a channel configuration the firmware
+accepted. That is not a readback: the host cannot read the register and
+the firmware accepts fields a channel does not have. A failed flag change
+leaves both flags as they were.
+
+--- a/Documentation/networking/device_drivers/ethernet/ti/am65_nuss_cpsw_switchdev.rst
++++ b/Documentation/networking/device_drivers/ethernet/ti/am65_nuss_cpsw_switchdev.rst
+@@ -141,3 +141,51 @@ Access and Trunk port
+ 
+ Note. Setting PVID on Bridge device itself works only for
+ default VLAN (default_pvid).
++
++Private flags
++=============
++
++``p0-rx-ptype-rrobin``
++    On: the host port serves its transmit DMA channels round robin. Off: in
++    fixed priority, the highest channel first. It defaults to on, or to off
++    with the device tree property ``ti,host-port-fixed-priority``. It can
++    change only while every port is down.
++
++``tx-dma-strict-bins``
++    Off: the packet DMA serves the transmit channels round robin, as out of
++    reset: every channel is in scheduling bin 0. On: each transmit channel
++    gets a scheduling bin of its own, the highest channel bin 0 (served
++    first), the next one bin 1, and so on. The DMA serves its four bins in
++    strict priority, so with at most four transmit channels no two channels
++    share a bin.
++
++    It defaults to off, or to on with the device tree property
++    ``ti,tx-dma-strict-priority``, which needs ``ti,host-port-fixed-priority``
++    and at most four channels in ``ti,tx-dma-channels``: the boot then needs
++    no ethtool command.
++
++    The flag is refused with more than four transmit channels, or with
++    ``p0-rx-ptype-rrobin`` on; while it is on, ``ethtool -L`` is refused above
++    four transmit channels. It can change only while every port is down;
++    changing it requests the DMA channels again.
++
++    The driver passes the bin to the system firmware (TISCI) whenever it
++    requests a transmit channel: at probe, on ``ethtool -L``, on resume and
++    when the flag changes. If the firmware refuses the configuration, the
++    channel request fails and k3-udma-glue logs the refusal. Once a bin was
++    set, turning the flag off sets every bin back to 0.
++
++    ``ethtool -S`` shows what was sent: ``tx_dma_sched_bins_sent`` is 1 when
++    every transmit channel's bin went in a channel configuration the firmware
++    accepted, and ``tx<N>_dma_sched_bin_sent`` is channel N's bin. This is not
++    a readback: the scheduling configuration registers belong to the system
++    firmware, the host cannot read them, and the firmware also accepts
++    configuration fields a channel does not have.
++
++For example, four transmit channels in strict priority at run time::
++
++    ip link set dev eth0 down
++    ethtool -L eth0 tx 4
++    ethtool --set-priv-flags eth0 p0-rx-ptype-rrobin off tx-dma-strict-bins on
++    ip link set dev eth0 up
++    ethtool -S eth0 | grep dma_sched
+--- a/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
+@@ -374,8 +374,16 @@ static const struct am65_cpsw_ethtool_stat am65_slave_stats[] = {
+ static const char am65_cpsw_ethtool_priv_flags[][ETH_GSTRING_LEN] = {
+ #define	AM65_CPSW_PRIV_P0_RX_PTYPE_RROBIN	BIT(0)
+ 	"p0-rx-ptype-rrobin",
++#define	AM65_CPSW_PRIV_TX_DMA_STRICT_BINS	BIT(1)
++	"tx-dma-strict-bins",
+ };
+ 
++/* After the hardware statistics: the DMA scheduling bin sent for each TX
++ * channel. What TISCI accepted, not a readback: the host cannot read
++ * TCHAN_TST_SCHED, and the firmware acknowledges fields it does not apply.
++ */
++#define AM65_CPSW_TX_SCHED_STATS(common)	((common)->tx_ch_num + 1)
++
+ static int am65_cpsw_ethtool_op_begin(struct net_device *ndev)
+ {
+ 	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
+@@ -444,6 +452,14 @@ static int am65_cpsw_set_channels(struct net_device *ndev,
+ 	if (common->usage_count)
+ 		return -EBUSY;
+ 
++	if (common->pf_tx_dma_strict_bins &&
++	    chs->tx_count > AM65_CPSW_TX_SCHED_BINS) {
++		netdev_err(ndev,
++			   "tx-dma-strict-bins: at most %d TX channels, one per DMA scheduling bin\n",
++			   AM65_CPSW_TX_SCHED_BINS);
++		return -EINVAL;
++	}
++
+ 	return am65_cpsw_nuss_update_tx_rx_chns(common, chs->tx_count,
+ 						chs->rx_count);
+ }
+@@ -601,10 +617,13 @@ static void am65_cpsw_get_regs(struct net_device *ndev,
+ 
+ static int am65_cpsw_get_sset_count(struct net_device *ndev, int sset)
+ {
++	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
++
+ 	switch (sset) {
+ 	case ETH_SS_STATS:
+ 		return ARRAY_SIZE(am65_host_stats) +
+-		       ARRAY_SIZE(am65_slave_stats);
++		       ARRAY_SIZE(am65_slave_stats) +
++		       AM65_CPSW_TX_SCHED_STATS(common);
+ 	case ETH_SS_PRIV_FLAGS:
+ 		return ARRAY_SIZE(am65_cpsw_ethtool_priv_flags);
+ 	default:
+@@ -615,6 +634,7 @@ static int am65_cpsw_get_sset_count(struct net_device *ndev, int sset)
+ static void am65_cpsw_get_strings(struct net_device *ndev,
+ 				  u32 stringset, u8 *data)
+ {
++	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
+ 	const struct am65_cpsw_ethtool_stat *hw_stats;
+ 	u32 i, num_stats;
+ 	u8 *p = data;
+@@ -634,6 +654,10 @@ static void am65_cpsw_get_strings(struct net_device *ndev,
+ 			memcpy(p, hw_stats[i].desc, ETH_GSTRING_LEN);
+ 			p += ETH_GSTRING_LEN;
+ 		}
++
++		ethtool_puts(&p, "tx_dma_sched_bins_sent");
++		for (i = 0; i < common->tx_ch_num; i++)
++			ethtool_sprintf(&p, "tx%u_dma_sched_bin_sent", i);
+ 		break;
+ 	case ETH_SS_PRIV_FLAGS:
+ 		num_stats = ARRAY_SIZE(am65_cpsw_ethtool_priv_flags);
+@@ -655,6 +679,7 @@ static void am65_cpsw_get_ethtool_stats(struct net_device *ndev,
+ 	struct am65_cpsw_host *host_p;
+ 	struct am65_cpsw_port *port;
+ 	u32 i, num_stats;
++	u64 sent;
+ 
+ 	host_p = am65_common_get_host(common);
+ 	port = am65_ndev_to_port(ndev);
+@@ -669,6 +694,19 @@ static void am65_cpsw_get_ethtool_stats(struct net_device *ndev,
+ 	for (i = 0; i < num_stats; i++)
+ 		*data++ = readl_relaxed(port->stat_base +
+ 					hw_stats[i].offset);
++
++	/* The bins sent in a channel configuration TISCI accepted since the
++	 * channels were requested: 1 if every channel's was, then each
++	 * channel's bin; else 0, and a channel without one reads 0, its reset
++	 * bin. Not a readback of the register (see above).
++	 */
++	sent = 1;
++	for (i = 0; i < common->tx_ch_num; i++)
++		if (common->tx_chns[i].sched_bin < 0)
++			sent = 0;
++	*data++ = sent;
++	for (i = 0; i < common->tx_ch_num; i++)
++		*data++ = max_t(s8, common->tx_chns[i].sched_bin, 0);
+ }
+ 
+ static void am65_cpsw_get_eth_mac_stats(struct net_device *ndev,
+@@ -739,6 +777,8 @@ static u32 am65_cpsw_get_ethtool_priv_flags(struct net_device *ndev)
+ 
+ 	if (common->pf_p0_rx_ptype_rrobin)
+ 		priv_flags |= AM65_CPSW_PRIV_P0_RX_PTYPE_RROBIN;
++	if (common->pf_tx_dma_strict_bins)
++		priv_flags |= AM65_CPSW_PRIV_TX_DMA_STRICT_BINS;
+ 
+ 	return priv_flags;
+ }
+@@ -746,9 +786,11 @@ static u32 am65_cpsw_get_ethtool_priv_flags(struct net_device *ndev)
+ static int am65_cpsw_set_ethtool_priv_flags(struct net_device *ndev, u32 flags)
+ {
+ 	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
+-	int rrobin;
++	bool rrobin, strict;
++	int ret;
+ 
+ 	rrobin = !!(flags & AM65_CPSW_PRIV_P0_RX_PTYPE_RROBIN);
++	strict = !!(flags & AM65_CPSW_PRIV_TX_DMA_STRICT_BINS);
+ 
+ 	if (common->usage_count)
+ 		return -EBUSY;
+@@ -759,8 +801,39 @@ static int am65_cpsw_set_ethtool_priv_flags(struct net_device *ndev, u32 flags)
+ 		return -EINVAL;
+ 	}
+ 
+-	common->pf_p0_rx_ptype_rrobin = rrobin;
++	/* strict DMA priority would end in a round robin host port */
++	if (strict && rrobin) {
++		netdev_err(ndev,
++			   "tx-dma-strict-bins needs p0-rx-ptype-rrobin off\n");
++		return -EINVAL;
++	}
++
++	/* one channel per bin: no two channels share a round robin bin */
++	if (strict && common->tx_ch_num > AM65_CPSW_TX_SCHED_BINS) {
++		netdev_err(ndev,
++			   "tx-dma-strict-bins: %d TX channels, at most %d (ethtool -L tx)\n",
++			   common->tx_ch_num, AM65_CPSW_TX_SCHED_BINS);
++		return -EINVAL;
++	}
++
++	if (strict != common->pf_tx_dma_strict_bins) {
++		/* the bins are set when the channels are requested */
++		common->pf_tx_dma_strict_bins = strict;
++		ret = am65_cpsw_nuss_update_tx_rx_chns(common, common->tx_ch_num,
++						       common->rx_ch_num_flows);
++		if (ret) {
++			netdev_err(ndev, "tx-dma-strict-bins %s: %d\n",
++				   strict ? "on" : "off", ret);
++			common->pf_tx_dma_strict_bins = !strict;
++			if (am65_cpsw_nuss_update_tx_rx_chns(common, common->tx_ch_num,
++							     common->rx_ch_num_flows))
++				netdev_err(ndev, "TX/RX DMA channels not restored\n");
++			return ret;
++		}
++	}
+ 
++	/* only once the bins hold: never strict bins with a round robin port */
++	common->pf_p0_rx_ptype_rrobin = rrobin;
+ 	return 0;
+ }
+ 
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -3494,16 +3494,30 @@ static int am65_cpsw_nuss_init_tx_chns(struct am65_cpsw_common *common)
+ 		tx_chn->common = common;
+ 		tx_chn->id = i;
+ 		tx_chn->descs_num = max_desc_num;
++		tx_chn->sched_bin = -1;
++
++		/* strict: the highest channel in bin 0, the host port serving
++		 * the highest channel first too; otherwise bin 0, as at reset
++		 */
++		tx_cfg.tx_sched_valid = common->pf_tx_dma_strict_bins ||
++					common->tx_sched_bins_set;
++		tx_cfg.tx_sched_priority = common->pf_tx_dma_strict_bins ?
++					   common->tx_ch_num - 1 - i : 0;
+ 
+ 		tx_chn->tx_chn =
+ 			k3_udma_glue_request_tx_chn(dev,
+ 						    tx_chn->tx_chn_name,
+ 						    &tx_cfg);
+ 		if (IS_ERR(tx_chn->tx_chn)) {
++			/* k3-udma-glue names a firmware refusal of the bin */
+ 			ret = dev_err_probe(dev, PTR_ERR(tx_chn->tx_chn),
+ 					    "Failed to request tx dma channel\n");
+ 			goto err;
+ 		}
++		if (tx_cfg.tx_sched_valid) {
++			common->tx_sched_bins_set = true;
++			tx_chn->sched_bin = tx_cfg.tx_sched_priority;
++		}
+ 		tx_chn->dma_dev = k3_udma_glue_tx_get_dma_device(tx_chn->tx_chn);
+ 
+ 		tx_chn->desc_pool = k3_cppi_desc_pool_create_name(tx_chn->dma_dev,
+@@ -4736,6 +4750,38 @@ static void am65_cpsw_nuss_apply_socinfo(struct am65_cpsw_common *common)
+ 	}
+ }
+ 
++/* The TX DMA layout at probe: the channel count, the scheduling bins and the
++ * host port's priority type, so that no ethtool round trip is needed at boot.
++ */
++static int am65_cpsw_nuss_of_tx_dma(struct am65_cpsw_common *common)
++{
++	struct device_node *np = common->dev->of_node;
++	u32 tx_ch_num = AM65_CPSW_DEFAULT_TX_CHNS;
++
++	of_property_read_u32(np, "ti,tx-dma-channels", &tx_ch_num);
++	if (tx_ch_num < 1 || tx_ch_num > AM65_CPSW_MAX_QUEUES) {
++		dev_err(common->dev, "ti,tx-dma-channels: %u out of 1-%d\n",
++			tx_ch_num, AM65_CPSW_MAX_QUEUES);
++		return -EINVAL;
++	}
++	common->tx_ch_num = tx_ch_num;
++	common->pf_p0_rx_ptype_rrobin =
++		!of_property_read_bool(np, "ti,host-port-fixed-priority");
++	common->pf_tx_dma_strict_bins =
++		of_property_read_bool(np, "ti,tx-dma-strict-priority");
++
++	if (common->pf_tx_dma_strict_bins &&
++	    (common->pf_p0_rx_ptype_rrobin ||
++	     tx_ch_num > AM65_CPSW_TX_SCHED_BINS)) {
++		dev_err(common->dev,
++			"ti,tx-dma-strict-priority needs ti,host-port-fixed-priority and at most %d TX DMA channels\n",
++			AM65_CPSW_TX_SCHED_BINS);
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
+ static int am65_cpsw_nuss_probe(struct platform_device *pdev)
+ {
+ 	struct cpsw_ale_params ale_params = { 0 };
+@@ -4784,11 +4830,13 @@ static int am65_cpsw_nuss_probe(struct platform_device *pdev)
+ 
+ 	common->rx_flow_id_base = -1;
+ 	init_completion(&common->tdown_complete);
+-	common->tx_ch_num = AM65_CPSW_DEFAULT_TX_CHNS;
+ 	common->rx_ch_num_flows = clamp_t(unsigned int, rx_flows, 1, AM65_CPSW_MAX_QUEUES);
+-	common->pf_p0_rx_ptype_rrobin = true;
+ 	common->default_vlan = 1;
+ 
++	ret = am65_cpsw_nuss_of_tx_dma(common);
++	if (ret)
++		return ret;
++
+ 	common->ports = devm_kcalloc(dev, common->port_num,
+ 				     sizeof(*common->ports),
+ 				     GFP_KERNEL);
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.h
+@@ -24,6 +24,8 @@ struct am65_cpts;
+ #define HOST_PORT_NUM		0
+ 
+ #define AM65_CPSW_MAX_QUEUES	8	/* both TX & RX */
++/* DMA TX scheduling bins, one channel each with tx-dma-strict-bins */
++#define AM65_CPSW_TX_SCHED_BINS	4
+ 
+ #define AM65_CPSW_PORT_VLAN_REG_OFFSET	0x014
+ 
+@@ -96,6 +98,8 @@ struct am65_cpsw_tx_chn {
+ 	bool irq_disabled;
+ 	struct xsk_buff_pool *xsk_pool;
+ 	struct net_device *xsk_ndev;
++	/* DMA scheduling bin sent in a configuration TISCI accepted, or -1 */
++	s8 sched_bin;
+ };
+ 
+ struct am65_cpsw_rx_flow {
+@@ -223,6 +227,9 @@ struct am65_cpsw_common {
+ 	u32			cpsw_ver;
+ 	unsigned long		bus_freq;
+ 	bool			pf_p0_rx_ptype_rrobin;
++	bool			pf_tx_dma_strict_bins;
++	/* a scheduling bin was set: set every bin at channel request */
++	bool			tx_sched_bins_set;
+ 	struct am65_cpts	*cpts;
+ 	int			est_enabled;
+ 	bool			iet_enabled;

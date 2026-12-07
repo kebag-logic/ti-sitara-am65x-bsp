@@ -67,8 +67,8 @@ FW_CFLAGS := -std=c11 -O2 -DNDEBUG -Wall -Wextra -Werror -pedantic $(FW_INC) $(S
 LWSRP_CFLAGS := -std=c11 -O2 -Wall -Wextra -Wpedantic $(FW_INC) $(SHAPE)
 OWN_CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc $(FW_INC) $(SHAPE) $(CFLAGS)
 
-CTRLD_SRCS := src/identify.c src/identify_button.c src/milan_ctrld.c src/softfab.c src/gptp_shm.c src/datapath.c src/shmblk.c src/entity_conf.c \
-	src/nvm_file.c src/aecp_far.c src/media.c src/cbs_qdisc.c src/binding_log.c src/crc32.c src/model_update.c
+CTRLD_SRCS := src/identify.c src/identify_button.c src/milan_ctrld.c src/usb_control.c src/softfab.c src/gptp_shm.c src/datapath.c src/shmblk.c src/entity_conf.c \
+	src/nvm_file.c src/aecp_far.c src/media.c src/cbs_qdisc.c src/binding_log.c src/crc32.c src/model_update.c src/maap_store.c
 CTRLD_OBJS := $(addprefix $(O)/,$(notdir $(CTRLD_SRCS:.c=.o)))
 MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/servo.c src/talker_fifo.c src/cushion.c \
 	src/gptp_time.c src/audio_alsa.c src/audio_sim.c src/datapath.c src/media.c src/shmblk.c src/media_clock.c
@@ -146,9 +146,12 @@ check-compat: all
 check-milan-roundtrip: all
 	tests/run-netns-roundtrip.sh $(O) 10 milan
 
-check: all check-phyreg check-journal check-config check-identify check-identify2 check-identify-integration $(O)/test_media $(O)/test_gptp $(O)/test_clock $(O)/test_xsk $(O)/test_talker_fifo $(O)/test_cushion $(O)/test_binding_log \
+# Scope diagnostic evidence to the lifetime of the qualification processes.
+check check-journal check-process-exit check-wallclock: export AVB_DIAGNOSTICS = 1
+
+check: all check-playout-sampling check-backpressure check-phyreg check-journal check-config check-identify check-identify2 check-identify-integration $(O)/test_media $(O)/test_gptp $(O)/test_clock $(O)/test_xsk $(O)/test_talker_fifo $(O)/test_cushion $(O)/test_binding_log \
 		$(O)/test_audio_sim $(O)/test_audio_alsa $(O)/test_listener_lock $(O)/rxfail.so $(O)/slowsync.so \
-		$(O)/test_softfab_order $(O)/test_loop_order $(O)/test_loop_order_plant
+		$(O)/exitcheck.so $(O)/test_softfab_order $(O)/test_loop_order $(O)/test_loop_order_plant
 	$(O)/test_loop_order
 	@if $(O)/test_loop_order_plant; then echo "test_loop_order: the plant passed: the test does not see THE TIERS' order" >&2; \
 		exit 1; else echo "test_loop_order: the plant (THE TIERS' order) fails it, as it must"; fi
@@ -165,6 +168,7 @@ check: all check-phyreg check-journal check-config check-identify check-identify
 	$(O)/test_listener_rx
 	tests/run-netns.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-aecp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
+	tests/run-netns-entity-strings.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-srp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-srp-unbound.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-srp-redeclare.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
@@ -179,6 +183,8 @@ check: all check-phyreg check-journal check-config check-identify check-identify
 	tests/run-netns-talker-stop.sh $(O)
 	tests/run-netns-listener.sh $(O)
 	tests/run-netns-nvm.sh $(O)
+	tests/run-netns-nvm-slow.sh $(O)
+	tests/run-netns-nvm-board.sh $(O)
 	tests/run-netns-acmp-stall.sh $(O)
 	tests/run-netns-maap-stall.sh $(O)
 	tests/run-netns-4x4.sh $(O)
@@ -211,7 +217,7 @@ $(O)/test_xdp_steer: tests/test_xdp_steer.c src/xsk.c src/xsk.h
 check-xdp: $(O)/test_xdp_steer
 	tests/run-netns-xdp.sh $(O)/test_xdp_steer
 
-$(O)/test_binding_log: tests/test_binding_log.c src/binding_log.c src/binding_log.h src/crc32.c src/crc32.h
+$(O)/test_binding_log: config/nvm_shape_gen.h tests/test_binding_log.c src/binding_log.c src/binding_log.h src/crc32.c src/crc32.h
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_binding_log.c src/binding_log.c src/crc32.c -lpthread
 
@@ -226,7 +232,7 @@ $(O)/test_audio_sim: tests/test_audio_sim.c src/audio_sim.c src/audio_src.h src/
 # the gadget's pitch controls on alsa-lib's null PCM, their writes replaced by slow ones (the test's own)
 $(O)/test_audio_alsa: tests/test_audio_alsa.c src/audio_alsa.c src/audio_src.h
 	@mkdir -p $(O)
-	$(CC) $(OWN_CFLAGS) -o $@ tests/test_audio_alsa.c src/audio_alsa.c -lasound -lpthread
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_audio_alsa.c src/audio_alsa.c -Wl,--wrap=snd_pcm_state,--wrap=snd_pcm_prepare -lasound -lpthread
 
 $(O)/test_clock: tests/test_clock.c src/media_clock.c src/shmblk.c src/media_clock.h src/shmblk.h
 	@mkdir -p $(O)
@@ -244,6 +250,18 @@ $(O)/test_listener_lock: tests/test_listener_lock.c src/listener.c $(LISTENER_LO
 $(O)/slowsync.so: tests/slowsync.c
 	@mkdir -p $(O)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -shared -fPIC -o $@ $< -ldl
+$(O)/exitcheck.so: tests/exitcheck.c
+	@mkdir -p $(O)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -shared -fPIC -o $@ $< -ldl -lpthread
+
+# adjtimex refused (EPERM): the boot summary's wall clock state unknown (tests/run-netns-wallclock.sh)
+$(O)/adjtimex_fail.so: tests/adjtimex_fail.c
+	@mkdir -p $(O)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -shared -fPIC -o $@ $<
+.PHONY: check-wallclock
+check: check-wallclock
+check-wallclock: $(O)/milan-ctrld $(O)/adjtimex_fail.so
+	tests/run-netns-wallclock.sh $(O)/milan-ctrld $(O)/adjtimex_fail.so config/entity.conf
 
 # the soft fabric reads MRP before ATDECC (the traffic order; tests/run-netns-softfab.sh)
 $(O)/test_softfab_order: tests/test_softfab_order.c $(O)/softfab.o $(O)/gptp_shm.o $(O)/fw/mbx_model.o
@@ -306,7 +324,8 @@ $(O)/identify_evdev.so: tests/identify_evdev.c
 	$(CC) -std=gnu11 -Wall -Wextra -Werror -shared -fPIC -o $@ $< -ldl
 
 # A refreshed firmware patch must not leave objects with the old core layout.
-$(FW_OBJS) $(CTRLD_OBJS): $(CTRL)/aecp/aecp.h
+$(FW_OBJS) $(CTRLD_OBJS): $(CTRL)/aecp/aecp.h $(STACK)/include/adp.h
+$(O)/fw/adp.o: $(STACK)/src/adp.c
 $(O)/fw/aecp.o: $(CTRL)/aecp/aecp.c
 
 check-identify-integration: $(O)/milan-ctrld $(O)/identify_evdev.so
@@ -372,3 +391,201 @@ check-crf-handoff: $(O)/test_crf_handoff
 $(O)/test_crf_handoff: tests/test_crf_handoff.c src/crf_rx.c src/crf.c src/aaf.c src/media.c src/shmblk.c src/media_clock.c src/datapath.c src/gptp_time.c src/*.h
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_crf_handoff.c src/crf.c src/aaf.c src/media.c src/shmblk.c src/media_clock.c src/datapath.c src/gptp_time.c -lm -lpthread -lrt
+
+# Shared receive queues must preserve the samples of unchanged bindings.
+check: check-listener-isolation
+.PHONY: check-listener-isolation
+check-listener-isolation: $(O)/test_listener_isolation
+	$(O)/test_listener_isolation
+$(O)/test_listener_isolation: tests/test_listener_isolation.c src/listener.c $(LISTENER_RX_SRCS) src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_listener_isolation.c $(LISTENER_RX_SRCS) -lm -lpthread -lrt
+$(O)/test_softfab_backpressure: tests/test_softfab_backpressure.c $(O)/softfab.o $(O)/usb_control.o $(O)/gptp_shm.o $(O)/fw/mbx_model.o $(O)/fw/mbx.o $(O)/fw/adp.o
+	$(CC) $(OWN_CFLAGS) -o $@ $^ -lpthread -lrt
+
+check: check-usb-absent
+.PHONY: check-usb-absent
+check-usb-absent: $(O)/test_usb_absent $(O)/test_usb_refresh $(O)/test_usb_fds
+	$(O)/test_usb_absent
+	$(O)/test_usb_refresh
+	$(O)/test_usb_fds
+$(O)/test_usb_absent: tests/test_usb_absent.c $(O)/softfab.o $(O)/usb_control.o $(O)/gptp_shm.o $(O)/fw/mbx_model.o $(O)/fw/mbx.o $(O)/fw/adp.o
+	$(CC) $(OWN_CFLAGS) -o $@ $^ -Wl,--wrap=if_nametoindex -lpthread -lrt
+$(O)/test_usb_refresh: tests/test_usb_refresh.c $(O)/softfab.o $(O)/usb_control.o $(O)/gptp_shm.o $(O)/fw/mbx_model.o $(O)/fw/mbx.o $(O)/fw/adp.o
+	$(CC) $(OWN_CFLAGS) -o $@ $^ -Wl,--wrap=recvmsg -lpthread -lrt
+$(O)/test_usb_fds: tests/test_usb_fds.c $(O)/softfab.o $(O)/usb_control.o $(O)/gptp_shm.o $(O)/fw/mbx_model.o $(O)/fw/mbx.o $(O)/fw/adp.o
+	$(CC) $(OWN_CFLAGS) -o $@ $^ -Wl,--wrap=usleep -lpthread -lrt
+
+# the saved state's flash port on a file: a slow write or sync fails no page
+# program, an erase follows a sync of everything before it, a power cut at any
+# write or sync leaves a whole save, a failed write or sync is done again before
+# anything after it, the file only ever holds a state the flash held, the
+# exit's drain keeps its budget, and the writer's failures are told on the
+# caller's thread only (src/nvm_file.h)
+check: check-nvm-file
+.PHONY: check-nvm-file
+check-nvm-file: $(O)/test_nvm_file $(O)/test_nvm_file_order $(O)/test_nvm_file_report $(O)/test_nvm_file_reopen
+	$(O)/test_nvm_file
+	$(O)/test_nvm_file_order
+	$(O)/test_nvm_file_report
+	$(O)/test_nvm_file_reopen
+$(O)/test_nvm_file: tests/test_nvm_file.c $(O)/nvm_file.o
+	$(CC) $(OWN_CFLAGS) -o $@ $^ -Wl,--wrap=pwrite,--wrap=fdatasync -lpthread
+$(O)/test_nvm_file_order: tests/test_nvm_file_order.c $(O)/nvm_file.o
+	$(CC) $(OWN_CFLAGS) -o $@ $^ -Wl,--wrap=pwrite,--wrap=fdatasync -lpthread
+$(O)/test_nvm_file_report: tests/test_nvm_file_report.c $(O)/nvm_file.o
+	$(CC) $(OWN_CFLAGS) -o $@ $^ -Wl,--wrap=pwrite,--wrap=fdatasync -lpthread
+$(O)/test_nvm_file_reopen: tests/test_nvm_file_reopen.c $(O)/nvm_file.o
+	$(CC) $(OWN_CFLAGS) -o $@ $^ -Wl,--wrap=pthread_mutex_init,--wrap=pthread_mutex_destroy \
+		-Wl,--wrap=pthread_cond_init,--wrap=pthread_cond_destroy -lpthread
+
+check-backpressure: $(O)/test_softfab_backpressure
+	tests/run-netns-backpressure.sh $(O)/test_softfab_backpressure
+
+$(O)/test_playout_sampling: tests/test_playout_sampling.c src/playout.c src/media.c src/media_clock.c src/shmblk.c src/servo.c
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_playout_sampling.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
+
+check-playout-sampling: $(O)/test_playout_sampling
+	$(O)/test_playout_sampling
+
+.PHONY: check-media-diag
+check: check-media-diag
+check-media-diag: $(O)/test_media_diag $(O)/test_playout_diag
+	$(O)/test_media_diag
+	$(O)/test_playout_diag
+$(O)/test_media_diag: tests/test_media_diag.c src/media.c src/shmblk.c src/media.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_media_diag.c src/media.c src/shmblk.c -pthread -lrt
+
+$(O)/test_playout_diag: tests/test_playout_diag.c src/playout.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_playout_diag.c src/media.c src/shmblk.c src/media_clock.c src/gptp_time.c src/servo.c -pthread -lm -lrt
+
+.PHONY: check-process-exit
+check: check-process-exit
+check-process-exit:
+	python3 tests/test_process_exit.py
+
+# the daemons' command lines milan-bridge.sh builds
+.PHONY: check-bridge-args
+check: check-bridge-args
+check-bridge-args:
+	tests/run-bridge-args.sh
+
+# Exercise the real media seqlock, face poller and mailbox event publisher.
+$(O)/test_aecp_snapshot: tests/test_aecp_snapshot.c $(filter-out $(O)/milan_ctrld.o,$(CTRLD_OBJS)) $(FW_OBJS) $(LWSRP_OBJS)
+	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ $^ -lpthread -lrt
+
+check-aecp-snapshot: $(O)/test_aecp_snapshot
+	$(O)/test_aecp_snapshot
+
+check: check-aecp-snapshot
+.PHONY: check-aecp-snapshot
+
+# Expiry must revalidate a binding changed during the receive wait.
+check: check-crf-unbind
+.PHONY: check-crf-unbind
+check-crf-unbind: $(O)/test_crf_unbind
+	$(O)/test_crf_unbind
+$(O)/test_crf_unbind: tests/test_crf_unbind.c src/crf_rx.c src/crf.c src/aaf.c src/media.c src/shmblk.c src/media_clock.c src/datapath.c src/gptp_time.c src/rxsock.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_crf_unbind.c src/crf.c src/aaf.c src/media.c src/shmblk.c src/media_clock.c src/datapath.c src/gptp_time.c src/rxsock.c -lm -lpthread -lrt
+
+.PHONY: check-clock-snapshot
+check: check-clock-snapshot
+check-clock-snapshot: $(O)/test_clock_snapshot
+	$(O)/test_clock_snapshot
+$(O)/test_clock_snapshot: tests/test_clock_snapshot.c src/milan_mediad.c src/listener.c src/media_clock.c src/shmblk.c src/datapath.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ tests/test_clock_snapshot.c src/media_clock.c src/shmblk.c src/datapath.c -lm -pthread -lrt
+
+.PHONY: check-crf-bind-setup
+check: check-crf-bind-setup
+check-crf-bind-setup: $(O)/test_crf_bind_setup
+	unshare -rn sh -c 'ip link set lo up; ip link add veth0 type veth peer name veth1; ip link set veth0 up; ip link set veth1 up; "$$1"' _ $(abspath $(O))/test_crf_bind_setup
+$(O)/test_crf_bind_setup: tests/test_crf_bind_setup.c src/crf_rx.c src/crf.c src/aaf.c src/media.c src/shmblk.c src/media_clock.c src/datapath.c src/gptp_time.c src/rxsock.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_crf_bind_setup.c src/crf.c src/aaf.c src/media.c src/shmblk.c src/media_clock.c src/datapath.c src/gptp_time.c src/rxsock.c -lm -lpthread -lrt
+
+# Fixture replacement must preserve any inode still mapped by a daemon.
+check: check-fake-media
+.PHONY: check-fake-media
+check-fake-media:
+	python3 tests/test_fake_media.py
+
+# A deliberate backoff stops the PCM; USB microframes still quantize pitch.
+$(O)/test_playout_backoff: tests/test_playout_backoff.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_playout_backoff.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
+
+check-playout-backoff: $(O)/test_playout_backoff
+	$(O)/test_playout_backoff
+
+check: check-playout-backoff
+
+.PHONY: check-playout-pitch
+check: check-playout-pitch
+check-playout-pitch:
+	python3 tests/test_playout_pitch.py
+
+# Loaded-failure regressions exercise the production receive and publication paths.
+.PHONY: check-load3967
+check: check-load3967
+check-load3967: $(O)/test_crf_stop_start $(O)/test_link_poll $(O)/test_receive_trace $(O)/test_report_names $(O)/test_trace_ring
+	unshare -rn sh -c 'ip link set lo up; ip link add veth0 type veth peer name veth1; ip link set veth0 up; ip link set veth1 up; "$$1"' _ $(O)/test_crf_stop_start
+	$(O)/test_link_poll
+	$(O)/test_receive_trace
+	$(O)/test_report_names
+	$(O)/test_trace_ring
+
+$(O)/test_crf_stop_start: tests/test_crf_stop_start.c src/crf_rx.c src/crf.c src/aaf.c src/media.c src/shmblk.c src/media_clock.c src/datapath.c src/gptp_time.c src/rxsock.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ $< src/crf.c src/aaf.c src/media.c src/shmblk.c src/media_clock.c src/datapath.c src/gptp_time.c src/rxsock.c -lm -lpthread -lrt
+
+$(O)/test_receive_trace: $(O)/%: tests/%.c src/listener.c $(LISTENER_RX_SRCS) src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ $< $(LISTENER_RX_SRCS) -lm -lpthread -lrt
+
+$(O)/test_link_poll: tests/test_link_poll.c src/milan_mediad.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< -lpthread
+
+$(O)/test_report_names: tests/test_report_names.c src/milan_mediad.c src/media.c src/shmblk.c src/gptp_time.c src/audio_sim.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/media.c src/shmblk.c src/gptp_time.c src/audio_sim.c -lm -lpthread -lrt
+
+$(O)/test_trace_ring: tests/test_trace_ring.c src/media.c src/shmblk.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ $< src/media.c src/shmblk.c -lpthread -lrt
+check: check-maap-store
+.PHONY: check-maap-store
+check-maap-store: $(O)/test_maap_store
+	$(O)/test_maap_store
+$(O)/test_maap_store: tests/test_maap_store.c src/maap_store.c src/binding_log.c src/crc32.c | $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ $^ -lpthread
+
+# Verify the actual worker entry points, including inherited FIFO scheduling.
+.PHONY: check-worker-scheduling
+check: check-worker-scheduling
+check-worker-scheduling: $(O)/test_worker_scheduling_1 $(O)/test_worker_scheduling_2 $(O)/test_worker_scheduling_3 \
+	$(O)/test_worker_scheduling_4
+	$(O)/test_worker_scheduling_1
+	$(O)/test_worker_scheduling_2
+	$(O)/test_worker_scheduling_3
+	$(O)/test_worker_scheduling_4
+
+$(O)/test_worker_scheduling_%: tests/test_worker_scheduling.c src/media.c src/crf_rx.c src/milan_mediad.c src/listener.c \
+	src/datapath.c src/shmblk.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -DWORKER=$* -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/datapath.c src/shmblk.c -lpthread
+
+.PHONY: check-adp-ready
+.PHONY: check-ethernet-adp
+check: check-ethernet-adp
+check-ethernet-adp: $(O)/test_ethernet_adp
+	$(O)/test_ethernet_adp
+
+$(O)/test_ethernet_adp: tests/test_ethernet_adp.c src/milan_ctrld.c $(O)/fw/adp.o
+	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(O)/fw/adp.o
+check-adp-ready: $(O)/milan-ctrld
+	tests/run-netns-adp.sh $(O)/milan-ctrld config/entity.conf

@@ -2,11 +2,21 @@
 // Run the actual CRF receive state machine with either a datagram socket
 // (substituted only for AF_PACKET setup) or the listener SPSC handoff.
 #define rxsock_open fixture_open
+#define setsockopt fixture_setsockopt
 #include "../src/crf_rx.c"
 #undef rxsock_open
+#undef setsockopt
 #include <assert.h>
 #include <stdio.h>
 
+// AF_PACKET filter/membership setup has no meaning on this AF_UNIX socket.
+// Keep it in the substituted setup boundary; the real-veth bind-setup test
+// covers its ordering and kernel packet filtering.
+int fixture_setsockopt(int fd, int level, int name, const void *value, socklen_t len)
+{
+    (void)fd; (void)level; (void)name; (void)value; (void)len;
+    return 0;
+}
 static int pair[2];
 int fixture_open(struct rxsock_state *st, const char *name,
                  int (*filter)(int, uint64_t), int *index)
@@ -26,13 +36,15 @@ static struct milan_media_crf exercise(bool shared)
     struct gptp_time clk;
     gptp_time_init(&clk);
     struct milan_dp dp = {0};
-    dp.n_sinks = 1;
-    dp.sinks[0] = (struct milan_dp_sink){.stream_id=1,.dest_mac=0x91e0f000fe01ULL,
+    dp.n_sinks = 5;
+    dp.sinks[4] = (struct milan_dp_sink){.stream_id=1,.dest_mac=0x91e0f000fe01ULL,
         .vlan_id=2,.listening=1,.bound=1,.binds=1,.format=CRF_MILAN_FORMAT,.started=1};
     struct media_ref ref = {0};
     struct crf_rx x;
-    struct crf_rx_cfg cfg = {.ifname="fixture",.sink=0,.early_ns=1000000000,
+    struct crf_rx_cfg cfg = {.ifname="fixture",.sink=4,.early_ns=1000000000,
         .interrupt_ns=1000000000,.cpu=-1,.clk=&clk,.dp=&dp,.ref=&ref,.others=&box};
+    uint64_t diag_before=media_diag_read(4,MEDIA_RX_SEQ_GAP).count;
+    int64_t mono_before=milan_mono_ns();
     assert(crf_rx_start(&x,&cfg)==0);
     for (unsigned i=0; !atomic_load(&box.stream_id) && i<1000; i++) usleep(1000);
     assert(atomic_load(&box.stream_id)==1);
@@ -59,6 +71,8 @@ static struct milan_media_crf exercise(bool shared)
     crf_rx_report(&x,&r);
     assert(r.pdus==80 && r.unsupported_format==1 && r.media_restarts==1);
     assert(r.timestamp_uncertain==1 && r.seq_mismatch==2);
+    struct media_diag_value diag=media_diag_read(4,MEDIA_RX_SEQ_GAP);
+    assert(diag.count==diag_before+2 && diag.last_ns>=(uint64_t)mono_before);
     assert(r.media_locked>=1 && ref.run>0);
     assert(atomic_load(&box.dropped)==0);
     crf_rx_stop(&x);
@@ -68,6 +82,7 @@ static struct milan_media_crf exercise(bool shared)
 }
 int main(void)
 {
+	media_diagnostics = true;
     struct milan_media_crf socket=exercise(false), shared=exercise(true);
     assert(socket.pdus==shared.pdus && socket.seq_mismatch==shared.seq_mismatch);
     assert(socket.unsupported_format==shared.unsupported_format);

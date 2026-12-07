@@ -39,5 +39,13 @@ int identify_start(const char *input, const char *led);
 void identify_service(struct aecp *a, uint16_t index);
 // Stop the worker; the LED gets its own trigger back
 void identify_stop(void);
+// Tell the worker to stop, without waiting: it ends within its POLL_MS round,
+// or as soon as CPU 0 runs it
+void identify_request_stop(void);
+// identify_stop, waiting at most budget_ms (the worker detached either way):
+// 0 when the worker ended;
+// -ETIMEDOUT when it did not, and it goes on until the process exits (the LED
+// may keep the identify trigger)
+int identify_stop_within(unsigned budget_ms);
 
 #endif // MILAN_IDENTIFY_H

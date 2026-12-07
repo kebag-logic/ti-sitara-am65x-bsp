@@ -15,9 +15,10 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
-// Frozen ...383 schema, from that model's nvm_shape_gen.h and name runs.
+// Frozen 24-channel schema shared by ...383, ...384 and ...0101.
 // Never substitute the new shape here: an erased span has no self-description.
 static const struct { unsigned base, count, plen; } old_groups[] = {
 	{NVM_ID_CFG,1,2}, {NVM_ID_SUID,1,8}, {NVM_ID_RATE,1,4},
@@ -31,6 +32,7 @@ static const struct aecp_name_run old_names[] = {
 	{5,0,5,4,0}, {6,0,5,9,0}, {9,0,1,14,0}, {10,0,6,15,0},
 	{20,0,48,21,0}, {26,0,1,69,0}, {36,0,1,70,0}
 };
+#define MODEL_24_CHANNEL UINT64_C(0x024B4C4250420101)
 #define OLD_SINKS 5u
 #define OLD_RECORDS 104u
 #define PATH_BYTES 4096u
@@ -89,6 +91,12 @@ static int name_index(const struct model_update_target *t, unsigned index)
 		const struct aecp_name_run *a = &old_names[i];
 		if (index < a->ordinal || index-a->ordinal >= a->count) continue;
 		unsigned descriptor = a->index+index-a->ordinal;
+		// Cluster names belong to (direction, port, local channel).
+		// Ports 2 and 3 grow from four to eight clusters each.
+		if (a->type == 20u) {
+			unsigned channel = descriptor % 24u;
+			descriptor = (descriptor / 24u) * 32u + channel + (channel >= 20u ? 4u : 0u);
+		}
 		for (size_t j=0; j<t->name_runs; ++j) {
 			const struct aecp_name_run *b = &t->names[j];
 			if (a->type == b->type && a->name == b->name && descriptor >= b->index &&
@@ -96,6 +104,30 @@ static int name_index(const struct model_update_target *t, unsigned index)
 		}
 	}
 	return -1;
+}
+
+// Keep edited rows on each port. Newly added clusters start with the
+// identity mapping if the restored AAF format carries their channel.
+static void extend_map(uint8_t *rows, unsigned size, unsigned port,
+		       unsigned group, const uint8_t *image)
+{
+	if (port < 2 || port > 3) return;
+	struct nvm_rec fmt = nvm_rec_of(group == NVM_G_MAPI ? NVM_G_FMTI : NVM_G_FMTO, port);
+	const uint8_t *record = image + NVM_KLJ_HDR + fmt.off;
+	unsigned channels = 8;
+	if (!nvm_all_erased(record, NVM_REC_HDR + fmt.plen)) {
+		const uint8_t *value = record + NVM_REC_HDR;
+		channels = ((unsigned)value[4] << 2) | (value[5] >> 6);
+	}
+	unsigned at = 0;
+	while (at < size && !nvm_all_erased(rows + at, 8)) at += 8;
+	// Never hide a malformed hole in the predecessor's used rows.
+	if (!nvm_all_erased(rows + at, size - at)) return;
+	for (unsigned ch = 4; ch < 8 && ch < channels && at + 8 <= size; ++ch) {
+		uint8_t row[8] = {0, (uint8_t)port, 0, (uint8_t)ch, 0, (uint8_t)ch, 0, 0};
+		memcpy(rows + at, row, sizeof row);
+		at += sizeof row;
+	}
 }
 
 static void carry(const struct model_update_target *t, uint8_t *out, unsigned group,
@@ -119,6 +151,7 @@ static void carry(const struct model_update_target *t, uint8_t *out, unsigned gr
 		goto drop;
 	}
 	memcpy(payload, p, len < r.plen ? len : r.plen);
+	if (group == NVM_G_MAPI || group == NVM_G_MAPO) extend_map(payload,r.plen,index,group,out);
 	if (t->state->apply(t->state->ctx, group, r.index, payload, r.plen) != NVM_APPLIED) {
 		why = "value invalid in new model";
 		goto drop;
@@ -255,8 +288,10 @@ static int migrate(const char *journal, const char *from, uint64_t source_model,
 	if (nvm_klj2_check(out,NVM_SLOT_BYTES) != NVM_VD_OK) { rc=-EINVAL; goto done; }
 	// Archive the original files with an atomic exchange, keeping independent
 	// rollback copies at their original paths for an unmodified old binary.
-	rc = archive(from,image,NVM_JOURNAL_SIZE,dir);
-	if (rc == 0 && logrc == 0) rc=archive(logpath,logimage,sizeof logimage,dir);
+	if (source_model != MODEL_24_CHANNEL) {
+		rc = archive(from,image,NVM_JOURNAL_SIZE,dir);
+		if (rc == 0 && logrc == 0) rc=archive(logpath,logimage,sizeof logimage,dir);
+	}
 	if (rc == 0) rc=publish(journal,out,NVM_JOURNAL_SIZE,dir);
 	if (rc == 0) {
 		report(t,"saved state: %s carried from model %016" PRIx64, journal, source_model);
@@ -265,6 +300,93 @@ static int migrate(const char *journal, const char *from, uint64_t source_model,
 done:
 	free(out);
 	free(image);
+	return rc;
+}
+
+// A .26 journal may already have the eight-channel format and the exact
+// four legacy identity rows. Write a new KLJ3 generation into the other slot
+// and sync it before marking this journal inode upgraded. Controller edits
+// made after this upgrade, including a deliberate four-row map, survive boot.
+static bool repair_wide_inputs(uint8_t *slot)
+{
+	bool changed = false;
+	for (unsigned port = 2; port <= 3; ++port) {
+		struct nvm_rec fmt = nvm_rec_of(NVM_G_FMTI, port);
+		struct nvm_rec map = nvm_rec_of(NVM_G_MAPI, port);
+		if (!fmt.ok || !map.ok || fmt.plen != 8 || map.plen != 64) continue;
+		uint8_t *format = slot + NVM_KLJ_HDR + fmt.off;
+		const uint8_t wide[] = {2,5,2,32,2,0,96,0};
+		if (!nvm_all_erased(format, NVM_REC_HDR + fmt.plen) &&
+		    memcmp(format + NVM_REC_HDR, wide, sizeof wide) != 0) continue;
+		uint8_t *record = slot + NVM_KLJ_HDR + map.off;
+		uint8_t *rows = record + NVM_REC_HDR;
+		uint8_t identity[64];
+		for (unsigned ch = 0; ch < 8; ++ch) {
+			uint8_t row[] = {0, port, 0, ch, 0, ch, 0, 0};
+			memcpy(identity + ch * 8, row, sizeof row);
+		}
+		if (memcmp(rows, identity, 32) || !nvm_all_erased(rows + 32, 32)) continue;
+		memcpy(rows + 32, identity + 32, 32);
+		nvm_rec_frame(record, map);
+		changed = true;
+	}
+	return changed;
+}
+
+int model_update_input_maps(const char *path, uint64_t model)
+{
+	if (!path || model != UINT64_C(0x024B4C4250420202)) return 0;
+	const char marker[] = "user.milan.input-maps-39627";
+	int fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+	if (fd < 0) return -errno;
+	int rc = flock(fd, LOCK_EX) == 0 ? 0 : -errno;
+	uint8_t *image = NULL;
+	struct stat st;
+	if (rc) goto done;
+	if (fgetxattr(fd, marker, NULL, 0) >= 0) goto done;
+	// ext4 keeps the receipt with the inode. On filesystems without user
+	// attributes use the same path-based convention as the binding log.
+	bool sidecar = errno == EOPNOTSUPP;
+	char receipt[PATH_BYTES];
+	if (sidecar) {
+		if (snprintf(receipt, sizeof receipt, "%s.maps-39627", path) >= (int)sizeof receipt) {
+			rc = -ENAMETOOLONG; goto done;
+		}
+		if (lstat(receipt, &st) == 0) goto done;
+		if (errno != ENOENT) { rc = -errno; goto done; }
+	} else if (errno != ENODATA) { rc = -errno; goto done; }
+	if (fstat(fd, &st) != 0) { rc = -errno; goto done; }
+	if (st.st_size == NVM_JOURNAL_SIZE) {
+		image = malloc(NVM_JOURNAL_SIZE);
+		if (!image) { rc = -ENOMEM; goto done; }
+		if (pread(fd, image, NVM_JOURNAL_SIZE, 0) != NVM_JOURNAL_SIZE) { rc = -EIO; goto done; }
+		uint8_t *b = image + NVM_SLOT_BYTES;
+		bool va = nvm_klj2_check(image, NVM_SLOT_BYTES) == NVM_VD_OK;
+		bool vb = nvm_klj2_check(b, NVM_SLOT_BYTES) == NVM_VD_OK;
+		uint8_t *active = vb && (!va || (int32_t)(nvm_klj2_seq(b) - nvm_klj2_seq(image)) > 0) ? b : image;
+		if ((va || vb) && repair_wide_inputs(active)) {
+			nvm_klj2_header(active, nvm_klj2_seq(active) + 1u);
+			nvm_klj2_seal(active);
+			if (nvm_klj2_check(active, NVM_SLOT_BYTES) != NVM_VD_OK ||
+			    pwrite(fd, active, NVM_IMG_LEN, active == b ? 0 : NVM_SLOT_BYTES) != NVM_IMG_LEN ||
+			    fdatasync(fd) != 0) { rc = -EIO; goto done; }
+			rc = 1;
+		}
+	}
+	if (sidecar) {
+		char directory[PATH_BYTES];
+		strcpy(directory, receipt);
+		int dir = open(dirname(directory), O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+		if (dir < 0) { rc = -errno; goto done; }
+		int saved = publish(receipt, (const uint8_t *)"1", 1, dir);
+		close(dir);
+		if (saved < 0) rc = saved;
+	} else if (fsetxattr(fd, marker, "1", 1, XATTR_CREATE) != 0 || fsync(fd) != 0) {
+		rc = -errno;
+	}
+done:
+	free(image);
+	close(fd);
 	return rc;
 }
 
@@ -336,10 +458,10 @@ if (snprintf(logpath,sizeof logpath,"%s.bindings",journal) >= (int)sizeof logpat
 	// overwrite it or publish a journal that would be overridden by it.
 	if (rc == 0 && lstat(logpath,&st) == 0) rc=-EEXIST;
 	else if (rc == 0 && errno != ENOENT) rc=-errno;
-	// Both shipping models share this frozen layout. This is chronological
+	// The three 24-channel shipping models share this frozen layout. This is chronological
 	// order, not a numeric comparison of vendor model hashes. New shapes
 	// must retain their own schemas alongside this one.
-	static const uint64_t predecessors[] = {UINT64_C(0x001BC5BBEE031384), MODEL_UPDATE_FROM};
+	static const uint64_t predecessors[] = {MODEL_24_CHANNEL, UINT64_C(0x001BC5BBEE031384), MODEL_UPDATE_FROM};
 	for (size_t i=0; rc == 0 && i<sizeof predecessors/sizeof predecessors[0]; ++i) {
 		if (model == predecessors[i]) continue;
 		if (snprintf(from,sizeof from,"%s/journal-%" PRIX64 ".bin",parent,predecessors[i]) >= (int)sizeof from) {

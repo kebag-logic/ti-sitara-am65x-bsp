@@ -101,6 +101,9 @@ struct crf_rx_live {
 struct crf_rx {
 	struct crf_rx_cfg cfg;
 	pthread_t thread;
+	pthread_t membership_thread;
+	atomic_int membership_fd;
+	int membership_ifindex;
 	atomic_bool stop;
 	struct rxsock_state rx;         // its receive socket's setup
 	struct crf_rx_live live;

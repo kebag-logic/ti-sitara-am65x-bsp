@@ -1,0 +1,551 @@
+net: ethernet: ti: arm the strict port after live queue policy verification
+
+Keep the PHY attached while the MAC is disabled. Start phylink only after
+userspace places NAPI and verifies the live policy. Reject incomplete ALE
+replay, and apply and read back CBS before enabling the MAC at link-up.
+
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -528,13 +528,88 @@
+ 	cpsw_ale_policer_set_thread(common->ale, pidx, dst_idx, etype_idx, r->pcp, r->flow);
+ }
+ 
+-static void am65_cpsw_steer_sync(struct am65_cpsw_common *common)
++/* All three callers hold the port address lock, as does rule replay. */
++static u32 am65_cpsw_active_rules(struct am65_cpsw_common *common)
+ {
++	u32 active = 0;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(common->steer); i++) {
++		struct am65_cpsw_steer_rule *r = &common->steer[i];
++
++		if (r->used && (!am65_cpsw_steer_names_entry(r) || r->ale_idx >= 0))
++			active |= BIT(i);
++	}
++	return active;
++}
++
++/* Called with the sole strict port's address lock. AF_XDP can pause host
++ * DMA independently of phylink, so neither transition may open the host
++ * port while the other condition is false.
++ */
++static void am65_cpsw_host_gate(struct am65_cpsw_common *common)
++{
++	cpsw_ale_control_set(common->ale, HOST_PORT_NUM, ALE_PORT_STATE,
++			     common->avb_dma_ready && common->avb_wire_ready ?
++			     ALE_PORT_STATE_FORWARD : ALE_PORT_STATE_DISABLE);
++}
++
++static void am65_cpsw_wire_ready(struct am65_cpsw_port *port, bool ready)
++{
++	struct am65_cpsw_common *common = port->common;
++
++	if (common->avb_host_owner == port) {
++		common->avb_wire_ready = ready;
++		am65_cpsw_host_gate(common);
++	}
++}
++
++static void am65_cpsw_host_dma_ready(struct am65_cpsw_common *common, bool ready)
++{
++	struct am65_cpsw_port *port = common->avb_host_owner;
++
++	if (port) {
++		netif_addr_lock_bh(port->ndev);
++		common->avb_dma_ready = ready;
++		am65_cpsw_host_gate(common);
++		netif_addr_unlock_bh(port->ndev);
++	} else {
++		cpsw_ale_control_set(common->ale, HOST_PORT_NUM, ALE_PORT_STATE,
++				     ready ? ALE_PORT_STATE_FORWARD : ALE_PORT_STATE_DISABLE);
++	}
++}
++
++static void am65_cpsw_block_port(struct am65_cpsw_port *port)
++{
++	am65_cpsw_wire_ready(port, false);
++	cpsw_ale_control_set(port->common->ale, port->port_id,
++			     ALE_PORT_STATE, ALE_PORT_STATE_DISABLE);
++	cpsw_sl_ctl_clr(port->slave.mac_sl, CPSW_SL_CTL_GMII_EN);
++	netif_tx_stop_all_queues(port->ndev);
++	port->avb_fault = true;
++}
++
++static void am65_cpsw_steer_sync(struct am65_cpsw_port *port)
++{
++	struct am65_cpsw_common *common = port->common;
+ 	u32 loc, max = am65_cpsw_steer_max(common);
+ 
+ 	for (loc = 0; loc < max; loc++) {
+-		if (common->steer[loc].used)
++		struct am65_cpsw_steer_rule *r = &common->steer[loc];
++
++		if (!r->used)
++			continue;
++		if (!port->avb_rules) {
+ 			am65_cpsw_steer_apply(common, loc);
++			continue;
++		}
++		/* An admitted EtherType entry survives multicast flushes. Its
++		 * policer is immutable until close. Never repair it in flight.
++		 */
++		if (!cpsw_ale_ethertype_at(common->ale, r->ale_idx, r->proto)) {
++			am65_cpsw_block_port(port);
++			return;
++		}
+ 	}
+ }
+ 
+@@ -736,6 +811,13 @@
+ 	}
+ 
+ 	r = &common->steer[loc];
++	if (am65_ndev_to_port(ndev)->avb_rules) {
++		bool same = r->used && r->proto == proto && r->vid == vid &&
++			    r->pcp == pcp && r->flow == flow && ether_addr_equal(r->addr, addr);
++
++		netif_addr_unlock_bh(ndev);
++		return same ? 0 : -EBUSY;
++	}
+ 	if (r->used) {
+ 		/* replaced: what the rule there named and the new one does not */
+ 		struct am65_cpsw_steer_rule old = *r;
+@@ -783,6 +865,10 @@
+ 		return -ENOENT;
+ 	}
+ 
++	if (am65_ndev_to_port(ndev)->avb_rules) {
++		netif_addr_unlock_bh(ndev);
++		return -EBUSY;
++	}
+ 	r->used = false;
+ 	am65_cpsw_steer_apply(common, loc);
+ 	am65_cpsw_steer_release(ndev, r);
+@@ -851,7 +937,7 @@
+ 	am65_cpsw_slave_set_promisc(port, promisc);
+ 
+ 	if (promisc) {
+-		am65_cpsw_steer_sync(common);
++		am65_cpsw_steer_sync(port);
+ 		return;
+ 	}
+ 
+@@ -874,7 +960,7 @@
+ 	}
+ 
+ 	/* the flush above freed the multicast entries the steering rules name */
+-	am65_cpsw_steer_sync(common);
++	am65_cpsw_steer_sync(port);
+ 
+ 	am65_cpsw_vlans_keep(common, port);
+ }
+@@ -1496,8 +1582,7 @@
+ 			     ALE_DEFAULT_THREAD_ENABLE, 1);
+ 	/* switch to vlan aware mode */
+ 	cpsw_ale_control_set(common->ale, HOST_PORT_NUM, ALE_VLAN_AWARE, 1);
+-	cpsw_ale_control_set(common->ale, HOST_PORT_NUM,
+-			     ALE_PORT_STATE, ALE_PORT_STATE_FORWARD);
++	am65_cpsw_host_dma_ready(common, true);
+ 
+ 	/* default vlan cfg: create mask based on enabled ports */
+ 	port_mask = GENMASK(common->port_num, 0) &
+@@ -1536,8 +1621,7 @@
+ 	if (common->usage_count != 1)
+ 		return 0;
+ 
+-	cpsw_ale_control_set(common->ale, HOST_PORT_NUM,
+-			     ALE_PORT_STATE, ALE_PORT_STATE_DISABLE);
++	am65_cpsw_host_dma_ready(common, false);
+ 
+ 	am65_cpsw_destroy_txqs(common);
+ 	am65_cpsw_destroy_rxqs(common, false);
+@@ -1556,7 +1640,14 @@
+ 	struct am65_cpsw_port *port = am65_ndev_to_port(ndev);
+ 	int ret;
+ 
+-	phylink_stop(port->slave.phylink);
++	if (port->phylink_started) {
++		phylink_stop(port->slave.phylink);
++		port->phylink_started = false;
++	}
++	netif_addr_lock_bh(ndev);
++	port->avb_rules = 0;
++	port->avb_fault = false;
++	netif_addr_unlock_bh(ndev);
+ 
+ 	netif_tx_stop_all_queues(ndev);
+ 
+@@ -1594,6 +1685,105 @@
+ 	return true;
+ }
+ 
++/* Read the rules actually installed after RX-mode replay. Writing their
++ * expected bitmap admits this open once, after userspace has verified tc,
++ * the attached PHY and queue-specific NAPI placement. phylink may then
++ * resolve at any time, including immediately. An unplugged port can arm.
++ */
++static ssize_t avb_policy_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct net_device *ndev = to_net_dev(dev);
++	struct am65_cpsw_port *port = am65_ndev_to_port(ndev);
++	ssize_t ret;
++
++	netif_addr_lock_bh(ndev);
++	ret = sysfs_emit(buf, "%s %#x\n",
++			 port->avb_fault ? "fault" : port->avb_rules ? "armed" : "held",
++			 am65_cpsw_active_rules(port->common));
++	netif_addr_unlock_bh(ndev);
++	return ret;
++}
++
++static ssize_t avb_policy_store(struct device *dev, struct device_attribute *attr,
++				const char *buf, size_t count)
++{
++	struct net_device *ndev = to_net_dev(dev);
++	struct am65_cpsw_port *port = am65_ndev_to_port(ndev);
++	/* Order is also the hardware precedence. Userspace supplies the
++	 * selected RX flows, in class A, gPTP, MRP, control, IP order.
++	 */
++	static const u16 proto[] = { 0x22f0, 0x88f7, 0x22ea, 0x88f5,
++				     0x22f0, 0x0800, 0x86dd, 0x88f6 };
++	static const s8 pcp[] = { 3, -1, -1, -1, -1, 1, 1, -1 };
++	static const u8 class[] = { 0, 1, 2, 2, 3, 4, 4, 2 };
++	unsigned int expected, flow[5], first, i, open_id;
++	char trailing;
++	int ret = 0;
++
++	if (!ns_capable(dev_net(ndev)->user_ns, CAP_NET_ADMIN))
++		return -EPERM;
++	if (sscanf(buf, "%u %x %u %u %u %u %u %c", &open_id, &expected, &flow[0],
++		   &flow[1], &flow[2], &flow[3], &flow[4], &trailing) != 7 || !expected)
++		return -EINVAL;
++	first = __ffs(expected);
++	if (first + ARRAY_SIZE(proto) > ARRAY_SIZE(port->common->steer) ||
++	    expected != (0xffU << first))
++		return -EINVAL;
++	if (!rtnl_trylock())
++		return restart_syscall();
++
++	netif_addr_lock_bh(ndev);
++	if (open_id != port->avb_open_id) {
++		ret = -ESTALE;
++	} else if (!netif_running(ndev) || !netif_device_present(ndev) || port->avb_fault) {
++		ret = -ENETDOWN;
++	} else {
++		/* Resolve again in the powered, opened ALE, even if an earlier
++		 * rx-mode update recorded success before this power cycle.
++		 */
++		if (!port->phylink_started)
++			am65_cpsw_steer_sync(port);
++		if (am65_cpsw_active_rules(port->common) != expected ||
++		    port->qos.mqprio.cbs_tcs != BIT(3))
++			ret = -EINVAL;
++		for (i = 0; !ret && i < ARRAY_SIZE(proto); i++) {
++			struct am65_cpsw_steer_rule *r = &port->common->steer[first + i];
++
++			if (r->proto != proto[i] || r->pcp != pcp[i] ||
++			    r->flow != flow[class[i]] || !is_zero_ether_addr(r->addr) ||
++			    !cpsw_ale_ethertype_at(port->common->ale, r->ale_idx, r->proto))
++				ret = -EINVAL;
++		}
++		if (!ret)
++			port->avb_rules = expected;
++	}
++	netif_addr_unlock_bh(ndev);
++
++	if (!ret && !port->phylink_started) {
++		phylink_start(port->slave.phylink);
++		port->phylink_started = true;
++	}
++	rtnl_unlock();
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_RW(avb_policy);
++
++/* Bind a placement readback (and a delayed PM uevent) to one ndo_open. */
++static ssize_t avb_open_id_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct am65_cpsw_port *port = am65_ndev_to_port(to_net_dev(dev));
++
++	return sysfs_emit(buf, "%u\n", READ_ONCE(port->avb_open_id));
++}
++static DEVICE_ATTR_RO(avb_open_id);
++
++static struct attribute *am65_cpsw_avb_attrs[] = {
++	&dev_attr_avb_policy.attr,
++	&dev_attr_avb_open_id.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(am65_cpsw_avb);
++
+ static int am65_cpsw_nuss_ndo_slave_open(struct net_device *ndev)
+ {
+ 	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
+@@ -1684,7 +1874,16 @@
+ 	/* restore vlan configurations */
+ 	vlan_for_each(ndev, cpsw_restore_vlans, port);
+ 
+-	phylink_start(port->slave.phylink);
++	if (port->avb_gated) {
++		WRITE_ONCE(port->avb_open_id, port->avb_open_id + 1);
++		netif_tx_stop_all_queues(ndev);
++		netif_carrier_off(ndev);
++		cpsw_ale_control_set(common->ale, port->port_id,
++				     ALE_PORT_STATE, ALE_PORT_STATE_DISABLE);
++	} else {
++		phylink_start(port->slave.phylink);
++		port->phylink_started = true;
++	}
+ 
+ 	return 0;
+ 
+@@ -2971,7 +3170,7 @@
+ 	 * 128k frames/s hung a board (a watchdog reset with nothing in the kernel log). Receive (and transmit through
+ 	 * the host port) pause for the few milliseconds of the restart; the link stays up.
+ 	 */
+-	cpsw_ale_control_set(common->ale, HOST_PORT_NUM, ALE_PORT_STATE, ALE_PORT_STATE_DISABLE);
++	am65_cpsw_host_dma_ready(common, false);
+ 	usleep_range(1000, 2000);
+ 	am65_cpsw_destroy_rxqs(common, true);
+ }
+@@ -2985,7 +3184,7 @@
+ 	if (ret)
+ 		return ret;	/* the host port stays blocked: no frame for a channel that is not there */
+ 
+-	cpsw_ale_control_set(common->ale, HOST_PORT_NUM, ALE_PORT_STATE, ALE_PORT_STATE_FORWARD);
++	am65_cpsw_host_dma_ready(common, true);
+ 
+ 	/* an IRQ that fired while its NAPI was off left itself disabled: the NAPI's next poll enables it again */
+ 	local_bh_disable();
+@@ -3054,6 +3253,22 @@
+ 	}
+ }
+ 
++/* A failed attempt can still fall back to page pools. Only the last
++ * failure is terminal for this open; healthy unplugged ports stay armed.
++ */
++static int am65_cpsw_rx_recover(struct am65_cpsw_common *common)
++{
++	struct am65_cpsw_port *port = common->avb_host_owner;
++	int ret = am65_cpsw_rx_start(common);
++
++	if (ret && port) {
++		netif_addr_lock_bh(port->ndev);
++		am65_cpsw_block_port(port);
++		netif_addr_unlock_bh(port->ndev);
++	}
++	return ret;
++}
++
+ static int am65_cpsw_xsk_pool_enable(struct net_device *ndev,
+ 				     struct xsk_buff_pool *pool, u16 qid)
+ {
+@@ -3112,7 +3327,7 @@
+ 	netdev_err(ndev, "AF_XDP zero-copy receive on RX flow %u failed to start: %d\n", qid, ret);
+ 	WRITE_ONCE(flow->xsk_pool, NULL);
+ 	flow->xsk_ndev = NULL;
+-	if (am65_cpsw_rx_start(common))
++	if (am65_cpsw_rx_recover(common))
+ 		netdev_err(ndev, "the RX channel did not start again\n");
+ 
+ 	if (tx)
+@@ -3152,7 +3367,7 @@
+ 		flow->xsk_ndev = NULL;
+ 
+ 		if (running) {
+-			ret = am65_cpsw_rx_start(common);
++			ret = am65_cpsw_rx_recover(common);
+ 			if (ret)
+ 				netdev_err(ndev, "the RX channel did not start again after AF_XDP queue %u: %d\n",
+ 					   qid, ret);
+@@ -3382,7 +3597,10 @@
+ 	int tmo;
+ 
+ 	/* disable forwarding */
++	netif_addr_lock_bh(ndev);
++	am65_cpsw_wire_ready(port, false);
+ 	cpsw_ale_control_set(common->ale, port->port_id, ALE_PORT_STATE, ALE_PORT_STATE_DISABLE);
++	netif_addr_unlock_bh(ndev);
+ 
+ 	cpsw_sl_ctl_set(port->slave.mac_sl, CPSW_SL_CTL_CMD_IDLE);
+ 
+@@ -3435,13 +3653,28 @@
+ 	if (tx_pause)
+ 		mac_control |= CPSW_SL_CTL_RX_FLOW_EN;
+ 
++	/* Program and read back the negotiated-speed shaper while GMII and
++	 * external forwarding are still disabled. Serialize the final
++	 * steering check with multicast changes and their ALE replay.
++	 */
++	am65_cpsw_qos_link_up(ndev, speed);
++	netif_addr_lock_bh(ndev);
++	if (port->avb_gated && (port->avb_fault || !port->avb_rules ||
++	    port->avb_rules != am65_cpsw_active_rules(common) ||
++	    !am65_cpsw_qos_cbs_ready(port))) {
++		am65_cpsw_block_port(port);
++		netif_addr_unlock_bh(ndev);
++		netdev_err(ndev, "strict RX steering or class-A shaper unavailable at link-up\n");
++		return;
++	}
++	am65_cpsw_wire_ready(port, true);
+ 	cpsw_sl_ctl_set(port->slave.mac_sl, mac_control);
+ 
+ 	/* enable forwarding */
+ 	cpsw_ale_control_set(common->ale, port->port_id, ALE_PORT_STATE, ALE_PORT_STATE_FORWARD);
+ 
+-	am65_cpsw_qos_link_up(ndev, speed);
+ 	netif_tx_wake_all_queues(ndev);
++	netif_addr_unlock_bh(ndev);
+ }
+ 
+ static const struct phylink_mac_ops am65_cpsw_phylink_mac_ops = {
+@@ -4129,6 +4362,12 @@
+ 	ndev_priv->msg_enable = AM65_CPSW_DEBUG;
+ 	mutex_init(&ndev_priv->mm_lock);
+ 	port->qos.link_speed = SPEED_UNKNOWN;
++	port->avb_gated = of_property_read_bool(dev->of_node, "ti,tx-dma-strict-priority");
++	if (port->avb_gated) {
++		port->ndev->sysfs_groups[0] = am65_cpsw_avb_groups[0];
++		if (common->port_num - hweight32(common->disabled_ports_mask) == 1)
++			common->avb_host_owner = port;
++	}
+ 	SET_NETDEV_DEV(port->ndev, dev);
+ 	device_set_node(&port->ndev->dev, of_fwnode_handle(port->slave.port_np));
+ 
+@@ -5166,6 +5405,7 @@
+ 		netif_device_detach(ndev);
+ 		if (netif_running(ndev)) {
+ 			rtnl_lock();
++			port->avb_resume = port->avb_rules && !port->avb_fault;
+ 			ret = am65_cpsw_nuss_ndo_slave_stop(ndev);
+ 			rtnl_unlock();
+ 			if (ret < 0) {
+@@ -5231,6 +5471,17 @@
+ 
+ 	writel(host_p->vid_context, host_p->port_base + AM65_CPSW_PORT_VLAN_REG_OFFSET);
+ 	cpsw_ale_restore(common->ale, common->ale_context);
++	for (i = 0; i < common->port_num; i++) {
++		char id[32];
++		char *env[] = { id, NULL };
++
++		port = &common->ports[i];
++		if (port->avb_resume) {
++			port->avb_resume = false;
++			snprintf(id, sizeof(id), "AVB_OPEN_ID=%u", port->avb_open_id);
++			kobject_uevent_env(&port->ndev->dev.kobj, KOBJ_CHANGE, env);
++		}
++	}
+ 
+ 	return 0;
+ }
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.h
+@@ -56,6 +56,15 @@
+ 	void __iomem			*stat_base;
+ 	void __iomem			*fetch_ram_base;
+ 	bool				disabled;
++	/* The strict DT port leaves its MAC off until userspace has placed
++	 * the NAPI threads created by this open. Reset admission on close.
++	 */
++	bool				avb_gated;
++	bool				phylink_started;
++	bool				avb_fault;
++	bool				avb_resume;
++	u32				avb_rules;
++	u32				avb_open_id;
+ 	struct am65_cpsw_slave_data	slave;
+ 	bool				tx_ts_enabled;
+ 	enum hwtstamp_rx_filters	rx_ts_filter;
+@@ -203,6 +212,10 @@
+ };
+ 
+ struct am65_cpsw_common {
++	/* Only the single-port strict topology also gates the shared host port. */
++	struct am65_cpsw_port	*avb_host_owner;
++	bool			avb_dma_ready;
++	bool			avb_wire_ready;
+ 	struct device		*dev;
+ 	struct device		*mdio_dev;
+ 	struct am65_cpsw_pdata	pdata;
+--- a/drivers/net/ethernet/ti/am65-cpsw-qos.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-qos.c
+@@ -1563,6 +1563,25 @@
+ 	}
+ }
+ 
++bool am65_cpsw_qos_cbs_ready(struct am65_cpsw_port *port)
++{
++	struct am65_cpsw_mqprio *mq = &port->qos.mqprio;
++	u32 idle = mq->cbs_idleslope[3];
++	u32 cir;
++	int i;
++
++	if (mq->cbs_tcs != BIT(3) || port->qos.link_speed <= 0 ||
++	    idle > port->qos.link_speed * 1000 ||
++	    readl(port->port_base + AM65_CPSW_PN_REG_TX_PRI_MAP) != AM65_CPSW_STRICT_TX_PRI_MAP)
++		return false;
++	cir = am65_cpsw_qos_tx_rate_calc_kbps(idle, port->common->bus_freq);
++	for (i = 0; i < AM65_CPSW_PN_FIFO_PRIO_NUM; i++)
++		if (readl(port->port_base + AM65_CPSW_PN_REG_PRI_CIR(i)) != (i == 7 ? cir : 0) ||
++		    readl(port->port_base + AM65_CPSW_PN_REG_PRI_EIR(i)))
++			return false;
++	return true;
++}
++
+ void am65_cpsw_qos_link_up(struct net_device *ndev, int link_speed)
+ {
+ 	struct am65_cpsw_port *port = am65_ndev_to_port(ndev);
+--- a/drivers/net/ethernet/ti/am65-cpsw-qos.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-qos.h
+@@ -104,6 +104,7 @@
+ void am65_cpsw_q8_restore(struct am65_cpsw_port *port);
+ int am65_cpsw_qos_ndo_setup_tc(struct net_device *ndev, enum tc_setup_type type,
+ 			       void *type_data);
++bool am65_cpsw_qos_cbs_ready(struct am65_cpsw_port *port);
+ void am65_cpsw_qos_link_up(struct net_device *ndev, int link_speed);
+ void am65_cpsw_qos_link_down(struct net_device *ndev);
+ int am65_cpsw_qos_ndo_tx_p0_set_maxrate(struct net_device *ndev, int queue, u32 rate_mbps);
+@@ -127,6 +128,9 @@
+ 	return -EOPNOTSUPP;
+ }
+ 
++static inline bool am65_cpsw_qos_cbs_ready(struct am65_cpsw_port *port)
++{ return false; }
++
+ static inline void am65_cpsw_qos_link_up(struct net_device *ndev,
+ 					 int link_speed)
+ { }
+--- a/drivers/net/ethernet/ti/cpsw_ale.c
++++ b/drivers/net/ethernet/ti/cpsw_ale.c
+@@ -1799,6 +1799,20 @@
+ 	return -ENOENT;
+ }
+ 
++/* Verify the live entry without allocating, evicting, or rewriting a match. */
++bool cpsw_ale_ethertype_at(struct cpsw_ale *ale, int idx, u16 proto)
++{
++	u32 entry[ALE_ENTRY_WORDS];
++
++	if (idx < 0 || idx >= ale->params.ale_entries)
++		return false;
++	cpsw_ale_read(ale, idx, entry);
++	return cpsw_ale_get_entry_type(entry) == ALE_TYPE_VLAN &&
++	       cpsw_ale_get_vlan_kind(entry) == ALE_VLAN_KIND_ETHERTYPE &&
++	       cpsw_ale_get_ethertype(entry) == proto;
++}
++EXPORT_SYMBOL_GPL(cpsw_ale_ethertype_at);
++
+ /* the table index of the EtherType entry for ethertype (AM62x TRM Table 12-154), added if there is none, or -ENOMEM:
+  * the index a classifier entry's EtherType match names
+  */
+--- a/drivers/net/ethernet/ti/cpsw_ale.h
++++ b/drivers/net/ethernet/ti/cpsw_ale.h
+@@ -203,6 +203,7 @@
+ 				 u32 thread_id);
+ u32 cpsw_ale_get_num_policers(struct cpsw_ale *ale);
+ int cpsw_ale_find_addr(struct cpsw_ale *ale, const u8 *addr, u16 vid);
++bool cpsw_ale_ethertype_at(struct cpsw_ale *ale, int idx, u16 proto);
+ int cpsw_ale_add_ethertype(struct cpsw_ale *ale, u16 ethertype);
+ void cpsw_ale_del_ethertype(struct cpsw_ale *ale, u16 ethertype);
+ 

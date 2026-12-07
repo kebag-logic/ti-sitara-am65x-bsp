@@ -52,7 +52,7 @@ SRP is milan-fpga's F4 adapter (`sw/firmware/ctrl/srp/srp_mbx.c`) over lwSRP (MS
 
 `config/endstation_pb2_bridge.yaml` uses milan-fpga's descriptor-only host profile, `board.target: host` ([milan-fpga#983](https://github.com/kebag-logic/milan-fpga/issues/983)).
 
-AAF STREAM_INPUT/OUTPUT 0..3 carry 8, 8, 4 and 4 channels. CRF occupies index 4 in each direction.
+AAF STREAM_INPUT/OUTPUT 0..3 carry 8, 8, 8 and 8 channels. CRF occupies index 4 in each direction.
 
 ADP advertises five sources and five sinks under the model ID configured in `config/entity.conf`.
 
@@ -98,7 +98,7 @@ The integrator's ports (`src/milan_ctrld.c`):
 
 ## The stream layout
 
-`milan-mediad -c 24 -t 8,8,4,4 -l 8,8,4,4` partitions the 24 gadget channels in stream order.
+`milan-mediad -c 32 -t 8,8,8,8 -l 8,8,8,8` partitions the 32 gadget channels in stream order.
 
 AAF output k carries playback channel run k. AAF input k fills capture channel run k.
 
@@ -426,9 +426,15 @@ So a binding, a name, a format or a map is restored before any channel opens, an
 
   An erase sets a block to 0xFF, and a program only clears bits.
 
-  A worker thread writes every operation to the file (`pwrite`, `fdatasync`) in issue order, and `busy()` stays 1 until it is on the card.
+  Every operation ends in a RAM image of the journal: `busy()` is 0 once `program()` or `erase()` returns, and the store's blank check and verify read that image. The operation and the bytes it left are queued for a writer thread, which puts them in the file in issue order, all of them up to the next erase in one `pwrite`, syncs (`fdatasync`) everything before each erase, and syncs whenever it has caught up. The store erases only the slot that is not authoritative, so the slot sealed last is on the card before any byte of the other slot changes, and a power cut at any point leaves one accepted slot.
 
-  The store's write order is the flash's, and the control loop never waits on the card.
+  The store's write order is the flash's, and neither the control loop nor the store's flash timeouts (`MILAN_NVM_PROGRAM_TIMEOUT_MS`, 50 ms; `MILAN_NVM_ERASE_TIMEOUT_MS`) ever wait on the card, the file system or the scheduler. They did in 3.96.10: a page program ended once its `pwrite` returned, and on the board under load a `pwrite` into `/data` can take longer than 50 ms (ext4's journal, other writers' syncs, and the writer thread waiting for CPU 0). Every attempt of a save could then time out, and the store abandoned the save after three; the change stayed unsaved however long the power stayed on (es-5.1 on 3.96.10, AUDIO_CLUSTER 0's name). Before that, in 3.96.9, the sync was inside the page program (`tests/test_nvm_file.c`, `tests/test_nvm_file_order.c`, `tests/run-netns-nvm-slow.sh`, `tests/run-netns-nvm-board.sh`).
+
+  The queue holds `NVM_FILE_QUEUE` operations, about seventeen saves; a medium that writes nothing for that long makes the next operation fail, as a flash fault fails an attempt.
+
+  A `pwrite` or `fdatasync` that fails is done again, backing off from 10 ms to 1 s, and nothing after it is written meanwhile; after a failed `fdatasync` the writer first writes again everything since its last good sync (the kernel may have dropped those pages as clean). Only a good sync lets an erase run, so an I/O error never leaves the media without the slot sealed last. Each failure is logged when it happens (`saved state media: pwrite failed (...)`, at most once every 10 s), and again when the call works: the writer posts it, and milan-ctrld's main loop logs it (`nvm_file_report`), so the main thread never waits on a log lock a preempted best-effort writer holds. `kill -USR1` logs the writer's account (`saved state media: writer running | ...`) with the store's. Its operations are those the queue took (a refused one is counted only as refused), so with the writer idle the three counts are equal, and `synced` below `operations` is what the card has not taken yet. The line ends with the card's state: `card: ok`, or `card: fdatasync failing for N ms` while every try fails. That, not the store's `commits n ok`, says what is on the card: the store counts a save once it is in RAM, so on a card that fails every sync it counts commits the card does not hold, until the queue fills.
+
+  A process killed with SIGKILL keeps a save once the writer's `pwrite` has returned, one write after the verify; 3.96.10 kept it at the verify. A power cut needs the sync, as before.
 * **Earlier journals:** a KLJ2-sized file (128 KiB, from the earlier image) moves to `<path>.klj2`.
 
   It is read-only legacy input. The store records `legacy 0x1` and applies none of it, so bindings start blank once.
@@ -442,6 +448,8 @@ So a binding, a name, a format or a map is restored before any channel opens, an
 * At boot and SIGUSR1, `milan-ctrld` logs the store verdict: authoritative slot/sequence, restored or blank bindings, terminal, phase and commits.
 
   It also reports unread slots, read faults and legacy headers.
+
+  The line ends with its time since boot and whether the wall clock was synchronised, or "state unknown" when the kernel could not be asked. The board has no RTC: syslog stamps a boot's lines in 1970 until NTP sets the clock.
 
 ## AECP (#29)
 
@@ -536,7 +544,18 @@ The writer writes the record behind the response into the preallocated `<journal
 
 At boot the newer valid record of each sink is applied over the store's restore.
 
-The store's whole container, an erase and 29 synced page programs, is saved after its 1 s debounce, as for every other saved value.
+The store's whole container, an erase and 29 page programs, is saved after its 1 s debounce, as for every other saved value, and is on the card one write and one sync after its verify.
+
+**At the exit.** On SIGTERM milan-ctrld departs (ENTITY_DEPARTING, 200 ms of service), then saves at once a change still inside the store's debounce, or finishes a save under way, taking the store's steps back to back (`settle_store`: one forced attempt, the store's own rules kept, a few milliseconds since every flash operation ends in RAM). It then gives the journal's writer at most 1.5 s (`NVM_DRAIN_MS`) to put the last save on the card, joins its other workers and exits. The workers are told to stop as the loop ends, so they wind down during the departure, and every wait after the departure (the binding log's and MAAP's writers, the drain, the identify and USB link workers) ends no later than 2.3 s after the SIGTERM (`EXIT_DEADLINE_MS`): a worker not done by then, a best-effort thread CPU 0 under load did not run or a sync the card holds, is left running as the process exits, and the timing line names it (`| left running: USB link`). The departure summary follows, so the exit ends about 2.3 s after the SIGTERM at the latest, inside `milan-bridge.sh`'s grace (30 polls of 0.1 s, 3 s or more). A change it saved is on the card unless the drain ran out, and the exit says so. Its last lines are the departure summary: where the time went since the SIGTERM, phase by phase, the writer's account, and the store's:
+
+```
+exit timing: 412 ms from the SIGTERM | loop 0 identify 1 departing 200 save 2 logs 0 media 140 workers 69
+saved state media: drained | 30 operations, 30 in the file, 30 synced | write errors 0 refused 0 | longest pwrite 1 ms fdatasync 9 ms | card: ok
+saved state now (journal-<model>.bin): slot A seq 12 (...) | ... | phase 1 dirty 0 pending 0 | ...
+departed
+```
+
+`saved state now` names the slot and sequence the next boot's `saved state at boot` line must name. A change is durable without the exit: a power cut keeps every change older than the store's window (the debounce, the save's steps, then the writer's write and sync), as `tests/run-netns-nvm-board.sh` checks with SIGKILL.
 
 **The window.** A binding answered SUCCESS is on storage once the writer's burst sync returns:
 * the writer takes a posted record at once; `BINDING_LOG_BEHIND_MS` (100 ms) is the bound on that, and `tests/run-netns-acmp-stall.sh` holds it to it;
@@ -636,7 +655,7 @@ This stays within two maximum LeaveAll periods, 30 s, under the owner's #951 rul
 
 veth0 gets two TX queues, a software mqprio and a `cbs` qdisc on class A's queue, `100:2` (the board's is `100:4`: `avb-shaper.sh`).
 
-As probes declare talkers, the qdisc follows SRP bandwidth: zero, then 16576 kb/s, then 59648 kb/s. Send slope and credits must match Annex L.
+As probes declare talkers, the qdisc follows SRP bandwidth: zero, then 16576 kb/s, then 71936 kb/s. Send slope and credits must match Annex L.
 
 Then a Listener Ready licenses source 0 under that slope, which milan-ctrld raises before any licence opens.
 
@@ -701,11 +720,11 @@ Each binding must count; both inputs must immediately read zero. GET_COUNTERS im
 
 `tests/run-netns-4x4.sh` runs two bridges using four AAF pairs and a CRF pair. B binds all five inputs to A's outputs.
 
-B's 24-channel recording is checked bit for bit. Samples encode channel indices, exposing a wrong stream or channel offset.
+B's 32-channel recording is checked bit for bit. Samples encode channel indices, exposing a wrong stream or channel offset.
 
 `tests/run-netns-loop.sh` is the self-loop test (below) on the host: one bridge, its stream frames mirrored back to it.
 
-`tests/run-netns-roundtrip.sh` sends A's 24-channel ramp through a peer, B, whose simulated host plays back what it records (`milan-mediad -K`), and checks A's recording bit for bit.
+`tests/run-netns-roundtrip.sh` sends A's 32-channel ramp through a peer, B, whose simulated host plays back what it records (`milan-mediad -K`), and checks A's recording bit for bit.
 
 `make check-milan-roundtrip` runs it at Milan's 2 ms PTO.
 
@@ -721,7 +740,7 @@ Without one, a stall of its recording side longer than that queue runs the loop 
 
 The talker substitutes a source MAC because the switch ALE drops looped frames carrying the device's own address.
 
-With `milan-ctrld -n`, the host plays and records 24 channels through the whole media path with no peer: the CPU measurement and the USB loop of a single board.
+With `milan-ctrld -n`, the host plays and records 32 channels through the whole media path with no peer: the CPU measurement and the USB loop of a single board.
 
 **Through a switch:** forwarding requires SRP. An AVB bridge forwards a stream only after that port's Listener declares Ready and MVRP registers the VLAN.
 

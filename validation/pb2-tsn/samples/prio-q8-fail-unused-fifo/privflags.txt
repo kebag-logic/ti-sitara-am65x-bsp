@@ -1,0 +1,5 @@
+Private flags for eth0:
+p0-rx-ptype-rrobin    : off
+tx-dma-strict-bins    : on
+dma-bus-levels        : on
+tx-dma-bins-reset     : off

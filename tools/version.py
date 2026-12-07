@@ -71,6 +71,8 @@ def check(base, root=ROOT, target=None, manifest=None, artifact=None):
         'build-tdm8-uac2-pb2.sh': ['tools/version.py" version', 'tools/version.py" build-id'],
         'br2-external/board/bb-pocketbeagle2/post-build.sh': ['tools/version.py" stamp'],
         'res/sdcard/build-sdcard.py': ['"VERSION").read_text()'],
+        # the AEM ENTITY's firmware_version (IEEE 1722.1-2021 7.2.1)
+        'milan-linux/scripts/milan-bridge.sh': ['/etc/bsp-version'],
     }
     for name, required in consumers.items():
         path = root / name

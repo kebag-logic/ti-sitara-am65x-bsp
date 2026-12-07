@@ -10,7 +10,13 @@ The builder requests the kernel-required `usb%d` name template and verifies the 
 
 The product, VID/PID and audio attributes are unchanged.
 
-The descriptor revision (`bcdDevice`) is now 0x0101 so a host can distinguish the new layout.
+Both PB2 gadget builders read `VERSION_ID` from `/etc/os-release` before binding.
+For a canonical numeric `MAJOR.MINOR.PATCH`, the four BCD nibbles hold two
+decimal digits each for minor and patch. Thus 3.96.28 gives `0x9628` and
+3.96.5 gives `0x9605`. The major version is omitted. A missing, malformed
+or duplicate field, or a minor or patch above 99 (including 3.100.1), emits a
+diagnostic and uses `0x0000`. Overflow never wraps. A failed descriptor write
+stops setup before bind.
 
 UAC2 is linked first, retaining interfaces 0, 1, 2 in the duplex profile.
 
@@ -143,3 +149,39 @@ Re-run the bit-exact USB soak under control traffic: NCM changes the bulk transf
 Desk tests and compilation do not establish link or audio performance.
 
 See [Windows acceptance](WINDOWS.md) for laptop checks and source references.
+
+## NCM bulk pacing
+
+Build the kernel with the bridge NCM patches. In a disposable Linux VM with
+`dummy_hcd`, `cdc_ncm`, configfs, network namespaces and veth, install the
+the bridge overlay's `usb-net-priority.sh` and both `usb-net-*.bpf` files in their
+normal locations. Apply the test-only bulk/dummy-hcd-meter.patch to the guest kernel source, build its dummy HCD module, and load it with ref_mbps equal to the rate under test in a fresh guest. Mount configfs and run as root. The test discovers the
+host half of its own NCM function by MAC and binds only to `dummy_udc.0`.
+
+```sh
+cd validation/usb-ncm/bulk
+cc -O2 -Wall -Wextra -Werror markers.c -o markers
+cc -O2 -Wall -Wextra -Werror gso-priority.c -o gso-priority
+cc -O2 -Wall -Wextra -Werror rt-probe.c -o rt-probe
+mkdir run50
+./run.sh run50 50
+python3 grade.py run50
+```
+
+Repeat in a fresh VM with `run2 2` to exercise a lower configfs setting.
+The grader can run on the build host if the VM lacks Python. It checks TCP
+receiver goodput, gadget byte counters, control delivery in both directions
+and captured frame order during saturation. Capture directories survive
+the test. Single-direction TCP and 64-byte unlimited UDP exercise both
+endpoints. The independent HCD meter tracks the maximum byte excess above
+the configured slope across every interval of bulk copies, in each direction.
+The allowed excess is one request. The 2 Mbit/s run also captures ADP sent
+during a 32-segment UDP send. Only one selected datagram may precede it.
+The VM also exercises close/open and USB unbind/rebind. The fake-configfs
+and serializer selftests require a C compiler, zlib development headers and Python.
+
+With three vCPUs, repeat in separate boots with a fresh output directory
+and a third argument of `rt-spin` or `rt-duty` at 50 Mbit/s. These rows
+pin gadget NAPI at FIFO 20 and contend for CPU 0 at FIFO 2. They check
+all 1,100 AECP markers both at dequeue and on host receipt, and bound p99
+at 50 ms. The host receiver signals readiness before the hog starts.

@@ -3,11 +3,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: Apache-2.0
 
-# A record of what the AVB daemons went through, kept on the microSD so it
-# survives a reboot. The stress run's AECP stall at a grandmaster's return and
-# its tu under best effort (STRESS2 DUT-gmback-aecp-stall,
-# DUT-gptp-under-best-effort) went unexplained: the syslog that would have said
-# was in RAM, lost at the reboot after. One line an event, "<uptime> <kind> ...":
+# Persist daemon events across reboots. Each line starts with uptime and event type.
 #
 #   gptp    flexptpd's port as it changes (flexptpd-status, every second): its
 #           state, link, asCapable, grandmaster, lock, steps and timeouts; a
@@ -22,17 +18,23 @@
 #   daemon  a daemon's pid as it changes (a restart, a stop)
 #   log     the syslog's and flexptpd's log lines, from the boot's first
 #   clock   the wall clock at each flush, for the uptimes before it
+#   obs     the outside observer (milan-obs, when S97milan-obs runs it): its
+#           summary every OBS_S; its flight recorder, once frozen on a
+#           trigger, saved next to the record as obs-<uptime>.txt (the
+#           newest OBS_KEEP) and re-armed; one save every OBS_SAVE_S at most,
+#           a recorder frozen sooner re-armed unsaved and counted
 #
 # The lines gather in RAM and go to TRACE_DIR every FLUSH_S, appended and
 # synced, the file alone; at nice 19 and the idle I/O class, so the daemons
 # never wait on the record. A reboot loses at most the last FLUSH_S. Two files
 # of MAX_KB at most: trace.log, and trace.log.1 before it.
 #
-# Settings in /etc/avb/avb.env: AVB_TRACE=no turns it off; AVB_TRACE_DIR,
-# AVB_TRACE_FLUSH_S, AVB_TRACE_MAX_KB, AVB_TRACE_WAIT_MS, AVB_TRACE_PROBE_S.
+# Recording settings in /etc/avb/avb.env: AVB_TRACE_DIR,
+# AVB_TRACE_FLUSH_S, AVB_TRACE_MAX_KB, AVB_TRACE_WAIT_MS, AVB_TRACE_PROBE_S,
+# AVB_TRACE_OBS_S, AVB_TRACE_OBS_KEEP, AVB_TRACE_OBS_SAVE_S.
 # For a host test: AVB_TRACE_PROC (procfs), AVB_TRACE_PIDS (pid files),
 # AVB_TRACE_STATUS (flexptpd-status), AVB_TRACE_CYCLICTEST, AVB_TRACE_SYSLOG,
-# AVB_TRACE_RUN (the RAM side).
+# AVB_TRACE_RUN (the RAM side), AVB_TRACE_OBS (milan-obs), MILAN_OBS_RUN.
 #
 # usage: avb-trace.sh {start|stop|restart|status|run}
 
@@ -40,7 +42,6 @@ ENV_FILE=${AVB_ENV:-/etc/avb/avb.env}
 if [ -r "$ENV_FILE" ]; then . "$ENV_FILE"; fi
 
 IF=${AVB_INTERFACE:-eth0}
-ON=${AVB_TRACE:-yes}
 DIR=${AVB_TRACE_DIR:-/var/lib/avb-trace}
 FLUSH_S=${AVB_TRACE_FLUSH_S:-5}
 MAX_KB=${AVB_TRACE_MAX_KB:-4096}
@@ -53,6 +54,11 @@ CYCLICTEST=${AVB_TRACE_CYCLICTEST:-cyclictest}
 SYSLOG=${AVB_TRACE_SYSLOG:-/var/log/messages}
 GPTP_LOG=${AVB_GPTP_LOG:-/var/log/flexptpd.log}
 PIDS=${AVB_TRACE_PIDS:-flexptpd=/run/avb/flexptpd.pid milan-ctrld=/run/avb/milan-ctrld.pid milan-mediad=/run/avb/milan-mediad.pid}
+OBS=${AVB_TRACE_OBS:-milan-obs}
+OBS_S=${AVB_TRACE_OBS_S:-60}
+OBS_KEEP=${AVB_TRACE_OBS_KEEP:-10}
+OBS_SAVE_S=${AVB_TRACE_OBS_SAVE_S:-60}
+OBS_RUN=${MILAN_OBS_RUN:-/run/milan-obs}
 PIDF=$RUN/avb-trace.pid
 PENDING=$RUN/pending
 
@@ -264,6 +270,50 @@ probe() { # name
 	done
 }
 
+# ---- the outside observer --------------------------------------------------------
+
+# At each flush, while milan-obs runs: its recorder, if a trigger froze it,
+# kept as obs-<uptime>.txt and re-armed; its summary every OBS_S. A dump reads
+# uncached memory on CPU 0, so a trigger storm (PAGE every few seconds) gets
+# one save every OBS_SAVE_S; the recorders frozen in between are re-armed
+# unsaved and counted, the count said with the next save or summary.
+observer() {
+	[ -e "$OBS_RUN/found" ] || return 0
+	obs_save=$((obs_save + FLUSH_S))
+	first=$("$OBS" summary 2>/dev/null | head -n 1)
+	case "$first" in
+	*state=frozen*)
+		if [ "$obs_save" -lt "$OBS_SAVE_S" ]; then
+			"$OBS" rearm
+			obs_unsaved=$((obs_unsaved + 1))
+		else
+			up=$(cut -d " " -f 1 "$PROC/uptime")
+			"$OBS" dump -w 1 > "$DIR/obs-$up.txt" 2>&1
+			"$OBS" rearm
+			say obs "$first; saved as obs-$up.txt, re-armed$(obs_unsaved_said)"
+			obs_save=0 obs_unsaved=0
+			# shellcheck disable=SC2012 # its own names, obs-<uptime>.txt; newest first
+			ls -1t "$DIR"/obs-*.txt 2>/dev/null | tail -n +$((OBS_KEEP + 1)) | xargs -r rm -f
+		fi
+		;;
+	esac
+	obs_s=$((obs_s + FLUSH_S))
+	[ "$obs_s" -ge "$OBS_S" ] || return 0
+	obs_s=0
+	"$OBS" summary 2>/dev/null > "$RUN/obs.summary"
+	while read -r l; do say obs "$l"; done < "$RUN/obs.summary"
+	[ "$obs_unsaved" -eq 0 ] && return 0
+	say obs "$(obs_unsaved_said | cut -c 3-)"
+	obs_unsaved=0
+}
+
+# "; N frozen recorder(s) re-armed unsaved (...)", or nothing
+obs_unsaved_said() {
+	[ "$obs_unsaved" -eq 0 ] && return 0
+	printf '; %s frozen recorder(s) re-armed unsaved (one save per %s s)' \
+		"$obs_unsaved" "$OBS_SAVE_S"
+}
+
 # ---- the service -----------------------------------------------------------------
 
 run() {
@@ -279,7 +329,7 @@ run() {
 		probes="$probes $!"
 	done
 	trap 'finish; exit 0' TERM INT
-	was_pids= minute=0 gptp_gone= second=0
+	was_pids= minute=0 gptp_gone= second=0 obs_s=$OBS_S obs_save=$OBS_SAVE_S obs_unsaved=0
 	while :; do
 		follow_pids
 		i=0
@@ -294,6 +344,7 @@ run() {
 		tail_log flexptpd "$GPTP_LOG"
 		second=$((second + 1))
 		if [ "$second" -ge "$FLUSH_S" ]; then
+			observer
 			flush
 			second=0
 		fi
@@ -313,8 +364,8 @@ running() {
 }
 
 start() {
-	if [ "$ON" = no ]; then
-		echo "avb-trace: AVB_TRACE=no, not started"
+	if ! "${AVB_DIAG_BIN:-/usr/sbin/avb-diag}" enabled; then
+		echo "avb-trace: diagnostics off"
 		return 0
 	fi
 	if running; then
@@ -346,6 +397,6 @@ status)
 	if running; then echo "avb-trace: running (pid $(cat "$PIDF")), $DIR"; else echo "avb-trace: not running"; fi
 	tail -n 5 "$DIR/trace.log" 2>/dev/null
 	;;
-run) run ;;
+run) "${AVB_DIAG_BIN:-/usr/sbin/avb-diag}" enabled || exit 0; run ;;
 *) echo "usage: $0 {start|stop|restart|status|run}" >&2; exit 1 ;;
 esac

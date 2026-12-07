@@ -1,0 +1,34 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+
+layout() {
+	/etc/init.d/S41ptp0prio start && /etc/init.d/S51cgroups start
+}
+
+case "$1" in
+layout)
+	# Reap the one-shot CPU workers before sweeping processes into cgroups.
+	layout && /usr/sbin/avb-irq.sh pin
+	exit $? ;;
+admit|ready|start) ;;
+stop) exit 0 ;;
+*) echo "Usage: $0 {start|stop}" >&2; exit 1 ;;
+esac
+
+# S41 and S51 run again at their usual places to catch later processes.
+# S95 keeps ownership of placement, gPTP, the bridge and shutdown.
+state=/run/avb.boot
+phase=$(cat "$state" 2>/dev/null)
+case "$phase" in prepared|admitted) ;; *) exit 0 ;; esac
+[ -e /run/usb_gadgets.early ] || exit 0
+if [ "$1" = admit ]; then
+	/etc/init.d/S95avb admit-early && echo admitted > "$state"
+	exit $?
+fi
+echo starting > "$state" || exit 1
+if [ "$1" = start ]; then layout || exit 1; fi
+action=early
+[ "$phase" != admitted ] || action=early-admitted
+/etc/init.d/S95avb "$action" || exit 1
+echo started > "$state"

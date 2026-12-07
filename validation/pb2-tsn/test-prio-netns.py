@@ -11,26 +11,35 @@ user, network and mount namespace: no root, no board, no real interface.
 For the board's two layouts (class B off, and on at 10 Mbit/s), each on two
 kernels (ethcap-patches up to 0008's destination rules, with the port's DSCP
 map on, as the 7i kernel; and with 0013's EtherType and PCP rules, the DSCP map
-off), it lays out a veth "eth0" as the board's: avb-shaper.sh's own
+off, and 0031's port priority 2 with an all-zero DSCP map: untagged non-IP
+frames at priority 2, untagged IP at 0), it lays out a veth "eth0" as the board's: avb-shaper.sh's own
 traffic-class layout (its "layout" step) as a software mqprio with a pfifo per
-queue, the stream VLAN with the board's egress-qos-map, then avb-prio.sh start
+queue but the shared one (TX queue 0), which gets avb-shaper.sh's prio qdisc
+and priomap with a pfifo per band, the stream VLAN with the board's egress-qos-map, then avb-prio.sh start
 as S95avb runs it (ethtool faked: a veth has no classifier; the fake keeps the
-rules, and refuses the EtherType ones as a kernel without 0013 does; the
-kernel's parameter directory faked, so avb-prio.sh picks the rules by it). Then
+rules, refuses the EtherType ones as a kernel without 0013 does, and refuses
+a location past 23 as the driver does (32 classifier entries less the 8 PCP
+ones); the kernel's parameter directory faked, so avb-prio.sh picks the rules
+by it). Then
 it sends one frame of each kind through eth0, at a socket priority a sender
 might pick, and checks:
 
-  - the TX queue each kind takes (the qdisc's per-queue counters);
+  - the TX queue each kind takes (the qdisc's per-queue counters), and on the
+    shared queue the prio band (per-band counters);
   - the port FIFO priority it would leave the CPSW from: the driver's
-    PN_TX_PRI_MAP, built as am65_cpsw_setup_mqprio builds it from the
-    layout, indexed by the TX DMA channel (RX_REMAP_VLAN=0), for every
-    untagged one; the levels must come out class A > (class B >) gPTP/MRP >
-    ATDECC/MAAP > best effort, class A on its shaped class;
+    PN_TX_PRI_MAP, built as am65_cpsw_setup_mqprio builds it from the layout
+    in strict priority (ethcap 0025: class c on FIFO c + 4), indexed by the TX
+    DMA channel (RX_REMAP_VLAN=0); the levels, by (FIFO, band), must come
+    out strictly class A > gPTP > MRP > ATDECC/MAAP > interactive > bulk,
+    each level alone at its rank, class A on FIFO 7, the shaped one;
   - the RX flow the classifier would give it on the way in (classify(): the
     default PCP map of rx_flows=6 and the rules avb-prio.sh installed, the
     priority from the tag, the DSCP when the map is on, else the port's
     default); with 0013 AECP's unicast commands on ATDECC's flow, and class A
     on its own flow when the ALE compares the inner EtherType;
+  - with 0031, the host queue each received frame takes (P0_TX_PRI_MAP
+    0x00007600 by its receive priority): class A 7, the untagged control
+    frames (gPTP, MRP, ATDECC, MAAP) 6, untagged IP 0;
   - DSCP-marked IP floods: IPv4 and IPv6 at each of the 64 DSCPs, untagged
     and every tagged PCP. With 0013 every flood frame lands on the best effort's
     flow 1, none on gPTP's (5), ATDECC's (4) or the streams' (2), whose frames
@@ -66,6 +75,7 @@ import prio_bpf  # noqa: E402
 PEER = bytes.fromhex("020000000002")
 NEAREST = bytes.fromhex("0180c200000e")
 MVRP_DA = bytes.fromhex("0180c2000021")
+MMRP_DA = bytes.fromhex("0180c2000020")
 ADP_DA = bytes.fromhex("91e0f0010000")
 MAAP_DA = bytes.fromhex("91e0f000ff00")
 STREAM_DA = bytes.fromhex("91e0f000fe01")
@@ -75,8 +85,10 @@ COPIES = 3
 DEFAULT_FLOW = {0: 1, 1: 0, 2: 2, 3: 2, 4: 3, 5: 3, 6: 4, 7: 5}
 # AM62x: 32 classifier entries; rule location L is entry 31 - L (ethcap 0008), the highest matching entry wins
 NUM_POLICERS = 32
-KERNELS = {"0008": {"dscp_map": True, "kind": "dst", "fallback": DEFAULT_FLOW},
-           "0013": {"dscp_map": False, "kind": "ethertype", "fallback": dict.fromkeys(range(8), 1)}}
+KERNELS = {"0008": {"dscp_map": True, "kind": "dst", "fallback": DEFAULT_FLOW, "port_pri": 0},
+           "0013": {"dscp_map": False, "kind": "ethertype", "fallback": dict.fromkeys(range(8), 1), "port_pri": 2}}
+# ethcap 0031 (strict priority): header priority 3 (class A) to host queue 7, 2 (the port's, untagged non-IP) to 6
+P0_TX_PRI_MAP = 0x00007600
 
 FAKE_ETHTOOL = r"""#!/bin/sh
 # ethtool -N IF flow-type ether {dst MAC | [proto TYPE] [vlan TCI m 0x1fff]} action FLOW loc LOC
@@ -108,6 +120,8 @@ case "$1" in
 		[ "$dst" = - ] || exit 1
 		[ "${FAKE_KERNEL:-0013}" != 0008 ] || { echo "rmgr: Cannot insert RX class rule: Operation not supported" >&2; exit 1; }
 	fi
+	# am65_cpsw_steer_max: 32 classifier entries less the 8 PCP ones, locations 0-23
+	[ "$loc" -lt 24 ] || { echo "rmgr: Cannot insert RX class rule: No space left on device" >&2; exit 1; }
 	grep -q "^$loc " "$R" && exit 1
 	echo "$loc $dst $proto $pcp $flow" >> "$R" ;;
 -n) cat "$R" ;;
@@ -146,6 +160,7 @@ def cases(class_b):
         ("gPTP Pdelay_Req, socket priority 3", "netctl", frame(NEAREST, 0x88F7, b"\x02" + bytes(53)), 3, "eth0"),
         ("MSRP", "mrp", frame(NEAREST, 0x22EA, bytes(40)), 0, "eth0"),
         ("MVRP", "mrp", frame(MVRP_DA, 0x88F5, bytes(40)), 0, "eth0"),
+        ("MMRP", "mrp", frame(MMRP_DA, 0x88F6, bytes(40)), 0, "eth0"),
         ("ADP", "avdecc", frame(ADP_DA, 0x22F0, avtp(0xFA)), 0, "eth0"),
         ("AECP response (unicast)", "avdecc", frame(PEER, 0x22F0, avtp(0xFB)), 0, "eth0"),
         ("ACMP", "avdecc", frame(ADP_DA, 0x22F0, avtp(0xFC)), 0, "eth0"),
@@ -174,7 +189,7 @@ def cases(class_b):
         for subtype in (0xfa, 0xfb, 0xfc, 0xfe):
             c.append((f"tagged control {subtype:02x} PCP{pcp}", "avdecc",
                       frame(PEER, 0x22f0, avtp(subtype), (pcp, 0)), 7, "eth0"))
-        for etype, level in ((0x88f7, "netctl"), (0x22ea, "mrp"), (0x88f5, "mrp"), (0x0800, "be")):
+        for etype, level in ((0x88f7, "netctl"), (0x22ea, "mrp"), (0x88f5, "mrp"), (0x88f6, "mrp"), (0x0800, "be")):
             c.append((f"tagged EtherType {etype:04x} PCP{pcp}", level,
                       frame(PEER, etype, bytes(48), (pcp, 7)), 7, "eth0"))
     crf = frame(STREAM_DA, 0x22F0, avtp(0x04) + bytes(48), (3, 2))
@@ -207,13 +222,23 @@ def layout(b_mbit, tmp):
     return int(ntc), pmap, q, env_file
 
 
-def tx_pri_map(queues):
-    # am65_cpsw_setup_mqprio: nibble i = the class of queue i, for the queues of each class
+def tx_pri_map(queues, strict=True):
+    # am65_cpsw_setup_mqprio: nibble i = the FIFO of queue i's class, for the
+    # queues of each class; strict priority (am65_cpsw_tc_fifo) adds 4
     nib = [0] * 8
     for tc, offset, count in queues:
         for i in range(offset, offset + count):
-            nib[i] = tc
+            nib[i] = tc + 4 if strict else tc
     return nib
+
+
+def shaper_value(name):
+    # a NAME="value" or NAME=value line of avb-shaper.sh
+    for line in (SBIN / "avb-shaper.sh").read_text().splitlines():
+        if line.startswith(name + "="):
+            v = line.split("=", 1)[1].strip('"')
+            return v.split(":-", 1)[1].rstrip("}") if v.startswith("${") else v
+    raise RuntimeError(f"avb-shaper.sh sets no {name}")
 
 
 def queue_of_tc(queues):
@@ -226,6 +251,10 @@ def queue_counts():
     for q in out:
         parent = q.get("parent", "")
         if q.get("kind") == "pfifo" and parent.startswith("100:"):
+            counts[int(parent[4:], 16) - 1] = q.get("packets", 0)
+        if q.get("kind") == "pfifo" and parent.startswith("10:"):
+            counts["band", int(parent[3:], 16) - 1] = q.get("packets", 0)
+        if q.get("kind") == "prio" and parent.startswith("100:"):
             counts[int(parent[4:], 16) - 1] = q.get("packets", 0)
     return counts
 
@@ -245,22 +274,28 @@ def dscp_priority(dscp):
             18: 3, 20: 3, 22: 3, 8: 1, 1: 1}.get(dscp, 0)
 
 
-def classify(fr, rules, dscp_map, inner_etype=True, default_map=DEFAULT_FLOW):
-    """The RX flow the CPSW gives a frame (AM62x TRM 12.3.1.4.6.1.12). Its priority is the tag's PCP, else, with the
-    port's DSCP map on, an IP frame's DSCP's, else the port's default, 0. A classifier entry matches when every field
-    it enables does; the highest-numbered match wins: a rule at location L is entry 31 - L, above the default map's
-    entries 0-7, which go by priority alone. inner_etype: the EtherType a tagged frame matches is the one after its
-    tag (else its 0x8100)."""
+def rx_priority(fr, dscp_map, port_pri=0):
+    """A received frame's priority (AM62x TRM 12.3.1.4.6.2): the tag's PCP; else, with DSCP on, an IP frame's DSCP
+    through the port's map (RFC 8325's with dscp_map, all zero with ethcap 0031's port priority); else the port's
+    priority."""
     etype = struct.unpack("!H", fr[12:14])[0]
     if etype == 0x8100:
-        pri = struct.unpack("!H", fr[14:16])[0] >> 13
-        seen = struct.unpack("!H", fr[16:18])[0] if inner_etype else etype
-    else:
-        seen, pri = etype, 0
-        if dscp_map and etype == 0x0800:
-            pri = dscp_priority(fr[15] >> 2)
-        elif dscp_map and etype == 0x86DD:
-            pri = dscp_priority((fr[14] & 0x0F) << 2 | fr[15] >> 6)
+        return struct.unpack("!H", fr[14:16])[0] >> 13
+    if etype == 0x0800 and (dscp_map or port_pri):
+        return dscp_priority(fr[15] >> 2) if dscp_map else 0
+    if etype == 0x86DD and (dscp_map or port_pri):
+        return dscp_priority((fr[14] & 0x0F) << 2 | fr[15] >> 6) if dscp_map else 0
+    return port_pri
+
+
+def classify(fr, rules, dscp_map, inner_etype=True, default_map=DEFAULT_FLOW, port_pri=0):
+    """The RX flow the CPSW gives a frame (AM62x TRM 12.3.1.4.6.1.12), by its rx_priority(). A classifier entry
+    matches when every field it enables does; the highest-numbered match wins: a rule at location L is entry 31 - L,
+    above the default map's entries 0-7, which go by priority alone. inner_etype: the EtherType a tagged frame
+    matches is the one after its tag (else its 0x8100)."""
+    etype = struct.unpack("!H", fr[12:14])[0]
+    pri = rx_priority(fr, dscp_map, port_pri)
+    seen = struct.unpack("!H", fr[16:18])[0] if etype == 0x8100 and inner_etype else etype
     best = None
     for loc, dst, proto, pcp, flow in rules:
         if dst is not None and bytes.fromhex(dst.replace(":", "")) != fr[:6]:
@@ -284,13 +319,13 @@ def read_rules(path):
     return out
 
 
-def dscp_flood(rules, dscp_map, inner_etype=True, default_map=DEFAULT_FLOW):
+def dscp_flood(rules, dscp_map, inner_etype=True, default_map=DEFAULT_FLOW, port_pri=0):
     """{RX flow: count} of a DSCP-marked IP flood: IPv4 and IPv6 at each of the 64 DSCPs, untagged and every tagged PCP."""
     flows = {}
     for dscp in range(64):
         for tag in [None] + [(pcp, 7) for pcp in range(8)]:
             for fr in (frame(PEER, 0x0800, ipv4_udp(dscp), tag), frame(PEER, 0x86DD, ipv6_udp(dscp), tag)):
-                f = classify(fr, rules, dscp_map, inner_etype, default_map)
+                f = classify(fr, rules, dscp_map, inner_etype, default_map, port_pri)
                 flows[f] = flows.get(f, 0) + 1
     return dict(sorted(flows.items()))
 
@@ -317,7 +352,16 @@ def variant(b_mbit, kernel, tmp, failures, receipt):
         run("ip", "link", "set", d, "up")
     run("tc", "qdisc", "add", "dev", "eth0", "root", "handle", "100:", "mqprio", "num_tc", str(ntc),
         "map", *[str(x) for x in pmap], "queues", *[f"{c}@{o}" for _, o, c in queues], "hw", "0")
+    shared = int(shaper_value("SHARED_QUEUE"))
+    priomap = shaper_value("BE_PRIOMAP").split()
     for q in range(nq):
+        if q == shared:
+            run("tc", "qdisc", "replace", "dev", "eth0", "parent", f"100:{q + 1:x}", "handle", "10:",
+                "prio", "bands", "3", "priomap", *priomap)
+            for band in range(3):
+                run("tc", "qdisc", "replace", "dev", "eth0", "parent", f"10:{band + 1}", "handle",
+                    f"{band + 0x11:x}:", "pfifo", "limit", "1000")
+            continue
         run("tc", "qdisc", "replace", "dev", "eth0", "parent", f"100:{q + 1:x}", "handle", f"{q + 1:x}0:",
             "pfifo", "limit", "1000")
     run("ip", "link", "add", "link", "eth0", "name", "eth0.2", "type", "vlan", "id", "2",
@@ -334,7 +378,7 @@ def variant(b_mbit, kernel, tmp, failures, receipt):
     run("tc", "filter", "add", "dev", "eth0", "egress", "pref", "49152", "protocol", "all", "matchall",
         "action", "gact", "pass")
     rules = read_rules(rules_file)
-    # the kind avb-prio.sh picked by the kernel: six EtherType/PCP rules with 0013, four destination ones without
+    # the kind avb-prio.sh picked by the kernel: eight EtherType/PCP rules with 0013, four destination ones without
     want_kind = (8, "ethertype") if k["kind"] == "ethertype" else (4, "dst")
     got_kind = (len(rules), "dst" if rules and all(x[1] for x in rules) else
                 "ethertype" if rules and all(x[2] is not None and x[1] is None for x in rules) else "mixed")
@@ -363,6 +407,8 @@ def variant(b_mbit, kernel, tmp, failures, receipt):
         time.sleep(0.02)
         after = queue_counts()
         moved = {q: after.get(q, 0) - before.get(q, 0) for q in range(nq) if after.get(q, 0) != before.get(q, 0)}
+        bands = {b: after.get(("band", b), 0) - before.get(("band", b), 0) for b in range(3)
+                 if after.get(("band", b), 0) != before.get(("band", b), 0)}
         want_q = qtc[tc_of[level]]
         tagged = ifname != "eth0" or fr[12:14] == b"\x81\x00"
         if ifname != "eth0":
@@ -373,37 +419,46 @@ def variant(b_mbit, kernel, tmp, failures, receipt):
             pcp = None
         got_q = next(iter(moved)) if len(moved) == 1 else None
         fifo = nib[got_q] if got_q is not None else None  # Q8 RX_REMAP_VLAN=0
+        band = 0
+        if got_q == shared:
+            band = next(iter(bands)) if len(bands) == 1 and bands[next(iter(bands))] == COPIES else None
+            if band is None:
+                failures.append(f"{name}: {cname}: shared queue bands moved {bands}, want one band +{COPIES}")
         wire = fr if ifname == "eth0" else fr[:12] + struct.pack("!HH", 0x8100, pcp << 13 | 2) + fr[12:]
-        flow = classify(wire, rules, k["dscp_map"], default_map=k["fallback"])
-        flow_outer = classify(wire, rules, k["dscp_map"], inner_etype=False, default_map=k["fallback"])
+        flow = classify(wire, rules, k["dscp_map"], default_map=k["fallback"], port_pri=k["port_pri"])
+        flow_outer = classify(wire, rules, k["dscp_map"], inner_etype=False, default_map=k["fallback"],
+                              port_pri=k["port_pri"])
+        host_q = (P0_TX_PRI_MAP >> 4 * rx_priority(wire, k["dscp_map"], k["port_pri"])) & 7
         ok = moved == {want_q: COPIES}
         if not ok:
             failures.append(f"{name}: {cname}: queues moved {moved}, want queue {want_q} +{COPIES}")
-        fifo_rank.setdefault(level, set()).add(fifo)
+        fifo_rank.setdefault(level, set()).add((fifo, band))
         rows.append({"case": cname, "level": level, "socket_priority": prio, "via": ifname,
-                     "tx_queue": got_q, "want_tx_queue": want_q, "port_fifo": fifo, "rx_flow": flow,
+                     "tx_queue": got_q, "want_tx_queue": want_q, "port_fifo": fifo, "band": band, "rx_flow": flow, "host_queue": host_q,
                      "rx_flow_outer_etype": flow_outer, "ok": ok})
         print(f"  {'ok  ' if ok else 'FAIL'} {cname:52s} prio {prio} -> queue {got_q} (want {want_q}),"
-              f" FIFO {fifo}, RX flow {flow}")
+              f" FIFO {fifo}{f' band {band}' if got_q == shared else ''}, RX flow {flow}")
 
-    # the levels, by the FIFO they leave from: strictly ordered, class A on its shaped class
+    # the levels, by the FIFO they leave from and their band in front of the
+    # shared ring: strictly ordered, class A on its shaped FIFO 7
     order = ["a", "b", "netctl", "avdecc", "be"] if b_mbit else ["a", "netctl", "mrp", "avdecc", "interactive", "be"]
     fifos = []
     for lv in order:
         f = fifo_rank.get(lv, set())
         if len(f) != 1:
-            failures.append(f"{name}: level {lv} leaves from FIFOs {sorted(f, key=str)}, want one")
+            failures.append(f"{name}: level {lv} leaves from (FIFO, band)s {sorted(f, key=str)}, want one")
             fifos.append(None)
         else:
             fifos.append(next(iter(f)))
-    if None in fifos or fifos != sorted(fifos, reverse=True) or len(set(fifos)) != len(fifos):
-        failures.append(f"{name}: FIFOs by level {dict(zip(order, fifos))} are not strictly in the order")
-    if fifos and fifos[0] != ntc - 1:
-        failures.append(f"{name}: class A leaves from FIFO {fifos[0]}, not the highest (shaped) class {ntc - 1}")
-    print(f"  FIFO by level: {dict(zip(order, fifos))}")
+    ranks = [None if f is None or None in f else (f[0], -f[1]) for f in fifos]
+    if None in ranks or ranks != sorted(ranks, reverse=True) or len(set(ranks)) != len(ranks):
+        failures.append(f"{name}: (FIFO, band) by level {dict(zip(order, fifos))} are not strictly in the order")
+    if fifos and (fifos[0] is None or fifos[0][0] != 7):
+        failures.append(f"{name}: class A leaves from {fifos[0]}, not the highest (shaped) FIFO 7")
+    print(f"  (FIFO, band) by level: {dict(zip(order, fifos))}")
 
     # receive side: gPTP/MRP and ATDECC off the best effort's flow 1, the streams on theirs
-    want_flow = {"gPTP Sync": 5, "MSRP": 6, "MVRP": 6, "ADP": 4, "ACMP": 4, "MAAP": 4,
+    want_flow = {"gPTP Sync": 5, "MSRP": 6, "MVRP": 6, "MMRP": 6, "ADP": 4, "ACMP": 4, "MAAP": 4,
                  "IPv4/UDP (iperf)": 1, "class A AAF, tag in the frame (AF_XDP's way)": 2,
                  "class A AAF on the stream VLAN (packet socket's way)": 2, "class B AAF on the stream VLAN": 2}
     if kernel == "0013":
@@ -415,15 +470,27 @@ def variant(b_mbit, kernel, tmp, failures, receipt):
         w = want_flow.get(row["case"])
         if w is not None and row["rx_flow"] != w:
             failures.append(f"{name}: {row['case']} on RX flow {row['rx_flow']}, want {w}")
+    # toward the host (0031): class A, then the untagged control frames, then untagged IP
+    if kernel == "0013":
+        want_host = {"gPTP Sync": 6, "MSRP": 6, "MVRP": 6, "MMRP": 6, "ADP": 6, "ACMP": 6, "MAAP": 6,
+                     "AECP response (unicast)": 6, "IPv4/UDP (iperf)": 0,
+                     "class A AAF, tag in the frame (AF_XDP's way)": 7,
+                     "class A AAF on the stream VLAN (packet socket's way)": 7}
+        for row in rows:
+            w = want_host.get(row["case"])
+            if w is not None and row["host_queue"] != w:
+                failures.append(f"{name}: {row['case']} to host queue {row['host_queue']}, want {w}")
+        print(f"  toward the host: {dict((r['case'], r['host_queue']) for r in rows if r['case'] in want_host)}")
         # The alternate outer-EtherType model is diagnostic, not an accepted
         # fallback: class A must match the inner EtherType on the board.
 
     # DSCP-marked IP floods: with 0013 all on the best effort's flow; the frames above keep their flows (checked)
-    flood = dscp_flood(rules, k["dscp_map"], default_map=k["fallback"])
-    flood_outer = dscp_flood(rules, k["dscp_map"], inner_etype=False, default_map=k["fallback"])
+    flood = dscp_flood(rules, k["dscp_map"], default_map=k["fallback"], port_pri=k["port_pri"])
+    flood_outer = dscp_flood(rules, k["dscp_map"], inner_etype=False, default_map=k["fallback"],
+                             port_pri=k["port_pri"])
     total = sum(flood.values())
     if kernel == "0013":
-        forced_dscp = dscp_flood(rules, True, default_map=k["fallback"])
+        forced_dscp = dscp_flood(rules, True, default_map=k["fallback"], port_pri=k["port_pri"])
         if set(forced_dscp) - {1, 7}:
             failures.append(f"{name}: forcing DSCP mapping admits IP to protected flows: {forced_dscp}")
         if flood != {1: total - 128, 7: 128} or flood_outer != {1: total}:
@@ -482,7 +549,7 @@ def main():
         if f'"{prio_bpf.PROGRAMS[prog]}"' not in relay:
             failures.append(f"control-relay.sh does not carry prio_bpf.py {prog}")
     # the earlier layout: class A on queue 1 of 2; its PCP 3 frames index nibble 3
-    old = tx_pri_map([(0, 0, 1), (1, 1, 1)])
+    old = tx_pri_map([(0, 0, 1), (1, 1, 1)], strict=False)
     print(f"the earlier layout: 2 classes, queues 1@0 1@1: nibbles {old}: class A (PCP 3) left from FIFO {old[3]},"
           f" its cbs on FIFO 1")
     receipt["earlier_layout_class_a_fifo"] = old[3]

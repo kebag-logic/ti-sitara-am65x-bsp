@@ -13,6 +13,8 @@
 #include <net/ethernet.h>
 #include <net/if.h>
 #include <sched.h>
+#include <stdlib.h>
+#include <sys/eventfd.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
@@ -20,6 +22,7 @@
 
 #include "aaf.h"
 #include "crf_rx.h"
+#include "thread_best_effort.h"
 #include "xsk.h"
 
 #define CHECK_NS 10000000               // the datapath block is read every 10 ms
@@ -41,6 +44,7 @@ struct input {
 	uint64_t stream_id;
 	uint64_t dest_mac;
 	unsigned offset;                // its first USB channel, its STREAM_PORT_INPUT's first cluster
+	unsigned diag_path;
 	unsigned ch_now;                // channels of its current format (datapath.h sinks[].format)
 	struct playout_route routes[PLAYOUT_MAX_CHANNELS]; // where its channels play (the input maps' rows)
 	unsigned n_routes;
@@ -64,6 +68,7 @@ struct input {
 };
 
 struct state {
+	unsigned clock_source;          // selection observed with the bindings
 	struct input in[MILAN_MEDIA_MAX_AAF];
 };
 
@@ -96,12 +101,20 @@ static void set_locked(struct milan_media_listener *r, bool locked)
 // lock over tu too). An interruption, an mr toggle and an unbind still unlock
 // it at once. The playout's servo to the USB host (playout.h) is not the
 // stream's: a USB host that has not settled leaves the input locked.
-static bool synchronized(const struct listener *ls, unsigned k, struct input *in)
+static bool synchronized(const struct listener *ls, unsigned k, struct input *in, unsigned selected_source)
 {
 	if (in->state != L_RUNNING || in->on_clock < LOCK_RUNS) {
 		return false;
 	}
 	const struct media_clock *v = &ls->clock;
+	// The controller publishes SET_CLOCK_SOURCE before the following BIND_RX.
+	// The media thread applies it on its next 100 ms tick. Do not first lock a
+	// newly bound stream against the previous source, then count an unlock
+	// while its selected reference is still acquiring. Existing locks remain
+	// valid on the old timeline until the selection is applied.
+	if (v->source != selected_source) {
+		return in->rep.locked;
+	}
 	if (v->source != MEDIA_CLOCK_AAF0 + k) {
 		return true;
 	}
@@ -213,6 +226,124 @@ static void membership(int fd, int ifindex, uint64_t mac, bool add)
 	(void)setsockopt(fd, SOL_PACKET, add ? PACKET_ADD_MEMBERSHIP : PACKET_DROP_MEMBERSHIP, &mr, sizeof mr);
 }
 
+// Kernel multicast updates take RTNL; installing a socket filter may allocate
+// and compile BPF. Neither belongs in the shared audio receive thread. This
+// worker inherits the creator's housekeeping affinity and runs best effort,
+// as milan-crf-mcast does for the CRF input: it carries no control frame,
+// only a binding's membership and filter (docs/traffic-priority.md).
+// A snapshot always contains every still-listening destination, so applying
+// an older snapshot can delay only an input whose binding is changing.
+struct listener_filter {
+	pthread_t thread;
+	int wake;
+	atomic_int fd;
+	int ifindex;
+	atomic_bool stop;
+	atomic_uint seq;
+	atomic_ullong macs[MILAN_MEDIA_MAX_AAF];
+};
+
+static bool has_mac(const uint64_t *macs, unsigned n, uint64_t mac)
+{
+	for (unsigned i = 0; i < n; i++) {
+		if (macs[i] == mac) return true;
+	}
+	return false;
+}
+
+static void *filter_main(void *arg)
+{
+	struct listener_filter *f = arg;
+	uint64_t old[MILAN_MEDIA_MAX_AAF];
+	unsigned nold = 0;
+	thread_make_best_effort("milan-rx-filter");
+	for (;;) {
+		eventfd_t value;
+		if (eventfd_read(f->wake, &value) != 0) {
+			if (errno == EINTR) continue;
+			return NULL;
+		}
+		if (atomic_load(&f->stop)) return NULL;
+		uint64_t macs[MILAN_MEDIA_MAX_AAF];
+		unsigned n, seq;
+		for (;;) {
+			seq = atomic_load(&f->seq);
+			if (seq & 1u) continue;
+			n = 0;
+			for (unsigned i = 0; i < MILAN_MEDIA_MAX_AAF; i++) {
+				uint64_t mac = atomic_load(&f->macs[i]);
+				if (mac && !has_mac(macs, n, mac)) macs[n++] = mac;
+			}
+			if (seq == atomic_load(&f->seq)) break;
+		}
+		int fd = atomic_load(&f->fd);
+		if (fd < 0) continue;
+		for (unsigned i = 0; i < n; i++) {
+			if (!has_mac(old, nold, macs[i])) membership(fd, f->ifindex, macs[i], true);
+		}
+		(void)set_filter_macs(fd, macs, n);
+		for (unsigned i = 0; i < nold; i++) {
+			if (!has_mac(macs, n, old[i])) membership(fd, f->ifindex, old[i], false);
+		}
+		memcpy(old, macs, n * sizeof *macs);
+		nold = n;
+	}
+}
+
+static int filter_start(struct listener *ls)
+{
+	struct listener_filter *f = calloc(1, sizeof *f);
+	if (f == NULL) return ENOMEM;
+	atomic_init(&f->fd, -1);
+	f->wake = eventfd(0, EFD_CLOEXEC);
+	if (f->wake < 0) {
+		int rc = errno;
+		free(f);
+		return rc;
+	}
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	pthread_attr_setstacksize(&attr, 64u * 1024u);
+	pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
+	pthread_attr_setschedpolicy(&attr, SCHED_OTHER);
+	struct sched_param sp = {.sched_priority = 0};
+	pthread_attr_setschedparam(&attr, &sp);
+	int rc = pthread_create(&f->thread, &attr, filter_main, f);
+	pthread_attr_destroy(&attr);
+	if (rc != 0) {
+		close(f->wake);
+		free(f);
+		return rc;
+	}
+	ls->filter = f;
+	return 0;
+}
+
+static void filter_stop(struct listener *ls)
+{
+	struct listener_filter *f = ls->filter;
+	atomic_store(&f->stop, true);
+	(void)eventfd_write(f->wake, 1);
+	pthread_join(f->thread, NULL);
+	int fd = atomic_load(&f->fd);
+	if (fd >= 0) close(fd);
+	close(f->wake);
+	free(f);
+	ls->filter = NULL;
+}
+
+static void filter_post(struct listener *ls, const struct state *st)
+{
+	struct listener_filter *f = ls->filter;
+	atomic_fetch_add(&f->seq, 1);
+	for (unsigned i = 0; i < MILAN_MEDIA_MAX_AAF; i++) {
+		atomic_store(&f->macs[i], i < ls->cfg.n_streams && st->in[i].state != L_NONE
+		             ? st->in[i].dest_mac : 0);
+	}
+	atomic_fetch_add(&f->seq, 1);
+	(void)eventfd_write(f->wake, 1);
+}
+
 // One more route of input i: its channel `channel` plays into USB channel `out`
 static void add_route(struct input *in, unsigned channel, unsigned out)
 {
@@ -236,6 +367,7 @@ static void routes(struct listener *ls, struct state *st, const struct milan_dp 
 	const unsigned n = c->n_streams < MILAN_MEDIA_MAX_AAF ? c->n_streams : MILAN_MEDIA_MAX_AAF;
 	for (unsigned i = 0; i < n; ++i) {
 		struct input *in = &st->in[i];
+		in->diag_path = i;
 		uint64_t fmt = i < dp->n_sinks && i < MILAN_DP_MAX_SINKS ? dp->sinks[i].format : 0u;
 		unsigned ch = (unsigned)(fmt >> 22) & 0x3FFu;
 		in->ch_now = (fmt >> 56) == 0x02u && ch >= 1u && ch <= 8u ? ch : c->channels[i];
@@ -259,17 +391,18 @@ static void routes(struct listener *ls, struct state *st, const struct milan_dp 
 
 // Each input against the datapath block: a binding made since its counters
 // were zeroed starts them again (Milan v1.2 5.3.8.10), from a stream started
-// afresh; a stream that moved, went away or was stopped stops it. True when
-// the socket's filter must change.
-static bool follow(struct listener *ls, struct state *st, int fd, int ifindex)
+// afresh; a stream that moved, went away or was stopped stops it. Return
+// the changed inputs as a mask: only their queued PDUs predate the binding.
+static unsigned follow(struct listener *ls, struct state *st)
 {
 	const struct listener_cfg *c = &ls->cfg;
 	struct milan_dp dp;
 	if (!milan_dp_snapshot(c->dp, &dp)) {
 		return false;
 	}
+	st->clock_source = dp.clock_source;
 	routes(ls, st, &dp);
-	bool changed = false;
+	unsigned changed = 0;
 	for (unsigned i = 0; i < c->n_streams && i < MILAN_MEDIA_MAX_AAF; ++i) {
 		struct input *in = &st->in[i];
 		struct milan_dp_sink view;
@@ -282,7 +415,6 @@ static bool follow(struct listener *ls, struct state *st, int fd, int ifindex)
 			continue;
 		}
 		if (in->state != L_NONE) {
-			membership(fd, ifindex, in->dest_mac, false);
 			set_locked(&in->rep, false);
 			in->rep.active = 0;
 			playout_want(c->out, -1);
@@ -292,13 +424,13 @@ static bool follow(struct listener *ls, struct state *st, int fd, int ifindex)
 			milan_counters_zero(&in->rep.milan, &in->obs, 0, MILAN_OBS_CLASS_A_NS);
 			in->rep.milan.binds = k->binds;
 		}
+		playout_diag_bind(c->out, i);
 		in->state = L_NONE;
 		in->stream_id = 0;
 		in->dest_mac = 0;
 		if (listening) {
 			in->stream_id = k->stream_id;
 			in->dest_mac = k->dest_mac;
-			membership(fd, ifindex, k->dest_mac, true);
 			in->rep.stream_id = k->stream_id;
 			in->state = L_WAITING;
 			in->have_seq = false;
@@ -309,7 +441,7 @@ static bool follow(struct listener *ls, struct state *st, int fd, int ifindex)
 			in->holding = false;
 			playout_want(c->out, +1);
 		}
-		changed = true;
+		changed |= 1u << i;
 	}
 	return changed;
 }
@@ -318,6 +450,11 @@ static bool follow(struct listener *ls, struct state *st, int fd, int ifindex)
 static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *pdu, int64_t now)
 {
 	const struct listener_cfg *c = &ls->cfg;
+	struct media_trace_record trace;
+	if (media_diagnostics)
+		trace = (struct media_trace_record){.word = {pdu->stream_id, pdu->seq, pdu->avtp_timestamp,
+		(uint64_t)now, (uint64_t)in->next_f, (uint64_t)atomic_load_explicit(&c->out->next, memory_order_relaxed),
+		MEDIA_TRACE_WAIT, pdu->tv | (pdu->tu << 1) | (pdu->mr << 2), 0, in->rep.milan.binds}};
 	struct milan_media_listener *rep = &in->rep;
 	// every PDU of the stream is received, whatever its format, and counted
 	// (FRAMES_RX: media.h), and its header read: sequence, mr, tu, timestamp
@@ -331,6 +468,7 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 	unsigned gap = 0;               // PDUs lost before this one
 	if (in->have_seq && pdu->seq != (uint8_t)(in->last_seq + 1u)) {
 		rep->seq_mismatch++;
+		media_diag_note(in->diag_path, MEDIA_RX_SEQ_GAP, 1);
 		milan_obs_note(&in->obs, &rep->milan, MILAN_SI_SEQ_NUM_MISMATCH, at);
 		gap = (uint8_t)(pdu->seq - in->last_seq - 1u);
 	}
@@ -374,6 +512,10 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		if (in->state == L_RUNNING && now - in->last_rx > c->interrupt_ns) {
 			stop_playback(in);
 		}
+		if (media_diagnostics) {
+			trace.word[6] = MEDIA_TRACE_FORMAT;
+			media_trace_note(in->diag_path, &trace);
+		}
 		return;
 	}
 	if (early) {
@@ -383,6 +525,10 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		in->skipped++;
 		if (in->state == L_RUNNING && now - in->last_rx > c->interrupt_ns) {
 			stop_playback(in);
+		}
+		if (media_diagnostics) {
+			trace.word[6] = MEDIA_TRACE_EARLY;
+			media_trace_note(in->diag_path, &trace);
 		}
 		return;
 	}
@@ -395,7 +541,7 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		in->state = L_WAITING;
 		in->on_clock = 0;
 	}
-	if (pdu->tv) {
+	if (media_diagnostics && pdu->tv) {
 		rep->margin_min_ns = margin < rep->margin_min_ns ? (int32_t)margin : rep->margin_min_ns;
 	}
 	// a stamp to place and steer by: valid (tv), and not marked uncertain (tu,
@@ -408,6 +554,8 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		media_track_end(&in->track, in->ref);
 	}
 	if (!timed && in->state == L_WAITING) {
+		if (media_diagnostics)
+			media_trace_note(in->diag_path, &trace);
 		return;                 // nothing to place the stream's first frame by
 	}
 	int64_t f = timed ? media_clock_frame_at(&ls->clock, t_pres) : in->next_f;
@@ -463,15 +611,17 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		media_track_pdu(&in->track, in->ref, restart, pdu->seq, t_pres, (unsigned)frames);
 		// the input's share of the presentation error: where its first frame
 		// lands against its own stamp, plus the playout's
-		int64_t err = media_clock_time_of(&ls->clock, f) - t_pres + atomic_load(&c->out->err_ns);
-		in->err_sum += (double)err;
-		in->err_n++;
-		rep->align_min_ns = err < rep->align_min_ns ? (int32_t)err : rep->align_min_ns;
-		rep->align_max_ns = err > rep->align_max_ns ? (int32_t)err : rep->align_max_ns;
+		if (media_diagnostics) {
+			int64_t err = media_clock_time_of(&ls->clock, f) - t_pres + atomic_load(&c->out->err_ns);
+			in->err_sum += (double)err;
+			in->err_n++;
+			rep->align_min_ns = err < rep->align_min_ns ? (int32_t)err : rep->align_min_ns;
+			rep->align_max_ns = err > rep->align_max_ns ? (int32_t)err : rep->align_max_ns;
+		}
 	}
 	int32_t samples[MAX_FRAMES * MAX_CHANNELS];
 	aaf_samples_to_host(samples, pdu->data, frames * ch);
-	long w = playout_write_routed(c->out, f, in->routes, in->n_routes, ch, samples, (unsigned)frames);
+	long w = playout_write_record(c->out, in->diag_path, f, in->routes, in->n_routes, ch, samples, (unsigned)frames, media_diagnostics ? &trace : NULL);
 	if (w >= 0 && (size_t)w < frames) {
 		// the playout had already taken them: the input lost those frames
 		rep->underruns += frames - (size_t)w;
@@ -491,7 +641,7 @@ static void report_interval(struct listener *ls, struct state *st)
 		}
 		rep->pitch = po.pitch;
 		rep->in_flight_ns = po.in_flight_ns;
-		set_locked(rep, synchronized(ls, i, in));
+		set_locked(rep, synchronized(ls, i, in, st->clock_source));
 		in->err_sum = 0;
 		in->err_n = 0;
 	}
@@ -515,6 +665,7 @@ static void pdu_other(struct listener *ls, struct input *in, uint8_t seq, int64_
 	milan_count_pdu(&rep->milan, MILAN_SI_FRAMES_RX);
 	if (in->have_seq && seq != (uint8_t)(in->last_seq + 1u)) {
 		rep->seq_mismatch++;
+		media_diag_note(in->diag_path, MEDIA_RX_SEQ_GAP, 1);
 		milan_obs_note(&in->obs, &rep->milan, MILAN_SI_SEQ_NUM_MISMATCH, now);
 	}
 	in->last_seq = seq;
@@ -547,7 +698,8 @@ static uint64_t frame_dest(const uint8_t *frame)
 // whatever its destination, so a second talker of the same stream ID to
 // another destination (a misconfigured network, IEEE 1722-2016 4.4.4.2) is
 // told apart here, on both paths.
-static void dispatch(struct listener *ls, struct state *st, const uint8_t *frame, size_t len, int64_t now, bool from_xsk)
+static void dispatch_kept(struct listener *ls, struct state *st, const uint8_t *frame, size_t len,
+                          int64_t now, bool from_xsk, unsigned excluded)
 {
 	if (from_xsk && ls->cfg.crf_others != NULL)
 		crf_rx_post_frame(ls->cfg.crf_others, frame, len, now);
@@ -556,7 +708,7 @@ static void dispatch(struct listener *ls, struct state *st, const uint8_t *frame
 		uint64_t dest = frame_dest(frame);
 		for (unsigned i = 0; i < ls->cfg.n_streams; ++i) {
 			struct input *in = &st->in[i];
-			if (in->state != L_NONE && pdu.stream_id == in->stream_id && dest == in->dest_mac) {
+			if (!(excluded & (1u << i)) && in->state != L_NONE && pdu.stream_id == in->stream_id && dest == in->dest_mac) {
 				pdu_in(ls, in, &pdu, now);
 			}
 		}
@@ -570,8 +722,38 @@ static void dispatch(struct listener *ls, struct state *st, const uint8_t *frame
 	uint64_t dest = frame_dest(frame);
 	for (unsigned i = 0; i < ls->cfg.n_streams; ++i) {
 		struct input *in = &st->in[i];
-		if (in->state != L_NONE && h.stream_id == in->stream_id && dest == in->dest_mac) {
+		if (!(excluded & (1u << i)) && in->state != L_NONE && h.stream_id == in->stream_id && dest == in->dest_mac) {
 			pdu_other(ls, in, h.seq, now);
+		}
+	}
+}
+
+static void dispatch(struct listener *ls, struct state *st, const uint8_t *frame, size_t len, int64_t now, bool from_xsk)
+{
+	dispatch_kept(ls, st, frame, len, now, from_xsk, 0);
+}
+
+// A binding update does not own the shared receive queues. Keep every PDU
+// for unchanged inputs, including fanout inputs with the same destination
+// and stream ID. Only changed inputs must exclude pre-binding PDUs from
+// their new counters and timeline. CRF still crosses the XSK handoff once.
+static void binding_backlog(struct listener *ls, struct state *st, int fd, struct xsk *xs,
+                            int64_t now, unsigned changed)
+{
+	uint8_t frame[FRAME_BYTES];
+	ssize_t got;
+	while ((got = recv(fd, frame, sizeof frame, MSG_DONTWAIT)) > 0) {
+		dispatch_kept(ls, st, frame, (size_t)got, now, false, changed);
+	}
+	if (xs != NULL) {
+		const uint8_t *f[64];
+		size_t l[64];
+		unsigned n;
+		while ((n = xsk_rx_peek(xs, f, l, 64)) > 0) {
+			for (unsigned j = 0; j < n; j++) {
+				dispatch_kept(ls, st, f[j], l[j], now, true, changed);
+			}
+			xsk_rx_release(xs, n);
 		}
 	}
 }
@@ -612,6 +794,8 @@ static void *listener_main(void *arg)
 		live_update(ls, &st);
 		return NULL;
 	}
+	ls->filter->ifindex = ifindex;
+	atomic_store(&ls->filter->fd, fd);
 	for (unsigned i = 0; i < c->n_streams; ++i) {
 		st.in[i].rep.milan.valid = MILAN_SI_VALID;  // this thread counts all ten (media.h)
 	}
@@ -650,29 +834,10 @@ static void *listener_main(void *arg)
 		// moved back since (a gPTP step): it is due now
 		if (now >= next_check || next_check - now > CHECK_NS) {
 			next_check = now + CHECK_NS;
-			if (follow(ls, &st, fd, ifindex)) {
-				uint64_t macs[MILAN_MEDIA_MAX_AAF];
-				unsigned nm = 0;
-				for (unsigned i = 0; i < c->n_streams; ++i) {
-					if (st.in[i].state != L_NONE) {
-						macs[nm++] = st.in[i].dest_mac;
-					}
-				}
-				set_filter_macs(fd, macs, nm);
-				// what the socket holds from before is not these bindings' to count
-				while (recv(fd, frame[0], FRAME_BYTES, MSG_DONTWAIT) > 0) {
-				}
-				if (xs != NULL) {
-					const uint8_t *f[64];
-					size_t l[64];
-					unsigned n;
-					while ((n = xsk_rx_peek(xs, f, l, 64)) > 0) {
-						// An AAF rebind must not discard the CRF input's queued frames.
-						for (unsigned j = 0; j < n; j++)
-							if (c->crf_others) crf_rx_post_frame(c->crf_others, f[j], l[j], now);
-						xsk_rx_release(xs, n);
-					}
-				}
+			unsigned changed = follow(ls, &st);
+			if (changed) {
+				filter_post(ls, &st);
+				binding_backlog(ls, &st, fd, xs, now, changed);
 				live_update(ls, &st);
 			}
 		}
@@ -763,7 +928,6 @@ static void *listener_main(void *arg)
 		}
 	}
 	xsk_close(xs);
-	close(fd);
 	return NULL;
 }
 
@@ -785,6 +949,8 @@ int listener_start(struct listener *ls, const struct listener_cfg *cfg)
 	if (sum > cfg->out->cfg.channels) {
 		return EINVAL;
 	}
+	int rc = filter_start(ls);
+	if (rc != 0) return rc;
 	pthread_attr_t attr;
 	pthread_attr_init(&attr);
 	pthread_attr_setstacksize(&attr, 256u * 1024u);
@@ -800,8 +966,9 @@ int listener_start(struct listener *ls, const struct listener_cfg *cfg)
 		CPU_SET(cfg->cpu, &set);
 		pthread_attr_setaffinity_np(&attr, sizeof set, &set);
 	}
-	int rc = pthread_create(&ls->thread, &attr, listener_main, ls);
+	rc = pthread_create(&ls->thread, &attr, listener_main, ls);
 	pthread_attr_destroy(&attr);
+	if (rc != 0) filter_stop(ls);
 	return rc;
 }
 
@@ -809,4 +976,5 @@ void listener_stop(struct listener *ls)
 {
 	atomic_store(&ls->stop, true);
 	pthread_join(ls->thread, NULL);
+	filter_stop(ls);
 }

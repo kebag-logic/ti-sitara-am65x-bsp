@@ -1,0 +1,51 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+
+case "$1" in
+start) ;;
+stop) exit 0 ;;
+*) echo "Usage: $0 {start|stop}" >&2; exit 1 ;;
+esac
+
+# Provisioning has already installed the effective interfaces file. S40 owns
+# IP configuration. Only advance a port whose profile permits an early open.
+[ -r /etc/avb/avb.env ] && . /etc/avb/avb.env
+[ "${AVB_INTERFACE:-eth0}" = eth0 ] || exit 0
+[ -e /proc/device-tree/bus@f0000/ethernet@8000000/ti,tx-dma-strict-priority ] || exit 0
+echo deferred > /run/avb.boot || exit 1
+[ -d /sys/class/net/eth0 ] || exit 0
+# The gate belongs to ndo_open, including an open issued by a stanza.
+# A mixed image must report the missing driver contract before ordinary setup.
+if ! read -r gate mask < /sys/class/net/eth0/avb_policy || [ "$gate" != held ]; then
+	echo failed > /run/avb.boot
+	echo "S05avb-link: strict MAC is not held at probe" >&2
+	exit 1
+fi
+# A simple static or DHCP profile needs only L3 setup at S40. Defer custom
+# hooks, MAC settings, includes and manual interfaces to their own ifup.
+for hook in /etc/network/if-pre-up.d/*; do
+	[ -x "$hook" ] || continue
+	case "${hook##*/}" in avb-pause|wait_iface) ;; *) exit 0 ;; esac
+done
+awk '
+	/^[[:space:]]*(#|$)/ { next }
+	$1 == "auto" && NF == 2 && ($2 == "lo" || $2 == "eth0") {
+		if ($2 == "eth0") auto_eth++
+		next
+	}
+	$1 == "iface" && NF == 4 && $3 == "inet" {
+		if ($2 == "lo" && $4 == "loopback") { static_eth = 0; next }
+		if ($2 == "eth0" && ($4 == "static" || $4 == "dhcp")) {
+			eth++
+			static_eth = ($4 == "static")
+			next
+		}
+	}
+	static_eth && NF == 2 && $1 ~ /^(address|netmask|gateway|broadcast|network)$/ { next }
+	{ unknown = 1; exit }
+	END { exit (unknown || auto_eth != 1 || eth != 1) }
+' /etc/network/interfaces || exit 0
+IFS= read -r flags < /sys/class/net/eth0/flags || exit 1
+[ $((flags & 1)) -eq 0 ] || exit 0
+exec /etc/init.d/S95avb prepare-boot

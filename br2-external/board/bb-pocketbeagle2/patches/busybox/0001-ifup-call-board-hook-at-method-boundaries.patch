@@ -1,0 +1,36 @@
+ifup: allow a board to commit or revoke link admission around a method
+
+Run the optional hook after every pre-up guard and before a DHCP client
+can transmit. A method or post-up failure revokes admission before ifup
+returns. Use the same stanza environment and no-act handling as hooks.
+
+--- a/networking/ifupdown.c
++++ b/networking/ifupdown.c
+@@ -1203,13 +1203,24 @@
+ 
+ static int iface_up(struct interface_defn_t *iface)
+ {
++	static char prepare[] = "/etc/network/if-method prepare";
++	static char complete[] = "/etc/network/if-method complete";
++	static char abort_up[] = "/etc/network/if-method abort";
++	int have_hook = (access("/etc/network/if-method", X_OK) == 0);
++
+ 	if (!iface->method->up(iface, check)) return -1;
+ 	set_environ(iface, "start", "pre-up");
+-	if (!execute_all(iface, "pre-up")) return 0;
+-	if (!iface->method->up(iface, doit)) return 0;
++	if (!execute_all(iface, "pre-up")) goto failed;
++	if (have_hook && !doit(prepare)) goto failed;
++	if (!iface->method->up(iface, doit)) goto failed;
+ 	set_environ(iface, "start", "post-up");
+-	if (!execute_all(iface, "up")) return 0;
++	if (!execute_all(iface, "up")) goto failed;
++	if (have_hook && !doit(complete)) goto failed;
+ 	return 1;
++ failed:
++	if (have_hook)
++		doit(abort_up);
++	return 0;
+ }
+ 
+ static int iface_down(struct interface_defn_t *iface)

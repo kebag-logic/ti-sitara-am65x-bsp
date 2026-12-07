@@ -6,9 +6,27 @@ The device tree contains `eee-broken-100tx` and `eee-broken-1000t` on the DP8386
 
 `res/tdm8-pb2/check-ethcap-dtb.sh` rejects a missing property or wrong PHY. `validation/pb2-tsn/test-linkpol-dt.py` includes negative fixtures.
 
-A pre-up hook disables PAUSE before networking starts. The runtime link check confirms MAC policy, PHY advertisement, and EEE state.
+On the ethcap boot, S05avb-link installs the strict TX layout, opens eth0 held, and programs RX rules while the PHY trains.
 
-Run `avb-link.sh check` after the link settles. Any failed policy check requires investigation; the diagnostic does not automatically roll back the root slot.
+With an automatic static IPv4 or DHCP profile, S40 adds the IP configuration to the prepared port.
+
+Profiles with custom pre-up commands or MAC settings retain their ifup order.
+
+The shaper programs the attached PHY.
+
+At attach the PHY can briefly advertise PAUSE.
+
+Its steady-state advertisement must have both PAUSE bits clear and EEE disabled.
+
+S95avb checks the local PHY registers before starting the stack.
+
+A failed read or a failed policy check takes eth0 down.
+
+If the check fails after an early start, S95 stops the bridge and gPTP before S99bootgood checks the slot.
+
+With no carrier the local checks still run, and the USB gadget and controller endpoint can start.
+
+Run `avb-link.sh check` with carrier to collect the partner registers as well.
 
 `milan-phyreg` reads Clause 22 and indirect MMD registers. It checks for interference with PHY-driver accesses and rejects inconsistent reads.
 

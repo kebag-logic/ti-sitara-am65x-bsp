@@ -1,0 +1,205 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# PB2 ethcap boot. Keep PID 1 and daemon launchers on their inherited CPU.
+cd /etc/init.d || exit 1
+
+boot_diag=0
+"${AVB_DIAG_BIN:-/usr/sbin/avb-diag}" enabled && boot_diag=1
+
+# Kernel uptime survives the RTC step during coldplug. Each event is a single
+# append, including for overlapping children. No daemon inherits a log fd.
+event() {
+	[ "$boot_diag" = 1 ] || return 0
+	read -r uptime _ < /proc/uptime && printf '%s %s\n' "$uptime" "$*" >> /run/rcS.events
+}
+
+step() {
+	event begin "$@"
+	"$@"
+	rc=$?
+	event "end=$rc" "$@"
+	[ "$rc" = 0 ] && return 0
+	echo "rcS: $* exited $rc" >&2
+	return "$rc"
+}
+
+# Preserve BusyBox's extension convention, including sourced .sh scripts.
+ordinary() {
+	case "$1" in
+	*.sh) (file=$1; trap - INT QUIT TSTP; set -- start; . "./$file") ;;
+	*) "./$1" start ;;
+	esac
+}
+
+inhibit() {
+	port_ok=0
+	failed=1
+	echo failed > /run/avb.boot
+	step ./S95avb nostack "boot dependency failed" || :
+	[ ! -d /sys/class/net/eth0 ] || step ip link set eth0 down || :
+}
+
+place_port() {
+	[ "$port_ok" != 1 ] || step ./S07avb-early layout || port_ok=0
+}
+
+port_gate() {
+	if [ "$port_ok" = 1 ] && ! step ./S07avb-early ready; then
+		# The boot gate permits management IP after a bridge-only failure. Its
+		# pre-up hook checks admission again, and S95 retains the failed start.
+		failed=1
+		if [ "$(cat /run/avb.boot 2>/dev/null)" != starting ] ||
+		   ! /usr/sbin/avb-shaper.sh admitted; then
+			port_ok=0
+		fi
+	fi
+	if [ "$port_ok" != 1 ]; then
+		inhibit
+		# USB management still needs sessions when the port branch failed.
+		step ./S51cgroups start || failed=1
+	fi
+}
+
+# Added packages keep their SysV position. On ethcap the same placement and
+# admission gates also protect custom profiles on this serial path.
+serial() {
+	firewall_ok=1
+	failed=0
+	port_ok=1
+	for script in S??*; do
+		[ -f "$script" ] || continue
+		if [ "${1:-}" = strict ]; then
+			case "$script" in
+			S07avb-early) place_port; port_gate; continue ;;
+			S02provision|S05avb-link|S41ptp0prio|S51cgroups)
+				step ordinary "$script" || inhibit; continue ;;
+			S35nftables)
+				step ordinary "$script" || { firewall_ok=0; inhibit; }; continue ;;
+			S40network|S99zz-control-relay) [ "$port_ok" = 1 ] || continue ;;
+			S50sshd)
+				[ "$firewall_ok" = 1 ] || continue
+				step /usr/sbin/avb-cgroup.sh exec-required sessions ./S50sshd start || failed=1
+				continue ;;
+			S95avb)
+				[ "$port_ok" = 1 ] || continue
+				step ordinary "$script" || { port_ok=0; failed=1; }; continue ;;
+			esac
+		fi
+		step ordinary "$script" || failed=1
+	done
+	exit "$failed"
+}
+
+[ -e /proc/device-tree/bus@f0000/ethernet@8000000/ti,tx-dma-strict-priority ] || serial
+# Respect extra packages' declared positions. Only reorder the known prefix.
+for script in S[0-5]?*; do
+	[ -f "$script" ] || continue
+	case "$script" in
+	S00hostname|S01seedrng|S01syslogd|S02klogd|S02provision|S02sysctl|S04watchdog|\
+	S05avb-link|S05growrootfs|S06usb_gadgets|S07avb-early|S10udevd|S11modules|\
+	S30dbus-daemon|S35nftables|S40network|S41ptp0prio|S49ntp|S50crond|S50sshd|S51cgroups) ;;
+	*) echo "rcS: preserving serial order for $script"; serial strict ;;
+	esac
+done
+
+provision=/usr/sbin/bridge-provision.sh
+failed=0
+port_ok=1
+# /data is mounted by inittab. Publish owner identity and the effective
+# interfaces file before either consumer reads them. SSH keys can take longer.
+if step "$provision" identity && step "$provision" network; then
+	step taskset -c 1 ./S05avb-link start &
+	port_pid=$!
+	step taskset -c 2 ./S99usb_gadgets early-bind &
+	usb_pid=$!
+else
+	port_ok=0
+	failed=1
+fi
+
+# CPU3 does one-shot work. udevd, dbus, watchdog and the logger inherit CPU0.
+(
+	step taskset -c 3 ./S01seedrng start &&
+	step taskset -c 3 "$provision" keys
+) &
+	keys_pid=$!
+step ./S00hostname start || failed=1
+step ./S01syslogd start || failed=1
+step ./S02klogd start || failed=1
+step ./S04watchdog start || failed=1
+step ./S02sysctl start || failed=1
+
+# The gadget helper settles udev before binding. Trigger coldplug only after
+# it returns. A broken or disconnected Ethernet port cannot hold up USB.
+if [ -n "${usb_pid:-}" ]; then
+	wait "$usb_pid" || { port_ok=0; failed=1; }
+fi
+step ./S30dbus-daemon start || failed=1
+firewall_ok=1
+step ./S35nftables start || { firewall_ok=0; port_ok=0; failed=1; }
+if [ -n "${port_pid:-}" ]; then
+	wait "$port_pid" || { port_ok=0; failed=1; }
+fi
+keys_ok=1
+wait "$keys_pid" || { keys_ok=0; failed=1; }
+# CPTS, CPSW, the UDC and their IRQs already exist on the ethcap.
+# Start udevd in its steady cgroup so newly forked coldplug workers inherit
+# CPU0 and the initial layout sweep never races a short-lived udev worker.
+place_port
+fast=0
+set -- /etc/modules-load.d/*.conf
+if [ "$port_ok" = 1 ] && [ -e /data/.growrootfs.done ] && [ ! -e "$1" ] &&
+   [ "$(cat /run/avb.boot 2>/dev/null)" = prepared ]; then
+	fast=1
+	step ./S07avb-early admit || port_ok=0
+fi
+if [ "$port_ok" = 1 ]; then
+	step /usr/sbin/avb-cgroup.sh exec-required system ./S10udevd queued || port_ok=0
+else
+	step ./S10udevd queued || failed=1
+fi
+
+finish_coldplug() {
+	step ./S10udevd settle && step ./S11modules start
+}
+
+# On a fresh card, keep partition growth after settle and before AVB
+# persistent writes. Configured modules and custom ifup hooks keep their
+# original coldplug dependency too.
+if [ "$fast" = 1 ]; then
+	port_gate
+	finish_coldplug || inhibit
+else
+	finish_coldplug || port_ok=0
+	step ./S05growrootfs start || failed=1
+	port_gate
+fi
+if [ "$port_ok" = 1 ]; then
+	step ./S40network start || failed=1
+fi
+
+# S40 has installed any owner-specified listen addresses. Reap all launchers
+# before the final cgroup sweep. The SSH listener is born in sessions.
+if [ "$keys_ok" = 1 ] && [ "$firewall_ok" = 1 ]; then
+	step /usr/sbin/avb-cgroup.sh exec-required sessions ./S50sshd start &
+	ssh_pid=$!
+fi
+step ./S49ntp start || failed=1
+step ./S50crond start || failed=1
+if [ -n "${ssh_pid:-}" ]; then wait "$ssh_pid" || failed=1; fi
+if ! step ./S51cgroups start; then inhibit; fi
+
+# Keep the release's late verification, bootgood verdict and gadget fallback.
+for script in S[6-9]?*; do
+	[ -f "$script" ] || continue
+	case "$script" in
+	S95avb)
+		[ "$port_ok" = 1 ] || continue
+		step ordinary "$script" || { port_ok=0; failed=1; } ;;
+	S99zz-control-relay)
+		[ "$port_ok" = 1 ] || continue
+		step ordinary "$script" || failed=1 ;;
+	*) step ordinary "$script" || failed=1 ;;
+	esac
+done
+exit "$failed"

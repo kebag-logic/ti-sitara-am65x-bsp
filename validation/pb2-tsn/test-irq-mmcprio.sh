@@ -42,7 +42,8 @@ tree() { # [with the card's interrupt: 1]
 }
 printf '#!/bin/sh\necho "$*" >> "%s/chrt.log"\n' "$T" > "$T/chrt" && chmod +x "$T/chrt"
 run() { # <env file> <step>: its exit code, its output in $T/out
-	AVB_ENV="$1" AVB_PROC="$T/proc" AVB_CHRT="$T/chrt" AVB_SYSFS="$T/sys" sh "$IRQ" "$2" > "$T/out" 2>&1
+	AVB_ENV="$1" AVB_PROC="$T/proc" AVB_CHRT="$T/chrt" AVB_SYSFS="$T/sys" AVB_RUN_DIR="$T/run" AVB_S95="$T/no-S95avb" \
+		sh "$IRQ" "$2" > "$T/out" 2>&1
 }
 printf '%s\n' "AVB_IRQ_MATCH='8000000\\.ethernet\$'" "AVB_USB_IRQ_MATCH='dwc3|xhci-hcd'" AVB_USB_IRQ_CPU=3 \
 	AVB_USB_IRQ_PRIO=0 AVB_USB_NET=usb0 > "$T/avb.env"

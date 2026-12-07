@@ -257,7 +257,7 @@ check "an update replaces the earlier default entity_name with the model's own, 
 sleep 3
 check "the model's own name saved again, under the new ID" \
 	"$(python3 -I "$HERE/klj3.py" newest "$JB" "$DEFAULT" > "$TMP/newest6.log" 2>&1 &&
-	   grep -q "model 00$(echo "$NEW" | tr A-F a-f)," "$TMP/newest6.log"; echo $?)" "$(cat "$TMP/newest6.log")"
+	   grep -q "model $(echo "$NEW" | tr A-F a-f)," "$TMP/newest6.log"; echo $?)" "$(cat "$TMP/newest6.log")"
 kill -9 "$CB"; wait "$CB" 2>/dev/null || true
 start_b
 sleep 1

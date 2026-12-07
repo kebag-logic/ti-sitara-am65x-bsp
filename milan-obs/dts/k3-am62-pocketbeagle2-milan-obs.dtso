@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+/*
+ * milan-obs: the outside observer's region as a reserved-memory node of its
+ * own. Optional: without it milan-obs uses the same 2 MiB, the top of the
+ * M4F's carve-out (memory@9cc00000, 14 MiB, already no-map in every
+ * PocketBeagle 2 device tree), so the /data switch alone enables the observer
+ * and no boot file changes. With it the M4F's carve-out ends below the
+ * region, so no M4F firmware load can land in the rings, and the region is
+ * named in /proc/device-tree, where milan-obs looks first.
+ *
+ * Not applied by default. Applying it changes the boot chain: copy the
+ * .dtbo next to the DTB and add "fdtoverlays <path>.dtbo" to the boot entry
+ * in extlinux.conf.
+ */
+/dts-v1/;
+/plugin/;
+
+&mcu_m4fss_memory_region {
+	reg = <0x00 0x9cc00000 0x00 0xc00000>;
+};
+
+&{/reserved-memory} {
+	milan_obs_region: milan-obs@9d800000 {
+		compatible = "kebag,milan-obs";
+		reg = <0x00 0x9d800000 0x00 0x200000>;
+		no-map;
+	};
+};

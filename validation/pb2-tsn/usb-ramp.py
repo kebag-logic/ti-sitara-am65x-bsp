@@ -14,7 +14,7 @@ The same check on Linux and on Windows, for a soak of the board's USB audio path
         --backend sounddevice   (default on Windows; WASAPI exclusive mode there, no mixer, no conversion)
         --backend alsa          (Linux: aplay and arecord on the card's hw device, no PortAudio needed)
         --device NAME           a part of the device's name (sounddevice), or the ALSA card's id (alsa)
-        --channels 24 --rate 48000
+        --channels 32 --rate 48000
 
 The ramp: frame n carries, on channel c, the 32-bit value (n mod W) * C + c, W = 2^32 / C (ramplib.py's, shift 0).
 A path that is bit-exact returns every frame unchanged, in order, once. The check skips the leading silence (the
@@ -262,7 +262,7 @@ def main():
     r = sub.add_parser("run")
     r.add_argument("--seconds", type=float, default=60.0)
     r.add_argument("--tail", type=float, default=2.0, help="seconds recorded after the ramp ends (the latency)")
-    r.add_argument("--channels", type=int, default=24)
+    r.add_argument("--channels", type=int, default=32)
     r.add_argument("--rate", type=int, default=48000)
     r.add_argument("--device")
     r.add_argument("--backend", choices=("sounddevice", "alsa"),

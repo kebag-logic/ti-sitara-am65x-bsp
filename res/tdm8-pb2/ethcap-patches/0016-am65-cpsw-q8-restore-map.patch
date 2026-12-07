@@ -1,0 +1,75 @@
+Restore the reserved Q8 TX FIFO map across port and qdisc lifetimes.
+
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -1611,6 +1611,8 @@
+ 	if (ret)
+ 		goto error_cleanup;
+ 
++	am65_cpsw_q8_restore(port);
++
+ 	/* restore vlan configurations */
+ 	vlan_for_each(ndev, cpsw_restore_vlans, port);
+ 
+--- a/drivers/net/ethernet/ti/am65-cpsw-qos.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-qos.c
+@@ -38,6 +38,19 @@
+ 	return q8_layout;
+ }
+ 
++#define AM65_CPSW_Q8_TX_PRI_MAP 0x75436210
++
++/* The CPSW power domain may lose PN_TX_PRI_MAP when the last port stops.
++ * Restore after common_open and on carrier return, independently of whether
++ * userspace reinstalls mqprio. Q8 reserves this layout even without a qdisc.
++ */
++void am65_cpsw_q8_restore(struct am65_cpsw_port *port)
++{
++	if (q8_layout)
++		writel(AM65_CPSW_Q8_TX_PRI_MAP,
++		       port->port_base + AM65_CPSW_PN_REG_TX_PRI_MAP);
++}
++
+ static bool am65_cpsw_q8_valid(const struct tc_mqprio_qopt *qopt)
+ {
+ 	static const u16 offset[8] = { 0, 1, 2, 4, 5, 6, 3, 7 };
+@@ -280,8 +293,9 @@
+ 	am65_cpsw_tx_pn_shaper_reset(port);
+ 	netdev_reset_tc(ndev);
+ 
+-	/* Reset all Queue priorities to 0 */
+-	writel(0, port->port_base + AM65_CPSW_PN_REG_TX_PRI_MAP);
++	/* A qdisc teardown must not discard the reserved Q8 hardware layout. */
++	writel(q8_layout ? AM65_CPSW_Q8_TX_PRI_MAP : 0,
++	       port->port_base + AM65_CPSW_PN_REG_TX_PRI_MAP);
+ 
+ 	am65_cpsw_iet_change_preemptible_tcs(port, 0);
+ }
+@@ -1489,6 +1503,7 @@
+ {
+ 	struct am65_cpsw_port *port = am65_ndev_to_port(ndev);
+ 
++	am65_cpsw_q8_restore(port);
+ 	port->qos.link_speed = link_speed;
+ 	am65_cpsw_tx_pn_shaper_apply(port);
+ 	am65_cpsw_iet_link_state_update(ndev);
+--- a/drivers/net/ethernet/ti/am65-cpsw-qos.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-qos.h
+@@ -100,6 +100,7 @@
+ 
+ #if IS_ENABLED(CONFIG_TI_AM65_CPSW_QOS)
+ bool am65_cpsw_q8_layout(void);
++void am65_cpsw_q8_restore(struct am65_cpsw_port *port);
+ int am65_cpsw_qos_ndo_setup_tc(struct net_device *ndev, enum tc_setup_type type,
+ 			       void *type_data);
+ void am65_cpsw_qos_link_up(struct net_device *ndev, int link_speed);
+@@ -109,6 +110,9 @@
+ void am65_cpsw_iet_commit_preemptible_tcs(struct am65_cpsw_port *port);
+ void am65_cpsw_iet_common_enable(struct am65_cpsw_common *common);
+ #else
++static inline void am65_cpsw_q8_restore(struct am65_cpsw_port *port)
++{ }
++
+ static inline bool am65_cpsw_q8_layout(void)
+ { return false; }
+ 

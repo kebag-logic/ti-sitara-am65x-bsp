@@ -1,25 +1,13 @@
 #!/bin/sh
 
-# Usage: S95avb {start|stop|restart|status}.
+# Usage: S95avb {start|stop|restart|status|nostack [why]}.
 # Requires root, the Ethernet device and /etc/avb/avb.env.
 # Starts the configured AVB stack; status prints service diagnostics.
 
-# AVB / Milan bring-up on the PocketBeagle 2 Ethernet Cap (issue #6), in the
-# order the hardware needs it:
-#   1. the CPSW and USB interrupts onto their CPUs             (avb-irq.sh pin),
-#      and after the shaper, the NAPI threads onto theirs     (avb-irq.sh napi)
-#   2. VLAN, priority map and class A/B shaper, and the link
-#      policy (100/1000 full only, flow control off); this may take
-#      eth0 down and up once, so it runs before gPTP           (avb-shaper.sh)
-#      then each frame's traffic class by EtherType, and the
-#      control multicast onto RX flows of their own           (avb-prio.sh)
-#      then the link policy read back from the PHY: a FAIL is
-#      logged loudly and kept, the start goes on               (avb-link.sh check)
-#   3. stream multicast to the host port                       (allmulticast)
-#   4. gPTP: flexptpd on the CPTS clock                        (avb-gptp.sh)
-#   5. the stack named by AVB_STACK
-# Settings: /etc/avb/avb.env. Without eth0 (any label but "ethcap") it logs one
-# line and does nothing, so the TDM8 labels are unaffected.
+# S05avb-link prepares the port and S07avb-early starts the stack after the
+# USB gadget. rcS runs all scripts even after a failure. Keep the outcome
+# until the ordinary start so neither ifup nor S95 retries a failed policy.
+BOOT_STATE=/run/avb.boot
 
 ENV_FILE=/etc/avb/avb.env
 AVB_INTERFACE=eth0
@@ -32,6 +20,16 @@ AVB_PRIO=yes
 BRIDGE=/usr/sbin/milan-bridge.sh
 
 have_if() { [ -d "/sys/class/net/$AVB_INTERFACE" ]; }
+
+# no eth0: a TDM8 label, nothing to do; or, with the ethcap device tree, a
+# failed CPSW probe (a refused DMA channel configuration: dmesg)
+no_port() {
+	if [ -e /proc/device-tree/bus@f0000/ethernet@8000000/ti,tx-dma-strict-priority ]; then
+		echo "S95avb: no $AVB_INTERFACE although the ethcap device tree has it: the CPSW probe failed (dmesg)" >&2
+		return 1
+	fi
+	echo "S95avb: no $AVB_INTERFACE (not the ethcap label), nothing to do"
+}
 
 stack() { # start|stop|status
 	case "$AVB_STACK" in
@@ -52,46 +50,130 @@ stack() { # start|stop|status
 	esac
 }
 
+prepare_queues() {
+	if [ "$AVB_PRIO" != yes ] && [ -e /proc/device-tree/bus@f0000/ethernet@8000000/ti,tx-dma-strict-priority ]; then
+		echo "S95avb: the strict ethcap port requires AVB_PRIO=yes" >&2
+		return 1
+	fi
+	/usr/sbin/avb-shaper.sh queues
+}
+
+classify_port() {
+	prepare_queues || return 1
+	if [ "$AVB_PRIO" = yes ]; then
+		/usr/sbin/avb-prio.sh start || return 1
+	fi
+}
+
+port_failed() {
+	echo "S95avb: $AVB_INTERFACE policy failed, taking the port down" >&2
+	ip link set "$AVB_INTERFACE" down
+	return 1
+}
+
+check_port() {
+	/usr/sbin/avb-shaper.sh verify && /usr/sbin/avb-link.sh check
+}
+
+attach_port() {
+	/usr/sbin/avb-shaper.sh attach || return 1
+	if [ "$AVB_ALLMULTI" = yes ]; then
+		ip link set "$AVB_INTERFACE" allmulticast on || return 1
+	fi
+}
+
+admit_port() {
+	IFS= read -r open_id < "/sys/class/net/$AVB_INTERFACE/avb_open_id" || return 1
+	[ -z "${AVB_OPEN_ID:-}" ] || [ "$AVB_OPEN_ID" = "$open_id" ] || return 1
+	# ndo_open has published the final queue IDs but the MAC is disabled.
+	# napi places and reads back each CPU and scheduler. The driver
+	# rechecks ALE allocation and applies CBS at the speed phylink finds.
+	/usr/sbin/avb-irq.sh napi || {
+		echo "S95avb: NAPI threads not placed: no AVB stack" >&2
+		return 1
+	}
+	check_port && /usr/sbin/avb-shaper.sh admit "$open_id"
+}
+
+prepare_boot() {
+	echo failed > "$BOOT_STATE" || return 1
+	# Only S05 enters here, on a fresh strict open. Start copper training
+	# while the host and external ports are disabled. RX filter insertion
+	# and the later CPU handoff can take place during training.
+	prepare_queues && attach_port && /usr/sbin/avb-link.sh train &&
+		/usr/sbin/avb-prio.sh start && /usr/sbin/avb-link.sh check ||
+		{ port_failed; return 1; }
+	echo prepared > "$BOOT_STATE"
+}
+
 start() {
 	if ! have_if; then
-		echo "S95avb: no $AVB_INTERFACE (not the ethcap label), nothing to do"
-		return 0
+		no_port
+		return
 	fi
 	# out of a login's cgroup first, if start was typed in one: what follows
 	# would run on CPU 0 alone (avb-cgroup.sh)
 	/usr/sbin/avb-cgroup.sh daemons $$ || return 1
-	/usr/sbin/avb-irq.sh pin
-	/usr/sbin/avb-shaper.sh start || return 1
-	# the traffic order (docs/traffic-priority.md); without it every untagged
-	# frame keeps its sender's priority and rides RX flow 1
-	if [ "$AVB_PRIO" = yes ]; then
-		/usr/sbin/avb-prio.sh start || { echo "S95avb: Q8 steering failed" >&2; return 1; }
+	# the interrupts, and usb0's control relay once the gadget is up (before
+	# it is, pin defers it and S99usb_gadgets runs pin again): a relay that
+	# cannot be placed is put back as it was (avb-irq.sh usbnet), and no stack
+	if [ "$1" = early ] || [ "$1" = early-admitted ]; then
+		# The gadget is bound and the layout step placed its control relay.
+		[ "$(cat "${AVB_RUN_DIR:-/run/avb}/relay" 2>/dev/null)" = placed ] ||
+			{ echo "S95avb: early USB relay placement missing or refused" >&2; return 1; }
+	else
+		/usr/sbin/avb-irq.sh pin || { echo "S95avb: usb0's control relay not placed (avb-irq.sh pin): no AVB stack" >&2; return 1; }
 	fi
-	# no flow control, no EEE (docs/link-policy.md): /run/avb/link-check
-	/usr/sbin/avb-link.sh check ||
-		echo "S95avb: LINK POLICY FAIL on $AVB_INTERFACE: flow control or EEE (/run/avb/link-check)" >&2
-	# after the shaper, which may recreate the TX channels
-	/usr/sbin/avb-irq.sh napi
-	if [ "$AVB_ALLMULTI" = yes ]; then
-		ip link set "$AVB_INTERFACE" allmulticast on
+	case "$1" in
+	early|prepared) admit_port ;;
+	early-admitted) /usr/sbin/avb-shaper.sh admitted && /usr/sbin/avb-irq.sh napi-verify ;;
+	ifup) check_port && /usr/sbin/avb-shaper.sh admitted && /usr/sbin/avb-irq.sh napi-verify ;;
+	manual-ifup)
+		# A manual stanza owns IFF_UP. Do not open a port it left down.
+		IFS= read -r flags < "/sys/class/net/$AVB_INTERFACE/flags" &&
+			[ $((flags & 1)) -ne 0 ] && check_port && /usr/sbin/avb-shaper.sh admitted &&
+			/usr/sbin/avb-irq.sh napi-verify ;;
+	*)
+		if [ -e "/sys/class/net/$AVB_INTERFACE/avb_policy" ] && /usr/sbin/avb-shaper.sh admitted; then
+			check_port && /usr/sbin/avb-irq.sh napi-verify
+		else
+			classify_port && attach_port && admit_port
+		fi ;;
+	esac || { port_failed; return 1; }
+	if ! /usr/sbin/avb-gptp.sh start || ! stack start; then
+		nostack "service start failed"
+		return 1
 	fi
-	/usr/sbin/avb-gptp.sh start || return 1
-	stack start
 }
 
 stop() {
 	have_if || return 0
 	stack stop
 	/usr/sbin/avb-gptp.sh stop
+	# Closing the gated MAC revokes admission before removing live policy.
+	[ ! -e "/sys/class/net/$AVB_INTERFACE/avb_policy" ] || ip link set "$AVB_INTERFACE" down || return 1
 	ip link set "$AVB_INTERFACE" allmulticast off
 	/usr/sbin/avb-prio.sh stop
 	/usr/sbin/avb-shaper.sh stop
 }
 
+# Fail closed after the start: the Milan bridge and gPTP stopped, the rest
+# (the shaper, the traffic order, the interrupts) left as they are. avb-irq.sh
+# usbnet calls it when usb0's control relay is refused, also late, once the
+# gadget comes up at S99usb_gadgets after this start; with gPTP and the
+# bridge gone, S99bootgood marks no slot good.
+nostack() { # [why]
+	have_if || return 0
+	echo "S95avb: ${1:-a required step failed}: no AVB stack (the bridge and gPTP stopped)" >&2
+	logger -t S95avb -p daemon.err "${1:-a required step failed}: no AVB stack (the bridge and gPTP stopped)" 2>/dev/null
+	stack stop
+	/usr/sbin/avb-gptp.sh stop
+}
+
 status() {
 	if ! have_if; then
-		echo "S95avb: no $AVB_INTERFACE (not the ethcap label)"
-		return 0
+		no_port
+		return
 	fi
 	echo "--- interrupts ---"
 	/usr/sbin/avb-irq.sh status
@@ -109,13 +191,102 @@ status() {
 	stack status
 }
 
+# BusyBox writes ifstate only after the method, stanza commands and hooks
+# all succeed. The pre-up hook alone cannot certify completion.
+boot_start() {
+	state=normal
+	if [ -e "$BOOT_STATE" ]; then
+		IFS= read -r state < "$BOOT_STATE" || state=failed
+	fi
+	case "$state" in
+	deferred|ifup|manual-ifup)
+		[ "$state" != deferred ] && grep -qs '^eth0=.' /run/ifstate || {
+			echo "S95avb: eth0 ifup did not complete" >&2
+			port_failed
+			return 1
+		}
+		start "$state" ;;
+	prepared|normal) start "$state" ;;
+	started)
+		check_port && /usr/sbin/avb-shaper.sh admitted &&
+			/usr/sbin/avb-irq.sh napi-verify && return 0
+		nostack "late port check failed"
+		port_failed ;;
+	*) echo "S95avb: early AVB setup failed; see boot log" >&2; return 1 ;;
+	esac
+}
+
+# BusyBox runs this after all pre-up commands and run-parts guards, before
+# the method (including DHCP). A runtime ifup has no boot receipt to consume.
+record_if_booting() {
+	[ ! -e "$BOOT_STATE" ] || echo "$1" > "$BOOT_STATE"
+}
+
+prepare_ifup() {
+	case "$(cat "$BOOT_STATE" 2>/dev/null)" in
+	starting|started) /usr/sbin/avb-shaper.sh admitted; return ;;
+	prepared) return 0 ;; # S95 owns placement on the late-gadget path
+	""|deferred|ifup|manual-ifup) ;;
+	*) return 1 ;;
+	esac
+	if /usr/sbin/avb-shaper.sh admitted; then
+		check_port && /usr/sbin/avb-irq.sh napi-verify
+		return
+	fi
+	classify_port || return 1
+	case "${METHOD:-}" in
+	static|dhcp)
+		if [ -n "${IF_HWADDRESS:-}" ]; then
+			read -r family address <<-EOF
+			$IF_HWADDRESS
+			EOF
+			[ "$family" = ether ] && ip link set "$AVB_INTERFACE" address "$address" || return 1
+		fi
+		attach_port && admit_port && record_if_booting ifup ;;
+	*) record_if_booting manual-ifup ;;
+	esac
+}
+
+complete_ifup() {
+	# Manual stanzas can intentionally leave the port down. Only admit an
+	# open they requested. At boot S95 additionally requires ifstate.
+	case "${METHOD:-}" in static|dhcp) return 0 ;; esac
+	IFS= read -r flags < "/sys/class/net/$AVB_INTERFACE/flags" || return 1
+	[ $((flags & 1)) -ne 0 ] || return 0
+	/usr/sbin/avb-shaper.sh admitted || { attach_port && admit_port; }
+}
+
+resume_port() {
+	# PM reopened this netdev held. Refresh PHY policy and place the new
+	# IRQ/NAPI instances without requesting another administrative open.
+	IFS= read -r open_id < "/sys/class/net/$AVB_INTERFACE/avb_open_id" || return 1
+	[ "${AVB_OPEN_ID:-}" = "$open_id" ] || return 0
+	/usr/sbin/avb-shaper.sh admitted && return 0
+	/usr/sbin/avb-irq.sh pin && /usr/sbin/avb-shaper.sh resume-phy && admit_port
+}
+
 case "$1" in
-start)   start ;;
-stop)    stop ;;
-restart) stop; start ;;
+prepare-boot) prepare_boot ;;
+prepare-ifup) prepare_ifup ;;
+complete-ifup) complete_ifup ;;
+abort-ifup) record_if_booting failed; port_failed ;;
+resume-port) resume_port || { nostack "resume placement or policy failed"; port_failed; } ;;
+admit-early)
+	[ "$(cat "$BOOT_STATE" 2>/dev/null)" = prepared ] &&
+		[ "$(cat "${AVB_RUN_DIR:-/run/avb}/relay" 2>/dev/null)" = placed ] &&
+		/usr/sbin/avb-cgroup.sh daemons $$ && admit_port ;;
+early|early-admitted)
+	[ "$(cat "$BOOT_STATE" 2>/dev/null)" = starting ] || exit 1
+	start "$1" ;;
+start)
+	boot_start || { echo failed > "$BOOT_STATE"; exit 1; }
+	rm -f "$BOOT_STATE" ;;
+stop)    rm -f "$BOOT_STATE"; stop ;;
+restart) rm -f "$BOOT_STATE"; stop; start normal ;;
 status)  status ;;
+nostack) nostack "${2:-}" ;;
 *)
-	echo "Usage: $0 {start|stop|restart|status}"
+	echo "Usage: $0 {start|stop|restart|status|nostack [why]|prepare-boot|prepare-ifup|early}"
 	exit 1
 	;;
 esac

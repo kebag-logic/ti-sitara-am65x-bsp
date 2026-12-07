@@ -22,6 +22,9 @@ import argparse
 import os
 import socket
 import struct
+import runpy
+from pathlib import Path as _ExitPath
+wait_exit = runpy.run_path(str(_ExitPath(__file__).with_name("process_exit.py")))["wait_exit"]
 import subprocess
 import sys
 import threading
@@ -173,7 +176,15 @@ def main() -> int:
     finally:
         declaring[0] = False
         proc.terminate()
-        proc.wait(5)
+        try:
+            wait_exit(proc, 5)
+        except subprocess.TimeoutExpired:
+            # Pool load can leave AF_PACKET teardown in kernel D-state.
+            # SIGKILL is pending until that wait ends. Keep the ownership,
+            # and never remove the test's resources before confirmed reap.
+            print(f"[INFO] cleanup: pid {proc.pid} still exiting; SIGKILL and bounded 60 s drain", flush=True)
+            proc.kill()
+            proc.wait(60)
         mrp.stop = True
         wire.stop = True
         log.close()

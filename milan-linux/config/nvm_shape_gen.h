@@ -10,8 +10,8 @@ extern uint32_t milan_nvm_model_id_lo, milan_nvm_model_id_hi;
 #define MILAN_ENTITY_ID_HI milan_nvm_entity_id_hi
 #define MILAN_MODEL_ID_LO milan_nvm_model_id_lo
 #define MILAN_MODEL_ID_HI milan_nvm_model_id_hi
-#define MILAN_NVM_SHAPE_MODEL_ID_LO 0xee031384u
-#define MILAN_NVM_SHAPE_MODEL_ID_HI 0x1bc5bbu
+#define MILAN_NVM_SHAPE_MODEL_ID_LO 0x50420202u
+#define MILAN_NVM_SHAPE_MODEL_ID_HI 0x24b4c42u
 #define MILAN_NVM_HEARTBEAT_MS 0xfau
 #define MILAN_NVM_DEBOUNCE_MS 0x3e8u
 #define MILAN_NVM_ERASE_TIMEOUT_MS 0xdacu
@@ -23,11 +23,11 @@ extern uint32_t milan_nvm_model_id_lo, milan_nvm_model_id_hi;
 #define MILAN_NVM3_N_SPORT_OUT 0x4u
 #define MILAN_NVM3_N_AUDIO_UNIT 0x1u
 #define MILAN_NVM3_N_CLK_DOM 0x1u
-#define MILAN_NVM3_N_NAME 0x47u
+#define MILAN_NVM3_N_NAME 0x57u
 #define MILAN_NVM3_MAPIN_ENTRIES_0 0x8u
 #define MILAN_NVM3_MAPIN_ENTRIES_1 0x8u
-#define MILAN_NVM3_MAPIN_ENTRIES_2 0x4u
-#define MILAN_NVM3_MAPIN_ENTRIES_3 0x4u
+#define MILAN_NVM3_MAPIN_ENTRIES_2 0x8u
+#define MILAN_NVM3_MAPIN_ENTRIES_3 0x8u
 #define MILAN_NVM3_MAPIN_ENTRIES_4 0x0u
 #define MILAN_NVM3_MAPIN_ENTRIES_5 0x0u
 #define MILAN_NVM3_MAPIN_ENTRIES_6 0x0u

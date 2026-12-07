@@ -1,0 +1,107 @@
+dmaengine: ti: k3-udma-glue: set the TX channel scheduling priority
+
+The packet DMA serves the TX channels of one scheduling bin round robin
+and the bins in strict priority (TCHAN_TST_SCHED). The register belongs to
+the system firmware: pass the bin through TISCI (tx_sched_priority, valid
+bit 8) when the channel is configured, and refuse a bin above 3 before
+asking the firmware. A refusal by the firmware is logged as such, apart
+from any other failed request step.
+
+--- a/drivers/dma/ti/k3-udma-glue.c
++++ b/drivers/dma/ti/k3-udma-glue.c
+@@ -56,6 +56,8 @@ struct k3_udma_glue_tx_channel {
+ 	bool tx_filt_einfo;
+ 	bool tx_filt_pswords;
+ 	bool tx_supr_tdpkt;
++	bool tx_sched_valid;
++	u8 tx_sched_priority;
+ 
+ 	int udma_tflow_id;
+ };
+@@ -243,6 +245,7 @@ static int k3_udma_glue_cfg_tx_chn(struct k3_udma_glue_tx_channel *tx_chn)
+ {
+ 	const struct udma_tisci_rm *tisci_rm = tx_chn->common.tisci_rm;
+ 	struct ti_sci_msg_rm_udmap_tx_ch_cfg req;
++	int ret;
+ 
+ 	memset(&req, 0, sizeof(req));
+ 
+@@ -268,8 +271,19 @@ static int k3_udma_glue_cfg_tx_chn(struct k3_udma_glue_tx_channel *tx_chn)
+ 	req.tx_fetch_size = tx_chn->common.hdesc_size >> 2;
+ 	req.txcq_qnum = k3_ringacc_get_ring_id(tx_chn->ringtxcq);
+ 	req.tx_atype = tx_chn->common.atype_asel;
++	if (tx_chn->tx_sched_valid) {
++		req.valid_params |= TI_SCI_MSG_VALUE_RM_UDMAP_CH_SCHED_PRIORITY_VALID;
++		req.tx_sched_priority = tx_chn->tx_sched_priority;
++	}
+ 
+-	return tisci_rm->tisci_udmap_ops->tx_ch_cfg(tisci_rm->tisci, &req);
++	ret = tisci_rm->tisci_udmap_ops->tx_ch_cfg(tisci_rm->tisci, &req);
++	/* the firmware's refusal, apart from any other failed request step */
++	if (ret && tx_chn->tx_sched_valid)
++		dev_err(tx_chn->common.dev,
++			"tchan%d: TISCI refused the configuration with scheduling priority %u: %d\n",
++			tx_chn->udma_tchan_id, tx_chn->tx_sched_priority, ret);
++
++	return ret;
+ }
+ 
+ static int
+@@ -379,6 +393,10 @@ k3_udma_glue_request_tx_chn(struct device *dev, const char *name,
+ 	struct k3_udma_glue_tx_channel *tx_chn;
+ 	int ret;
+ 
++	if (cfg->tx_sched_valid &&
++	    cfg->tx_sched_priority > K3_UDMA_GLUE_TX_SCHED_PRIORITY_LOW)
++		return ERR_PTR(-EINVAL);
++
+ 	tx_chn = devm_kzalloc(dev, sizeof(*tx_chn), GFP_KERNEL);
+ 	if (!tx_chn)
+ 		return ERR_PTR(-ENOMEM);
+@@ -389,6 +407,8 @@ k3_udma_glue_request_tx_chn(struct device *dev, const char *name,
+ 	tx_chn->tx_filt_einfo = cfg->tx_filt_einfo;
+ 	tx_chn->tx_filt_pswords = cfg->tx_filt_pswords;
+ 	tx_chn->tx_supr_tdpkt = cfg->tx_supr_tdpkt;
++	tx_chn->tx_sched_valid = cfg->tx_sched_valid;
++	tx_chn->tx_sched_priority = cfg->tx_sched_priority;
+ 
+ 	/* parse of udmap channel */
+ 	ret = of_k3_udma_glue_parse_chn(dev->of_node, name,
+@@ -416,6 +436,10 @@ k3_udma_glue_request_tx_chn_for_thread_id(struct device *dev,
+ 	struct k3_udma_glue_tx_channel *tx_chn;
+ 	int ret;
+ 
++	if (cfg->tx_sched_valid &&
++	    cfg->tx_sched_priority > K3_UDMA_GLUE_TX_SCHED_PRIORITY_LOW)
++		return ERR_PTR(-EINVAL);
++
+ 	tx_chn = devm_kzalloc(dev, sizeof(*tx_chn), GFP_KERNEL);
+ 	if (!tx_chn)
+ 		return ERR_PTR(-ENOMEM);
+@@ -426,6 +450,8 @@ k3_udma_glue_request_tx_chn_for_thread_id(struct device *dev,
+ 	tx_chn->tx_filt_einfo = cfg->tx_filt_einfo;
+ 	tx_chn->tx_filt_pswords = cfg->tx_filt_pswords;
+ 	tx_chn->tx_supr_tdpkt = cfg->tx_supr_tdpkt;
++	tx_chn->tx_sched_valid = cfg->tx_sched_valid;
++	tx_chn->tx_sched_priority = cfg->tx_sched_priority;
+ 
+ 	ret = of_k3_udma_glue_parse_chn_by_id(udmax_np, &tx_chn->common, true, thread_id);
+ 	if (ret)
+--- a/include/linux/dma/k3-udma-glue.h
++++ b/include/linux/dma/k3-udma-glue.h
+@@ -19,8 +19,15 @@ struct k3_udma_glue_tx_channel_cfg {
+ 	bool tx_filt_pswords;
+ 	bool tx_supr_tdpkt;
+ 	u32  swdata_size;
++	/* scheduling bin, set through TISCI if tx_sched_valid, else left */
++	bool tx_sched_valid;
++	u8   tx_sched_priority;
+ };
+ 
++/* TX scheduling bins: strict priority between bins, round robin within one */
++#define K3_UDMA_GLUE_TX_SCHED_PRIORITY_HIGH	0
++#define K3_UDMA_GLUE_TX_SCHED_PRIORITY_LOW	3
++
+ struct k3_udma_glue_tx_channel;
+ 
+ struct k3_udma_glue_tx_channel *k3_udma_glue_request_tx_chn(struct device *dev,

@@ -4,9 +4,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The round trip USB -> Milan -> USB through a looping peer, on the host, at
-# the board's 24 USB channels each way: what the board's tests do with a peer
+# the board's 32 USB channels each way: what the board's tests do with a peer
 # that plays its inputs back to the network. Bridge A (veth0): its simulated
-# USB host, 80 ppm fast, plays the 24-channel counting ramp and records what
+# USB host, 80 ppm fast, plays the 32-channel counting ramp and records what
 # A's inputs play. Bridge B (veth1), 50 ppm slow, loops (milan-mediad -K):
 # its simulated host plays back what it records. A controller binds B's
 # STREAM_INPUTs 0..4 to A's STREAM_OUTPUTs of the same index, and A's inputs
@@ -70,11 +70,11 @@ PIDS="$!"
 PIDS="$PIDS $!"
 # the mode's PTO and queues (above); a 2400-frame drop level and a 100 ms
 # interruption threshold absorb the host's stalls, as in run-netns-listener.sh
-"$B/milan-mediad" -i veth0 -c 24 -t 8,8,4,4 -l 8,8,4,4 -S 80 -W "$TMP/a.wav" -P 0 -M 2400 -o "$PTO" \
+"$B/milan-mediad" -i veth0 -c 32 -t 8,8,8,8 -l 8,8,8,8 -S 80 -W "$TMP/a.wav" -P 0 -M 2400 -o "$PTO" \
 	-Q "$QUEUE" -T 100000000 -d "$DPA" -m "$MDA" > "$TMP/mediad-a.log" 2>&1 &
 MEDIAD_A=$!
 PIDS="$PIDS $MEDIAD_A"
-"$B/milan-mediad" -i veth1 -K -k "$LOOP_MS" -c 24 -t 8,8,4,4 -l 8,8,4,4 -S -50 -P 0 -M 2400 -o "$PTO" -Q "$QUEUE" \
+"$B/milan-mediad" -i veth1 -K -k "$LOOP_MS" -c 32 -t 8,8,8,8 -l 8,8,8,8 -S -50 -P 0 -M 2400 -o "$PTO" -Q "$QUEUE" \
 	-T 100000000 -d "$DPB" -m "$MDB" > "$TMP/mediad-b.log" 2>&1 &
 MEDIAD_B=$!
 PIDS="$PIDS $MEDIAD_B"
@@ -172,7 +172,7 @@ hdr = d[:40] + struct.pack("<I", len(keep))
 hdr = hdr[:4] + struct.pack("<I", 36 + len(keep)) + hdr[8:]
 open(dst, "wb").write(hdr + keep)
 PY
-echo "--- ramp-check of the last $((SECS - 1)) s of A's 24-channel recording, after the loop ---"
+echo "--- ramp-check of the last $((SECS - 1)) s of A's 32-channel recording, after the loop ---"
 python3 -I "$KIT/ramp-check.py" "$TMP/tail.wav" --min-seconds "$((SECS - 2))" || fail=1
 
 if [ "$fail" -ne 0 ]; then

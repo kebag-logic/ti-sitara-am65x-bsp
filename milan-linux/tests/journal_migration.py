@@ -14,7 +14,8 @@ import zlib
 
 DRIVER = REMOVED_DRIVER = ""
 ROOT = None
-OLD, NEW = 0x001BC5BBEE031383, 0x001BC5BBEE031384
+OLD = 0x001BC5BBEE031383  # frozen predecessor fixture
+NEW = int(dict(line.split("=", 1) for line in (Path(__file__).resolve().parents[1] / "config/entity.conf").read_text().splitlines() if line and not line.startswith("#"))["entity_model_id"], 0)
 ENTITY = 0x020000FFFE000002
 SLOT = 327680
 # Frozen shipping ...383 layout; includes deliberately erased SUID and MCR.
@@ -29,17 +30,19 @@ SAVED = {0:b"\0\0", 2:struct.pack(">I",48000), 10:b"\0\0",
          190:struct.pack(">4H",0,0,0,0)+b"\xff"*312,
          222:b"Saved controller name".ljust(64,b"\0"),
          292:b"Clock domain name".ljust(64,b"\0")}
+EXPECTED = dict(SAVED)
+EXPECTED[308] = EXPECTED.pop(292)
 
 def frame(i,p):
     h=struct.pack(">HBBHH",0x1722,3,0,i,len(p))
     return h+struct.pack(">H",binascii.crc_hqx(h+p,0xffff))+p
 
-def container(saved=SAVED, entity=ENTITY, seq=7, corrupt_erased=False):
+def container(saved=SAVED, entity=ENTITY, seq=7, corrupt_erased=False, model=OLD):
     area=b"".join(frame(i,saved[i]) if i in saved else b"\xff"*(10+n) for i,n in RECORDS)
     if corrupt_erased:
         area=bytearray(area); area[12+10]=0; area=bytes(area) # SUID erased header, dirty payload
     area+=b"\0"*(-len(area)%4)
-    h=struct.pack("<5IQQI",0x334a4c4b,0x30000,seq,len(RECORDS),44+len(area),entity,OLD,3)
+    h=struct.pack("<5IQQI",0x334a4c4b,0x30000,seq,len(RECORDS),44+len(area),entity,model,3)
     blob=h+area
     return (blob+struct.pack("<I",zlib.crc32(blob))).ljust(SLOT,b"\xff")
 
@@ -47,11 +50,15 @@ def decode(blob):
     length=struct.unpack_from("<I",blob,16)[0]
     assert zlib.crc32(blob[:length-4])==struct.unpack_from("<I",blob,length-4)[0]
     pos=40; out={}
-    for i,n in RECORDS:
-        r=blob[pos:pos+10+n]; pos+=10+n
-        if r==b"\xff"*len(r): continue
-        assert struct.unpack_from(">H",r,4)[0]==i
-        out[i]=r[10:]
+    for base, sizes in GROUPS:
+        if base == 158: sizes = [64]*4
+        if base == 222: sizes = [64]*87
+        for offset,n in enumerate(sizes):
+            i = base+offset
+            r=blob[pos:pos+10+n]; pos+=10+n
+            if r==b"\xff"*len(r): continue
+            assert struct.unpack_from(">H",r,4)[0]==i
+            out[i]=r[10:]
     return out
 
 def binding(p):
@@ -73,7 +80,46 @@ class Migration(unittest.TestCase):
         Path(str(self.old)+".bindings").write_bytes(binding(latest))
         p=self.run_import(); self.assertEqual(p.returncode,0,p.stderr)
         saved=decode(self.new.read_bytes())
-        for i,v in SAVED.items(): self.assertEqual(saved.get(i),latest if i==26 else v,f"record {i}")
+        for i,v in EXPECTED.items(): self.assertEqual(saved.get(i),latest if i==26 else v,f"record {i}")
+    def test_immediate_predecessor_384_is_imported(self):
+        previous = 0x001BC5BBEE031384  # frozen shipping model, not the current identity
+        blob = bytearray(container())
+        struct.pack_into("<Q", blob, 28, previous)
+        length = struct.unpack_from("<I", blob, 16)[0]
+        struct.pack_into("<I", blob, length - 4, zlib.crc32(blob[:length - 4]))
+        old = self.d / f"journal-{previous:X}.bin"
+        old.write_bytes(bytes(blob) + b"\xff" * SLOT)
+        result = self.run_import()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        saved = decode(self.new.read_bytes())
+        for key, value in EXPECTED.items():
+            self.assertEqual(saved.get(key), value, f"record {key}")
+
+    def test_24_channel_upgrade(self):
+        previous = 0x024B4C4250420101
+        old = self.d / f"journal-{previous:X}.bin"
+        small = bytes.fromhex("0205022001006000")
+        row = struct.pack(">4H", 2, 1, 0, 0)
+        name = b"Last port".ljust(64, b"\0")
+        saved = {61: small, 160: row.ljust(32, b"\xff"),
+                 192: row.ljust(320, b"\xff"), 222+21+44: name}
+        good = container(saved=saved, model=previous)
+        torn = bytearray(container(seq=8, model=previous))
+        torn[64] ^= 1
+        original = good + torn
+        old.write_bytes(original)
+        inode = old.stat().st_ino
+        self.seed()  # ...0101 takes priority over an older installed layout.
+        self.assertEqual(self.run_import().returncode, 0)
+        added = b"".join(struct.pack(">4H", 2, ch, ch, 0) for ch in range(4,8))
+        actual = decode(self.new.read_bytes())
+        self.assertEqual(actual, {61:small, 160:row.ljust(64,b"\xff"),
+                                  192:(row+added).ljust(320,b"\xff"), 222+21+56:name})
+        self.assertEqual(self.run_import().returncode, 0)
+        self.assertEqual(old.stat().st_ino, inode)
+        self.assertEqual(old.read_bytes(), original)
+        self.assertEqual(decode(self.new.read_bytes()), actual)
+
     def test_fallback_keeps_old_journal_and_archive(self):
         self.seed(); original=self.old.read_bytes(); self.run_import()
         self.assertEqual(self.old.read_bytes(),original)
@@ -117,18 +163,18 @@ class Migration(unittest.TestCase):
         Path(str(self.old)+".migrated").write_bytes(before)
         Path(str(self.new)+".import").write_bytes(b"interrupted")
         self.assertEqual(self.run_import().returncode,0)
-        self.assertEqual(decode(self.new.read_bytes()),SAVED)
+        self.assertEqual(decode(self.new.read_bytes()),EXPECTED)
     def test_custom_path_and_lowercase_current_name(self):
         self.seed(); self.new=self.d/"operator-chosen.bin"
         self.assertEqual(self.run_import().returncode,0)
-        self.assertEqual(decode(self.new.read_bytes()),SAVED)
+        self.assertEqual(decode(self.new.read_bytes()),EXPECTED)
     def test_blank_records_remain_entirely_erased(self):
         self.seed(saved={}); self.run_import()
         self.assertEqual(decode(self.new.read_bytes()),{})
     def test_valid_newer_slot_wins(self):
         self.seed(); saved=dict(SAVED); saved[126]=struct.pack(">I",2345678)
         self.old.write_bytes(container()+container(saved=saved,seq=8))
-        self.run_import(); self.assertEqual(decode(self.new.read_bytes()),saved)
+        self.run_import(); self.assertEqual(decode(self.new.read_bytes()),EXPECTED | {126:saved[126]})
     def test_invalid_record_crc_rejects_whole_container(self):
         data=bytearray(container()); data[50]^=1
         n=struct.unpack_from("<I",data,16)[0]
@@ -154,7 +200,7 @@ class Migration(unittest.TestCase):
     def test_torn_newer_slot_uses_complete_older(self):
         self.seed(); damaged=bytearray(container(seq=8)); damaged[70]^=1
         self.old.write_bytes(container()+damaged); self.run_import()
-        self.assertEqual(decode(self.new.read_bytes()),SAVED)
+        self.assertEqual(decode(self.new.read_bytes()),EXPECTED)
 
 if __name__=="__main__":
     DRIVER = str(Path(sys.argv.pop(1)).resolve())

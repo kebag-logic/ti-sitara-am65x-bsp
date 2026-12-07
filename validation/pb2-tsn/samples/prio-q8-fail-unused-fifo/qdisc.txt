@@ -1,0 +1,7 @@
+qdisc mqprio 100: root offloaded tc 4 map 0 0 0 3 1 0 0 2 0 0 0 0 0 0 0 0
+ queues:(0:0) (1:1) (2:2) (3:3)
+qdisc cbs 8001: parent 100:4 hicredit 110 locredit -1440 sendslope -940352 idleslope 59648 offload 1
+qdisc pfifo 0: parent 8001: limit 1000p
+qdisc prio 10: parent 100:1 bands 3 priomap 2 1 2 2 2 2 0 2 2 2 2 2 2 2 2 2
+qdisc pfifo 12: parent 100:2 limit 1000p
+qdisc pfifo 13: parent 100:3 limit 1000p

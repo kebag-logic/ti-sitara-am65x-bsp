@@ -20,15 +20,28 @@ node = '/bus@f0000/ethernet@8000000/mdio@f00/ethernet-phy@0'
 name = 'k3-am62-pocketbeagle2-ethcap.dtb'
 good = root / 'res/tdm8-pb2' / name
 failures = []
-variants = [None, 'eee-broken-100tx', 'eee-broken-1000t', 'compatible', 'wrong-node']
+cpsw = '/bus@f0000/ethernet@8000000'
+# strict TX DMA priority at probe: dropping a property or widening the channels fails
+strict = ['ti,tx-dma-strict-priority', 'ti,host-port-fixed-priority', 'ti,tx-dma-channels', 'tx-dma-channels=8',
+          'ti,dma-bus-priority-levels', 'ti,rx-dma-bus-priority', 'rx-dma-bus-priority=0']
+# the security accelerator enabled again: a packet DMA TX channel in class A's bin
+variants = [None, 'eee-broken-100tx', 'eee-broken-1000t', 'compatible', 'wrong-node'] + strict + ['crypto-okay']
 for missing in variants:
-    case = work / (missing or 'good')
+    case = work / (missing or 'good').replace(',', '-')
     case.mkdir()
     dtb = case / name
     shutil.copyfile(good, dtb)
     if missing == 'wrong-node':
         subprocess.run(['fdtput', '-d', str(dtb), node, 'eee-broken-100tx'], check=True)
         subprocess.run(['fdtput', str(dtb), '/', 'eee-broken-100tx'], check=True)
+    elif missing == 'crypto-okay':
+        subprocess.run(['fdtput', '-t', 's', str(dtb), '/bus@f0000/crypto@40900000', 'status', 'okay'], check=True)
+    elif missing == 'rx-dma-bus-priority=0':
+        subprocess.run(['fdtput', '-t', 'u', str(dtb), cpsw, 'ti,rx-dma-bus-priority', '0'], check=True)
+    elif missing == 'tx-dma-channels=8':
+        subprocess.run(['fdtput', '-t', 'u', str(dtb), cpsw, 'ti,tx-dma-channels', '8'], check=True)
+    elif missing in strict:
+        subprocess.run(['fdtput', '-d', str(dtb), cpsw, missing], check=True)
     elif missing:
         subprocess.run(['fdtput', '-d', str(dtb), node, missing], check=True)
     # Run ab_inputs from the actual builder, with only kernelrelease stubbed.
@@ -81,4 +94,4 @@ mke2fs() {{ echo PACKAGED; }}
         if packaged != (missing is None) or (missing is None and result.returncode):
             failures.append(f'{action} overlay: {missing or "good"}')
 assert not failures, failures
-print('PASS compiled DTB properties, PHY identity, input and final overlay gates')
+print('PASS compiled DTB properties, PHY identity, strict TX DMA properties, DMA bus levels, security accelerator disabled, input and final overlay gates')

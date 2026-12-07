@@ -19,15 +19,16 @@ SHARED=49153
 [ ! -r /etc/avb/avb.env ] || . /etc/avb/avb.env
 # The traffic order (docs/traffic-priority.md): the relay's copies are below
 # class A, gPTP and MRP on eth0; among them ATDECC goes first, each way. A
-# relayed ADP, AECP, ACMP or MAAP frame gets AVB_AVDECC_PRIO, the ATDECC
-# traffic class on eth0 (avb-shaper.sh) and pfifo_fast's first band on usb0;
+# relayed ADP, AECP or ACMP frame gets AVB_AVDECC_PRIO, the ATDECC
+# traffic class on eth0 (avb-shaper.sh). USB classifies ADP/AECP/ACMP by
+# frame contents in its strict first band (usb-net-priority.sh);
 # every other copy priority 0, eth0's queue 0. On usb0 the board's own frames
 # (ssh, scp) get 0 too, whatever their IP TOS made them.
 AVDECC_PRIO=$(printf '%x' "${AVB_AVDECC_PRIO:-6}")
-# validation/pb2-tsn/prio_bpf.py AVDECC, RELAY_AVDECC and UNMARKED
-AVDECC_BPF_PROG="70,32 0 0 4294963248,21 28 0 0,32 0 0 4294963244,116 0 0 13,21 64 0 3,21 63 0 2,40 0 0 12,21 8 0 33024,21 7 0 34984,21 0 59 8944,48 0 0 14,21 56 0 250,21 55 0 251,21 54 0 252,21 53 0 254,21 53 53 0,40 0 0 14,116 0 0 13,21 50 0 3,21 49 0 2,40 0 0 16,21 47 0 33024,21 46 0 34984,21 0 45 8944,48 0 0 18,21 42 0 250,21 41 0 251,21 40 0 252,21 39 0 254,21 39 39 0,40 0 0 12,21 8 0 33024,21 7 0 34984,21 0 35 8944,48 0 0 14,21 32 0 250,21 31 0 251,21 30 0 252,21 29 0 254,21 29 29 0,40 0 0 14,116 0 0 13,21 26 0 3,21 25 0 2,40 0 0 16,21 8 0 33024,21 7 0 34984,21 0 21 8944,48 0 0 18,21 18 0 250,21 17 0 251,21 16 0 252,21 15 0 254,21 15 15 0,40 0 0 18,116 0 0 13,21 12 0 3,21 11 0 2,40 0 0 20,21 9 0 33024,21 8 0 34984,21 0 7 8944,48 0 0 22,21 4 0 250,21 3 0 251,21 2 0 252,21 1 0 254,21 1 1 0,6 0 0 1,6 0 0 0"
-RELAY_AVDECC_BPF_PROG="72,32 0 0 4294963220,69 0 69 1073741824,32 0 0 4294963248,21 28 0 0,32 0 0 4294963244,116 0 0 13,21 64 0 3,21 63 0 2,40 0 0 12,21 8 0 33024,21 7 0 34984,21 0 59 8944,48 0 0 14,21 56 0 250,21 55 0 251,21 54 0 252,21 53 0 254,21 53 53 0,40 0 0 14,116 0 0 13,21 50 0 3,21 49 0 2,40 0 0 16,21 47 0 33024,21 46 0 34984,21 0 45 8944,48 0 0 18,21 42 0 250,21 41 0 251,21 40 0 252,21 39 0 254,21 39 39 0,40 0 0 12,21 8 0 33024,21 7 0 34984,21 0 35 8944,48 0 0 14,21 32 0 250,21 31 0 251,21 30 0 252,21 29 0 254,21 29 29 0,40 0 0 14,116 0 0 13,21 26 0 3,21 25 0 2,40 0 0 16,21 8 0 33024,21 7 0 34984,21 0 21 8944,48 0 0 18,21 18 0 250,21 17 0 251,21 16 0 252,21 15 0 254,21 15 15 0,40 0 0 18,116 0 0 13,21 12 0 3,21 11 0 2,40 0 0 20,21 9 0 33024,21 8 0 34984,21 0 7 8944,48 0 0 22,21 4 0 250,21 3 0 251,21 2 0 252,21 1 0 254,21 1 1 0,6 0 0 1,6 0 0 0"
-USB_AVDECC_BPF_PROG="77,32 0 0 4294963248,21 5 0 0,32 0 0 4294963260,21 0 3 33024,32 0 0 4294963244,84 0 0 4095,21 69 0 0,32 0 0 4294963248,21 28 0 0,32 0 0 4294963244,116 0 0 13,21 64 0 3,21 63 0 2,40 0 0 12,21 8 0 33024,21 7 0 34984,21 0 59 8944,48 0 0 14,21 56 0 250,21 55 0 251,21 54 0 252,21 53 0 254,21 53 53 0,40 0 0 14,116 0 0 13,21 50 0 3,21 49 0 2,40 0 0 16,21 47 0 33024,21 46 0 34984,21 0 45 8944,48 0 0 18,21 42 0 250,21 41 0 251,21 40 0 252,21 39 0 254,21 39 39 0,40 0 0 12,21 8 0 33024,21 7 0 34984,21 0 35 8944,48 0 0 14,21 32 0 250,21 31 0 251,21 30 0 252,21 29 0 254,21 29 29 0,40 0 0 14,116 0 0 13,21 26 0 3,21 25 0 2,40 0 0 16,21 8 0 33024,21 7 0 34984,21 0 21 8944,48 0 0 18,21 18 0 250,21 17 0 251,21 16 0 252,21 15 0 254,21 15 15 0,40 0 0 18,116 0 0 13,21 12 0 3,21 11 0 2,40 0 0 20,21 9 0 33024,21 8 0 34984,21 0 7 8944,48 0 0 22,21 4 0 250,21 3 0 251,21 2 0 252,21 1 0 254,21 1 1 0,6 0 0 1,6 0 0 0"
+# validation/pb2-tsn/prio_bpf.py relay selectors and UNMARKED
+AVDECC_BPF_PROG="29,40 0 0 12,21 7 0 33024,21 6 0 34984,21 0 24 8944,48 0 0 14,21 21 0 250,21 20 0 251,21 19 0 252,21 19 19 0,40 0 0 16,21 7 0 33024,21 6 0 34984,21 0 15 8944,48 0 0 18,21 12 0 250,21 11 0 251,21 10 0 252,21 10 10 0,32 0 0 4294963248,21 0 8 0,40 0 0 20,21 0 6 8944,48 0 0 22,21 3 0 250,21 2 0 251,21 1 0 252,21 1 1 0,6 0 0 1,6 0 0 0"
+RELAY_AVDECC_BPF_PROG="31,32 0 0 4294963220,69 0 28 1073741824,40 0 0 12,21 7 0 33024,21 6 0 34984,21 0 24 8944,48 0 0 14,21 21 0 250,21 20 0 251,21 19 0 252,21 19 19 0,40 0 0 16,21 7 0 33024,21 6 0 34984,21 0 15 8944,48 0 0 18,21 12 0 250,21 11 0 251,21 10 0 252,21 10 10 0,32 0 0 4294963248,21 0 8 0,40 0 0 20,21 0 6 8944,48 0 0 22,21 3 0 250,21 2 0 251,21 1 0 252,21 1 1 0,6 0 0 1,6 0 0 0"
+USB_AVDECC_BPF_PROG="36,32 0 0 4294963248,21 5 0 0,32 0 0 4294963260,21 0 3 33024,32 0 0 4294963244,84 0 0 4095,21 28 0 0,40 0 0 12,21 7 0 33024,21 6 0 34984,21 0 24 8944,48 0 0 14,21 21 0 250,21 20 0 251,21 19 0 252,21 19 19 0,40 0 0 16,21 7 0 33024,21 6 0 34984,21 0 15 8944,48 0 0 18,21 12 0 250,21 11 0 251,21 10 0 252,21 10 10 0,32 0 0 4294963248,21 0 8 0,40 0 0 20,21 0 6 8944,48 0 0 22,21 3 0 250,21 2 0 251,21 1 0 252,21 1 1 0,6 0 0 1,6 0 0 0"
 UNMARKED_BPF_PROG="4,32 0 0 4294963220,69 1 0 1073741824,6 0 0 1,6 0 0 0"
 fail() { echo "control-relay: $*" >&2; exit 1; }
 clsact() {
@@ -110,16 +111,9 @@ start() {
     clsact cr-u.0
     # USB -> eth0: one best-effort wire copy reaches remote entities. The
     # reserved mark prevents any copy from being mirrored back.
-    # AVDECC also gets a local receive copy for the eth0 AF_PACKET entity:
-    # EtherType 0x22F0 at offset 12, past a tag the kernel took out, the
-    # test of that entity's own socket filter (milan-linux softfab.c).
-    avdecc="4,40 0 0 12,21 0 1 8944,6 0 0 1,6 0 0 0"
-    tc filter add dev cr-e ingress pref "$PREF" protocol all bpf bytecode "$avdecc" \
-        action skbedit mark "$MARK/$MARK" priority 0 ptype host \
-        action mirred ingress mirror dev eth0 \
-        action mirred egress redirect dev eth0
-    # IP, ARP and IPv6 get no local copy: usb0 already delivered them, and a
-    # second copy made the board answer each one twice.
+    # milan-ctrld owns a direct usb0 ATDECC socket. Its local entity must
+    # receive even with eth0 carrier down; injecting another local copy here
+    # would execute commands twice. This leg is only for remote entities.
     tc filter add dev cr-e ingress pref "$((PREF + 1))" protocol all matchall \
         action skbedit mark "$MARK/$MARK" priority 0 \
         action mirred egress redirect dev eth0
@@ -155,7 +149,8 @@ start() {
         action skbedit priority "$AVDECC_PRIO" action gact pass
     tc filter add dev eth0 egress pref 49151 protocol all handle "$MARK/$MARK" fw \
         action skbedit priority 0 queue_mapping 0 action gact pass
-    # the board's own frames toward the USB host behind the relayed ATDECC
+    # Normalize local socket priorities. The USB root classifies local and
+    # relayed ATDECC by EtherType and subtype.
     tc filter add dev usb0 egress pref 49151 protocol all bpf bytecode "$UNMARKED_BPF_PROG" \
         action skbedit priority 0 continue
     # Do not change root mqprio/CBS, channel counts, XDP or eth0 RPS.

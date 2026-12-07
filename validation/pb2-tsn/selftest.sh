@@ -51,6 +51,14 @@ if [ -n "${BUSYBOX:-}" ]; then
 	BBENV="env PATH=$T/bb:$PATH"
 	echo "board scripts run under $BUSYBOX"
 fi
+# the boot-order tests: their scripts and every tool the board takes from
+# BusyBox (od, kill and date as well), BusyBox's first
+SHB=sh
+if [ -n "${BUSYBOX:-}" ]; then
+	mkdir -p "$T/bbb"
+	for a in "$T"/bb/* od kill date; do ln -s "$BUSYBOX" "$T/bbb/${a##*/}"; done
+	SHB="env PATH=$T/bbb:$PATH $T/bbb/sh"
+fi
 
 expect 0 "pause off before first ifup" $PY "$HERE/test-pause-pre-up.py"
 
@@ -61,12 +69,27 @@ for s in check-rt.sh check-gptp.sh check-shaper.sh check-usbnet.sh check-prio.sh
 	expect 0 "$s --self-test" $SH "$HERE/$s" --self-test
 done
 expect 0 "avb-shaper.sh's PHY step (link modes, flow control off), ethtool faked" sh "$HERE/test-shaper-phy.sh"
+expect 0 "test-strict-psil.sh: the B5 arm checked, the flood steered, the capture on the peer's disk, tools faked" sh "$HERE/test-strict-psil-host.sh"
+expect 0 "grade-psil.py: B5 graded per AAF stream and CRF on a four-AAF-plus-CRF fixture" $PY "$HERE/test-grade-psil.py"
 expect 0 "avb-link.sh check: no flow control, no EEE, ethtool and milan-phyreg faked" sh "$HERE/test-link-check.sh"
+expect 0 "avb-gptp.sh start: at boot back once flexptpd has made its status block; a restart waits its second" $SHB "$HERE/test-gptp-start.sh"
+expect 0 "milan-bridge.sh start: milan-mediad as soon as milan-ctrld's datapath block is there; failures as before" $SHB "$HERE/test-bridge-start.sh"
+expect 0 "parallel PB2 init and admission barrier" $SHB "$HERE/test-rc-parallel.sh"
+expect 0 "early AVB startup, port failure and fallback" $SHB "$HERE/test-avb-early.sh"
+expect 0 "S06usb_gadgets: the AVB gadget once, before udev; S99usb_gadgets keeps its stop" $SHB "$HERE/test-usb-gadgets-early.sh"
 expect 0 "avb-irq.sh's usbnet step, on sysfs and procfs trees of their own" sh "$HERE/test-irq-usbnet.sh"
 expect 0 "avb-irq.sh's usbprio step, on a procfs tree of its own" sh "$HERE/test-irq-usbprio.sh"
 expect 0 "avb-irq.sh's mmcprio step, on a procfs tree of its own" sh "$HERE/test-irq-mmcprio.sh"
-expect 0 "avb-irq.sh's napi and check steps, on procfs and sysfs trees of their own" sh "$HERE/test-irq-napi.sh"
+expect 0 "avb-irq.sh's napi, napi-verify and check steps, on procfs and sysfs trees of their own" sh "$HERE/test-irq-napi.sh"
+expect 0 "S95avb failing closed on an A/B card: not marked good, the deadline's reboot, the chooser's other slot" sh "$HERE/test-boot-chain.sh"
+expect 0 "avb-management.sh over avb-irq.sh and avb-cgroup.sh: CPU 0 policy by queue, fail closed" $PY "$HERE/test-management.py"
+if unshare -rnm true 2>/dev/null && command -v cc > /dev/null; then
+	expect 0 "milan-napi against this host's kernel, on a veth" sh "$HERE/test-milan-napi.sh"
+else
+	echo "  skip  milan-napi on a veth: no unprivileged user namespaces (unshare -rnm) or no cc"
+fi
 expect 0 "avb-cgroup.sh: logins confined to CPU 0, on procfs and cgroup2 trees of their own" sh "$HERE/test-cgroups.sh"
+expect 0 "S99bootgood: the AVB port expected from the booted device tree, on fake roots" sh "$HERE/test-bootgood-port.sh"
 # the traffic order: avb-shaper.sh's layout and avb-prio.sh on a veth, frame by
 # frame, in a user, network and mount namespace of its own (unshare -rnm)
 if unshare -rnm true 2>/dev/null; then
@@ -147,6 +170,12 @@ sys.exit(0 if all(g for _, g in want) else 1)' "$T/r10.json" > "$T/cmp" 2>&1
 fi
 
 expect 0 "Q8 eight-channel NAPI placement" $PY "$HERE/test-q8-napi.py"
+
+expect 0 "apply-ethcap-kernel.sh stopped by SIGTERM or SIGINT while it writes: every file as it was" \
+	$PY "$HERE/test-ethcap-signal.py"
+
+expect 0 "usb0's control relay refused at S99usb_gadgets: gPTP and the bridge stopped, the slot not marked good" \
+	sh "$HERE/test-relay-late.sh"
 
 expect 0 "Q8 wire judge positive and planted loss" $PY "$HERE/test-q8-wire.py"
 

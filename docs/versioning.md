@@ -52,3 +52,5 @@ git push origin "v$version"
 ```
 
 The bundle manifest, filename, and installed os-release derive their versions through tools/version.py. Documentation reads VERSION instead of duplicating a current-version declaration.
+
+The AEM ENTITY's firmware_version is VERSION too. `milan-bridge.sh` reads `/etc/bsp-version`, which tools/version.py stamps, and gives it to milan-ctrld.

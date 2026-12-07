@@ -1,0 +1,38 @@
+net: ethernet: ti: am65-cpsw: XDP_TX from page-pool RX on the XDP channel
+
+XDP_TX from the page-pool RX path picked
+tx_chns[cpu % AM65_CPSW_MAX_QUEUES]:
+with fewer TX channels than CPUs a channel that does not exist, and under
+strict priority a protected channel (MRP, gPTP or class A, on CPUs 1 to 3)
+for an ordinary XDP reply.
+
+The zero-copy RX path and ndo_xdp_xmit already use am65_cpsw_xdp_tx_chn():
+the CPU's channel among the active ones, or channel 0, the lowest bin,
+under strict priority. Use it here too, so that every XDP transmit takes
+the same channel. AF_XDP transmit stays on the class A channel only.
+
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -1697,9 +1697,10 @@ static int am65_cpsw_nuss_ndo_slave_open(struct net_device *ndev)
+ 	return ret;
+ }
+ 
+-/* XDP_TX and ndo_xdp_xmit: the CPU's channel, but under strict priority
+- * always channel 0, the lowest bin: no frame of another device or program
+- * may enter a protected channel
++/* every XDP transmit (XDP_TX from the page-pool and the zero-copy RX paths,
++ * ndo_xdp_xmit): the CPU's active channel, but under strict priority always
++ * channel 0, the lowest bin: no frame of another device or program may
++ * enter a protected channel
+  */
+ static struct am65_cpsw_tx_chn *am65_cpsw_xdp_tx_chn(struct am65_cpsw_common *common, int cpu)
+ {
+@@ -1813,7 +1814,7 @@ static int am65_cpsw_run_xdp(struct am65_cpsw_rx_flow *flow,
+ 	case XDP_PASS:
+ 		return AM65_CPSW_XDP_PASS;
+ 	case XDP_TX:
+-		tx_chn = &common->tx_chns[cpu % AM65_CPSW_MAX_QUEUES];
++		tx_chn = am65_cpsw_xdp_tx_chn(common, cpu);
+ 		netif_txq = netdev_get_tx_queue(ndev, tx_chn->id);
+ 
+ 		xdpf = xdp_convert_buff_to_frame(xdp);

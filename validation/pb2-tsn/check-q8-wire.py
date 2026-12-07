@@ -58,6 +58,6 @@ def judge(path, idle):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("pcap")
-    ap.add_argument("--idle-kbps", type=int, default=59648)
+    ap.add_argument("--idle-kbps", type=int, default=71936)
     a = ap.parse_args()
     judge(a.pcap, a.idle_kbps * 1000)

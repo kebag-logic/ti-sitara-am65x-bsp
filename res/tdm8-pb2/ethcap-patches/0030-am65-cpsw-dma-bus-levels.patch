@@ -1,0 +1,349 @@
+net: ethernet: ti: am65-cpsw: every DMA channel on its own bus priority level
+
+With ti,dma-bus-priority-levels, request every DMA channel with a bus
+priority level of its own: the highest TX channel level 0, the RX channel
+its device tree level, then the other TX channels in the order of their
+scheduling bins, so that no two channels of the port are arbitrated round
+robin on the bus. The dma-bus-levels private flag changes it at run time
+and needs tx-dma-strict-bins; ethtool -S shows the levels sent, again not
+a readback.
+
+--- a/Documentation/networking/device_drivers/ethernet/ti/am65_nuss_cpsw_switchdev.rst
++++ b/Documentation/networking/device_drivers/ethernet/ti/am65_nuss_cpsw_switchdev.rst
+@@ -182,6 +182,27 @@ Private flags
+     firmware, the host cannot read them, and the firmware also accepts
+     configuration fields a channel does not have.
+ 
++``dma-bus-levels``
++    Off: every DMA channel's transactions carry bus priority level 0, as out
++    of reset, and the DMA's bus interface arbitrates them round robin. On:
++    every DMA channel gets a bus priority level of its own (0 the highest):
++    the transmit channels in the order of their scheduling bins, the highest
++    channel level 0, skipping the receive channel's level, which is 1 by
++    default. With four transmit channels: tx3 0, rx 1, tx2 2, tx1 3, tx0 4.
++
++    It defaults to off, or to on with the device tree property
++    ``ti,dma-bus-priority-levels``; ``ti,rx-dma-bus-priority`` sets the
++    receive channel's level. It needs ``tx-dma-strict-bins`` on, is refused
++    when two channels would share a level, can change only while every port
++    is down, and requests the DMA channels again when it changes. The levels
++    go to the system firmware (TISCI) with every channel request, as the bins
++    do; once a level was set, turning the flag off sets every level back
++    to 0.
++
++    ``ethtool -S`` shows what was sent, again not a readback:
++    ``dma_bus_levels_sent``, ``rx_dma_bus_level_sent`` and
++    ``tx<N>_dma_bus_level_sent``.
++
+ For example, four transmit channels in strict priority at run time::
+ 
+     ip link set dev eth0 down
+--- a/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
+@@ -376,6 +376,8 @@ static const char am65_cpsw_ethtool_priv_flags[][ETH_GSTRING_LEN] = {
+ 	"p0-rx-ptype-rrobin",
+ #define	AM65_CPSW_PRIV_TX_DMA_STRICT_BINS	BIT(1)
+ 	"tx-dma-strict-bins",
++#define	AM65_CPSW_PRIV_DMA_BUS_LEVELS		BIT(2)
++	"dma-bus-levels",
+ };
+ 
+ /* After the hardware statistics: the DMA scheduling bin sent for each TX
+@@ -383,6 +385,10 @@ static const char am65_cpsw_ethtool_priv_flags[][ETH_GSTRING_LEN] = {
+  * TCHAN_TST_SCHED, and the firmware acknowledges fields it does not apply.
+  */
+ #define AM65_CPSW_TX_SCHED_STATS(common)	((common)->tx_ch_num + 1)
++/* then the bus priority level sent for the RX channel and each TX channel,
++ * likewise not a readback of RCHAN_RPRI_CTRL/TCHAN_TPRI_CTRL
++ */
++#define AM65_CPSW_DMA_BUS_STATS(common)		((common)->tx_ch_num + 2)
+ 
+ static int am65_cpsw_ethtool_op_begin(struct net_device *ndev)
+ {
+@@ -460,6 +466,12 @@ static int am65_cpsw_set_channels(struct net_device *ndev,
+ 		return -EINVAL;
+ 	}
+ 
++	if (common->pf_dma_bus_levels &&
++	    !am65_cpsw_dma_bus_levels_ok(common, chs->tx_count)) {
++		netdev_err(ndev, "dma-bus-levels: two DMA channels would share a bus level\n");
++		return -EINVAL;
++	}
++
+ 	return am65_cpsw_nuss_update_tx_rx_chns(common, chs->tx_count,
+ 						chs->rx_count);
+ }
+@@ -623,7 +635,8 @@ static int am65_cpsw_get_sset_count(struct net_device *ndev, int sset)
+ 	case ETH_SS_STATS:
+ 		return ARRAY_SIZE(am65_host_stats) +
+ 		       ARRAY_SIZE(am65_slave_stats) +
+-		       AM65_CPSW_TX_SCHED_STATS(common);
++		       AM65_CPSW_TX_SCHED_STATS(common) +
++		       AM65_CPSW_DMA_BUS_STATS(common);
+ 	case ETH_SS_PRIV_FLAGS:
+ 		return ARRAY_SIZE(am65_cpsw_ethtool_priv_flags);
+ 	default:
+@@ -658,6 +671,10 @@ static void am65_cpsw_get_strings(struct net_device *ndev,
+ 		ethtool_puts(&p, "tx_dma_sched_bins_sent");
+ 		for (i = 0; i < common->tx_ch_num; i++)
+ 			ethtool_sprintf(&p, "tx%u_dma_sched_bin_sent", i);
++		ethtool_puts(&p, "dma_bus_levels_sent");
++		ethtool_puts(&p, "rx_dma_bus_level_sent");
++		for (i = 0; i < common->tx_ch_num; i++)
++			ethtool_sprintf(&p, "tx%u_dma_bus_level_sent", i);
+ 		break;
+ 	case ETH_SS_PRIV_FLAGS:
+ 		num_stats = ARRAY_SIZE(am65_cpsw_ethtool_priv_flags);
+@@ -707,6 +724,19 @@ static void am65_cpsw_get_ethtool_stats(struct net_device *ndev,
+ 	*data++ = sent;
+ 	for (i = 0; i < common->tx_ch_num; i++)
+ 		*data++ = max_t(s8, common->tx_chns[i].sched_bin, 0);
++
++	/* The bus levels, alike: 1 if the RX channel's and every TX
++	 * channel's level was sent, then the RX channel's, then each TX
++	 * channel's; a channel without one reads 0, its reset level.
++	 */
++	sent = common->rx_chns.bus_level >= 0;
++	for (i = 0; i < common->tx_ch_num; i++)
++		if (common->tx_chns[i].bus_level < 0)
++			sent = 0;
++	*data++ = sent;
++	*data++ = max_t(s8, common->rx_chns.bus_level, 0);
++	for (i = 0; i < common->tx_ch_num; i++)
++		*data++ = max_t(s8, common->tx_chns[i].bus_level, 0);
+ }
+ 
+ static void am65_cpsw_get_eth_mac_stats(struct net_device *ndev,
+@@ -779,6 +809,8 @@ static u32 am65_cpsw_get_ethtool_priv_flags(struct net_device *ndev)
+ 		priv_flags |= AM65_CPSW_PRIV_P0_RX_PTYPE_RROBIN;
+ 	if (common->pf_tx_dma_strict_bins)
+ 		priv_flags |= AM65_CPSW_PRIV_TX_DMA_STRICT_BINS;
++	if (common->pf_dma_bus_levels)
++		priv_flags |= AM65_CPSW_PRIV_DMA_BUS_LEVELS;
+ 
+ 	return priv_flags;
+ }
+@@ -797,11 +829,12 @@ static bool am65_cpsw_any_mqprio(struct am65_cpsw_common *common)
+ static int am65_cpsw_set_ethtool_priv_flags(struct net_device *ndev, u32 flags)
+ {
+ 	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
+-	bool rrobin, strict;
++	bool rrobin, strict, levels;
+ 	int ret;
+ 
+ 	rrobin = !!(flags & AM65_CPSW_PRIV_P0_RX_PTYPE_RROBIN);
+ 	strict = !!(flags & AM65_CPSW_PRIV_TX_DMA_STRICT_BINS);
++	levels = !!(flags & AM65_CPSW_PRIV_DMA_BUS_LEVELS);
+ 
+ 	if (common->usage_count)
+ 		return -EBUSY;
+@@ -827,6 +860,13 @@ static int am65_cpsw_set_ethtool_priv_flags(struct net_device *ndev, u32 flags)
+ 		return -EINVAL;
+ 	}
+ 
++	/* the TX levels follow the bins' order; none shared with another */
++	if (levels && (!strict ||
++		       !am65_cpsw_dma_bus_levels_ok(common, common->tx_ch_num))) {
++		netdev_err(ndev, "dma-bus-levels needs tx-dma-strict-bins on\n");
++		return -EINVAL;
++	}
++
+ 	/* Q8: the strict flag also moves the traffic classes to FIFOs 4-7; an
+ 	 * mqprio laid out for the other mode would keep the wrong FIFO map
+ 	 */
+@@ -836,15 +876,21 @@ static int am65_cpsw_set_ethtool_priv_flags(struct net_device *ndev, u32 flags)
+ 		return -EBUSY;
+ 	}
+ 
+-	if (strict != common->pf_tx_dma_strict_bins) {
+-		/* the bins are set when the channels are requested */
++	if (strict != common->pf_tx_dma_strict_bins ||
++	    levels != common->pf_dma_bus_levels) {
++		bool old_strict = common->pf_tx_dma_strict_bins;
++		bool old_levels = common->pf_dma_bus_levels;
++
++		/* bins and levels are set when the channels are requested */
+ 		common->pf_tx_dma_strict_bins = strict;
++		common->pf_dma_bus_levels = levels;
+ 		ret = am65_cpsw_nuss_update_tx_rx_chns(common, common->tx_ch_num,
+ 						       common->rx_ch_num_flows);
+ 		if (ret) {
+-			netdev_err(ndev, "tx-dma-strict-bins %s: %d\n",
+-				   strict ? "on" : "off", ret);
+-			common->pf_tx_dma_strict_bins = !strict;
++			netdev_err(ndev, "tx-dma-strict-bins %s, dma-bus-levels %s: %d\n",
++				   strict ? "on" : "off", levels ? "on" : "off", ret);
++			common->pf_tx_dma_strict_bins = old_strict;
++			common->pf_dma_bus_levels = old_levels;
+ 			if (am65_cpsw_nuss_update_tx_rx_chns(common, common->tx_ch_num,
+ 							     common->rx_ch_num_flows))
+ 				netdev_err(ndev, "TX/RX DMA channels not restored\n");
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -3523,6 +3523,7 @@ static int am65_cpsw_nuss_init_tx_chns(struct am65_cpsw_common *common)
+ 		tx_chn->id = i;
+ 		tx_chn->descs_num = max_desc_num;
+ 		tx_chn->sched_bin = -1;
++		tx_chn->bus_level = -1;
+ 
+ 		/* strict: the highest channel in bin 0, the host port serving
+ 		 * the highest channel first too; otherwise bin 0, as at reset
+@@ -3531,6 +3532,11 @@ static int am65_cpsw_nuss_init_tx_chns(struct am65_cpsw_common *common)
+ 					common->tx_sched_bins_set;
+ 		tx_cfg.tx_sched_priority = common->pf_tx_dma_strict_bins ?
+ 					   common->tx_ch_num - 1 - i : 0;
++		/* a bus level of its own, else level 0, as at reset */
++		tx_cfg.tx_prio_valid = common->pf_dma_bus_levels ||
++				       common->dma_bus_levels_set;
++		tx_cfg.tx_priority = common->pf_dma_bus_levels ?
++				     am65_cpsw_tx_bus_level(common, i) : 0;
+ 
+ 		tx_chn->tx_chn =
+ 			k3_udma_glue_request_tx_chn(dev,
+@@ -3546,6 +3552,10 @@ static int am65_cpsw_nuss_init_tx_chns(struct am65_cpsw_common *common)
+ 			common->tx_sched_bins_set = true;
+ 			tx_chn->sched_bin = tx_cfg.tx_sched_priority;
+ 		}
++		if (tx_cfg.tx_prio_valid) {
++			common->dma_bus_levels_set = true;
++			tx_chn->bus_level = tx_cfg.tx_priority;
++		}
+ 		tx_chn->dma_dev = k3_udma_glue_tx_get_dma_device(tx_chn->tx_chn);
+ 
+ 		tx_chn->desc_pool = k3_cppi_desc_pool_create_name(tx_chn->dma_dev,
+@@ -3643,6 +3653,11 @@ static int am65_cpsw_nuss_init_rx_chns(struct am65_cpsw_common *common)
+ 	rx_cfg.swdata_size = AM65_CPSW_NAV_SW_DATA_SIZE;
+ 	rx_cfg.flow_id_num = common->rx_ch_num_flows;
+ 	rx_cfg.flow_id_base = common->rx_flow_id_base;
++	rx_chn->bus_level = -1;
++	rx_cfg.rx_prio_valid = common->pf_dma_bus_levels ||
++			       common->dma_bus_levels_set;
++	rx_cfg.rx_priority = common->pf_dma_bus_levels ?
++			     common->rx_dma_bus_level : 0;
+ 
+ 	/* init all flows */
+ 	rx_chn->dev = dev;
+@@ -3659,6 +3674,10 @@ static int am65_cpsw_nuss_init_rx_chns(struct am65_cpsw_common *common)
+ 				    "Failed to request rx dma channel\n");
+ 		goto err;
+ 	}
++	if (rx_cfg.rx_prio_valid) {
++		common->dma_bus_levels_set = true;
++		rx_chn->bus_level = rx_cfg.rx_priority;
++	}
+ 	rx_chn->dma_dev = k3_udma_glue_rx_get_dma_device(rx_chn->rx_chn);
+ 
+ 	rx_chn->desc_pool = k3_cppi_desc_pool_create_name(rx_chn->dma_dev,
+@@ -4778,13 +4797,35 @@ static void am65_cpsw_nuss_apply_socinfo(struct am65_cpsw_common *common)
+ 	}
+ }
+ 
+-/* The TX DMA layout at probe: the channel count, the scheduling bins and the
+- * host port's priority type, so that no ethtool round trip is needed at boot.
++/* TX channel i's bus priority level: the TX channels in the order of their
++ * scheduling bins, the highest channel at level 0, skipping the RX channel's
++ * level
++ */
++u8 am65_cpsw_tx_bus_level(struct am65_cpsw_common *common, int i)
++{
++	int rank = common->tx_ch_num - 1 - i;
++
++	return rank < common->rx_dma_bus_level ? rank : rank + 1;
++}
++
++/* num_tx TX channels and the RX channel each on a bus level of its own: no
++ * two of them arbitrated round robin on the DMA's bus interface
++ */
++bool am65_cpsw_dma_bus_levels_ok(struct am65_cpsw_common *common, int num_tx)
++{
++	return num_tx + 1 <= AM65_CPSW_DMA_BUS_LEVELS &&
++	       common->rx_dma_bus_level < AM65_CPSW_DMA_BUS_LEVELS;
++}
++
++/* The TX DMA layout at probe: the channel count, the scheduling bins, the bus
++ * priority levels and the host port's priority type, so that no ethtool round
++ * trip is needed at boot.
+  */
+ static int am65_cpsw_nuss_of_tx_dma(struct am65_cpsw_common *common)
+ {
+ 	struct device_node *np = common->dev->of_node;
+ 	u32 tx_ch_num = AM65_CPSW_DEFAULT_TX_CHNS;
++	u32 rx_level;
+ 
+ 	of_property_read_u32(np, "ti,tx-dma-channels", &tx_ch_num);
+ 	if (tx_ch_num < 1 || tx_ch_num > AM65_CPSW_MAX_QUEUES) {
+@@ -4807,6 +4848,24 @@ static int am65_cpsw_nuss_of_tx_dma(struct am65_cpsw_common *common)
+ 		return -EINVAL;
+ 	}
+ 
++	common->pf_dma_bus_levels =
++		of_property_read_bool(np, "ti,dma-bus-priority-levels");
++	rx_level = 1;
++	of_property_read_u32(np, "ti,rx-dma-bus-priority", &rx_level);
++	if (rx_level >= AM65_CPSW_DMA_BUS_LEVELS) {
++		dev_err(common->dev, "ti,rx-dma-bus-priority: %u out of 0-%d\n",
++			rx_level, AM65_CPSW_DMA_BUS_LEVELS - 1);
++		return -EINVAL;
++	}
++	common->rx_dma_bus_level = rx_level;
++	if (common->pf_dma_bus_levels &&
++	    (!common->pf_tx_dma_strict_bins ||
++	     !am65_cpsw_dma_bus_levels_ok(common, tx_ch_num))) {
++		dev_err(common->dev,
++			"ti,dma-bus-priority-levels needs ti,tx-dma-strict-priority and a level for every DMA channel\n");
++		return -EINVAL;
++	}
++
+ 	return 0;
+ }
+ 
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.h
+@@ -26,6 +26,8 @@ struct am65_cpts;
+ #define AM65_CPSW_MAX_QUEUES	8	/* both TX & RX */
+ /* DMA TX scheduling bins, one channel each with tx-dma-strict-bins */
+ #define AM65_CPSW_TX_SCHED_BINS	4
++/* bus priority levels of the DMA's transactions, 0 the highest */
++#define AM65_CPSW_DMA_BUS_LEVELS	8
+ 
+ #define AM65_CPSW_PORT_VLAN_REG_OFFSET	0x014
+ 
+@@ -100,6 +102,8 @@ struct am65_cpsw_tx_chn {
+ 	struct net_device *xsk_ndev;
+ 	/* DMA scheduling bin sent in a configuration TISCI accepted, or -1 */
+ 	s8 sched_bin;
++	/* bus priority level sent in a configuration TISCI accepted, or -1 */
++	s8 bus_level;
+ };
+ 
+ struct am65_cpsw_rx_flow {
+@@ -155,6 +159,8 @@ struct am65_cpsw_rx_chn {
+ 	u32 descs_num;
+ 	unsigned char dsize_log2;
+ 	struct am65_cpsw_rx_flow flows[AM65_CPSW_MAX_QUEUES];
++	/* bus priority level sent in a configuration TISCI accepted, or -1 */
++	s8 bus_level;
+ };
+ 
+ #define AM65_CPSW_QUIRK_I2027_NO_TX_CSUM BIT(0)
+@@ -230,6 +236,11 @@ struct am65_cpsw_common {
+ 	bool			pf_tx_dma_strict_bins;
+ 	/* a scheduling bin was set: set every bin at channel request */
+ 	bool			tx_sched_bins_set;
++	/* every DMA channel on a bus priority level of its own */
++	bool			pf_dma_bus_levels;
++	/* a bus level was set: set every level at channel request */
++	bool			dma_bus_levels_set;
++	u8			rx_dma_bus_level;
+ 	struct am65_cpts	*cpts;
+ 	int			est_enabled;
+ 	bool			iet_enabled;
+@@ -280,6 +291,8 @@ extern const struct ethtool_ops am65_cpsw_ethtool_ops_slave;
+ void am65_cpsw_nuss_set_p0_ptype(struct am65_cpsw_common *common);
+ int am65_cpsw_nuss_update_tx_rx_chns(struct am65_cpsw_common *common,
+ 				     int num_tx, int num_rx);
++u8 am65_cpsw_tx_bus_level(struct am65_cpsw_common *common, int i);
++bool am65_cpsw_dma_bus_levels_ok(struct am65_cpsw_common *common, int num_tx);
+ 
+ bool am65_cpsw_port_dev_check(const struct net_device *dev);
+ 

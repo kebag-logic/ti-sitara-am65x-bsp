@@ -69,6 +69,9 @@ struct playout {
 	atomic_int err_ns;              // its presentation error at the last servo update
 	int32_t *ring;                  // ring frames x channels
 	unsigned ring_frames;           // a power of two: ahead_ns and the queue, and room
+					// Diagnostic frame tags only: never consulted to decide audio output.
+	atomic_llong *diag_tags;
+	atomic_llong diag_first[MILAN_MEDIA_MAX_AAF];
 	struct playout_live live;
 };
 
@@ -98,4 +101,9 @@ struct playout_route {
 long playout_write_routed(struct playout *p, int64_t f, const struct playout_route *routes, unsigned n_routes,
 			  unsigned n, const int32_t *samples, unsigned frames);
 
+void playout_diag_bind(struct playout *p, unsigned path);
+long playout_write_path(struct playout *p, unsigned path, int64_t f, const struct playout_route *routes,
+			unsigned n_routes, unsigned n, const int32_t *samples, unsigned frames);
+long playout_write_record(struct playout *p, unsigned path, int64_t f, const struct playout_route *routes,
+			unsigned n_routes, unsigned n, const int32_t *samples, unsigned frames, struct media_trace_record *trace);
 #endif // MILAN_PLAYOUT_H

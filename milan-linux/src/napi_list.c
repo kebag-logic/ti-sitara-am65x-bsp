@@ -4,14 +4,20 @@
 // napi_list.c - milan-napi: which NAPI serves each queue of an interface, and
 // which kernel thread runs it, from the netdev generic netlink family
 // (NETDEV_CMD_QUEUE_GET, NETDEV_CMD_NAPI_GET; Documentation/netlink/specs/
-// netdev.yaml). One line per queue:
+// netdev.yaml). One line per queue, in the kernel's queue order:
 //
 //   rx 2 napi 8203 pid 512
 //   tx 1 napi 8197 pid 509
+//   tx 3 napi 0 pid 0
 //
-// pid 0: the NAPI is not threaded (echo 1 > /sys/class/net/IF/threaded). A
-// queue whose driver names no NAPI is left out. avb-irq.sh pins the threads
-// of the class A TX channel and the AVTP RX flow with it.
+// pid 0: the NAPI is not threaded (echo 1 > /sys/class/net/IF/threaded).
+// napi 0 pid 0: the queue names no NAPI (a TX channel's NAPI without an ID,
+// the kernel before the TX NAPI ID patch, or a queue between its stop and
+// start); the line is printed so that a reader can tell such a queue from a
+// resolved one. Each NAPI is asked for by its ID: the NAPI dump would want the
+// device's NAPI list sorted by ID, which a per-queue restart (AF_XDP, ethtool
+// -L) leaves it not. avb-irq.sh gives each thread its queue's place and
+// priority from these lines only, never from a thread's name.
 //
 // usage: milan-napi IFACE
 
@@ -29,7 +35,7 @@
 #include <unistd.h>
 
 #define BUF 65536
-#define MAX_NAPI 256
+#define MAX_QUEUES 256
 
 struct req {
 	struct nlmsghdr n;
@@ -106,37 +112,34 @@ static void family_id(struct nlattr **tb, void *ctx)
 	}
 }
 
-struct napi {
-	uint32_t id, pid;
+struct queue {
+	uint32_t type, id, napi;
 };
-static struct napi napis[MAX_NAPI];
-static unsigned n_napis;
-
-static void napi_one(struct nlattr **tb, void *ctx)
-{
-	(void)ctx;
-	if (tb[NETDEV_A_NAPI_ID] != NULL && n_napis < MAX_NAPI) {
-		napis[n_napis].id = u32_of(tb[NETDEV_A_NAPI_ID]);
-		napis[n_napis].pid = tb[NETDEV_A_NAPI_PID] != NULL ? u32_of(tb[NETDEV_A_NAPI_PID]) : 0u;
-		n_napis++;
-	}
-}
+static struct queue queues[MAX_QUEUES];
+static unsigned n_queues;
+static int too_many;
 
 static void queue_one(struct nlattr **tb, void *ctx)
 {
 	(void)ctx;
-	if (tb[NETDEV_A_QUEUE_ID] == NULL || tb[NETDEV_A_QUEUE_TYPE] == NULL || tb[NETDEV_A_QUEUE_NAPI_ID] == NULL) {
+	if (tb[NETDEV_A_QUEUE_ID] == NULL || tb[NETDEV_A_QUEUE_TYPE] == NULL) {
 		return;
 	}
-	uint32_t napi = u32_of(tb[NETDEV_A_QUEUE_NAPI_ID]);
-	uint32_t pid = 0;
-	for (unsigned i = 0; i < n_napis; ++i) {
-		if (napis[i].id == napi) {
-			pid = napis[i].pid;
-		}
+	if (n_queues >= MAX_QUEUES) {
+		too_many = 1;
+		return;
 	}
-	printf("%s %u napi %u pid %u\n", u32_of(tb[NETDEV_A_QUEUE_TYPE]) == NETDEV_QUEUE_TYPE_TX ? "tx" : "rx",
-	       u32_of(tb[NETDEV_A_QUEUE_ID]), napi, pid);
+	queues[n_queues].type = u32_of(tb[NETDEV_A_QUEUE_TYPE]);
+	queues[n_queues].id = u32_of(tb[NETDEV_A_QUEUE_ID]);
+	queues[n_queues].napi = tb[NETDEV_A_QUEUE_NAPI_ID] != NULL ? u32_of(tb[NETDEV_A_QUEUE_NAPI_ID]) : 0u;
+	n_queues++;
+}
+
+static void napi_pid(struct nlattr **tb, void *ctx)
+{
+	if (tb[NETDEV_A_NAPI_PID] != NULL) {
+		*(uint32_t *)ctx = u32_of(tb[NETDEV_A_NAPI_PID]);
+	}
 }
 
 int main(int argc, char **argv)
@@ -174,19 +177,6 @@ int main(int argc, char **argv)
 	r.n.nlmsg_len = NLMSG_LENGTH(GENL_HDRLEN);
 	r.n.nlmsg_type = family;
 	r.n.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
-	r.g.cmd = NETDEV_CMD_NAPI_GET;
-	r.g.version = NETDEV_FAMILY_VERSION;
-	put_attr(&r, NETDEV_A_NAPI_IFINDEX, &ifindex, sizeof ifindex);
-	rc = talk(fd, &r, napi_one, NULL, NETDEV_A_NAPI_MAX + 1);
-	if (rc != 0) {
-		fprintf(stderr, "milan-napi: NAPI_GET: %s\n", strerror(-rc));
-		return 1;
-	}
-
-	memset(&r, 0, sizeof r);
-	r.n.nlmsg_len = NLMSG_LENGTH(GENL_HDRLEN);
-	r.n.nlmsg_type = family;
-	r.n.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
 	r.g.cmd = NETDEV_CMD_QUEUE_GET;
 	r.g.version = NETDEV_FAMILY_VERSION;
 	put_attr(&r, NETDEV_A_QUEUE_IFINDEX, &ifindex, sizeof ifindex);
@@ -194,6 +184,34 @@ int main(int argc, char **argv)
 	if (rc != 0) {
 		fprintf(stderr, "milan-napi: QUEUE_GET: %s\n", strerror(-rc));
 		return 1;
+	}
+	if (too_many) {
+		fprintf(stderr, "milan-napi: %s: more than %d queues\n", argv[1], MAX_QUEUES);
+		return 1;
+	}
+
+	for (unsigned i = 0; i < n_queues; ++i) {
+		uint32_t pid = 0;
+		if (queues[i].napi != 0) {
+			memset(&r, 0, sizeof r);
+			r.n.nlmsg_len = NLMSG_LENGTH(GENL_HDRLEN);
+			r.n.nlmsg_type = family;
+			r.n.nlmsg_flags = NLM_F_REQUEST;
+			r.g.cmd = NETDEV_CMD_NAPI_GET;
+			r.g.version = NETDEV_FAMILY_VERSION;
+			put_attr(&r, NETDEV_A_NAPI_ID, &queues[i].napi, sizeof queues[i].napi);
+			rc = talk(fd, &r, napi_pid, &pid, NETDEV_A_NAPI_MAX + 1);
+			// gone since the queue named it (a restart): unresolved, as no NAPI
+			if (rc == -ENOENT) {
+				queues[i].napi = 0;
+				pid = 0;
+			} else if (rc != 0) {
+				fprintf(stderr, "milan-napi: NAPI_GET %u: %s\n", queues[i].napi, strerror(-rc));
+				return 1;
+			}
+		}
+		printf("%s %u napi %u pid %u\n", queues[i].type == NETDEV_QUEUE_TYPE_TX ? "tx" : "rx", queues[i].id,
+		       queues[i].napi, pid);
 	}
 	close(fd);
 	return 0;

@@ -28,6 +28,9 @@ import importlib.util
 import os
 import re
 import signal
+import runpy
+from pathlib import Path as _ExitPath
+wait_exit = runpy.run_path(str(_ExitPath(__file__).with_name("process_exit.py")))["wait_exit"]
 import subprocess
 import sys
 import time
@@ -89,7 +92,7 @@ def main() -> int:
             valid = {k: aecp.counters(c, aecp.D_STREAM_INPUT, k)[0] for k in (0, 1)}
             p.send_signal(signal.SIGTERM)
             try:
-                p.wait(timeout=5)
+                wait_exit(p, 5)
             except subprocess.TimeoutExpired:
                 p.kill()
                 p.wait()
@@ -132,7 +135,7 @@ def main() -> int:
         if ctrld.poll() is None:
             ctrld.send_signal(signal.SIGTERM)
             try:
-                ctrld.wait(timeout=5)
+                wait_exit(ctrld, 5)
             except subprocess.TimeoutExpired:
                 ctrld.kill()
         c.stop = True

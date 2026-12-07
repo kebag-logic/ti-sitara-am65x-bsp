@@ -57,6 +57,10 @@ struct softfab_config {
 	unsigned aecp_refill_ms;        // ... and its ms per token
 	softfab_bound_fn *bound_changed; // NULL for none
 	void *bound_ctx;
+	// An auxiliary control transport, serviced after MRP. It receives copies
+	// of local TX only; it must admit ADP/AECP/ACMP exclusively.
+	void (*control_tx)(void *ctx, const uint8_t *frame, size_t len);
+	void *control_ctx;
 };
 
 struct softfab_stats {
@@ -82,6 +86,7 @@ struct softfab {
 	uint8_t mac[6];
 	uint64_t t0_ms;                 // CLOCK_MONOTONIC at model time 0
 	uint32_t tx_drained;            // the next model TX frame to transmit
+	uint32_t tx_mark;
 	bool link_up;
 	bool gm_known;
 	uint64_t gm_id;

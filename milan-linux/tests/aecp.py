@@ -16,10 +16,9 @@ v1.2 section 5.4:
                    index, and the ones the board's inventory is about read
                    field by field: the pinned entity_model_id, this board's
                    run-time identity in ENTITY and AVB_INTERFACE, STREAM_INPUT
-                   and STREAM_OUTPUT 0 to 3 AAF 48 kHz 32-bit with 8, 8, 4 and
-                   4 channels, STREAM_INPUT and STREAM_OUTPUT 4 CRF, the CRF
+                   and STREAM_OUTPUT 0 to 3 AAF 48 kHz 32-bit with 8 channels each, STREAM_INPUT and STREAM_OUTPUT 4 CRF, the CRF
                    CLOCK_SOURCE on STREAM_INPUT 4 and one on each AAF input,
-                   one STREAM_PORT per AAF stream with 8, 8, 4 and 4 clusters,
+                   one STREAM_PORT per AAF stream with 8, 8, 8 and 8 clusters,
                    every one with dynamic maps (no AUDIO_MAP, Milan v1.2 5.3.3.9)
   identity         the DUT's MAC differs from the generated placeholder, so
                    ENTITY, AVB_INTERFACE and ADP carry it only if milan-ctrld
@@ -66,8 +65,12 @@ import ctypes
 import importlib.util
 import mmap
 import os
+import re
 import signal
 import struct
+import runpy
+from pathlib import Path as _ExitPath
+wait_exit = runpy.run_path(str(_ExitPath(__file__).with_name("process_exit.py")))["wait_exit"]
 import subprocess
 import sys
 import threading
@@ -100,12 +103,16 @@ D_AVB_INTERFACE, D_CLOCK_SOURCE, D_CONTROL, D_STREAM_PORT_INPUT, D_STREAM_PORT_O
 D_CLOCK_DOMAIN, D_AUDIO_CLUSTER, D_AUDIO_MAP = 0x24, 0x14, 0x17
 D_LOCALE, D_STRINGS = 0x0C, 0x0D
 
-MODEL_ID = 0x001BC5BBEE031384
+MODEL_ID = int(dict(line.split("=", 1) for line in (Path(__file__).resolve().parents[1] / "config/entity.conf").read_text().splitlines() if line and not line.startswith("#"))["entity_model_id"], 0)
 # the product's name: the default entity_name and the model name
 # (config/endstation_pb2_bridge.yaml entity.name), as the USB product string
 ENTITY_NAME = "Kebag-logic - Bosphorus bridge"
+# what milan-bridge.sh gives milan-ctrld for the ENTITY (IEEE 1722.1-2021 7.2.1): the release's VERSION as the
+# firmware_version, and the USB gadget's serial number (TDM8_SERIAL) as the serial_number
+FIRMWARE_VERSION = (Path(__file__).resolve().parents[2] / "VERSION").read_text().strip()
+SERIAL_NUMBER = f"{MODEL_ID:016X}-0a1b2c3d4e5f"
 # the 4x4 + CRF model (config/endstation_pb2_bridge.yaml): AAF streams 0 to 3 each way, CRF 4 each way
-AAF_CHANNELS = (8, 8, 4, 4)
+AAF_CHANNELS = (8, 8, 8, 8)
 CRF_INDEX = 4
 STREAMS = 5
 CLOCK_SOURCES = 2 + len(AAF_CHANNELS)      # INTERNAL, CRF, each AAF input
@@ -271,9 +278,15 @@ class Playout(ctypes.Structure):
 MAX_AAF = 4  # media.h MILAN_MEDIA_MAX_AAF
 
 
+class DiagValue(ctypes.Structure):
+    _fields_ = [("count", ctypes.c_uint64), ("last_ns", ctypes.c_uint64)]
+
+
 class Media(ctypes.Structure):
     _fields_ = [("magic", ctypes.c_uint32), ("version", ctypes.c_uint32), ("seq", ctypes.c_uint32),
-                ("writer_pid", ctypes.c_uint32), ("gptp_rate_ppb", ctypes.c_int64),
+                ("writer_pid", ctypes.c_uint32), ("diag_start_ns", ctypes.c_uint64),
+                ("diag_snapshot_ns", ctypes.c_uint64), ("diag", (DiagValue * 8) * (MAX_AAF + 1)),
+                ("gptp_rate_ppb", ctypes.c_int64),
                 ("gptp_residual_ns", ctypes.c_int64), ("gptp_calibrated", ctypes.c_uint8),
                 ("pad", ctypes.c_uint8 * 7), ("n_talkers", ctypes.c_uint32), ("n_listeners", ctypes.c_uint32),
                 ("talker", Talker * MAX_AAF), ("listener", Listener * MAX_AAF), ("crf", Crf),
@@ -290,18 +303,24 @@ SO0_VALUES = {0: 2, 1: 1, 2: 0, 3: 0, 4: 42}
 
 
 class FakeMedia:
-    """milan-mediad's media block (MED1, version 6) with chosen Milan counters: four AAF outputs and inputs, the
+    """milan-mediad's media block (MED1, version 7) with chosen Milan counters: four AAF outputs and inputs, the
     first of each counted, the CRF input after them, every output at the default presentation time offset."""
 
     def __init__(self, name: str):
         self.path = "/dev/shm" + name
         size = ctypes.sizeof(Media)
-        with open(self.path, "wb") as f:
+        # A prior ctrld may still map this name. Unlink preserves that inode;
+        # exclusive creation can never truncate a reader's live mapping.
+        try:
+            os.unlink(self.path)
+        except FileNotFoundError:
+            pass
+        with open(self.path, "xb") as f:
             f.write(b"\0" * size)
         self.f = open(self.path, "r+b")
         self.map = mmap.mmap(self.f.fileno(), size)
         self.m = Media.from_buffer(self.map)
-        self.m.magic, self.m.version, self.m.writer_pid = 0x3144454D, 6, os.getpid()
+        self.m.magic, self.m.version, self.m.writer_pid = 0x3144454D, 7, os.getpid()
         # the 4x4 + CRF model's media plane: four AAF outputs and inputs, the CRF input after them (index 4)
         self.m.n_talkers, self.m.n_listeners = len(AAF_CHANNELS), len(AAF_CHANNELS)
         self.set(listener=dict(frames_rx=8000, seq_mismatch=2, media_locked=3, media_unlocked=2),
@@ -351,8 +370,14 @@ class FakeMedia:
     def close(self) -> None:
         del self.m
         self.map.close()
+        try:
+            current = os.stat(self.path)
+            owned = os.fstat(self.f.fileno())
+            if (current.st_dev, current.st_ino) == (owned.st_dev, owned.st_ino):
+                os.unlink(self.path)
+        except FileNotFoundError:
+            pass
         self.f.close()
-        os.unlink(self.path)
 
 
 class Flexptpd(peer.FakeFlexptpd):
@@ -479,6 +504,11 @@ def enumerate_model(g: peer.Grader, c: Controller, eid: int, dut_mac: bytes) -> 
     strings = r["payload"][4:] if r is not None and r["status"] == SUCCESS else b""
     model = cstr(strings[4 + 64 * (ref & 7):68 + 64 * (ref & 7)]) if len(strings) >= 452 else None
     g.check(f"ENTITY: model_name_string '{ENTITY_NAME}'", model == ENTITY_NAME, repr(model))
+    g.check(f"ENTITY: firmware_version '{FIRMWARE_VERSION}', the release's VERSION (-F)",
+            cstr(e[116:180]) == FIRMWARE_VERSION, repr(cstr(e[116:180])))
+    g.check(f"ENTITY: serial_number '{SERIAL_NUMBER}', the USB serial number (-S)",
+            cstr(e[244:308]) == SERIAL_NUMBER, repr(cstr(e[244:308])))
+    g.check("ENTITY: group_name as generated, empty", cstr(e[180:244]) == "", repr(cstr(e[180:244])))
     configs, current = u16(e, 308), u16(e, 310)
     g.check("ENTITY: one Configuration, current 0 (IEEE 1722.1-2021 7.2.1)", (configs, current) == (1, 0),
             f"{configs}/{current}")
@@ -526,8 +556,8 @@ def enumerate_model(g: peer.Grader, c: Controller, eid: int, dut_mac: bytes) -> 
                     walked += 1
                 else:
                     wfailed += 1
-    g.check("READ_DESCRIPTOR of AUDIO_UNIT 0's stream ports and their clusters (8 ports, 48 clusters, no map)",
-            wfailed == 0 and walked == 8 + 48, f"{walked} read, {wfailed} failed")
+    g.check("READ_DESCRIPTOR of AUDIO_UNIT 0's stream ports and their clusters (8 ports, 64 clusters, no map)",
+            wfailed == 0 and walked == 2 * (len(AAF_CHANNELS) + sum(AAF_CHANNELS)), f"{walked} read, {wfailed} failed")
     counts = dict(listed)
     g.check("CONFIGURATION: 5 STREAM_INPUTs, 5 STREAM_OUTPUTs, 1 AVB_INTERFACE, 6 CLOCK_SOURCEs, 1 CLOCK_DOMAIN",
             (counts.get(D_STREAM_INPUT), counts.get(D_STREAM_OUTPUT), counts.get(D_AVB_INTERFACE),
@@ -1312,7 +1342,8 @@ def main() -> int:
     legacy[0:4] = struct.pack("<I", 0x324A4C4B)
     open(journal, "wb").write(legacy)
     proc = subprocess.Popen([a.ctrld, "-i", a.dut, "-e", a.entity, "-g", gptp_name, "-d", a.shm, "-m", media_name,
-                             "-N", os.path.join(a.tmp, "journal-aecp.bin"), "-n", "-v"], stdout=log, stderr=log)
+                             "-N", os.path.join(a.tmp, "journal-aecp.bin"), "-F", FIRMWARE_VERSION, "-S", SERIAL_NUMBER,
+                             "-n", "-v"], stdout=log, stderr=log)
     c.ctrld_pid = proc.pid
     try:
         r = wire.wait(lambda f: peer.is_sub(peer.SUB_ADP, peer.ADP_AVAILABLE)(f)
@@ -1325,6 +1356,10 @@ def main() -> int:
         boot = [line for line in open(os.path.join(a.tmp, "ctrld-aecp.log")) if "saved state at boot" in line]
         g.check("journal: the store read the KLJ2 header as legacy and booted blank (nvm_store.c, nvm_legacy_check)",
                 bool(boot) and "legacy 0x1" in boot[0] and "slot none" in boot[0], boot[0].strip() if boot else "")
+        g.check("journal: the boot summary says when it was logged since boot and whether the wall clock was "
+                "synchronised (no RTC: syslog stamps it in 1970 until NTP)",
+                bool(boot) and re.search(r"\| \d+\.\d{3} s since boot, wall clock (not )?synchronised$",
+                                         boot[0].strip()) is not None, boot[0].strip() if boot else "")
         if g.check("ADP: ENTITY_AVAILABLE (AECP open before ADP, Milan v1.2 5.6.1)", r is not None):
             p = peer.parse_adp(r[1][14:])
             g.check("ADP: entity_id is this board's, eth0's MAC expanded (the one ENTITY must carry, Table 7-2)",
@@ -1357,7 +1392,7 @@ def main() -> int:
         proc.send_signal(signal.SIGTERM)
         r = wire.wait(peer.is_sub(peer.SUB_ADP, peer.ADP_DEPARTING), 1.0, t)
         g.check("ADP: ENTITY_DEPARTING on SIGTERM", r is not None)
-        rc = proc.wait(timeout=5)
+        rc = wait_exit(proc, 5)
         g.check("milan-ctrld exits 0", rc == 0, f"rc {rc}")
     finally:
         if proc.poll() is None:

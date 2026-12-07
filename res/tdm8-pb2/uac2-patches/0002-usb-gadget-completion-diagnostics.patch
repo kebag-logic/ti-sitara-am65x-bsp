@@ -1,0 +1,208 @@
+diff --git a/drivers/usb/gadget/function/u_audio.c b/drivers/usb/gadget/function/u_audio.c
+index 708c5aed1..ad9135540 100644
+--- a/drivers/usb/gadget/function/u_audio.c
++++ b/drivers/usb/gadget/function/u_audio.c
+@@ -12,14 +12,19 @@
+  *    Jaswinder Singh (jaswinder.singh@linaro.org)
+  */
+ 
++#include "u_audio_diag.h"
++#include <linux/debugfs.h>
+ #include <linux/kernel.h>
++#include <linux/ktime.h>
+ #include <linux/module.h>
++#include <linux/seq_file.h>
++#include <linux/usb/audio.h>
++#include <linux/vmalloc.h>
++#include <sound/control.h>
+ #include <sound/core.h>
+ #include <sound/pcm.h>
+ #include <sound/pcm_params.h>
+-#include <sound/control.h>
+ #include <sound/tlv.h>
+-#include <linux/usb/audio.h>
+ 
+ #include "u_audio.h"
+ 
+@@ -72,7 +77,15 @@ struct uac_rtd_params {
+ 
+ };
+ 
++struct uac_completion_diag {
++	u64 start_ns;
++	spinlock_t lock;
++	struct uac_diag_endpoint ep[3]; /* USB IN, OUT, feedback */
++};
++
+ struct snd_uac_chip {
++	struct uac_completion_diag *diag;
++	struct dentry *diag_dir;
+ 	struct g_audio *audio_dev;
+ 
+ 	struct uac_rtd_params p_prm;
+@@ -147,6 +160,54 @@ static void u_audio_set_fback_frequency(enum usb_device_speed speed,
+ 	*(__le32 *)buf = cpu_to_le32(ff);
+ }
+ 
++/* No clock read, locking or allocation on successful completions. Count
++ * teardown statuses too, before either existing early return. */
++static void uac_completion_note(struct snd_uac_chip *uac, unsigned int ep, int status)
++{
++	unsigned long flags;
++	if (!status)
++		return;
++	spin_lock_irqsave(&uac->diag->lock, flags);
++	uac_diag_note(&uac->diag->ep[ep], status, ktime_get_ns());
++	spin_unlock_irqrestore(&uac->diag->lock, flags);
++}
++
++static int uac_completions_show(struct seq_file *seq, void *unused)
++{
++	struct snd_uac_chip *uac = seq->private;
++	static const char *const names[] = {"usb_in", "usb_out", "feedback"};
++	unsigned int ep, code;
++	unsigned long flags;
++	(void)unused;
++	seq_printf(seq, "UAC_DIAG v=1 start_ns=%llu mono_ns=%llu\n", uac->diag->start_ns, ktime_get_ns());
++	for (ep = 0; ep < 3; ep++) {
++		/* A zero row records endpoint coverage even without errors. */
++		seq_printf(seq, "ep=%s status=0 count=0 last_ns=0\n", names[ep]);
++		for (code = 1; code < UAC_DIAG_CODES; code++) {
++			struct uac_diag_value v;
++			spin_lock_irqsave(&uac->diag->lock, flags);
++			v = uac->diag->ep[ep].error[code];
++			spin_unlock_irqrestore(&uac->diag->lock, flags);
++			if (v.count)
++				seq_printf(seq, "ep=%s status=-%u count=%llu last_ns=%llu\n", names[ep], code, v.count,
++					   v.last_ns);
++		}
++		{
++			struct uac_diag_value v;
++			int status;
++			spin_lock_irqsave(&uac->diag->lock, flags);
++			v = uac->diag->ep[ep].invalid;
++			status = uac->diag->ep[ep].last_invalid_status;
++			spin_unlock_irqrestore(&uac->diag->lock, flags);
++			if (v.count)
++				seq_printf(seq, "ep=%s status=invalid count=%llu last_ns=%llu last_status=%d\n",
++					   names[ep], v.count, v.last_ns, status);
++		}
++	}
++	return 0;
++}
++DEFINE_SHOW_ATTRIBUTE(uac_completions);
++
+ static void u_audio_iso_complete(struct usb_ep *ep, struct usb_request *req)
+ {
+ 	unsigned int pending;
+@@ -160,6 +221,8 @@ static void u_audio_iso_complete(struct usb_ep *ep, struct usb_request *req)
+ 	unsigned long long pitched_rate_mil, p_pktsize_residue_mil,
+ 			residue_frames_mil, div_result;
+ 
++	uac_completion_note(uac, prm == &uac->p_prm ? 0 : 1, status);
++
+ 	/* i/f shutting down */
+ 	if (!prm->ep_enabled) {
+ 		usb_ep_free_request(ep, req);
+@@ -286,6 +349,8 @@ static void u_audio_iso_fback_complete(struct usb_ep *ep,
+ 	struct g_audio *audio_dev = uac->audio_dev;
+ 	int status = req->status;
+ 
++	uac_completion_note(uac, 2, status);
++
+ 	/* i/f shutting down */
+ 	if (!prm->fb_ep_enabled) {
+ 		kfree(req->buf);
+@@ -1186,6 +1251,14 @@ int g_audio_setup(struct g_audio *g_audio, const char *pcm_name,
+ 		return -ENOMEM;
+ 	g_audio->uac = uac;
+ 	uac->audio_dev = g_audio;
++	uac->diag = kvzalloc(sizeof(*uac->diag), GFP_KERNEL);
++	if (!uac->diag) {
++		kfree(uac);
++		g_audio->uac = NULL;
++		return -ENOMEM;
++	}
++	spin_lock_init(&uac->diag->lock);
++	uac->diag->start_ns = ktime_get_ns();
+ 
+ 	params = &g_audio->params;
+ 	p_chmask = params->p_chmask;
+@@ -1412,8 +1485,13 @@ int g_audio_setup(struct g_audio *g_audio, const char *pcm_name,
+ 
+ 	err = snd_card_register(card);
+ 
+-	if (!err)
++	if (!err) {
++		char name[32];
++		snprintf(name, sizeof(name), "uac2-card%d", card->number);
++		uac->diag_dir = debugfs_create_dir(name, NULL);
++		debugfs_create_file("completions", 0444, uac->diag_dir, uac, &uac_completions_fops);
+ 		return 0;
++	}
+ 
+ snd_fail:
+ 	snd_card_free(card);
+@@ -1422,7 +1500,9 @@ int g_audio_setup(struct g_audio *g_audio, const char *pcm_name,
+ 	kfree(uac->c_prm.reqs);
+ 	kfree(uac->p_prm.rbuf);
+ 	kfree(uac->c_prm.rbuf);
++	kvfree(uac->diag);
+ 	kfree(uac);
++	g_audio->uac = NULL;
+ 
+ 	return err;
+ }
+@@ -1439,6 +1519,8 @@ void g_audio_cleanup(struct g_audio *g_audio)
+ 	uac = g_audio->uac;
+ 	g_audio->uac = NULL;
+ 
++	// Removal drains ongoing reads before freeing the diagnostic backing.
++	debugfs_remove_recursive(uac->diag_dir);
+ 	card = uac->card;
+ 	if (card)
+ 		snd_card_free_when_closed(card);
+@@ -1447,6 +1529,7 @@ void g_audio_cleanup(struct g_audio *g_audio)
+ 	kfree(uac->c_prm.reqs);
+ 	kfree(uac->p_prm.rbuf);
+ 	kfree(uac->c_prm.rbuf);
++	kvfree(uac->diag);
+ 	kfree(uac);
+ }
+ EXPORT_SYMBOL_GPL(g_audio_cleanup);
+diff --git a/drivers/usb/gadget/function/u_audio_diag.h b/drivers/usb/gadget/function/u_audio_diag.h
+new file mode 100644
+index 000000000..38ae017ff
+--- /dev/null
++++ b/drivers/usb/gadget/function/u_audio_diag.h
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: GPL-2.0+ */
++#ifndef U_AUDIO_DIAG_H
++#define U_AUDIO_DIAG_H
++/* Linux USB completion statuses are zero or negative errno (1..4095).
++ * Kept independent of kernel headers so the exact indexing is host-tested.
++ * Callers serialize updates and supply CLOCK_MONOTONIC nanoseconds. */
++#define UAC_DIAG_CODES 4096
++struct uac_diag_value {
++	unsigned long long count, last_ns;
++};
++struct uac_diag_endpoint {
++	struct uac_diag_value error[UAC_DIAG_CODES];
++	struct uac_diag_value invalid;
++	int last_invalid_status;
++};
++static inline void uac_diag_note(struct uac_diag_endpoint *d, int status, unsigned long long now)
++{
++	struct uac_diag_value *v;
++	if (!status)
++		return;
++	if (status < 0 && status > -UAC_DIAG_CODES)
++		v = &d->error[-status];
++	else {
++		v = &d->invalid;
++		d->last_invalid_status = status;
++	}
++	v->count++;
++	v->last_ns = now;
++}
++#endif

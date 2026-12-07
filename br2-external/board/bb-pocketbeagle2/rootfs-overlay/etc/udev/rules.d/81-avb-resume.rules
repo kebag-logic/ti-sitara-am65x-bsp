@@ -1,0 +1,1 @@
+ACTION=="change", SUBSYSTEM=="net", KERNEL=="eth0", ENV{AVB_OPEN_ID}=="?*", RUN+="/etc/init.d/S95avb resume-port"

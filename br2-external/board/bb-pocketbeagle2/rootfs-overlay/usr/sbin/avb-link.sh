@@ -1,6 +1,6 @@
 #!/bin/sh
 # Check the AVB port's link policy: no flow control, no EEE.
-# Usage: avb-link.sh [check|status] (default: status).
+# Usage: avb-link.sh [train|check|status] (default: status).
 # Inputs: AVB_ENV, ethtool, milan-phyreg; root (the PHY's MMD registers).
 # Outputs: one line per item, a verdict; check also /run/avb/link-check, syslog and the kernel log.
 
@@ -34,8 +34,8 @@
 #
 # The registers come through milan-phyreg (milan-linux), which reads MMD
 # registers by way of registers 13 and 14; eth0 must be up, and nothing else
-# may be changing its link settings while it runs (S95avb runs it right after
-# avb-shaper.sh start, which has finished with them by then).
+# may be changing its link settings during a check. S05 checks the attached
+# PHY. S07 checks before admitting the MAC and S95 checks again.
 #
 # check   prints the lines and "avb-link: RESULT: PASS" or "... FAIL (n)",
 #         keeps them in AVB_RUN_DIR/link-check (/run/avb/link-check), and on a
@@ -45,7 +45,7 @@
 #         is a FAIL: the policy is then not shown), 2 = no such interface.
 # status  the same lines and verdict, nothing kept or logged; exit as check.
 #
-# usage: avb-link.sh [check|status]
+# usage: avb-link.sh [train|check|status]
 
 ENV_FILE=${AVB_ENV:-/etc/avb/avb.env}
 if [ -r "$ENV_FILE" ]; then . "$ENV_FILE"; fi
@@ -72,7 +72,9 @@ pause_params() {
 # the value of register $1 in milan-phyreg's output $2, as a number; empty when absent
 reg() {
 	v=$(echo "$2" | awk -v r="$1" '$1 == r { print $2 }')
-	[ -n "$v" ] && echo $((v))
+	case "$v" in
+	0x[[:xdigit:]][[:xdigit:]][[:xdigit:]][[:xdigit:]]) echo $((v)) ;;
+	esac
 }
 
 hex() { printf '0x%04x' "$1"; }
@@ -154,7 +156,7 @@ run() {
 	*"EEE status: disabled"*|*"EEE status: not active"*)
 		pass "ethtool --show-eee" "$(echo "$eee" | grep -m1 'EEE status' | sed 's/^[[:space:]]*//')" ;;
 	*)
-		info "ethtool --show-eee" "$(echo "$eee" | tail -n 1)" ;;
+		fail "ethtool --show-eee" "unreadable ($(echo "$eee" | tail -n 1))" ;;
 	esac
 
 	counters=$(ethtool -S "$IF" 2>/dev/null | awk -F: '
@@ -163,6 +165,9 @@ run() {
 	counters=${counters% }
 	if [ -z "$counters" ]; then
 		fail "PAUSE frames" "no pause counter in ethtool -S $IF"
+	elif ! echo "$counters" | grep -qw 'rx_pause_frames=[0-9]*' ||
+	     ! echo "$counters" | grep -qw 'tx_pause_frames=[0-9]*'; then
+		fail "PAUSE frames" "incomplete port counters: $counters"
 	elif echo "$counters" | tr ' ' '\n' | grep -qv '=0$'; then
 		fail "PAUSE frames" "$counters (tx_: the bridge sent them; rx_: the partner did)"
 	else
@@ -177,7 +182,52 @@ run() {
 	return 1
 }
 
+# S05 has attached the PHY and written the final advertisement. An enabled,
+# powered DP83867 negotiates autonomously, even with phylink stopped. Only
+# kick AN if the BMCR still needs it. A redundant restart drops the link.
+train() {
+	read -r state _ < "$SYS/class/net/$IF/avb_policy" && [ "$state" = held ] ||
+		{ say "early training requires a held MAC"; return 1; }
+	# Admission will use phylib's saved settings. Respect a forced-speed
+	# profile when the owner delegated speed selection to the PHY.
+	auto=$(ethtool "$IF" | awk '$1 == "Auto-negotiation:" {print $2}')
+	case "$auto" in
+	on) ;;
+	off)
+		if [ "${AVB_LINK_ADVERTISE:-full}" = phy ]; then
+			say "retaining configured forced-speed profile"
+			return 0
+		fi
+		say "full-duplex boot profile requires PHY autonegotiation"; return 1 ;;
+	*) say "cannot read PHY autonegotiation setting"; return 1 ;;
+	esac
+	out=$("$PHYREG" "$IF" 0 4 9 7.60) || return 1
+	bmcr=$(reg 0 "$out"); adv=$(reg 4 "$out")
+	gig=$(reg 9 "$out"); eee=$(reg 7.60 "$out")
+	if [ -z "$bmcr" ] || [ -z "$adv" ] || [ -z "$gig" ] || [ -z "$eee" ] ||
+	   [ $((bmcr & 0xc800)) -ne 0 ] || [ $((adv & 0xc00)) -ne 0 ] || [ "$eee" -ne 0 ]; then
+		say "invalid local training registers: $out"
+		return 1
+	fi
+	# Keep the release's 100/full fallback and the configured role bits.
+	if [ "${AVB_LINK_ADVERTISE:-full}" = full ] &&
+	   { [ $((adv & 0x3ff)) -ne $((0x101)) ] || [ $((gig & 0x300)) -ne $((0x200)) ]; }; then
+		say "unexpected full-duplex advertisement: $out"
+		return 1
+	fi
+	if [ $((bmcr & 0x1400)) -ne $((0x1000)) ]; then
+		ethtool -r "$IF" || return 1
+		out=$("$PHYREG" "$IF" 0) || return 1
+		bmcr=$(reg 0 "$out")
+		[ -n "$bmcr" ] && [ $((bmcr & 0xdc00)) -eq $((0x1000)) ] ||
+			{ say "PHY did not enable AN: $out"; return 1; }
+	fi
+	read -r uptime _ < /proc/uptime || return 1
+	say "k$uptime PHY training enabled, MAC held (BMCR $(hex "$bmcr"), ANAR $(hex "$adv"), 1000CTL $(hex "$gig"), EEE $(hex "$eee"))"
+}
+
 case "${1:-status}" in
+train) train ;;
 check)
 	out=$(run); rc=$?
 	echo "$out"
@@ -200,7 +250,7 @@ status)
 	exit $?
 	;;
 *)
-	echo "usage: $0 [check|status]" >&2
+	echo "usage: $0 [train|check|status]" >&2
 	exit 2
 	;;
 esac

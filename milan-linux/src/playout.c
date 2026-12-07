@@ -66,18 +66,29 @@ long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsig
 	return written;
 }
 
-long playout_write_routed(struct playout *p, int64_t f, const struct playout_route *routes, unsigned n_routes,
-			  unsigned n, const int32_t *samples, unsigned frames)
+long playout_write_record(struct playout *p, unsigned path, int64_t f, const struct playout_route *routes,
+			unsigned n_routes, unsigned n, const int32_t *samples, unsigned frames, struct media_trace_record *trace)
 {
 	if (!atomic_load_explicit(&p->running, memory_order_acquire)) {
+		if (trace) {
+			trace->word[6] = MEDIA_TRACE_IDLE;
+			trace->word[8] = (uint64_t)-1;
+			media_trace_note(path, trace);
+		}
 		return -1;
 	}
 	const unsigned ch = p->cfg.channels;
 	int64_t next = atomic_load_explicit(&p->next, memory_order_acquire);
 	long written = 0;
+	unsigned late = 0, over = 0;
 	for (unsigned j = 0; j < frames; ++j) {
 		int64_t g = f + (int64_t)j;
-		if (g < next + (int64_t)PLAYOUT_GUARD || g >= next + (int64_t)p->ring_frames) {
+		if (g < next + (int64_t)PLAYOUT_GUARD) {
+			late++;
+			continue;
+		}
+		if (g >= next + (int64_t)p->ring_frames) {
+			over++;
 			continue;
 		}
 		int32_t *cell = &p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch];
@@ -87,9 +98,46 @@ long playout_write_routed(struct playout *p, int64_t f, const struct playout_rou
 				cell[routes[r].out] = in[routes[r].channel];
 			}
 		}
+		if (p->diag_tags && path < MILAN_MEDIA_MAX_AAF && n_routes) {
+			size_t slot = (size_t)((uint64_t)g & (p->ring_frames - 1u));
+			atomic_store_explicit(&p->diag_tags[path * p->ring_frames + slot], g, memory_order_release);
+			if (atomic_load_explicit(&p->diag_first[path], memory_order_relaxed) == INT64_MAX)
+				atomic_store_explicit(&p->diag_first[path], g, memory_order_release);
+		}
 		written++;
 	}
+	if (media_diagnostics) {
+		media_diag_note(path, MEDIA_RX_LATE_DROP, late);
+		media_diag_note(path, MEDIA_RX_RING_OVER, over);
+	}
+	if (trace) {
+		trace->word[4] = (uint64_t)f;
+		trace->word[5] = (uint64_t)next;
+		trace->word[6] = written == (long)frames ? MEDIA_TRACE_WRITE : MEDIA_TRACE_REJECT;
+		trace->word[8] = (uint64_t)written;
+		trace->word[10] = late;
+		trace->word[11] = over;
+		media_trace_note(path, trace);
+	}
 	return written;
+}
+
+long playout_write_path(struct playout *p, unsigned path, int64_t f, const struct playout_route *routes,
+			unsigned n_routes, unsigned n, const int32_t *samples, unsigned frames)
+{
+	return playout_write_record(p, path, f, routes, n_routes, n, samples, frames, NULL);
+}
+
+long playout_write_routed(struct playout *p, int64_t f, const struct playout_route *routes, unsigned n_routes,
+			  unsigned n, const int32_t *samples, unsigned frames)
+{
+	return playout_write_path(p, MILAN_MEDIA_MAX_AAF, f, routes, n_routes, n, samples, frames);
+}
+
+void playout_diag_bind(struct playout *p, unsigned path)
+{
+	if (p->diag_tags && path < MILAN_MEDIA_MAX_AAF)
+		atomic_store_explicit(&p->diag_first[path], INT64_MAX, memory_order_release);
 }
 
 // Take frames [from, to) out of the ring into the PCM, leaving their cells
@@ -101,12 +149,27 @@ static bool take(struct playout *p, int64_t from, int64_t to, struct milan_media
 	static int32_t buf[CHUNK * PLAYOUT_MAX_CHANNELS];
 	bool ok = true;
 	while (from < to) {
+		unsigned missing[MILAN_MEDIA_MAX_AAF] = {0};
 		unsigned n = 0;
 		while (n < CHUNK && from + (int64_t)n < to) {
 			int32_t *cell = &p->ring[(size_t)((uint64_t)(from + (int64_t)n) & (p->ring_frames - 1u)) * ch];
+			if (p->diag_tags) {
+				int64_t frame = from + (int64_t)n;
+				size_t slot = (size_t)((uint64_t)frame & (p->ring_frames - 1u));
+				for (unsigned path = 0; path < MILAN_MEDIA_MAX_AAF; ++path) {
+					if (frame >= atomic_load_explicit(&p->diag_first[path], memory_order_acquire) &&
+					    atomic_load_explicit(&p->diag_tags[path * p->ring_frames + slot],
+								 memory_order_acquire) != frame)
+						missing[path]++;
+				}
+			}
 			memcpy(&buf[n * ch], cell, sizeof(int32_t) * ch);
 			memset(cell, 0, sizeof(int32_t) * ch);
 			n++;
+		}
+		if (p->diag_tags) {
+			for (unsigned path = 0; path < MILAN_MEDIA_MAX_AAF; ++path)
+				media_diag_note(path, MEDIA_RX_RING_UNDER, missing[path]);
 		}
 		from += n;
 		// the writer moves on before the PCM write, so an input never writes a
@@ -115,6 +178,9 @@ static bool take(struct playout *p, int64_t from, int64_t to, struct milan_media
 		if (snk != NULL && ok) {
 			long w = snk->write(snk, buf, n);
 			if (w == -EPIPE || w == -ESTRPIPE) {
+				for (unsigned path = 0; path < MILAN_MEDIA_MAX_AAF; ++path)
+					if (p->diag_tags && atomic_load(&p->diag_first[path]) != INT64_MAX)
+						media_diag_note(path, MEDIA_PLAYBACK_XRUN, 1);
 				ok = false;
 			} else if (w > 0) {
 				rep->frames += (uint64_t)w;
@@ -218,26 +284,50 @@ static void *playout_main(void *arg)
 		}
 
 		// when the next frame will reach the host, against its presentation time
+		// PCM delay and gPTP time are separate reads. A preemption between
+		// them must not manufacture a clock jump while the PCM still has
+		// frames queued. Bound the sample's time by both clock reads.
+		int64_t sample_start = gptp_now(c->clk);
 		long d = snk != NULL ? snk->delay(snk) : 0;
-		int64_t err = snk != NULL ? now + (int64_t)d * 1000000000 / FS + c->in_flight_ns - media_clock_time_of(&clock, w) : 0;
-		if (err > RESET_NS || err < -RESET_NS) {
+		now = gptp_now(c->clk);
+		int64_t offset = (int64_t)d * 1000000000 / FS + c->in_flight_ns - media_clock_time_of(&clock, w);
+		int64_t err_lo = snk != NULL ? sample_start + offset : 0;
+		int64_t err_hi = snk != NULL ? now + offset : 0;
+		int64_t err = err_lo + (err_hi - err_lo) / 2;
+		if (now < sample_start || err_lo > RESET_NS || err_hi < -RESET_NS) {
 			rep.jumps++;
+			// No more frames are written during backoff. Stop the PCM now:
+			// leaving it running manufactures underruns after its queue drains.
+			// stop() first accounts for any real underrun before this decision.
+			if (snk != NULL) {
+				snk->stop(snk);
+				rep.underruns = snk->underruns;
+			}
 			hold_until = now + BACKOFF_NS;
 			running = false;
 			atomic_store_explicit(&p->running, false, memory_order_release);
 			rep.locked = 0;
 			continue;
 		}
-		err_sum += (double)err;
-		err_n++;
-		rep.err_min_ns = err < rep.err_min_ns ? (int32_t)err : rep.err_min_ns;
-		rep.err_max_ns = err > rep.err_max_ns ? (int32_t)err : rep.err_max_ns;
+		// A wide interval is not a useful servo measurement. Still refill
+		// the PCM below, and retain its ordinary underrun/error checks.
+		if (now - sample_start <= TICK_NS) {
+			err_sum += (double)err;
+			err_n++;
+			if (media_diagnostics) {
+				rep.err_min_ns = err < rep.err_min_ns ? (int32_t)err : rep.err_min_ns;
+				rep.err_max_ns = err > rep.err_max_ns ? (int32_t)err : rep.err_max_ns;
+			}
+		}
 		rep.queue_frames = (int32_t)d;
 
 		int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns);
 		if (end > w) {
 			if (!take(p, w, end, &rep)) {
 				rep.underruns++;
+				if (snk != NULL) {
+					snk->stop(snk);
+				}
 				hold_until = now + BACKOFF_NS;
 				running = false;
 				atomic_store_explicit(&p->running, false, memory_order_release);
@@ -259,7 +349,8 @@ static void *playout_main(void *arg)
 					rep.pitch = (uint32_t)pitch;
 				}
 				rep.err_avg_ns = (int32_t)avg;
-				atomic_store(&p->err_ns, (int)avg);
+				if (media_diagnostics)
+					atomic_store(&p->err_ns, (int)avg);
 			}
 			rep.locked = servo.locked;
 			if (snk != NULL) {
@@ -292,8 +383,19 @@ int playout_start(struct playout *p, const struct playout_cfg *cfg)
 	while ((int64_t)p->ring_frames < need && p->ring_frames < (1u << 20)) {
 		p->ring_frames <<= 1;
 	}
+	if (media_diagnostics) {
+		p->diag_tags = calloc((size_t)p->ring_frames * MILAN_MEDIA_MAX_AAF, sizeof *p->diag_tags);
+		if (!p->diag_tags)
+			return ENOMEM;
+		for (unsigned i = 0; i < p->ring_frames * MILAN_MEDIA_MAX_AAF; ++i)
+			atomic_init(&p->diag_tags[i], INT64_MIN);
+		for (unsigned i = 0; i < MILAN_MEDIA_MAX_AAF; ++i)
+			playout_diag_bind(p, i);
+	}
 	p->ring = calloc((size_t)p->ring_frames * cfg->channels, sizeof(int32_t));
 	if (p->ring == NULL) {
+		free(p->diag_tags);
+		p->diag_tags = NULL;
 		return ENOMEM;
 	}
 	pthread_attr_t attr;
@@ -313,6 +415,12 @@ int playout_start(struct playout *p, const struct playout_cfg *cfg)
 	}
 	int rc = pthread_create(&p->thread, &attr, playout_main, p);
 	pthread_attr_destroy(&attr);
+	if (rc) {
+		free(p->ring);
+		free(p->diag_tags);
+		p->ring = NULL;
+		p->diag_tags = NULL;
+	}
 	return rc;
 }
 
@@ -321,5 +429,7 @@ void playout_stop(struct playout *p)
 	atomic_store(&p->stop, true);
 	pthread_join(p->thread, NULL);
 	free(p->ring);
+	free(p->diag_tags);
+	p->diag_tags = NULL;
 	p->ring = NULL;
 }

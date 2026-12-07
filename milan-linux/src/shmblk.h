@@ -25,6 +25,10 @@ struct shmblk_hdr {
 void *shmblk_create(const char *name, size_t size, uint32_t magic, uint32_t version);
 // Reader: map an existing block read-only; NULL when absent or another layout.
 const void *shmblk_open(const char *name, size_t size, uint32_t magic, uint32_t version);
+// Reader: reopen and copy a validated snapshot without a file-backed mapping.
+// Safe against short/truncated/replaced objects. On false, discard out.
+bool shmblk_read(const char *name, void *out, size_t size, uint32_t magic, uint32_t version);
+// Mapped readers require writers never to shrink their inode while it is live.
 void shmblk_begin(void *blk);
 void shmblk_end(void *blk);
 bool shmblk_snapshot(const void *blk, void *out, size_t size);

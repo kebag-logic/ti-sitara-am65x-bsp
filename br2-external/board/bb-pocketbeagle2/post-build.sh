@@ -18,6 +18,7 @@ BSP=$(cd "$HERE/../../.." && pwd)          # .../ti-sitara-am65x-bsp
 
 for f in etc/init.d/S99usb_gadgets etc/init.d/S05growrootfs etc/init.d/S95avb etc/init.d/S99bootgood \
 	etc/init.d/S04watchdog etc/init.d/S51cgroups etc/network/if-pre-up.d/avb-pause \
+	etc/init.d/S06usb_gadgets \
 	root/setup_gadgets.sh root/remove_usb.sh usr/sbin/tdm8-uac2.sh \
 	usr/sbin/avb-gptp.sh usr/sbin/avb-irq.sh usr/sbin/avb-shaper.sh usr/sbin/avb-prio.sh usr/sbin/avb-cgroup.sh usr/sbin/avb-link.sh; do
 	chmod 0755 "$TARGET_DIR/$f" 2>/dev/null || true
@@ -114,7 +115,8 @@ sed -i '/^[[:space:]]*AuthorizedKeysFile[[:space:]]/d' "$SSHD_CONFIG"
 printf '\nAuthorizedKeysFile /data/etc/ssh/authorized_keys\n' >> "$SSHD_CONFIG"
 printf 'bosphorus\n' > "$TARGET_DIR/etc/hostname"
 sed -i 's/^127\.0\.1\.1.*/127.0.1.1\tbosphorus/' "$TARGET_DIR/etc/hosts"
-chmod 0755 "$TARGET_DIR/usr/sbin/bridge-provision.sh" "$TARGET_DIR/etc/init.d/S02provision"
+chmod 0755 "$TARGET_DIR/usr/sbin/bridge-provision.sh" "$TARGET_DIR/etc/init.d/S00hostname" \
+    "$TARGET_DIR/etc/init.d/S02provision"
 python3 "$BSP/tools/version.py" stamp --target "$TARGET_DIR"
 
 # Development-only package files have no role on the runtime image.

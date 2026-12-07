@@ -1,0 +1,38 @@
+Dump the queried CPSW slave port instead of hard-coding inactive P1.
+
+--- a/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
+@@ -555,7 +555,8 @@
+ 			       struct ethtool_regs *regs, void *p)
+ {
+ 	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
+-	u32 ale_entries, i, j, pos, *reg = p;
++	struct am65_cpsw_port *port = am65_ndev_to_port(ndev);
++	u32 ale_entries, i, j, end, pos, *reg = p;
+ 
+ 	/* update CPSW IP version */
+ 	regs->version = AM65_CPSW_REGDUMP_VER;
+@@ -579,11 +580,22 @@
+ 		reg[pos++] = am65_cpsw_regdump[i].hdr.len;
+ 
+ 		j = am65_cpsw_regdump[i].start_ofs;
++		end = am65_cpsw_regdump[i].end_ofs;
++		/* Module 6 is the queried netdev's external port. CPSW3G may
++		 * use port 2 while port 1 is disabled; dumping fixed P1 then
++		 * reports reset defaults instead of the active QoS registers.
++		 */
++		if (am65_cpsw_regdump[i].hdr.module_id ==
++		    AM65_CPSW_REGDUMP_MOD_CPSW_P1) {
++			end -= j;
++			j = port->port_base - common->ss_base;
++			end += j;
++		}
+ 		do {
+ 			reg[pos++] = j;
+ 			reg[pos++] = readl_relaxed(common->ss_base + j);
+ 			j += sizeof(u32);
+-		} while (j <= am65_cpsw_regdump[i].end_ofs);
++		} while (j <= end);
+ 	}
+ }
+ 

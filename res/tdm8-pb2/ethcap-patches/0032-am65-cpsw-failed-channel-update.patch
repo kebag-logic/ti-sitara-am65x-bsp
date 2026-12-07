@@ -1,0 +1,209 @@
+net: ethernet: ti: am65-cpsw: a failed channel update leaves no channel behind
+
+am65_cpsw_nuss_update_tx_rx_chns() releases the old channels and requests
+new ones. When a request failed (a firmware refusal of a channel's
+configuration, no IRQ, no memory), the failed half was freed, but:
+
+- the TX slots were zeroed, and the next removal deleted their NAPI again,
+  on a NAPI with no device;
+- the RX channel and its descriptor pool kept their pointers after
+  release, and the RX flows their IRQ numbers after devm_free_irq(), so
+  the next removal released and freed them again;
+- a zeroed TX slot showed bin 0 and level 0 as sent in ethtool -S.
+
+The ethtool flag change restores the old channels after a failed update
+with a second update, and suspend and remove call the same removal, so
+each of these could free a channel, a pool or an IRQ twice. ethtool -L
+did not restore at all.
+
+Every removal now tests what it frees and leaves the slot empty: a TX NAPI
+is deleted only if it was added, the RX pointers are cleared after
+release, a flow's IRQ and NAPI are released once and then marked absent,
+and an empty slot shows nothing as sent. A failed update thus ends with no
+channel at all, from which the next update rebuilds: a flag change and
+ethtool -L now both rebuild the old channels after a refusal. When that
+fails too, ndo_open refuses the interface left without channels, and it
+stays down until ethtool -L or a flag change has set them again.
+
+--- a/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
+@@ -448,6 +448,7 @@ static int am65_cpsw_set_channels(struct net_device *ndev,
+ 				  struct ethtool_channels *chs)
+ {
+ 	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
++	int old_tx, old_rx, ret;
+ 
+ 	if (!chs->rx_count || !chs->tx_count)
+ 		return -EINVAL;
+@@ -472,8 +473,22 @@ static int am65_cpsw_set_channels(struct net_device *ndev,
+ 		return -EINVAL;
+ 	}
+ 
+-	return am65_cpsw_nuss_update_tx_rx_chns(common, chs->tx_count,
+-						chs->rx_count);
++	old_tx = common->tx_ch_num;
++	old_rx = common->rx_ch_num_flows;
++	ret = am65_cpsw_nuss_update_tx_rx_chns(common, chs->tx_count,
++					       chs->rx_count);
++	if (ret) {
++		netdev_err(ndev, "%u TX and %u RX channels: %d\n",
++			   chs->tx_count, chs->rx_count, ret);
++		/* the failed update left no channel: rebuild the old ones
++		 * from that empty state; if that fails too, the interface
++		 * stays down (ndo_open refuses it)
++		 */
++		if (am65_cpsw_nuss_update_tx_rx_chns(common, old_tx, old_rx))
++			netdev_err(ndev, "TX/RX DMA channels not restored\n");
++	}
++
++	return ret;
+ }
+ 
+ static void
+@@ -891,6 +906,10 @@ static int am65_cpsw_set_ethtool_priv_flags(struct net_device *ndev, u32 flags)
+ 				   strict ? "on" : "off", levels ? "on" : "off", ret);
+ 			common->pf_tx_dma_strict_bins = old_strict;
+ 			common->pf_dma_bus_levels = old_levels;
++			/* the failed update left no channel: rebuild the old
++			 * ones from that empty state; if that fails too, the
++			 * interface stays down (ndo_open refuses it)
++			 */
+ 			if (am65_cpsw_nuss_update_tx_rx_chns(common, common->tx_ch_num,
+ 							     common->rx_ch_num_flows))
+ 				netdev_err(ndev, "TX/RX DMA channels not restored\n");
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -1581,6 +1581,19 @@ static int cpsw_restore_vlans(struct net_device *vdev, int vid, void *arg)
+ 	return am65_cpsw_nuss_ndo_slave_add_vid(port->ndev, 0, vid);
+ }
+ 
++/* every channel in place: false after a failed channel update */
++static bool am65_cpsw_nuss_chns_ready(struct am65_cpsw_common *common)
++{
++	int i;
++
++	if (!common->rx_chns.rx_chn)
++		return false;
++	for (i = 0; i < common->tx_ch_num; i++)
++		if (!common->tx_chns[i].tx_chn)
++			return false;
++	return true;
++}
++
+ static int am65_cpsw_nuss_ndo_slave_open(struct net_device *ndev)
+ {
+ 	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
+@@ -1588,6 +1601,11 @@ static int am65_cpsw_nuss_ndo_slave_open(struct net_device *ndev)
+ 	int ret, i;
+ 	u32 reg;
+ 
++	if (!am65_cpsw_nuss_chns_ready(common)) {
++		netdev_err(ndev, "no DMA channels: the last channel change failed\n");
++		return -ENODEV;
++	}
++
+ 	ret = pm_runtime_resume_and_get(common->dev);
+ 	if (ret < 0)
+ 		return ret;
+@@ -3459,7 +3477,10 @@ static void am65_cpsw_nuss_free_tx_chns(void *data)
+ 		if (!IS_ERR_OR_NULL(tx_chn->tx_chn))
+ 			k3_udma_glue_release_tx_chn(tx_chn->tx_chn);
+ 
++		/* an empty slot: no IRQ, no NAPI, nothing sent */
+ 		memset(tx_chn, 0, sizeof(*tx_chn));
++		tx_chn->sched_bin = -1;
++		tx_chn->bus_level = -1;
+ 	}
+ }
+ 
+@@ -3475,7 +3496,9 @@ static void am65_cpsw_nuss_remove_tx_chns(struct am65_cpsw_common *common)
+ 		if (tx_chn->irq > 0)
+ 			devm_free_irq(dev, tx_chn->irq, tx_chn);
+ 
+-		netif_napi_del(&tx_chn->napi_tx);
++		/* a slot emptied by a failed request has no NAPI */
++		if (tx_chn->napi_tx.dev)
++			netif_napi_del(&tx_chn->napi_tx);
+ 	}
+ 
+ 	am65_cpsw_nuss_free_tx_chns(common);
+@@ -3646,9 +3669,26 @@ static void am65_cpsw_nuss_free_rx_chns(void *data)
+ 
+ 	if (!IS_ERR_OR_NULL(rx_chn->desc_pool))
+ 		k3_cppi_desc_pool_destroy(rx_chn->desc_pool);
++	rx_chn->desc_pool = NULL;
+ 
+ 	if (!IS_ERR_OR_NULL(rx_chn->rx_chn))
+ 		k3_udma_glue_release_rx_chn(rx_chn->rx_chn);
++	rx_chn->rx_chn = NULL;
++	rx_chn->bus_level = -1;
++}
++
++/* a flow's IRQ and NAPI, if it has them; the flow is then empty */
++static void am65_cpsw_nuss_del_rx_flow(struct device *dev,
++				       struct am65_cpsw_rx_flow *flow)
++{
++	if (flow->irq > 0)
++		devm_free_irq(dev, flow->irq, flow);
++	flow->irq = -EINVAL;
++
++	if (flow->napi_rx.dev) {
++		netif_napi_del(&flow->napi_rx);
++		memset(&flow->napi_rx, 0, sizeof(flow->napi_rx));
++	}
+ }
+ 
+ static void am65_cpsw_nuss_remove_rx_chns(struct am65_cpsw_common *common)
+@@ -3661,11 +3701,8 @@ static void am65_cpsw_nuss_remove_rx_chns(struct am65_cpsw_common *common)
+ 	rx_chn = &common->rx_chns;
+ 	flows = rx_chn->flows;
+ 
+-	for (i = 0; i < common->rx_ch_num_flows; i++) {
+-		if (!(flows[i].irq < 0))
+-			devm_free_irq(dev, flows[i].irq, &flows[i]);
+-		netif_napi_del(&flows[i].napi_rx);
+-	}
++	for (i = 0; i < common->rx_ch_num_flows; i++)
++		am65_cpsw_nuss_del_rx_flow(dev, &flows[i]);
+ 
+ 	am65_cpsw_nuss_free_rx_chns(common);
+ 
+@@ -3801,7 +3838,7 @@ static int am65_cpsw_nuss_init_rx_chns(struct am65_cpsw_common *common)
+ 			dev_err(dev, "failure requesting rx %d irq %u, %d\n",
+ 				i, flow->irq, ret);
+ 			flow->irq = -EINVAL;
+-			goto err_request_irq;
++			goto err_flow;
+ 		}
+ 	}
+ 
+@@ -3810,15 +3847,9 @@ static int am65_cpsw_nuss_init_rx_chns(struct am65_cpsw_common *common)
+ 
+ 	return 0;
+ 
+-err_request_irq:
+-	netif_napi_del(&flow->napi_rx);
+-
+ err_flow:
+-	for (--i; i >= 0; i--) {
+-		flow = &rx_chn->flows[i];
+-		devm_free_irq(dev, flow->irq, flow);
+-		netif_napi_del(&flow->napi_rx);
+-	}
++	for (; i >= 0; i--)
++		am65_cpsw_nuss_del_rx_flow(dev, &rx_chn->flows[i]);
+ 
+ err:
+ 	am65_cpsw_nuss_free_rx_chns(common);
+@@ -4729,6 +4760,11 @@ static int am65_cpsw_nuss_register_ndevs(struct am65_cpsw_common *common)
+ 	return ret;
+ }
+ 
++/* The old channels are released first. If a request fails (a firmware
++ * refusal, no IRQ, no memory), every channel, IRQ and NAPI taken so far is
++ * released too: the interface is left with no channel at all, a known empty
++ * state from which a later update rebuilds, and ndo_open refuses it.
++ */
+ int am65_cpsw_nuss_update_tx_rx_chns(struct am65_cpsw_common *common,
+ 				     int num_tx, int num_rx)
+ {

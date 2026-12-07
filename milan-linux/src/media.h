@@ -12,11 +12,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+// Set once before creating media workers.
+extern bool media_diagnostics;
+
 #define MILAN_MEDIA_NAME "/milan-media"
 #define MILAN_MEDIA_MAGIC 0x3144454Du           // "MED1"
-#define MILAN_MEDIA_VERSION 6u
+#define MILAN_MEDIA_VERSION 7u
 // AAF streams each way the block reports: the 24 USB channels as 8 + 8 + 4 + 4
 #define MILAN_MEDIA_MAX_AAF 4u
+#define MILAN_MEDIA_DIAG_PATHS (MILAN_MEDIA_MAX_AAF + 1u) // includes the CRF input
 
 // ---- the Milan counters, as GET_COUNTERS serves them ----------------------------
 //
@@ -91,6 +95,27 @@ struct milan_obs {
 	int64_t open;                   // the open interval's number: time / interval_ns
 	int64_t interval_ns;            // the stream's class measurement interval
 };
+
+// Lifetime diagnostics, separate from the resettable Milan counters. Each
+// (path,event) has one writer. Counts are frames except sequence gaps and
+// PCM xruns (events); timestamps are CLOCK_MONOTONIC, never gPTP.
+enum media_diag_kind {
+	MEDIA_RX_RING_UNDER,
+	MEDIA_RX_RING_OVER,
+	MEDIA_RX_SEQ_GAP,
+	MEDIA_RX_LATE_DROP,
+	MEDIA_TX_RING_UNDER,
+	MEDIA_TX_RING_OVER,
+	MEDIA_CAPTURE_XRUN,
+	MEDIA_PLAYBACK_XRUN,
+	MEDIA_DIAG_KINDS
+};
+struct media_diag_value {
+	uint64_t count, last_ns;
+};
+void media_diag_note(unsigned path, enum media_diag_kind kind, uint64_t count);
+struct media_diag_value media_diag_read(unsigned path, enum media_diag_kind kind);
+extern const char *const media_diag_names[MEDIA_DIAG_KINDS];
 
 int64_t milan_mono_ns(void);
 // Start counting afresh: every value zeroed except `keep` (a mask of
@@ -247,6 +272,8 @@ struct milan_media {
 	uint32_t version;
 	uint32_t seq;
 	uint32_t writer_pid;
+	uint64_t diag_start_ns, diag_snapshot_ns;
+	struct media_diag_value diag[MILAN_MEDIA_DIAG_PATHS][MEDIA_DIAG_KINDS];
 	int64_t gptp_rate_ppb;          // the PHC's rate against CLOCK_MONOTONIC_RAW, less 1, in ppb
 	int64_t gptp_residual_ns;       // the model's miss at the last measurement
 	uint8_t gptp_calibrated;
@@ -283,6 +310,27 @@ struct milan_media *milan_media_create(const char *name);
 const struct milan_media *milan_media_open(const char *name);
 void milan_media_begin(struct milan_media *m);
 void milan_media_end(struct milan_media *m);
+bool milan_media_read(const char *name, struct milan_media *out);
 bool milan_media_snapshot(const struct milan_media *m, struct milan_media *out);
+
+// Recent packet evidence, independent of the Milan shared-block ABI/counters.
+// One writer per input, bounded reads, and only lock-free 64-bit atomics.
+#define MEDIA_TRACE_SLOTS 32768u
+#define MEDIA_TRACE_WORDS 12u
+#define MEDIA_TRACE_FAULTS 1024u
+enum media_trace_decision { MEDIA_TRACE_WRITE, MEDIA_TRACE_FORMAT, MEDIA_TRACE_EARLY,
+	MEDIA_TRACE_WAIT, MEDIA_TRACE_CRF, MEDIA_TRACE_REJECT, MEDIA_TRACE_IDLE };
+struct media_trace_record { uint64_t word[MEDIA_TRACE_WORDS]; };
+// Words: stream ID, seq, AVTP timestamp, arrival (gPTP ns), target frame,
+// read cursor, decision, flags (tv=1, tu=2, mr=4), written frames, binding,
+// late rejected frames, beyond-ring rejected frames.
+void media_trace_note(unsigned path, const struct media_trace_record *r);
+uint64_t media_trace_head(unsigned path);
+bool media_trace_read(unsigned path, uint64_t index, struct media_trace_record *r);
+uint64_t media_trace_fault_head(unsigned path);
+bool media_trace_fault_read(unsigned path, uint64_t index, struct media_trace_record *r);
+int media_trace_start(const char *media_name);
+void media_trace_request(void);
+void media_trace_stop(void);
 
 #endif // MILAN_MEDIA_H

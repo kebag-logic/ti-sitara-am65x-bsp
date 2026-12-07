@@ -1,31 +1,37 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# Kernel source-tree patch operation; no device access.
-# Usage: apply-uac2-kernel.sh KERNEL_SOURCE
-# Idempotently applies uac2-patches/ in order (f_uac2's request count for the
-# capture endpoint alone) or verifies each is already present. Needs git or
-# patch. Runs after apply-ncm-kernel.sh, whose patches its context includes.
-
-# Source-tree operation only. No board, modules or gadget access.
+# Apply the missing suffix of the UAC2 series after apply-ncm-kernel.sh.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 KSRC=${1:?usage: apply-uac2-kernel.sh KERNEL_SOURCE}
 [ -f "$KSRC/Makefile" ] || { echo "not a kernel source tree: $KSRC" >&2; exit 1; }
-for PATCH in "$HERE"/uac2-patches/0*.patch; do
-    name=$(basename "$PATCH")
-    if [ -e "$KSRC/.git" ]; then
-        if git -C "$KSRC" apply --reverse --check "$PATCH" >/dev/null 2>&1; then
-            echo "$name already applied"
-        else
-            git -C "$KSRC" apply --check "$PATCH"
-            git -C "$KSRC" apply "$PATCH"
-        fi
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+set -- "$HERE"/uac2-patches/0*.patch
+# Later patches change earlier context. Verify already installed patches by
+# peeling them off a private copy in reverse order. Never reverse the source.
+for path in $(sed -n 's|^+++ b/||p' "$@" | sort -u); do
+    if [ -f "$KSRC/$path" ]; then
+        mkdir -p "$scratch/$(dirname "$path")"
+        cp "$KSRC/$path" "$scratch/$path"
+    fi
+done
+installed=0
+for file in $(printf '%s\n' "$@" | sort -r); do
+    if patch -d "$scratch" -p1 -F0 -R -f -s --dry-run < "$file" >/dev/null 2>&1; then
+        patch -d "$scratch" -p1 -F0 -R -f -s < "$file"
+        installed=$((installed + 1))
+    elif [ "$installed" -ne 0 ]; then
+        echo "inconsistent UAC2 patch prefix at $(basename "$file")" >&2
+        exit 1
+    fi
+done
+for file do
+    if [ "$installed" -gt 0 ]; then
+        echo "$(basename "$file") already applied"
+        installed=$((installed - 1))
     else
-        if patch -d "$KSRC" -p1 -F0 -R -f -s --dry-run < "$PATCH" >/dev/null 2>&1; then
-            echo "$name already applied"
-        else
-            patch -d "$KSRC" -p1 -F0 -f --dry-run < "$PATCH"
-            patch -d "$KSRC" -p1 -F0 -f < "$PATCH"
-        fi
+        patch -d "$KSRC" -p1 -F0 -f --dry-run < "$file"
+        patch -d "$KSRC" -p1 -F0 -f < "$file"
     fi
 done

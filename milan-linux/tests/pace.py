@@ -8,7 +8,7 @@ Figure 34-1: MaxIntervalFrames, 1 here, per class measurement interval). Such a 
 the credit it can hold, hiCredit / idleSlope = maxInterferenceSize / portTransmitRate (Annex L): the time a
 1522-octet frame takes on the link. So after a late wake the talker catches up by at most that much a slot, the
 pace: no two PDUs of one stream closer than 125 us less it. On a 1 Gb/s link or faster that is at most 9 PDUs of a
-stream in any 1 ms, the validation kit's wire check (STRESS2 patch 0006); the board's bursts were 10.
+stream in any 1 ms. The regression fixture checks this bound.
 
 milan-mediad streams on the DUT side of a veth pair (run-netns-talker.sh). This stops it (SIGSTOP) for STALL_S,
 STALLS times, so its next wake is that late, with N slots owed, and records the peer side with the kernel's

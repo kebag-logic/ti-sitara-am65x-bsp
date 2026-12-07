@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Persist a single setting. All consumers read it at startup.
+set -eu
+file=${AVB_DIAG_FILE:-/data/etc/avb/diag.env}
+case "${1:-enabled}" in
+enabled) [ -r "$file" ] && [ "$(cat "$file")" = DIAG=1 ] ;;
+on|off)
+    mkdir -p "${file%/*}"
+    mode=0
+    [ "$1" != on ] || mode=1
+    temp=$(mktemp "$file.XXXXXX")
+    printf 'DIAG=%s\n' "$mode" > "$temp"
+    mv -f "$temp" "$file"
+    ;;
+*) echo "usage: avb-diag {enabled|on|off}" >&2; exit 2 ;;
+esac

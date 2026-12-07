@@ -24,8 +24,13 @@
 #     would be reset by RTI after being marked good, and loop forever on
 #     attempts it keeps getting back;
 #   - the root file system is writable;
-#   - on a board wearing the Ethernet Cap (AVB_INTERFACE exists), gPTP
-#     (flexptpd) runs and, with AVB_STACK=native, so do the bridge's daemons.
+#   - where an AVB port is expected, it exists, gPTP (flexptpd) runs and,
+#     with AVB_STACK=native, so do the bridge's daemons. The booted device
+#     tree says whether it is expected: the Ethernet Cap's (ethcap) sets
+#     ti,tx-dma-strict-priority on the CPSW node, and with it a missing
+#     AVB_INTERFACE is a failed CPSW probe (the system firmware refusing a
+#     DMA channel's configuration, say), not a TDM8 boot. Without that
+#     property, an existing AVB_INTERFACE still makes the stack required.
 #
 # The check waits up to BOOTGOOD_WAIT_S for them, in the background, so the
 # boot is not held up.
@@ -55,6 +60,12 @@ running() {
 	pidof "$1" >/dev/null 2>&1
 }
 
+# the booted device tree is the Ethernet Cap's, or the AVB port exists
+avb_port_expected() {
+	[ -e /proc/device-tree/bus@f0000/ethernet@8000000/ti,tx-dma-strict-priority ] ||
+		[ -d "/sys/class/net/${AVB_INTERFACE:-eth0}" ]
+}
+
 healthy() {
 	[ "$(cat /sys/devices/system/cpu/online)" = "$(cat /sys/devices/system/cpu/possible)" ] || return 1
 
@@ -64,8 +75,15 @@ healthy() {
 	rm -f /.bootgood-probe
 
 	# a TDM8 boot of this card has no AVB port: nothing more to ask
-	[ -d "/sys/class/net/${AVB_INTERFACE:-eth0}" ] || return 0
+	avb_port_expected || return 0
+	[ -d "/sys/class/net/${AVB_INTERFACE:-eth0}" ] || return 1
 
+	# S95 consumes the boot receipt only on a verified service start.
+	# A partly stopped daemon must not reverse a failed boot verdict.
+	[ ! -e /run/avb.boot ] || return 1
+	if [ -e /proc/device-tree/bus@f0000/ethernet@8000000/ti,tx-dma-strict-priority ]; then
+		/usr/sbin/avb-shaper.sh admitted || return 1
+	fi
 	running flexptpd || return 1
 
 	if [ "${AVB_STACK:-native}" = native ]; then
@@ -76,11 +94,21 @@ healthy() {
 	return 0
 }
 
+# With an AVB port and AVB_CONTROL_RELAY=yes (the default), usb0's control
+# relay placed, as avb-irq.sh usbnet records it: a gadget that comes up only
+# at S99usb_gadgets, after this check began, is waited for, and a relay
+# refused there (gPTP and the bridge then stopped) is not good.
+relay_placed() {
+	[ -d "/sys/class/net/${AVB_INTERFACE:-eth0}" ] || return 0
+	[ "${AVB_CONTROL_RELAY:-yes}" = yes ] || return 0
+	[ "$(cat "${AVB_RUN_DIR:-/run/avb}/relay" 2>/dev/null)" = placed ]
+}
+
 commit() {
 	slot=$(booted_slot)
 
 	i=0
-	while ! healthy; do
+	while ! healthy || ! relay_placed; do
 		i=$((i + 5))
 		if [ "$i" -gt "$WAIT_S" ]; then
 			log "slot $slot not healthy after ${WAIT_S} s: left unmarked, the bootchooser falls back after its attempts"

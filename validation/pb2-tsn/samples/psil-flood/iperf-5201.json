@@ -1,0 +1,189 @@
+{
+ "start": {
+  "connected": [
+   {
+    "socket": 5,
+    "local_host": "127.0.0.1",
+    "local_port": 33505,
+    "remote_host": "127.0.0.1",
+    "remote_port": 5201
+   }
+  ],
+  "version": "iperf 3.21",
+  "system_info": "Linux",
+  "timestamp": {
+   "time": "Sun, 06 Dec 2026 21:35:19 GMT",
+   "timesecs": 1796592919,
+   "timemillisecs": 1796592919300
+  },
+  "connecting_to": {
+   "host": "127.0.0.1",
+   "port": 5201
+  },
+  "cookie": "mr2uww72khdujif3pf7my6kbzjrxydpjv2ml",
+  "target_bitrate": 200000000,
+  "fq_rate": 0,
+  "sock_bufsize": 0,
+  "sndbuf_actual": 212992,
+  "rcvbuf_actual": 212992,
+  "test_start": {
+   "protocol": "UDP",
+   "num_streams": 1,
+   "blksize": 1472,
+   "omit": 0,
+   "duration": 3,
+   "bytes": 0,
+   "blocks": 0,
+   "reverse": 0,
+   "tos": 0,
+   "target_bitrate": 200000000,
+   "bidir": 0,
+   "fqrate": 0,
+   "interval": 1,
+   "gso": 0,
+   "gro": 0
+  }
+ },
+ "intervals": [
+  {
+   "streams": [
+    {
+     "socket": 5,
+     "start": 0,
+     "end": 1.000663,
+     "seconds": 1.0006630420684814,
+     "bytes": 25016640,
+     "bits_per_second": 200000511.24732524,
+     "packets": 16995,
+     "omitted": false,
+     "sender": true
+    }
+   ],
+   "sum": {
+    "start": 0,
+    "end": 1.000663,
+    "seconds": 1.0006630420684814,
+    "bytes": 25016640,
+    "bits_per_second": 200000511.24732524,
+    "packets": 16995,
+    "omitted": false,
+    "sender": true
+   }
+  },
+  {
+   "streams": [
+    {
+     "socket": 5,
+     "start": 1.000663,
+     "end": 2.000666,
+     "seconds": 1.0000029802322388,
+     "bytes": 25000448,
+     "bits_per_second": 200002987.9446475,
+     "packets": 16984,
+     "omitted": false,
+     "sender": true
+    }
+   ],
+   "sum": {
+    "start": 1.000663,
+    "end": 2.000666,
+    "seconds": 1.0000029802322388,
+    "bytes": 25000448,
+    "bits_per_second": 200002987.9446475,
+    "packets": 16984,
+    "omitted": false,
+    "sender": true
+   }
+  },
+  {
+   "streams": [
+    {
+     "socket": 5,
+     "start": 2.000666,
+     "end": 3.00093,
+     "seconds": 1.000264048576355,
+     "bytes": 25000448,
+     "bits_per_second": 199950787.27927786,
+     "packets": 16984,
+     "omitted": false,
+     "sender": true
+    }
+   ],
+   "sum": {
+    "start": 2.000666,
+    "end": 3.00093,
+    "seconds": 1.000264048576355,
+    "bytes": 25000448,
+    "bits_per_second": 199950787.27927786,
+    "packets": 16984,
+    "omitted": false,
+    "sender": true
+   }
+  }
+ ],
+ "end": {
+  "streams": [
+   {
+    "udp": {
+     "socket": 5,
+     "start": 0,
+     "end": 3.00093,
+     "seconds": 3.00093,
+     "bytes": 75017536,
+     "bits_per_second": 199984767.38877615,
+     "jitter_ms": 0.005930584299643875,
+     "lost_packets": 0,
+     "packets": 50963,
+     "lost_percent": 0,
+     "out_of_order": 0,
+     "sender": true
+    }
+   }
+  ],
+  "sum": {
+   "start": 0,
+   "end": 3.000985,
+   "seconds": 3.000985,
+   "bytes": 75017536,
+   "bits_per_second": 199984767.38877615,
+   "jitter_ms": 0.005930584299643875,
+   "lost_packets": 0,
+   "packets": 50963,
+   "lost_percent": 0,
+   "sender": true
+  },
+  "sum_sent": {
+   "start": 0,
+   "end": 3.00093,
+   "seconds": 3.00093,
+   "bytes": 75017536,
+   "bits_per_second": 199984767.38877615,
+   "jitter_ms": 0,
+   "lost_packets": 0,
+   "packets": 50963,
+   "lost_percent": 0,
+   "sender": true
+  },
+  "sum_received": {
+   "start": 0,
+   "end": 3.000985,
+   "seconds": 3.000985,
+   "bytes": 75017536,
+   "bits_per_second": 199981102.2047761,
+   "jitter_ms": 0.005930584299643875,
+   "lost_packets": 0,
+   "packets": 50963,
+   "lost_percent": 0,
+   "sender": false
+  },
+  "cpu_utilization_percent": {
+   "host_total": 9.72554029298537,
+   "host_user": 5.674550735995298,
+   "host_system": 4.050956237451028,
+   "remote_total": 3.8049304215493427,
+   "remote_user": 1.867510207427455,
+   "remote_system": 1.9374202141218881
+  }
+ },
+ "server_output_text": "Accepted connection from 127.0.0.1, port 44086\n[  5] local 127.0.0.1 port 5201 connected to 127.0.0.1 port 33505\n[ ID] Interval           Transfer     Bitrate         Jitter    Lost/Total Datagrams\n[  5]   0.00-1.00   sec  23.9 MBytes   200 Mbits/sec  0.005 ms  0/16994 (0%)  \n[  5]   1.00-2.00   sec  23.8 MBytes   200 Mbits/sec  0.005 ms  0/16984 (0%)  \n[  5]   2.00-3.00   sec  23.8 MBytes   200 Mbits/sec  0.005 ms  0/16983 (0%)  \n[  5]   3.00-3.00   sec  2.88 KBytes  71.4 Mbits/sec  0.006 ms  0/2 (0%)  \n- - - - - - - - - - - - - - - - - - - - - - - - -\n[ ID] Interval           Transfer     Bitrate         Jitter    Lost/Total Datagrams\n[  5]   0.00-3.00   sec  71.5 MBytes   200 Mbits/sec  0.006 ms  0/50963 (0%)  receiver\n"
+}

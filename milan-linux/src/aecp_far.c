@@ -513,10 +513,15 @@ void aecp_far_poll(struct aecp_far *f)
 		return;
 	}
 	f->next_media_ms = now + MEDIA_POLL_MS;
-	if (f->media == NULL && f->cfg.media_name != NULL) {
-		f->media = milan_media_open(f->cfg.media_name);
+	// A busy publisher is not a counter reset. The seqlock reader may also
+	// leave an incomplete copy on failure, so commit only a complete sample.
+	// Keep the last published counters until a new sample is available.
+	struct milan_media sample;
+	if (!milan_media_read(f->cfg.media_name, &sample)) {
+		return;
 	}
-	f->media_valid = f->media != NULL && milan_media_snapshot(f->media, &f->media_copy);
+	f->media_copy = sample;
+	f->media_valid = true;
 	struct aecp_far_counters in[AECP_FAR_COUNTED], out[AECP_FAR_COUNTED];
 	stream_poll(f, in, out);
 	for (unsigned k = 0; k < AECP_FAR_COUNTED; ++k) {

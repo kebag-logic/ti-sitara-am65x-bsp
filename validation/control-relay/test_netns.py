@@ -66,17 +66,13 @@ def cases():
         # Exhaustive: no masking of the subtype control/data bit is allowed.
         for subtype in range(256):
             add(f"{tagname}/AVTP-{subtype:02x}", 0x22f0, bytes([subtype]) + bytes(31),
-                tagok and subtype in (0xfa, 0xfb, 0xfc), tags)
+                len(tags) <= 2 and subtype in (0xfa, 0xfb, 0xfc), tags)
     for subtype, name in [(0xfa, "ADP-multicast"), (0xfc, "ACMP-multicast"),
                           (0xfb, "AECP-unsolicited")]:
         add(name, 0x22f0, bytes([subtype]) + bytes(31), True,
             dst=bytes.fromhex("91e0f0010000"))
-    for pcp in (2, 3):
-        add(f"priority-tag-{pcp}/IPv4", 0x0800, bytes(32), False, ((0x8100, pcp),), vid=0)
-        add(f"priority-tag-{pcp}/ADP", 0x22f0, b"\xfa" + bytes(31), False, ((0x8100, pcp),), vid=0)
-    # Remote entities' frames reached the board's eth0 priority-tagged (VID 0,
-    # PCP 0). Every non-SR priority crosses; toward USB without the tag.
-    for pcp in (0, 1, 4, 5, 6, 7):
+    # VID-zero ATDECC crosses at every PCP, untagged toward USB.
+    for pcp in range(8):
         for name, etype, first, dst in [
                 ("ADP", 0x22f0, 0xfa, bytes.fromhex("91e0f0010000")),
                 ("ACMP", 0x22f0, 0xfc, bytes.fromhex("91e0f0010000")),
@@ -84,7 +80,8 @@ def cases():
                 ("IPv4", 0x0800, 0x45, b"\x02\x00\x00\x00\x00\x12"),
                 ("ARP", 0x0806, 0x00, b"\xff" * 6),
                 ("IPv6", 0x86dd, 0x60, bytes.fromhex("3333000000fb"))]:
-            add(f"priority-tag-{pcp}/{name}", etype, bytes([first]) + bytes(31), True,
+            add(f"priority-tag-{pcp}/{name}", etype, bytes([first]) + bytes(31),
+                etype == 0x22f0 or pcp not in (2, 3),
                 ((0x8100, pcp),), dst=dst, vid=0)
     # Only the outer tag can be a priority tag that USB drops; an inner one,
     # or one under a VLAN, is forwarded as it is.
@@ -156,24 +153,28 @@ def setup_namespace(args):
     fixture = cases()
     write_pcap(args.output / "classes.pcap", fixture)
     (args.output / "classes.json").write_text(json.dumps([(n, ok) for n, _, ok in fixture], indent=2) + "\n")
-    for a, b in [("eth0", "wire"), ("usb0", "host")]:
-        run("ip", "link", "add", a, "numtxqueues", "8", "numrxqueues", "8", "type", "veth", "peer", "name", b)
+    for a, b, ntx in [("eth0", "wire", "4"), ("usb0", "host", "8")]:
+        run("ip", "link", "add", a, "numtxqueues", ntx, "numrxqueues", "8", "type", "veth", "peer", "name", b)
         for dev in (a, b):
             run("ip", "link", "set", dev, "up")
             Path(f"/proc/sys/net/ipv6/conf/{dev}/disable_ipv6").write_text("1\n")
-    # The board's egress layout, class B off (avb-shaper.sh, docs/traffic-priority.md):
-    # DMA0 bulk, 1 interactive, 4 ATDECC, 5 MRP, 6 gPTP, 7 AAF+CRF.
+    # The board's strict-priority egress layout (avb-shaper.sh, docs/traffic-priority.md):
+    # DMA3 AAF+CRF (104:), 2 gPTP (103:), 1 MRP (102:), 0 shared, with the prio
+    # qdisc in front of it: band 0 ATDECC/MAAP (111:), 1 interactive (112:), 2 bulk (113:).
     run("tc", "qdisc", "add", "dev", "eth0", "root", "handle", "100:", "mqprio",
-        "num_tc", "8", "map", "0", "1", "0", "7", "4", "0", "3", "5", *(["0"] * 8),
-        "queues", "1@0", "1@1", "1@2", "1@4", "1@5", "1@6", "1@3", "1@7", "hw", "0")
-    for i in range(1, 9):
+        "num_tc", "4", "map", "0", "0", "0", "3", "1", "0", "0", "2", *(["0"] * 8),
+        "queues", "1@0", "1@1", "1@2", "1@3", "hw", "0")
+    for i in range(2, 5):
         run("tc", "qdisc", "replace", "dev", "eth0", "parent", f"100:{i}",
             "handle", f"{100+i}:", "pfifo", "limit", "64")
-    # usb0's bands as pfifo_fast's, each counted: 201: band 0, 202: band 1
-    run("tc", "qdisc", "add", "dev", "usb0", "root", "handle", "200:", "prio")
+    run("tc", "qdisc", "replace", "dev", "eth0", "parent", "100:1", "handle", "10:", "prio", "bands", "3",
+        "priomap", *"2 1 2 2 2 2 0 2 2 2 2 2 2 2 2 2".split())
     for i in range(1, 4):
-        run("tc", "qdisc", "replace", "dev", "usb0", "parent", f"200:{i}",
-            "handle", f"{200+i}:", "pfifo", "limit", "64")
+        run("tc", "qdisc", "replace", "dev", "eth0", "parent", f"10:{i}",
+            "handle", f"{110+i}:", "pfifo", "limit", "64")
+    run("sh", str(OVERLAY / "usr/sbin/usb-net-priority.sh"), "usb0",
+        env=dict(os.environ, USB_NET_RULES_DIR=str(OVERLAY / "etc/avb")))
+    check_usb_socket_priorities({name: frame for name, frame, _ in fixture})
     qdisc_before = subprocess.check_output(["tc", "qdisc", "show", "dev", "eth0"], text=True)
     Path("/sys/class/net/usb0/queues/rx-0/rps_cpus").write_text("1\n")
     env = None
@@ -236,9 +237,10 @@ def replay_fixture(args, fixture, endpoints, paths, failures):
 
 
 def check_local_delivery(fixture, endpoints, failures):
-    # A USB controller must reach the pre-existing eth0 AF_PACKET socket,
-    # untagged or single-tagged, and a local response/unsolicited
-    # notification must reach USB once.
+    # Local ATDECC now has its own usb0 socket (usb_control.c). The relay
+    # must not inject a duplicate command into the eth0 AF_PACKET socket.
+    # Unmarked legacy local frames still use the relay; the daemon marks
+    # its own frames and sends its USB copy directly.
     for name in ("q0/AVTP-fb", "plain/AVTP-fb"):
         for s in endpoints.values():
             drain(s)
@@ -247,8 +249,8 @@ def check_local_delivery(fixture, endpoints, failures):
         endpoints["host"].send(frame)
         time.sleep(.05)
         got = drain(endpoints["eth0"])
-        if got != [idx]:
-            failures.append(f"local AF_PACKET request {name}: expected one {idx}, got {got}")
+        if got:
+            failures.append(f"duplicate local AF_PACKET request {name}: got {got}")
     for s in endpoints.values():
         drain(s)
     endpoints["eth0"].send(frame)
@@ -415,17 +417,17 @@ def qdisc_packets(dev):
 
 def check_relay_priority(fixture, endpoints, failures, n=20):
     # The traffic order on the relay (docs/traffic-priority.md): relayed ATDECC
-    # in eth0's ATDECC class (queue 4, 105:) and usb0's first band (201:); the
-    # relay's other copies in queue 0 (101:) and band 1 (202:); the board's own
-    # frames to the USB host behind relayed ATDECC, whatever their priority.
+    # in eth0's shared queue's ATDECC band (111:) and usb0's first band (511:);
+    # the relay's other copies in the shared queue's bulk band (113:) and usb0's
+    # second band (512:). Locally sourced IP also uses this band.
     frames = {name: frame for name, frame, _ in fixture}
     for src, dev, kinds in [
-            ("host", "eth0", [("plain/AVTP-fa", "105:"), ("plain/IPv4", "101:"),
-                *[(f"q{pcp}/AVTP-fb", "105:") for pcp in (0,1,4,5,6,7)],
-                *[(f"q{pcp}/IPv4", "101:") for pcp in (0,1,4,5,6,7)],
-                ("qq0/AVTP-fa", "105:"), ("ad0/AVTP-fc", "105:")]),
-            ("wire", "usb0", [("plain/AVTP-fa", "201:"), ("plain/IPv4", "202:"),
-                ("q7/AVTP-fb", "201:"), ("qq0/AVTP-fa", "201:")])]:
+            ("host", "eth0", [("plain/AVTP-fa", "111:"), ("plain/IPv4", "113:"),
+                *[(f"q{pcp}/AVTP-fb", "111:") for pcp in range(8)],
+                *[(f"q{pcp}/IPv4", "113:") for pcp in (0,1,4,5,6,7)],
+                ("qq0/AVTP-fa", "111:"), ("ad0/AVTP-fc", "111:")]),
+            ("wire", "usb0", [("plain/AVTP-fa", "511:"), ("plain/IPv4", "512:"),
+                ("q7/AVTP-fb", "511:"), ("qq0/AVTP-fa", "511:")])]:
         for name, handle in kinds:
             time.sleep(.2)
             before = qdisc_packets(dev)
@@ -435,39 +437,45 @@ def check_relay_priority(fixture, endpoints, failures, n=20):
             time.sleep(.1)
             after = qdisc_packets(dev)
             moved = {h: after[h] - before.get(h, 0) for h in after if after[h] != before.get(h, 0)}
-            for h in ("100:", "200:", "ffff:"):  # the roots and clsact count every frame
+            for h in ("100:", "10:", "51:", "ffff:"):  # the roots, the shared queue's prio and clsact count every frame
                 moved.pop(h, None)
             print(f"{src}->{dev} relayed {name}: {moved}", flush=True)
             if moved != {handle: n}:
                 failures.append(f"{src}->{dev} relayed {name}: queues moved {moved}, want {handle} +{n}")
             for s in endpoints.values():
                 drain(s)
-    # a local frame toward the USB host at IP TOS low delay's priority: band 1, not band 0
-    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
-    s.bind(("usb0", 0))
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_PRIORITY, 6)
-    before = qdisc_packets("usb0")
-    s.send(frames["plain/IPv4"])
-    time.sleep(.05)
-    after = qdisc_packets("usb0")
-    s.close()
-    moved = {h: after[h] - before.get(h, 0) for h in after
-             if after[h] != before.get(h, 0) and h not in ("200:", "ffff:")}
-    print(f"usb0 local IPv4 at priority 6: {moved}", flush=True)
-    if moved != {"202:": 1}:
-        failures.append(f"usb0 local IPv4 at priority 6: queues moved {moved}, want 202: +1 (behind relayed ATDECC)")
+    check_usb_socket_priorities(frames)
     for s in endpoints.values():
         drain(s)
 
 
+def check_usb_socket_priorities(frames):
+    s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
+    s.bind(("usb0", 0))
+    for name, priority, expected in [("plain/IPv4", 6, "512:"), ("plain/IPv4", 0x510001, "512:"),
+                                     ("q2/AVTP-fb", 0, "511:"), ("qq-inner-A/AVTP-fc", 0, "511:"),
+                                     ("plain/AVTP-fa", 0x510002, "511:")]:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_PRIORITY, priority)
+        before = qdisc_packets("usb0")
+        s.send(frames[name])
+        time.sleep(.05)
+        after = qdisc_packets("usb0")
+        moved = {h: after[h] - before.get(h, 0) for h in after
+                 if after[h] != before.get(h, 0) and h not in ("51:", "ffff:")}
+        print(f"usb0 local {name} at priority {priority:#x}: {moved}", flush=True)
+        if moved != {expected: 1}:
+            raise AssertionError(f"usb0 {name} at {priority:#x}: {moved}, want {expected} +1")
+    s.close()
+
+
 def check_queue_preservation(args, fixture, endpoints, qdisc_before, failures):
     # Egress priority spoofing via VLAN PCP 7 must still use TC0. The relay's
-    # copies use queue 0 and, ATDECC's, queue 4; only local traffic may touch
-    # the gPTP/MRP and class A queues.
+    # copies use the shared queue 0, bulk's band and, ATDECC's, ATDECC's band;
+    # only local traffic may touch the gPTP/MRP and class A queues.
     counts = qdisc_packets("eth0")
-    if counts.get("101:", 0) == 0 or counts.get("105:", 0) == 0 or any(counts.get(f"{100+i}:", 0) for i in (2, 3, 4, 6, 7, 8)):
-        failures.append(f"forwarded queue counts must use queues 0 and 4 only: {counts}")
-    for priority, handle in ((3, "108:"), (7, "107:"), (6, "105:")):
+    if counts.get("113:", 0) == 0 or counts.get("111:", 0) == 0 or any(counts.get(h, 0) for h in ("102:", "103:", "104:", "112:")):
+        failures.append(f"forwarded queue counts must use the shared queue's ATDECC and bulk bands only: {counts}")
+    for priority, handle in ((3, "104:"), (7, "103:"), (6, "111:")):
         endpoints["eth0"].setsockopt(socket.SOL_SOCKET, socket.SO_PRIORITY, priority)
         stream = fixture[0][1][:12] + bytes.fromhex("22f002") + fixture[0][1][15:]
         endpoints["eth0"].send(stream)

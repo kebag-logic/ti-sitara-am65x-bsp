@@ -28,7 +28,7 @@ AVTP = 0x22F0
 AVDECC_SUBTYPES = (0xFA, 0xFB, 0xFC, 0xFE)     # ADP, AECP, ACMP, MAAP
 
 
-def assemble(prog):
+def assemble(prog, match=1):
     """prog: (code, jt, jf, k) with jt/jf as offsets or labels, and ("label",
     name) entries that name the next instruction; the labels "yes" and "no"
     are the program's last two instructions."""
@@ -45,7 +45,7 @@ def assemble(prog):
         def rel(t):
             return labels[t] - (i + 1) if isinstance(t, str) else t
         out.append((code, rel(jt), rel(jf), k))
-    out += [(RET, 0, 0, 1), (RET, 0, 0, 0)]
+    out += [(RET, 0, 0, match), (RET, 0, 0, 0)]
     for code, jt, jf, k in out:
         assert 0 <= jt < 256 and 0 <= jf < 256, (code, jt, jf, k)
     return f"{len(out)}," + ",".join(f"{c} {t} {f} {k}" for c, t, f, k in out)
@@ -93,7 +93,7 @@ def tagged_not_sr():
     ]
 
 
-def control(types, avdecc=False):
+def control(types, avdecc=False, subtypes=AVDECC_SUBTYPES):
     # Inspect at most two VLAN tags (metadata counts as one). Preserve the
     # SR boundary: no tag at PCP2/3 may be promoted as control. Wire PCP is
     # unchanged; Q8 FIFO selection uses the resulting DMA channel.
@@ -110,13 +110,44 @@ def control(types, avdecc=False):
                     (JEQ, tag if n < depth else "no", 0, 0x88A8)]
             if avdecc:
                 out += [(JEQ, 0, "no", AVTP), (LD_B_ABS, 0, 0, offset+2)]
-                out += any_of(AVDECC_SUBTYPES)
+                out += any_of(subtypes)
             else:
                 out += any_of(types)
             out += [(JEQ, "no", "no", 0)]
             if n < depth:
                 out += [("label", tag), (LD_H_ABS, 0, 0, offset+2),
                         (RSH, 0, 0, 13), (JEQ, "no", 0, 3), (JEQ, "no", 0, 2)]
+    return out
+
+
+def relay_control(include_data=False):
+    """Match ADP/AECP/ACMP at any PCP. Ordinary data keeps its PCP gate."""
+    out = []
+    for depth in range(3):
+        offset = 12 + depth * 4
+        out.append(("label", f"ether{depth}"))
+        if depth == 2:
+            # Two inline tags already consume the entire tag budget.
+            out += [(LD_W_ABS, 0, 0, AD_VLAN_PRESENT), (JEQ, 0, "no", 0)]
+        out.append((LD_H_ABS, 0, 0, offset))
+        if depth < 2:
+            out += any_of((0x8100, 0x88a8), f"ether{depth + 1}")
+        out += [(JEQ, 0, f"data{depth}" if include_data else "no", AVTP),
+                (LD_B_ABS, 0, 0, offset + 2)]
+        out += any_of((0xfa, 0xfb, 0xfc))
+        out.append((JEQ, "no", "no", 0))
+        if include_data:
+            out.append(("label", f"data{depth}"))
+            out += any_of((0x0800, 0x0806, 0x86dd), f"pcp{depth}")
+            out += [(JEQ, "no", "no", 0), ("label", f"pcp{depth}"),
+                    (LD_W_ABS, 0, 0, AD_VLAN_PRESENT), (JEQ, f"inline{depth}", 0, 0),
+                    (LD_W_ABS, 0, 0, AD_VLAN_TAG), (RSH, 0, 0, 13)]
+            out += any_of((2, 3), "no")
+            out.append(("label", f"inline{depth}"))
+            for n in range(depth):
+                out += [(LD_H_ABS, 0, 0, 14 + 4*n), (RSH, 0, 0, 13)]
+                out += any_of((2, 3), "no")
+            out.append((JEQ, "yes", "yes", 0))
     return out
 
 
@@ -138,18 +169,23 @@ def unmarked():
 
 
 PROGRAMS = {
+    # cls_bpf uses the configured flowid when a classic filter returns -1.
+    "USB_CONTROL": assemble(relay_control(), 0xffffffff),
+    "USB_DATA": assemble(control((0x0800, 0x0806, 0x86dd)), 0xffffffff),
     # every untagged frame: the best effort's priority first
     "UNTAGGED": assemble(untagged() + [(JEQ, "yes", "yes", 0)]),
     # every tagged frame but the SR classes' (PCP 3 and 2)
     "TAGGED_NOT_SR": assemble(tagged_not_sr()),
     # gPTP, MSRP and MVRP, up to two non-SR VLAN tags
     "NETCTL": assemble(control((0x88F7,))),
-    "MRP": assemble(control((0x22EA, 0x88F5))),
+    # MSRP, MVRP and MMRP
+    "MRP": assemble(control((0x22EA, 0x88F5, 0x88F6))),
     # ADP, AECP, ACMP and MAAP, up to two non-SR VLAN tags
     "AVDECC": assemble(control((), avdecc=True)),
-    "USB_AVDECC": assemble(usb_vlan_ready() + control((), avdecc=True)),
+    "RELAY_CONTROL": assemble(relay_control()),
+    "USB_AVDECC": assemble(usb_vlan_ready() + relay_control()),
     # the same, of the relay's copies only
-    "RELAY_AVDECC": assemble(relay_marked() + control((), avdecc=True)),
+    "RELAY_AVDECC": assemble(relay_marked() + relay_control()),
     # every frame that is not a relay copy
     "UNMARKED": assemble(unmarked()),
 }

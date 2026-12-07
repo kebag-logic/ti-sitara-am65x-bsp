@@ -1,0 +1,30 @@
+#!/bin/sh
+
+# SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+# SPDX-License-Identifier: Apache-2.0
+
+# Usage: S06usb_gadgets {start|stop}; stop is a no-op.
+# Requires root and what S99usb_gadgets requires (configfs, the UDC, avb.env).
+# Brings the AVB USB gadget up before udev; S99usb_gadgets takes it down.
+
+# The UAC2 and NCM gadget (usb0) before udev's coldplug, which takes some 3 s
+# loading modules for hardware the bridge does not use (the remote cores, the
+# GPU, the EEPROM): the host sees the board early in the boot, with or without
+# an Ethernet link, and milan-mediad finds its PCMs when S95avb starts it. It
+# needs no udev: the USB controller is built into the kernel, gadget-up loads
+# libcomposite itself and configfs the functions' modules (modprobe from the
+# kernel), devtmpfs makes their device nodes, and its udevadm settle returns at
+# once without a daemon. S99usb_gadgets early does the work and marks it; the
+# boot's own start of S99usb_gadgets then does nothing, and its stop still
+# takes the gadget down first at shutdown. Without the AVB gadget (a TDM8
+# label) or should it fail here, S99usb_gadgets brings it up at its usual
+# place.
+
+case "$1" in
+start) /etc/init.d/S99usb_gadgets early ;;
+stop) ;;
+*)
+	echo "Usage: $0 {start|stop}"
+	exit 1
+	;;
+esac

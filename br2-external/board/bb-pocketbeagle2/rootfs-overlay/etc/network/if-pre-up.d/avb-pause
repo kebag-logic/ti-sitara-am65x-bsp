@@ -2,6 +2,17 @@
 # ifup runs pre-up hooks before setting IFF_UP, including S40network.
 # Fail closed: never bring eth0 up with negotiated or forced pause.
 [ "${IFACE:-}" = eth0 ] || exit 0
+# Service failure and port policy have independent outcomes. Only an
+# admitted MAC can pass after early service startup has failed.
+if [ -e /proc/device-tree/bus@f0000/ethernet@8000000/ti,tx-dma-strict-priority ]; then
+	case "$(cat /run/avb.boot 2>/dev/null)" in
+	starting|started) exec /usr/sbin/avb-shaper.sh admitted ;;
+	prepared) exit 0 ;; # absent early gadget: S95 will admit after placement
+	deferred|ifup|manual-ifup) exit 0 ;; # admission follows the last pre-up guard
+	"") ;;
+	*) echo "eth0: AVB port setup failed" >&2; exit 1 ;;
+	esac
+fi
 ethtool -A "$IFACE" autoneg off rx off tx off || exit 1
 pause=$(ethtool -a "$IFACE") || exit 1
 printf "%s\n" "$pause" | awk '

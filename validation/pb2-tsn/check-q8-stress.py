@@ -33,9 +33,13 @@ def judge(d):
         name='talker'+(str(i) if i else '')
         assert int(after[name+'_send_errors'])-int(before[name+'_send_errors'])==0,name
     tx0,tx1=(values(d/f'stats-{s}.txt',':') for s in ('before','after'))
-    for fifo in (0,1,7):
+    # strict priority: class A on FIFO 7; iperf and SSH share FIFO 4 (the
+    # shared channel); FIFOs 0-3 have no channel
+    for fifo in (4,7):
         assert int(tx1[f'tx_pri{fifo}'])>int(tx0[f'tx_pri{fifo}']),f'FIFO{fifo} not moving'
-    for fifo in range(1,8):
+    for fifo in range(4):
+        assert int(tx1[f'tx_pri{fifo}'])==int(tx0[f'tx_pri{fifo}']),f'unused FIFO{fifo} moving'
+    for fifo in range(8):
         assert int(tx1[f'tx_pri{fifo}_drop'])==int(tx0[f'tx_pri{fifo}_drop']),fifo
     assert 'RESULT: PASS' in (d/'readback.txt').read_text()
     assert 'CRF shared-flow handoff dropped' not in (d/'logread.txt').read_text()
@@ -44,13 +48,13 @@ def judge(d):
     speed=int((d/'speed.txt').read_text())*1000000
     assert bulk+54_040_000>speed*.85,'iperf did not saturate residual bandwidth'
     qdisc=(d/'qdisc.txt').read_text()
-    line=next(l for l in qdisc.splitlines() if 'qdisc cbs ' in l and 'parent 100:8 ' in l)
+    line=next(l for l in qdisc.splitlines() if 'qdisc cbs ' in l and 'parent 100:4 ' in l)
     assert 'offload 1' in line
     idle=int(re.search(r'idleslope (\d+)',line).group(1))*1000
     spec=importlib.util.spec_from_file_location('wire',Path(__file__).with_name('check-q8-wire.py'))
     wire=importlib.util.module_from_spec(spec);spec.loader.exec_module(wire)
     wire.judge(d/'wire.pcap',idle)
-    print('PASS Q8 bench: RX rates/locks/counters, wire TX, aggregate CBS, FIFO0 iperf and FIFO1 SSH')
+    print('PASS strict bench: RX rates/locks/counters, wire TX, aggregate CBS, FIFO4 iperf and SSH, FIFOs 0-3 idle')
 
 
 if __name__=='__main__':judge(Path(sys.argv[1]))

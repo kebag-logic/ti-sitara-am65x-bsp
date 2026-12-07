@@ -99,7 +99,7 @@ Booting a TDM8 label with the cap fitted does no harm electrically: the cap's li
 
 But the TDM8 card does not work, and nor does Ethernet.
 
-The rootfs is the same for both. Under `ethcap`, `S99usb_gadgets` still builds the UAC2+ECM gadget, so `usb0` stays up as a second way in.
+The rootfs is the same for both. Under `ethcap`, `S99usb_gadgets` still builds the UAC2+ECM gadget, run early by `S06usb_gadgets` before udev, so `usb0` stays up as a second way in.
 
 The alsaloop bridge waits for a `TDM8` card that never appears, gives up after `TDM8_WAIT_CARDS`, and nothing else is affected.
 

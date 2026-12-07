@@ -1,0 +1,71 @@
+net: ethernet: ti: am65-cpsw: no channel shown after a failed restore
+
+When a channel change fails and the restore of the old channels fails
+too, no channel is left and ndo_open refuses the interface. ethtool -l
+still showed the old counts. The ethtool core calls set_channels only for
+counts that differ from those get_channels shows, so the obvious retry,
+ethtool -L with the old counts, returned success without calling the
+driver, and the interface stayed without channels. The same private
+flags asked again were skipped the same way in the driver.
+
+With no channel in place, get_channels now shows none. The counts asked
+for again then differ from those shown and reach the driver, which
+rebuilds; a request that would leave RX or TX at 0 is refused by the
+core, so no retry reports success with no channel. The same private flags
+asked again rebuild the channels too when none is in place.
+
+--- a/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
+@@ -444,6 +444,16 @@ static void am65_cpsw_get_channels(struct net_device *ndev,
+ 	ch->max_tx = AM65_CPSW_MAX_QUEUES;
+ 	ch->rx_count = common->rx_ch_num_flows;
+ 	ch->tx_count = common->tx_ch_num;
++	/* After a failed change whose restore failed too, no channel is in
++	 * place: show none. The ethtool core calls set_channels only for
++	 * counts that differ from these, and refuses a request that leaves RX
++	 * or TX at 0: the counts asked for again (ethtool -L rx M tx N) reach
++	 * the driver and rebuild, and no retry returns success with no channel.
++	 */
++	if (!am65_cpsw_nuss_chns_ready(common)) {
++		ch->rx_count = 0;
++		ch->tx_count = 0;
++	}
+ }
+ 
+ static int am65_cpsw_set_channels(struct net_device *ndev,
+@@ -902,9 +912,13 @@ static int am65_cpsw_set_ethtool_priv_flags(struct net_device *ndev, u32 flags)
+ 		return -EBUSY;
+ 	}
+ 
++	/* the same flags again with no channel in place (a failed change whose
++	 * restore failed too): rebuild, never report success with no channel
++	 */
+ 	if (strict != common->pf_tx_dma_strict_bins ||
+ 	    levels != common->pf_dma_bus_levels ||
+-	    reset != common->pf_tx_dma_bins_reset) {
++	    reset != common->pf_tx_dma_bins_reset ||
++	    !am65_cpsw_nuss_chns_ready(common)) {
+ 		bool old_strict = common->pf_tx_dma_strict_bins;
+ 		bool old_levels = common->pf_dma_bus_levels;
+ 		bool old_reset = common->pf_tx_dma_bins_reset;
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -1582,7 +1582,7 @@ static int cpsw_restore_vlans(struct net_device *vdev, int vid, void *arg)
+ }
+ 
+ /* every channel in place: false after a failed channel update */
+-static bool am65_cpsw_nuss_chns_ready(struct am65_cpsw_common *common)
++bool am65_cpsw_nuss_chns_ready(struct am65_cpsw_common *common)
+ {
+ 	int i;
+ 
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.h
+@@ -291,6 +291,7 @@ struct am65_cpsw_ndev_priv {
+ extern const struct ethtool_ops am65_cpsw_ethtool_ops_slave;
+ 
+ void am65_cpsw_nuss_set_p0_ptype(struct am65_cpsw_common *common);
++bool am65_cpsw_nuss_chns_ready(struct am65_cpsw_common *common);
+ int am65_cpsw_nuss_update_tx_rx_chns(struct am65_cpsw_common *common,
+ 				     int num_tx, int num_rx);
+ u8 am65_cpsw_tx_bus_level(struct am65_cpsw_common *common, int i);

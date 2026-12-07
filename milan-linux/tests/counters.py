@@ -79,6 +79,9 @@ import importlib.util
 import os
 import signal
 import struct
+import runpy
+from pathlib import Path as _ExitPath
+wait_exit = runpy.run_path(str(_ExitPath(__file__).with_name("process_exit.py")))["wait_exit"]
 import subprocess
 import sys
 import threading
@@ -468,17 +471,27 @@ def main() -> int:
 
         def step(name: str, wait: float, want0: dict, want1: dict, faults: list, together0: tuple = ()) -> None:
             """together0: STREAM_INPUT 0's counters that move by as much as each other."""
-            sent0 = (aaf.sent, crf.sent)
-            q0, q1 = read(c, 0), read(c, 1)
+            def sample(index):
+                sender = (aaf, crf)[index]
+                first = sender.sent
+                value = read(c, index)
+                return value, (first, sender.sent)
+
+            q0, s00 = sample(0)
+            q1, s01 = sample(1)
             talker.fault(faults)
             time.sleep(wait)
-            r0, r1 = read(c, 0), read(c, 1)
-            sent1 = (aaf.sent, crf.sent)
+            r0, s10 = sample(0)
+            r1, s11 = sample(1)
             if not g.check(f"{name}: both inputs read", len(q0) == len(q1) == len(r0) == len(r1) == 12):
                 return
             for index, (q, r, want) in enumerate(((q0, r0, want0), (q1, r1, want1))):
                 d = delta(q, r)
-                sent = sent1[index] - sent0[index]
+                first, last = ((s00, s10), (s01, s11))[index]
+                # Each response was sampled sometime inside its own request.
+                # Bracket sender counts independently: a delayed read of input
+                # 1 must not enlarge input 0's observation interval (or vice versa).
+                sent_lo, sent_hi = last[0] - first[1], last[1] - first[0]
                 per_pdu = {k: v[1] for k, v in want.items() if v[0] == "each"}
                 counts = {k: d.pop(k, 0) for k in ["FRAMES_RX", *per_pdu]}
                 ranges = {k: v for k, v in want.items() if k not in per_pdu}
@@ -487,7 +500,9 @@ def main() -> int:
                 g.check(f"{name}: STREAM_INPUT {index}, besides {', '.join(counts)}: {', '.join(moved) or 'nothing moves'}",
                         ok and all(k in ranges for k in d), str(d))
                 g.check(f"{name}: STREAM_INPUT {index} FRAMES_RX one per AVTPDU (IEEE 1722.1-2021 Table 7-157)",
-                        counted_each(counts["FRAMES_RX"], sent, RATE[index]), f"+{counts['FRAMES_RX']} for {sent} sent")
+                        sent_hi > 0 and sent_lo - RATE[index] * PUBLISH_LAG_S <= counts["FRAMES_RX"]
+                        <= sent_hi + RATE[index] * PUBLISH_LAG_S,
+                        f"+{counts['FRAMES_RX']} for {sent_lo}..{sent_hi} sent across the sampled interval")
                 for k, n in per_pdu.items():
                     g.check(f"{name}: STREAM_INPUT {index} {k} one per 125 us observation interval with the event, "
                             f"so one per PDU here (Milan v1.2 Table 5.6, the owner's interval)",
@@ -625,7 +640,7 @@ def main() -> int:
             if p is not None and p.poll() is None:
                 p.send_signal(signal.SIGTERM)
                 try:
-                    p.wait(timeout=5)
+                    wait_exit(p, 5)
                 except subprocess.TimeoutExpired:
                     p.kill()
         c.stop = True

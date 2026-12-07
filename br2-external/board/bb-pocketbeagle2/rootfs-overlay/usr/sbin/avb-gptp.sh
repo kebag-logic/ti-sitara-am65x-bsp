@@ -21,11 +21,14 @@ if [ -r "$ENV_FILE" ]; then . "$ENV_FILE"; fi
 
 IF=${AVB_INTERFACE:-eth0}
 CONF=${AVB_GPTP_CONF:-/etc/avb/flexptpd.conf}
-PRIO=${AVB_GPTP_PRIO:-53}
+PRIO=${AVB_GPTP_PRIO:-60}
 LOG=${AVB_GPTP_LOG:-/var/log/flexptpd.log}
 
-RUN=/run/avb
+RUN=${AVB_RUN_DIR:-/run/avb}
 PIDF=$RUN/flexptpd.pid
+# its status block, the last thing it makes as it starts, after the clock and
+# the sockets (flexptpd -m, by default flexptpd.<interface>)
+SHM=${AVB_GPTP_SHM:-/dev/shm/flexptpd.$IF}
 
 die() {
 	echo "avb-gptp: $*" >&2
@@ -50,12 +53,33 @@ start() {
 	# out of a login's cgroup, if start was typed in one (avb-cgroup.sh)
 	/usr/sbin/avb-cgroup.sh daemons $$ || die "flexptpd would start in a login's cgroup"
 
+	# a status block not there yet (at boot: /dev/shm is new) is this
+	# flexptpd's once it appears
+	fresh=
+	[ -e "$SHM" ] || fresh=1
+
+	if ! "${AVB_DIAG_BIN:-/usr/sbin/avb-diag}" enabled; then
+		# Apply the protocol configuration, then silence its optional log channels.
+		cat "$CONF" > "$RUN/flexptpd.conf" || return 1
+		for channel in def corr ts info locked bmca logid; do
+			printf '\nptp log %s off\n' "$channel"
+		done >> "$RUN/flexptpd.conf" || return 1
+		CONF=$RUN/flexptpd.conf
+	fi
+
 	# the shell execs flexptpd, so the pid file names the daemon; -P puts
 	# every thread of it on SCHED_FIFO
 	start-stop-daemon -S -b -m -p "$PIDF" -x /bin/sh -- -c \
 		"exec /usr/sbin/flexptpd -i $IF -c $CONF -P $PRIO -q >> $LOG 2>&1"
 
-	sleep 1
+	# a second to fail in, or, with a fresh block, until flexptpd has made
+	# it: past its start-up, it only stops for a signal
+	i=0
+	while [ "$i" -lt 20 ] && running; do
+		if [ -n "$fresh" ] && [ -e "$SHM" ]; then break; fi
+		sleep 0.05
+		i=$((i + 1))
+	done
 
 	running || die "flexptpd exited at once (see $LOG)"
 	echo "avb-gptp: flexptpd pid $(cat "$PIDF") on $IF, SCHED_FIFO $PRIO"

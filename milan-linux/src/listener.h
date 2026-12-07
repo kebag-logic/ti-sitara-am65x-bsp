@@ -87,9 +87,12 @@ struct listener_live {
 	struct milan_media_listener l[MILAN_MEDIA_MAX_AAF];
 };
 
+struct listener_filter;
+
 struct listener {
 	struct listener_cfg cfg;
 	pthread_t thread;
+	struct listener_filter *filter; // housekeeping worker owns socket reconfiguration
 	atomic_bool stop;
 	struct rxsock_state rx;         // the receive socket's setup
 	atomic_uint map_seq;            // the datapath block's map_seq the inputs route by

@@ -34,6 +34,9 @@ import functools
 import os
 import socket
 import struct
+import runpy
+from pathlib import Path as _ExitPath
+wait_exit = runpy.run_path(str(_ExitPath(__file__).with_name("process_exit.py")))["wait_exit"]
 import subprocess
 import sys
 import threading
@@ -116,7 +119,7 @@ def start_bridge(a, gptp: str, dp: str, block: str, log) -> list:
     streams; a 50 ms PTO absorbs the host's stalls."""
     ctrld = [f"{a.build}/milan-ctrld", "-i", a.dut, "-e", a.entity, "-g", gptp, "-n", "-d", dp, "-m", block,
              "-N", "none"]
-    mediad = [f"{a.build}/milan-mediad", "-i", a.dut, "-r", "talker,crfout", "-c", "24", "-t", "8,8,4,4", "-S", "80",
+    mediad = [f"{a.build}/milan-mediad", "-i", a.dut, "-r", "talker,crfout", "-c", "32", "-t", "8,8,8,8", "-S", "80",
               "-P", "0", "-o", "50000000", "-d", dp, "-m", block]
     return [subprocess.Popen(cmd, stdout=log, stderr=log) for cmd in (ctrld, mediad)]
 
@@ -126,7 +129,7 @@ def stop_bridge(procs: list, dp: str, block: str) -> None:
         p.terminate()
     for p in procs:
         try:
-            p.wait(5)
+            wait_exit(p, 5)
         except subprocess.TimeoutExpired:
             p.kill()
     for name in (dp, block):

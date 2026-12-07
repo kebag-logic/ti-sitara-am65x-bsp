@@ -1,0 +1,15 @@
+filter protocol all pref 90 bpf chain 0
+filter protocol all pref 90 bpf chain 0 handle 0x1 not_in_hw bytecode '16,40 0 0 12,21 0 4 34525,48 0 0 20,21 0 11 17,40 0 0 56,21 8 9 5202,21 0 8 2048,48 0 0 23,21 0 6 17,40 0 0 20,69 4 0 8191,177 0 0 14,72 0 0 16,21 0 1 5202,6 0 0 262144,6 0 0 0'
+	action order 1: skbedit  priority :7 pass
+	 index 1 ref 1 bind 1 installed 0 sec
+	Action statistics:
+	Sent 1868276 bytes 1234 pkt (dropped 0, overlimits 0 requeues 0)
+	backlog 0b 0p requeues 0
+
+filter protocol all pref 91 bpf chain 0
+filter protocol all pref 91 bpf chain 0 handle 0x1 not_in_hw bytecode '16,40 0 0 12,21 0 4 34525,48 0 0 20,21 0 11 17,40 0 0 56,21 8 9 5203,21 0 8 2048,48 0 0 23,21 0 6 17,40 0 0 20,69 4 0 8191,177 0 0 14,72 0 0 16,21 0 1 5203,6 0 0 262144,6 0 0 0'
+	action order 1: skbedit  priority :4 pass
+	 index 2 ref 1 bind 1 installed 0 sec
+	Action statistics:
+	Sent 858438 bytes 567 pkt (dropped 0, overlimits 0 requeues 0)
+	backlog 0b 0p requeues 0

@@ -19,7 +19,7 @@
 #
 # MEDIAD_ROLES sets milan-mediad's -r (talker,listener,crf, and crfout for a
 # model with a CRF output). Its stream layout follows the model's source count:
-# 5 sources is the 4x4 + CRF bridge, 24 channels as 8,8,4,4 each way
+# 5 sources is the 4x4 + CRF bridge, 32 channels as 8,8,8,8 each way
 # (MEDIAD_LAYOUT overrides it).
 #
 # usage: run-netns-compat.sh <build dir> <milan-compat> [entity.conf] [settle seconds] [streams]
@@ -74,7 +74,7 @@ roles=talker,listener,crf
 layout=
 if grep -q '^talker_stream_sources=0x5$' "$ENTITY"; then
 	roles=talker,listener,crf,crfout
-	layout="-c 24 -t 8,8,4,4 -l 8,8,4,4"
+	layout="-c 32 -t 8,8,8,8 -l 8,8,8,8"
 fi
 # shellcheck disable=SC2086
 "$B/milan-mediad" -i veth0 -r "${MEDIAD_ROLES:-$roles}" ${MEDIAD_LAYOUT:-$layout} -S 0 -P 0 $MEDIAD_OPT -d "$DP" -m "$MD" \

@@ -21,6 +21,9 @@ Exit 0 and "srp-redeclare: PASS" when every check passes.
 import argparse
 import os
 import socket
+import runpy
+from pathlib import Path as _ExitPath
+wait_exit = runpy.run_path(str(_ExitPath(__file__).with_name("process_exit.py")))["wait_exit"]
 import subprocess
 import sys
 import time
@@ -130,7 +133,7 @@ def main() -> int:
                 f"{gap:.2f} s" if gap is not None else f"none in {WAIT_S:.0f} s")
     finally:
         proc.terminate()
-        proc.wait(5)
+        wait_exit(proc, 5)
         mrp.stop = True
         wire.stop = True
         log.close()

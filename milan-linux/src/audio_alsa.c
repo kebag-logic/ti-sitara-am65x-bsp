@@ -311,6 +311,12 @@ static int sink_start(struct audio_sink *snk)
 static void sink_stop(struct audio_sink *snk)
 {
 	struct alsa_sink *a = (struct alsa_sink *)snk;
+	// Backoff can stop before the next write observes the error. Preserve
+	// that real underrun before prepare clears it; a prepared PCM adds none.
+	snd_pcm_state_t state = snd_pcm_state(a->pcm);
+	if (state == SND_PCM_STATE_XRUN || state == SND_PCM_STATE_SUSPENDED) {
+		snk->underruns++;
+	}
 	snd_pcm_drop(a->pcm);
 	snd_pcm_prepare(a->pcm);
 }

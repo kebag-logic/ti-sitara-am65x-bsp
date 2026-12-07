@@ -1,0 +1,91 @@
+--- a/drivers/usb/gadget/function/f_uac2.c
++++ b/drivers/usb/gadget/function/f_uac2.c
+@@ -43,7 +43,6 @@
+ #define FU_MUTE_CTRL	0
+ #define FU_VOL_CTRL	2
+ 
+-#define COPY_CTRL	0
+ #define CONN_CTRL	2
+ #define OVRLD_CTRL	4
+ #define CLSTR_CTRL	6
+@@ -198,7 +197,7 @@
+ 	.bAssocTerminal = 0,
+ 	/* .bCSourceID = DYNAMIC */
+ 	.iChannelNames = 0,
+-	.bmControls = cpu_to_le16(CONTROL_RDWR << COPY_CTRL),
++	.bmControls = 0,
+ };
+ 
+ /* Input Terminal for I/O-In */
+@@ -212,7 +211,7 @@
+ 	.bAssocTerminal = 0,
+ 	/* .bCSourceID = DYNAMIC */
+ 	.iChannelNames = 0,
+-	.bmControls = cpu_to_le16(CONTROL_RDWR << COPY_CTRL),
++	.bmControls = 0,
+ };
+ 
+ /* Ouput Terminal for USB_IN */
+@@ -226,7 +225,7 @@
+ 	.bAssocTerminal = 0,
+ 	/* .bSourceID = DYNAMIC */
+ 	/* .bCSourceID = DYNAMIC */
+-	.bmControls = cpu_to_le16(CONTROL_RDWR << COPY_CTRL),
++	.bmControls = 0,
+ };
+ 
+ /* Ouput Terminal for I/O-Out */
+@@ -240,7 +239,7 @@
+ 	.bAssocTerminal = 0,
+ 	/* .bSourceID = DYNAMIC */
+ 	/* .bCSourceID = DYNAMIC */
+-	.bmControls = cpu_to_le16(CONTROL_RDWR << COPY_CTRL),
++	.bmControls = 0,
+ };
+ 
+ static struct uac2_feature_unit_descriptor *in_feature_unit_desc;
+@@ -1043,6 +1042,13 @@
+ 	return 0;
+ }
+ 
++static void set_clock_controls(struct uac_clock_source_descriptor *clock, bool programmable)
++{
++	clock->bmAttributes = programmable ? UAC_CLOCK_SOURCE_TYPE_INT_PROG : UAC_CLOCK_SOURCE_TYPE_INT_FIXED;
++	clock->bmControls = ((programmable ? CONTROL_RDWR : CONTROL_RDONLY) << CLK_FREQ_CTRL) |
++			    (CONTROL_RDONLY << CLK_VLD_CTRL);
++}
++
+ static int
+ afunc_bind(struct usb_configuration *cfg, struct usb_function *fn)
+ {
+@@ -1101,12 +1107,19 @@
+ 
+ 	iad_desc.iFunction = us[STR_ASSOC].id;
+ 	std_ac_if_desc.iInterface = us[STR_IF_CTRL].id;
++	set_clock_controls(&in_clk_src_desc, uac2_opts->p_srates[1] != 0);
++	set_clock_controls(&out_clk_src_desc, uac2_opts->c_srates[1] != 0);
+ 	in_clk_src_desc.iClockSource = us[STR_CLKSRC_IN].id;
+ 	out_clk_src_desc.iClockSource = us[STR_CLKSRC_OUT].id;
+ 	usb_out_it_desc.iTerminal = us[STR_USB_IT].id;
+-	usb_out_it_desc.iChannelNames = us[STR_USB_IT_CH].id;
++	/* A nonzero index promises consecutive names for every unnamed position. */
++	usb_out_it_desc.iChannelNames =
++		uac2_num_channels(false, uac2_opts) > hweight32(uac2_opts->c_chmask) + 1 ?
++		0 : us[STR_USB_IT_CH].id;
+ 	io_in_it_desc.iTerminal = us[STR_IO_IT].id;
+-	io_in_it_desc.iChannelNames = us[STR_IO_IT_CH].id;
++	io_in_it_desc.iChannelNames =
++		uac2_num_channels(true, uac2_opts) > hweight32(uac2_opts->p_chmask) + 1 ?
++		0 : us[STR_IO_IT_CH].id;
+ 	usb_in_ot_desc.iTerminal = us[STR_USB_OT].id;
+ 	io_out_ot_desc.iTerminal = us[STR_IO_OT].id;
+ 	std_as_out_if0_desc.iInterface = us[STR_AS_OUT_ALT0].id;
+@@ -1813,6 +1826,8 @@
+ 
+ 	if ((entity_id == USB_IN_CLK_ID) || (entity_id == USB_OUT_CLK_ID)) {
+ 		if (control_selector == UAC2_CS_CONTROL_SAM_FREQ) {
++			if (!(entity_id == USB_IN_CLK_ID ? opts->p_srates[1] : opts->c_srates[1]))
++				return -EOPNOTSUPP;
+ 			dev_dbg(&agdev->gadget->dev,
+ 				"control_selector UAC2_CS_CONTROL_SAM_FREQ, clock: %d\n", clock_id);
+ 			cdev->gadget->ep0->driver_data = fn;

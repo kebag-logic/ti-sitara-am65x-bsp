@@ -19,6 +19,11 @@
 # without SRP: a settled listener does not wait for a talker registration that
 # cannot come, and a talker sends without a registered Listener.
 #
+# milan-ctrld's ENTITY gives the image's release as its firmware_version, read
+# from the version tools/version.py stamped into the image, and the USB
+# gadget's serial number (TDM8_SERIAL) as its serial_number (IEEE 1722.1-2021
+# 7.2.1).
+#
 # When avb-shaper.sh shaped class A with a cbs qdisc, it wrote that qdisc's
 # parent class to /run/avb/shaper-class-a: milan-ctrld -Q then sets its idle
 # slope to what SRP admits. Without SRP the qdisc keeps the full budget.
@@ -43,7 +48,7 @@ USBCH=${AVB_USB_CHANNELS:-8}
 TCH=${AVB_TALKER_CHANNELS:-$USBCH}
 LCH=${AVB_LISTENER_CHANNELS:-$USBCH}
 QUEUE=${AVB_PLAYOUT_QUEUE_NS:-500000}
-XSK=${AVB_XSK-7,2}
+XSK=${AVB_XSK-3,2}
 ENTITY=${AVB_ENTITY_CONF:-/etc/milan/entity.conf}
 PTO=${AVB_PTO_NS:-2000000}
 LEVEL=${AVB_TALKER_LEVEL:-48}
@@ -51,8 +56,11 @@ LEVEL=${AVB_TALKER_LEVEL:-48}
 LEVEL_MAX=${AVB_TALKER_LEVEL_MAX:-$((LEVEL + 144))}
 INFLIGHT=${AVB_USB_IN_FLIGHT_NS:-500000}
 SRP=${AVB_SRP_DOMAIN:-msrp}
+VERSION_FILE=${AVB_VERSION_FILE:-/etc/bsp-version}
+SERIAL=${TDM8_SERIAL:-}
 # Separate model journals preserve A/B rollback; milan-ctrld validates and
 # imports a known predecessor of the same entity before creating this one.
+# Derive from entity.conf, the identity source shared with AEM and USB.
 # Canonical uppercase spelling also locates the legacy journal on first boot.
 MODEL=$(sed -n 's/^entity_model_id=0[xX]//p' "$ENTITY" 2>/dev/null | tr 'a-f' 'A-F' | sed 's/^0*//')
 JOURNAL=${AVB_JOURNAL:-/var/lib/milan/journal-${MODEL:-unknown}.bin}
@@ -71,26 +79,58 @@ journal-*.bin)
 		esac ;;
 	esac ;;
 esac
-RUN=/run/avb
+RUN=${AVB_RUN_DIR:-/run/avb}
 # the board's cgroup helper (avb-cgroup.sh on the PocketBeagle 2): the daemons
 # start outside a login's cgroup, wherever start was typed
 CGROUP_HELPER=${AVB_CGROUP_HELPER:-}
 
+# milan-ctrld's datapath block (datapath.h MILAN_DP_NAME), which milan-mediad
+# waits for
+DP_SHM=${AVB_DP_SHM:-/dev/shm/milan-datapath}
+
 pidf() { echo "$RUN/$1.pid"; }
 running() { [ -f "$(pidf "$1")" ] && kill -0 "$(cat "$(pidf "$1")")" 2>/dev/null; }
 
-daemon() { # <name> <args...>
+# daemon <name> <args...>: started in the background, unless it runs already
+# (launched then says which); alive <name> afterwards tells whether it
+# outlived its first second
+daemon() {
 	n=$1; shift
+	launched=
 	if running "$n"; then
 		echo "milan-bridge: $n already running (pid $(cat "$(pidf "$n")"))"
 		return 0
 	fi
 	start-stop-daemon -S -b -m -p "$(pidf "$n")" -x "/usr/sbin/$n" -- "$@"
-	sleep 1
-	if ! running "$n"; then
-		echo "milan-bridge: $n exited at once (see /var/log/messages)" >&2
+	launched=$n
+}
+
+alive() { # <name>
+	if ! running "$1"; then
+		echo "milan-bridge: $1 exited at once (see /var/log/messages)" >&2
 		return 1
 	fi
+}
+
+# dp_ready <pid>: the datapath block is that milan-ctrld's (shmblk.h: its
+# header's fourth word, writer_pid, is the pid of the writer that created it)
+dp_ready() {
+	# shellcheck disable=SC2046 # od's one word, or none, is meant to split
+	set -- "$1" $(od -An -tu4 -j12 -N4 "$DP_SHM" 2>/dev/null)
+	[ "${2:-}" = "$1" ]
+}
+
+# wait_dp <pid>: until that milan-ctrld has made its datapath block, at most
+# 3 s, so milan-mediad finds the block at once and does not poll for it a
+# second; 1 when milan-ctrld is gone
+wait_dp() {
+	i=0
+	while ! dp_ready "$1" && [ "$i" -lt 60 ]; do
+		kill -0 "$1" 2>/dev/null || return 1
+		sleep 0.05
+		i=$((i + 1))
+	done
+	return 0
 }
 
 halt() { # <name>
@@ -115,6 +155,9 @@ halt() { # <name>
 }
 
 start() {
+	AVB_DIAGNOSTICS=0
+	"${AVB_DIAG_BIN:-/usr/sbin/avb-diag}" enabled && AVB_DIAGNOSTICS=1
+	export AVB_DIAGNOSTICS
 	if [ -n "$CGROUP_HELPER" ]; then
 		"$CGROUP_HELPER" daemons $$ || return 1
 	fi
@@ -125,6 +168,8 @@ start() {
 		mkdir -p "$(readlink "$jdir" || echo "$jdir")"
 	fi
 
+	firmware=
+	[ ! -r "$VERSION_FILE" ] || read -r firmware < "$VERSION_FILE"
 	nosrp=
 	shaper=
 	if [ "$SRP" = none ]; then
@@ -139,11 +184,14 @@ start() {
 		-e "$ENTITY" \
 		-V "$VID" \
 		-N "$JOURNAL" \
+		-F "$firmware" \
+		-S "$SERIAL" \
 		$nosrp \
 		$shaper \
 		-s || return 1
 
 	pid=$(cat "$(pidf milan-ctrld)")
+	wait_dp "$pid" || { alive milan-ctrld; return 1; }
 	chrt -f -p "$PRIO" "$pid" >/dev/null
 	echo "milan-bridge: milan-ctrld pid $pid on $IF, SCHED_FIFO $PRIO"
 
@@ -173,6 +221,15 @@ start() {
 		-A "$PLAYCPU" \
 		-s || return 1
 
+	# both have had their first second; without milan-ctrld, a milan-mediad
+	# started here goes too, as it was never started before
+	m=$launched
+	sleep 1
+	if ! alive milan-ctrld; then
+		[ "$m" != milan-mediad ] || halt milan-mediad
+		return 1
+	fi
+	alive milan-mediad || return 1
 	pid=$(cat "$(pidf milan-mediad)")
 	echo "milan-bridge: milan-mediad pid $pid on hw:CARD=$CARD ($USBCH channels each way): talkers" \
 	     "($TCH) SCHED_FIFO $MPRIO on CPU $CPU, listeners ($LCH) on CPU $RXCPU, playout on CPU $PLAYCPU"

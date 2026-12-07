@@ -1,0 +1,8 @@
+400: 1000 0 0 0 INTA 8000000.ethernet-rx0
+401: 1000 0 0 0 INTA 8000000.ethernet-rx1
+402: 1000 0 0 0 INTA 8000000.ethernet-rx2
+403: 1000 0 0 0 INTA 8000000.ethernet-rx3
+404: 1000 0 0 0 INTA 8000000.ethernet-rx4
+405: 1000 0 0 0 INTA 8000000.ethernet-rx5
+406: 1000 0 0 0 INTA 8000000.ethernet-rx6
+407: 1000 0 0 0 INTA 8000000.ethernet-rx7

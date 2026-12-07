@@ -7,7 +7,7 @@
 """maps.py - dynamic maps and presentation time offsets on a running 4x4 + CRF media path.
 
 run-netns-maps.sh starts two bridges on a veth pair: A (veth0) sends the
-24-channel counting ramp of its simulated USB host as four AAF streams, and B
+32-channel counting ramp of its simulated USB host as four AAF streams, and B
 (veth1), each STREAM_INPUT k bound to A's STREAM_OUTPUT k, records them. This
 controller then changes the maps of both while every stream runs (Milan v1.2
 5.3.9.1, 5.3.10.1; IEEE 1722.1-2021 7.4.45, 7.4.46):
@@ -58,9 +58,9 @@ sys.path.insert(0, str(HERE))
 import aecp  # noqa: E402
 import peer  # noqa: E402
 
-USB_CHANNELS = 24
-RUNS = (8, 8, 4, 4)                     # the AAF streams' channels, each way
-OFFSETS = (0, 8, 16, 20)                # each stream's first USB channel
+USB_CHANNELS = 32
+RUNS = (8, 8, 8, 8)                     # the AAF streams' channels, each way
+OFFSETS = (0, 8, 16, 24)                # each stream's first USB channel
 DEFAULT_PTO_NS = 50000000               # run-netns-maps.sh's -o for A
 SET_PTO_NS = 40000000
 AAF_SUBTYPE = 0x02
@@ -97,7 +97,7 @@ def talker_sources() -> dict:
 
 
 def recorded_sources() -> list:
-    """What each of B's 24 recorded channels carries after both sides' edits: B's capture channel OFFSETS[s] + j
+    """What each of B's 32 recorded channels carries after both sides' edits: B's capture channel OFFSETS[s] + j
     plays B's input s channel j, bound to A's output s, except where B's input maps say otherwise."""
     a = talker_sources()
     played = {OFFSETS[s] + j: (s, j) for s in range(4) for j in range(RUNS[s])}
@@ -124,7 +124,7 @@ def counts(v: dict, prefix: str, field: str) -> list:
 # ---- the recording ----------------------------------------------------------------------
 
 def load_wav(path: str) -> array:
-    """The samples of a 24-channel, 32-bit WAV file, interleaved."""
+    """The samples of a 32-channel, 32-bit WAV file, interleaved."""
     data = Path(path).read_bytes()
     channels, bits = struct.unpack_from("<H", data, 22)[0], struct.unpack_from("<H", data, 34)[0]
     if (channels, bits) != (USB_CHANNELS, 32):
@@ -193,7 +193,7 @@ def controller(ifname: str, mac: bytes):
 
 
 def load_ramp(ramp_dir: str):
-    """The validation kit's ramp (ramplib.py) of the 24 USB channels."""
+    """The validation kit's ramp (ramplib.py) of the 32 USB channels."""
     spec = importlib.util.spec_from_file_location("ramplib", Path(ramp_dir) / "ramplib.py")
     ramplib = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ramplib)

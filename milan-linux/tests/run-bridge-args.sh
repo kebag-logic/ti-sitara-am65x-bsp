@@ -1,0 +1,87 @@
+#!/bin/sh
+
+# SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+# SPDX-License-Identifier: Apache-2.0
+
+# The daemons' command lines milan-bridge.sh start builds. milan-ctrld gets the
+# ENTITY's firmware_version, the image's release (the version file
+# tools/version.py stamps from VERSION), and its serial_number, the USB
+# gadget's TDM8_SERIAL (IEEE 1722.1-2021 7.2.1).
+# start-stop-daemon and chrt are stubs that record each daemon's command line;
+# private user and mount namespaces give the script a /run of its own.
+#
+# usage: run-bridge-args.sh [SHELL]   (sh; the board's is busybox ash)
+
+set -e
+HERE=$(cd "$(dirname "$0")" && pwd)
+
+if [ "${1:-}" != --inside ]; then
+	exec unshare -rm sh "$0" --inside "${1:-sh}"
+fi
+RUNSH=$2
+mount -t tmpfs none /run
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+mkdir "$TMP/bin"
+cat > "$TMP/bin/start-stop-daemon" <<'EOF'
+#!/bin/sh
+# -S ... -p PIDFILE -x EXE -- ARGS: the command line to $STUB_LOG, a stand-in's
+# PID to PIDFILE; -K ... -p PIDFILE: the stand-in ends
+mode=$1; pidfile=; exe=
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-p) pidfile=$2; shift 2 ;;
+	-x) exe=$2; shift 2 ;;
+	--) shift; break ;;
+	*) shift ;;
+	esac
+done
+if [ "$mode" = -K ]; then
+	kill "$(cat "$pidfile")"
+	exit 0
+fi
+{ printf '%s' "${exe##*/}"; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >> "$STUB_LOG"
+sleep 30 &
+echo $! > "$pidfile"
+EOF
+printf '#!/bin/sh\n' > "$TMP/bin/chrt"
+chmod +x "$TMP/bin/start-stop-daemon" "$TMP/bin/chrt"
+
+release=$(cat "$HERE/../../VERSION")
+serial=$(sed -n 's/^entity_model_id=0x//p' "$HERE/../config/entity.conf")-0a1b2c3d4e5f
+printf '%s\n' "$release" > "$TMP/bsp-version"
+cat > "$TMP/avb.env" <<EOF
+AVB_ENTITY_CONF=$HERE/../config/entity.conf
+AVB_JOURNAL=$TMP/journal.bin
+AVB_VERSION_FILE=$TMP/bsp-version
+TDM8_SERIAL=$serial
+EOF
+
+fail=0
+check() { # <what> <expected> <milan-ctrld's command line>
+	case "$3" in
+	*"$2"*) echo "PASS $1" ;;
+	*) echo "FAIL $1: no '$2' in: $3"; fail=1 ;;
+	esac
+}
+
+bridge() { # <start|stop>
+	PATH=$TMP/bin:$PATH AVB_ENV=$TMP/avb.env STUB_LOG=$TMP/log "$RUNSH" "$HERE/../scripts/milan-bridge.sh" "$1" > /dev/null
+}
+
+bridge start
+bridge stop
+line=$(grep '^milan-ctrld ' "$TMP/log")
+check "ENTITY firmware_version: the release, $release" " [-F] [$release] " "$line"
+check "ENTITY serial_number: the USB serial, $serial" " [-S] [$serial] " "$line"
+
+# without a version file, or a serial, milan-ctrld keeps the generated image's
+: > "$TMP/log"
+sed -i '/^AVB_VERSION_FILE=/s|=.*|=/nonexistent|; /^TDM8_SERIAL=/d' "$TMP/avb.env"
+bridge start
+bridge stop
+line=$(grep '^milan-ctrld ' "$TMP/log")
+check "no version file: -F empty, the generated firmware_version" " [-F] [] " "$line"
+check "no TDM8_SERIAL: -S empty, the generated serial_number" " [-S] [] " "$line"
+exit "$fail"

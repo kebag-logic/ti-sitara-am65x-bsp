@@ -1,0 +1,110 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Exercise the installed init entry points, including rcS continuing after an error.
+set -eu
+. "$(dirname "$0")/avb-early-fixture.sh"
+reset_boot
+s05; s07; sh "$t/hook"; s95
+cat > "$t/expected" <<'TRACE'
+avb-shaper.sh queues
+avb-shaper.sh attach
+ip link set eth0 allmulticast on
+avb-link.sh train
+avb-prio.sh start
+avb-link.sh check
+S41ptp0prio start
+S51cgroups start
+avb-cgroup.sh daemons
+avb-irq.sh napi
+avb-shaper.sh verify
+avb-link.sh check
+avb-shaper.sh admit
+avb-gptp.sh start
+milan-bridge.sh start
+avb-shaper.sh admitted
+avb-shaper.sh verify
+avb-link.sh check
+avb-shaper.sh admitted
+avb-irq.sh napi-verify
+TRACE
+sed 's/^avb-cgroup.sh daemons .*/avb-cgroup.sh daemons/' "$TRACE" | diff -u "$t/expected" -
+for failure in 'avb-shaper.sh queues' 'avb-prio.sh start' 'avb-shaper.sh attach' 'avb-link.sh train' 'avb-link.sh check'; do
+	reset_boot; export FAIL_CALL="$failure"
+	reject s05; s07; reject sh "$t/hook"; reject s95
+	no_stack; grep -qx 'ip link set eth0 down' "$TRACE"
+done
+for failure in 'avb-shaper.sh verify' 'avb-link.sh check' 'avb-irq.sh napi' 'S51cgroups start' 'S41ptp0prio start' 'avb-shaper.sh admit'; do
+	reset_boot; s05; export FAIL_CALL="$failure"
+	reject s07; reject sh "$t/hook"; reject s95; no_stack
+done
+reset_boot; s05; s07; export FAIL_CALL='avb-link.sh check'
+reject s95
+grep -qx 'milan-bridge.sh stop' "$TRACE"
+grep -qx 'avb-gptp.sh stop' "$TRACE"
+grep -qx 'ip link set eth0 down' "$TRACE"
+reset_boot; export FAIL_CALL='avb-link.sh check'
+reject s95; no_stack
+# the bridge has a persistent static IP. S05 opens L2 and S40 retains the address.
+reset_boot
+cat > "$t/etc/network/interfaces" <<'PROFILE'
+auto lo
+iface lo inet loopback
+auto eth0
+iface eth0 inet static
+	address 192.0.2.13
+	netmask 255.255.255.0
+PROFILE
+s05
+[ "$(cat "$t/run/avb.boot")" = prepared ]
+s07
+[ "$(cat "$t/run/avb.boot")" = started ]
+grep -qx 'milan-bridge.sh start' "$TRACE"
+sh "$t/hook"; s95
+[ "$(grep -cx 'avb-shaper.sh attach' "$TRACE")" -eq 1 ]
+[ "$(grep -cx 'milan-bridge.sh start' "$TRACE")" -eq 1 ]
+reset_boot; s05; echo refused > "$t/run/avb/relay"
+reject s07; reject sh "$t/hook"; reject s95; no_stack
+echo placed > "$t/run/avb/relay"
+# Defer a profile that changes the MAC before opening the port.
+echo '	hwaddress ether 02:00:00:00:00:13' >> "$t/etc/network/interfaces"
+reset_boot
+s05; s07
+[ ! -s "$TRACE" ]
+# The pre-up hook runs after any stanza pre-up. Set its requested MAC
+# before the open. S95 needs the separate receipt written by BusyBox.
+export METHOD=static IF_HWADDRESS='ether 02:00:00:00:00:13'
+sh "$t/hook"; method prepare
+[ "$(cat "$t/run/avb.boot")" = ifup ]
+awk '/ip link set eth0 address/ {mac=1} /avb-shaper.sh attach/ {if (!mac) exit 1}' "$TRACE"
+reject s95; no_stack
+reset_boot; s05; sh "$t/hook"; method prepare
+echo eth0=eth0 > "$t/run/ifstate"; s95
+[ "$(grep -cx 'avb-shaper.sh attach' "$TRACE")" -eq 1 ]
+[ "$(grep -cx 'milan-bridge.sh start' "$TRACE")" -eq 1 ]
+reset_boot; s05; export FAIL_CALL='avb-shaper.sh attach'
+sh "$t/hook"; reject method prepare; reject s95; no_stack
+cp "$overlay/etc/network/interfaces" "$t/etc/network/interfaces"
+for failure in 'avb-gptp.sh start' 'milan-bridge.sh start'; do
+	reset_boot; s05; export FAIL_CALL="$failure"
+	reject s07; sh "$t/hook"; reject s95
+	grep -qx 'milan-bridge.sh stop' "$TRACE"
+	grep -qx 'avb-gptp.sh stop' "$TRACE"
+	[ "$(cat "$TRACE.gate")" = armed ]
+done
+echo "PASS early/late admission, failed ifup, service unwind and management port"
+
+
+# Revalidate the queue IDs of this PM open. Ignore a delayed event from
+# the prior open and keep a refused placement closed.
+reset_boot
+AVB_OPEN_ID=0 "$t/etc/init.d/S95avb" resume-port
+[ ! -s "$TRACE" ]
+AVB_OPEN_ID=1 "$t/etc/init.d/S95avb" resume-port
+grep -qx 'avb-shaper.sh resume-phy' "$TRACE"
+grep -qx 'avb-irq.sh napi' "$TRACE"
+[ "$(cat "$TRACE.gate")" = armed ]
+reset_boot
+export AVB_OPEN_ID=1 FAIL_CALL='avb-irq.sh napi'
+reject "$t/etc/init.d/S95avb" resume-port
+[ "$(cat "$TRACE.gate")" = held ]
+echo "PASS PM event, stale open ID and refused PM placement"

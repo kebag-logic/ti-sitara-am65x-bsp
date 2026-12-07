@@ -32,7 +32,12 @@ identity() {
         first=$(printf '%.2s' "$hash")
         first=$(printf '%02x' "$(( (0x$first | 2) & 254 ))")
         suffix=$(printf '%s' "$hash" | cut -c3-10 | sed 's/../:&/g')
-        TDM8_SERIAL=${TDM8_SERIAL:-$ident}
+        if [ -z "${TDM8_SERIAL:-}" ]; then
+            model=$(sed -n 's/^entity_model_id=0[xX]//p' "$ROOT/etc/milan/entity.conf" | tr a-f A-F)
+            case "$model" in ''|*[!0-9A-F]*) echo 'Invalid entity model for USB serial' >&2; return 1;; esac
+            [ "${#model}" = 16 ] || return 1
+            TDM8_SERIAL=$model-$ident
+        fi
         TDM8_ECM_DEV_ADDR=${TDM8_ECM_DEV_ADDR:-$first$suffix:00}
         TDM8_ECM_HOST_ADDR=${TDM8_ECM_HOST_ADDR:-$first$suffix:01}
         # The non-model prefix preserves this path in the existing journal selector.
@@ -62,7 +67,7 @@ identity() {
     fi
 }
 
-access() {
+keys() {
     keydir=$DATA/etc/ssh
     # If persistence is unavailable, the board remains usable until the next boot.
     if ! mkdir -p "$keydir" 2>/dev/null || ! touch "$keydir/.write-test" 2>/dev/null; then
@@ -83,9 +88,17 @@ access() {
         ln -sfn "$key" "$ROOT/etc/ssh/ssh_host_${type}_key"
         ln -sfn "$key.pub" "$ROOT/etc/ssh/ssh_host_${type}_key.pub"
     done
+}
+
+network() {
     if [ -r "$DATA/etc/network/interfaces.d/local" ]; then
         cp "$DATA/etc/network/interfaces.d/local" "$ROOT/etc/network/interfaces"
     fi
+}
+
+# The owner's hostname. S00hostname applies it alone before syslogd, which tags
+# every line with the hostname it started with.
+host_name() {
     if [ -r "$DATA/etc/hostname" ]; then
         name=$(cat "$DATA/etc/hostname")
         case "$name" in ''|*[!a-zA-Z0-9.-]*) echo 'Invalid hostname override' >&2 ;;
@@ -96,8 +109,11 @@ access() {
 }
 
 case "${1:-all}" in
+hostname) host_name ;;
 identity) identity ;;
-access) access ;;
-all) identity; access ;;
+network) network ;;
+keys) keys ;;
+access) keys; network; host_name ;;
+all) identity; keys; network; host_name ;;
 *) exit 2 ;;
 esac

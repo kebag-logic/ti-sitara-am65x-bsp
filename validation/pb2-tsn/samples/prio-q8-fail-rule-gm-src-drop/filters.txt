@@ -1,0 +1,21 @@
+filter protocol all pref 48001 bpf chain 0
+ action order 1: skbedit priority :0 continue
+ Sent 90 bytes 1 pkt
+filter protocol all pref 48002 bpf chain 0
+ action order 1: skbedit priority :0 continue
+ Sent 90 bytes 1 pkt
+filter protocol all pref 48003 bpf chain 0
+ action order 1: skbedit priority :7 continue
+ Sent 90 bytes 1 pkt
+filter protocol all pref 48004 bpf chain 0
+ action order 1: skbedit priority :6 continue
+ Sent 90 bytes 1 pkt
+filter protocol all pref 48005 bpf chain 0
+ action order 1: skbedit priority :4 continue
+ Sent 90 bytes 1 pkt
+filter protocol all pref 48006 bpf chain 0
+ action order 1: skbedit priority :1 continue
+ Sent 90 bytes 1 pkt
+filter protocol all pref 48007 bpf chain 0
+ action order 1: skbedit priority :1 continue
+ Sent 90 bytes 1 pkt

@@ -1,0 +1,39 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Owner-configured CLOCK_REALTIME only. gPTP owns the PHC independently.
+# No default peers, routes or resolver are installed by the public image.
+set -eu
+CONFIG=${NTP_ENV:-/data/etc/avb/local.env}
+PIDFILE=${NTP_PIDFILE:-/run/ntpd.pid}
+NTP_SERVERS=
+[ ! -r "$CONFIG" ] || . "$CONFIG"
+start() {
+    set --
+    for server in $NTP_SERVERS; do
+        case "$server" in
+            -*|*[!a-zA-Z0-9.:%_-]*) echo "NTP: invalid server: $server" >&2; return 1 ;;
+        esac
+        set -- "$@" -p "$server"
+    done
+    [ "$#" -gt 0 ] || { echo 'NTP: off (no owner NTP_SERVERS)'; return 0; }
+    # SCHED_IDLE, nice 19: below every normal and realtime task. Never -N.
+    # Keep ntpd in foreground so start-stop-daemon owns the real PID.
+    chrt --idle 0 nice -n 19 \
+        start-stop-daemon --start --quiet --oknodo --background --make-pidfile \
+        --pidfile "$PIDFILE" --exec /bin/busybox -- ntpd -n "$@"
+}
+stop() {
+    start-stop-daemon --stop --quiet --oknodo --pidfile "$PIDFILE" --exec /bin/busybox
+    tries=0
+    while start-stop-daemon --stop --test --quiet --pidfile "$PIDFILE" --exec /bin/busybox; do
+        tries=$((tries + 1))
+        [ "$tries" -lt 50 ] || return 1
+        sleep 0.1
+    done
+}
+case "${1:-}" in
+    start) start ;;
+    stop) stop ;;
+    restart|reload) stop; start ;;
+    *) echo "Usage: $0 {start|stop|restart|reload}" >&2; exit 2 ;;
+esac

@@ -20,7 +20,7 @@ if [ "$1" != --inside ]; then
 	CTRLD=$(realpath "${1:?usage: run-netns-aecp.sh <milan-ctrld> [milan-dp] [entity.conf]}")
 	DP=$(realpath "${2:-$(dirname "$CTRLD")/milan-dp}")
 	ENTITY=$(realpath "${3:-$HERE/../config/entity.conf}")
-	exec unshare -rn sh "$0" --inside "$CTRLD" "$DP" "$ENTITY"
+	exec timeout --kill-after=10s 300s unshare -rn sh "$0" --inside "$CTRLD" "$DP" "$ENTITY"
 fi
 CTRLD=$2; DP=$3; ENTITY=$4
 TMP=$(mktemp -d)

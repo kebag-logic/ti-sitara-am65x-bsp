@@ -1,0 +1,143 @@
+net: ethernet: ti: am65-cpsw: untagged non-IP control above IP toward the host
+
+Under strict priority, give the external port priority 2 and an all-zero
+DSCP map with DSCP enabled: untagged non-IP frames (gPTP, MRP, ATDECC,
+MAAP) get header priority 2, untagged IP frames priority 0, tagged frames
+keep their PCP. P0_TX_PRI_MAP 0x00007600 then queues class A first, the
+untagged non-IP control second and IP last toward the host. Frames of one
+host queue still leave in arrival order.
+
+The port priority is set again after the port's VLAN register is written:
+when the port opens and when the switch mode changes.
+
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -160,9 +160,16 @@
+ 
+ #define AM65_CPSW_DEFAULT_TX_CHNS	8
+ /* strict priority toward the host: header priority 3 (class A) on host
+- * queue 7, the others on queue 0
++ * queue 7, header priority 2 (untagged non-IP frames, the external port's
++ * priority under strict priority) on queue 6, the others on queue 0
+  */
+-#define AM65_CPSW_STRICT_P0_TX_PRI_MAP	0x00007000
++#define AM65_CPSW_STRICT_P0_TX_PRI_MAP	0x00007600
++/* the external port's priority under strict priority: untagged non-IP
++ * frames (gPTP, MRP, ATDECC, MAAP) above untagged IP, which takes priority
++ * 0 from an all-zero DSCP map (TRM 12.3.1.4.6.2 items 2-4)
++ */
++#define AM65_CPSW_STRICT_PORT_PRI	2
++#define AM65_CPSW_PORT_VLAN_PRI_SHIFT	13
+ #define AM65_CPSW_P0_TX_PRI_MAP_RESET	0x76543210
+ #define AM65_CPSW_DEFAULT_RX_CHN_FLOWS	1
+ 
+@@ -248,10 +255,20 @@ static int am65_cpsw_port_set_dscp_map(struct am65_cpsw_port *slave, u8 dscp, u8
+ 	return 0;
+ }
+ 
++/* an IP frame's priority from the port's DSCP map, IPv4 and IPv6 */
++static void am65_cpsw_port_enable_ip_dscp(struct am65_cpsw_port *slave)
++{
++	u32 val;
++
++	val = readl(slave->port_base + AM65_CPSW_PORTN_REG_CTL);
++	val |= AM65_CPSW_PN_REG_CTL_DSCP_IPV4_EN |
++		AM65_CPSW_PN_REG_CTL_DSCP_IPV6_EN;
++	writel(val, slave->port_base + AM65_CPSW_PORTN_REG_CTL);
++}
++
+ static void am65_cpsw_port_enable_dscp_map(struct am65_cpsw_port *slave)
+ {
+ 	int dscp, pri;
+-	u32 val;
+ 
+ 	/* Default DSCP to User Priority mapping as per:
+ 	 * https://datatracker.ietf.org/doc/html/rfc8325#section-4.3
+@@ -305,11 +322,7 @@ static void am65_cpsw_port_enable_dscp_map(struct am65_cpsw_port *slave)
+ 		am65_cpsw_port_set_dscp_map(slave, dscp, pri);
+ 	}
+ 
+-	/* enable port IPV4 and IPV6 DSCP for this port */
+-	val = readl(slave->port_base + AM65_CPSW_PORTN_REG_CTL);
+-	val |= AM65_CPSW_PN_REG_CTL_DSCP_IPV4_EN |
+-		AM65_CPSW_PN_REG_CTL_DSCP_IPV6_EN;
+-	writel(val, slave->port_base + AM65_CPSW_PORTN_REG_CTL);
++	am65_cpsw_port_enable_ip_dscp(slave);
+ }
+ 
+ /* the port takes no priority from an IP frame's DSCP (dscp_map off) */
+@@ -322,6 +335,30 @@ static void am65_cpsw_port_disable_dscp_map(struct am65_cpsw_port *slave)
+ 	writel(val, slave->port_base + AM65_CPSW_PORTN_REG_CTL);
+ }
+ 
++/* Under strict priority, untagged non-IP frames get the port's priority 2
++ * and untagged IP frames priority 0 from an all-zero DSCP map, so that the
++ * host port queues untagged control traffic above IP; tagged frames keep
++ * their PCP. Otherwise the port priority is 0 and the DSCP map as dscp_map
++ * asks. After the port's VLAN register was written.
++ */
++static void am65_cpsw_port_strict_rx_pri(struct am65_cpsw_port *port)
++{
++	u32 vlan = readl(port->port_base + AM65_CPSW_PORT_VLAN_REG_OFFSET);
++	int dscp;
++
++	vlan &= ~(AM65_CPSW_PRI_MAX << AM65_CPSW_PORT_VLAN_PRI_SHIFT);
++	if (!am65_cpsw_strict_prio(port->common) || dscp_map) {
++		writel(vlan, port->port_base + AM65_CPSW_PORT_VLAN_REG_OFFSET);
++		return;
++	}
++
++	for (dscp = 0; dscp <= AM65_CPSW_DSCP_MAX; dscp++)
++		am65_cpsw_port_set_dscp_map(port, dscp, 0);
++	am65_cpsw_port_enable_ip_dscp(port);
++	vlan |= AM65_CPSW_STRICT_PORT_PRI << AM65_CPSW_PORT_VLAN_PRI_SHIFT;
++	writel(vlan, port->port_base + AM65_CPSW_PORT_VLAN_REG_OFFSET);
++}
++
+ static void am65_cpsw_sl_ctl_reset(struct am65_cpsw_port *port)
+ {
+ 	cpsw_sl_reset(port->slave.mac_sl, 100);
+@@ -1615,6 +1652,7 @@ static int am65_cpsw_nuss_ndo_slave_open(struct net_device *ndev)
+ 		am65_cpsw_init_port_emac_ale(port);
+ 	else
+ 		am65_cpsw_init_port_switch_ale(port);
++	am65_cpsw_port_strict_rx_pri(port);
+ 
+ 	/* mac_sl should be configured via phy-link interface */
+ 	am65_cpsw_sl_ctl_reset(port);
+@@ -4485,8 +4523,10 @@ static int am65_cpsw_dl_switch_mode_set(struct devlink *dl, u32 id,
+ 			slave = am65_ndev_to_slave(sl_ndev);
+ 			slave->port_vlan = cpsw->default_vlan;
+ 
+-			if (netif_running(sl_ndev))
++			if (netif_running(sl_ndev)) {
+ 				am65_cpsw_init_port_switch_ale(port);
++				am65_cpsw_port_strict_rx_pri(port);
++			}
+ 		}
+ 
+ 	} else {
+@@ -4503,8 +4543,10 @@ static int am65_cpsw_dl_switch_mode_set(struct devlink *dl, u32 id,
+ 
+ 			port = am65_ndev_to_port(sl_ndev);
+ 			port->slave.port_vlan = 0;
+-			if (netif_running(sl_ndev))
++			if (netif_running(sl_ndev)) {
+ 				am65_cpsw_init_port_emac_ale(port);
++				am65_cpsw_port_strict_rx_pri(port);
++			}
+ 		}
+ 	}
+ 	cpsw_ale_control_set(cpsw->ale, HOST_PORT_NUM, ALE_BYPASS, 0);
+--- a/drivers/net/ethernet/ti/am65-cpsw-qos.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-qos.c
+@@ -46,7 +46,8 @@ bool am65_cpsw_q8_layout(void)
+  * port serves its threads in fixed priority (P0_PRI_CTL.RX_PTYPE = 0, Table
+  * 14-19178) and thread t goes to port FIFO t + 4, class A on FIFO 7, the only
+  * one a shaper may use (12.3.1.4.6.6.2). Toward the host, header priority 3
+- * (class A, PCP 3) takes host queue 7 and every other one queue 0
++ * (class A, PCP 3) takes host queue 7, priority 2 (untagged non-IP control,
++ * from the external port's priority) queue 6, and every other one queue 0
+  * (P0_TX_PRI_MAP, Table 14-19175), so no foreign PCP ranks above class A.
+  */
+ bool am65_cpsw_strict_prio(struct am65_cpsw_common *common)

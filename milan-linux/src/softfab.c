@@ -86,6 +86,25 @@ static void tx_flush(struct softfab *sf)
 			sf->stats.tx_lost++;
 			continue;
 		}
+		bool atdecc = f->len >= 15 && f->bytes[12] == 0x22 && f->bytes[13] == 0xf0 &&
+			      f->bytes[14] >= 0xfa && f->bytes[14] <= 0xfc;
+		if (sf->cfg.control_tx != NULL) {
+			sf->cfg.control_tx(sf->cfg.control_ctx, f->bytes, f->len);
+		}
+		// Local ATDECC has its own USB transport: never also relay the eth0
+		// copy. Do not mark MRP/MAAP: their existing priority is independent.
+		uint32_t mark = atdecc && sf->cfg.control_tx != NULL ? 0x40000000u : 0u;
+		if (mark != sf->tx_mark) {
+			if (setsockopt(sf->pkt_fd, SOL_SOCKET, SO_MARK, &mark, sizeof mark) != 0) {
+				sf->stats.tx_errors++;
+				continue;
+			}
+			sf->tx_mark = mark;
+		}
+		// A queued advertisement must not escape on a failed physical link.
+		if (!sf->link_up) {
+			continue;
+		}
 		if (send(sf->pkt_fd, f->bytes, f->len, 0) == (ssize_t)f->len) {
 			sf->stats.tx_frames++;
 		} else {
@@ -168,7 +187,17 @@ static unsigned rx_frames(struct softfab *sf, int fd)
 	for (unsigned k = 0; k < RX_PER_PUMP; ++k) {
 		struct sockaddr_ll from;
 		socklen_t flen = sizeof from;
-		ssize_t n = recvfrom(fd, buf, sizeof buf, 0, (struct sockaddr *)&from, &flen);
+		// Keep ATDECC queued in the socket when its bounded mailbox is full.
+		// MRP has its own socket and is still taken first, with its own cap.
+		ssize_t n = recvfrom(fd, buf, sizeof buf, fd == sf->pkt_fd ? MSG_PEEK : 0,
+				     (struct sockaddr *)&from, &flen);
+		if (n > 0 && fd == sf->pkt_fd && from.sll_pkttype != PACKET_OUTGOING &&
+		    mbx_model_rx_full(&sf->model, buf, (size_t)n, 0)) {
+			break;
+		}
+		if (fd == sf->pkt_fd) {
+			n = recvfrom(fd, buf, sizeof buf, 0, (struct sockaddr *)&from, &flen);
+		}
 		if (n < 0) {
 			break;
 		}

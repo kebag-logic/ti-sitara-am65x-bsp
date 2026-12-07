@@ -35,7 +35,8 @@
 
 #include "binding_log.h"
 
-#define MODEL 0x001BC5BBEE031384ull
+#include "nvm_shape_gen.h"
+#define MODEL (((uint64_t)MILAN_NVM_SHAPE_MODEL_ID_HI << 32) | MILAN_NVM_SHAPE_MODEL_ID_LO)
 #define SINKS 5u
 #define TIMED 1000
 
