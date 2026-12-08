@@ -141,9 +141,11 @@ static void interrupted(struct milan_media_listener *r)
 
 static void live_update(struct listener *ls, const struct state *st)
 {
+	uint64_t stamp = media_diagnostics ? milan_mono_ns() : 0;
 	shmblk_begin(&ls->live);
 	for (unsigned i = 0; i < ls->cfg.n_streams; ++i) {
 		ls->live.l[i] = st->in[i].rep;
+		ls->live.l[i].milan.sample_ns = stamp;
 	}
 	shmblk_end(&ls->live);
 }

@@ -1,0 +1,27 @@
+Subject: [PATCH] linux: age Announce information on a monotonic clock
+
+--- a/src/flexptp/port/example_netstack_drivers/nsd_linux.c
++++ b/src/flexptp/port/example_netstack_drivers/nsd_linux.c
+@@ -921,6 +921,22 @@
+             kernel_ts_to_core(&ts, &sec, &ns);
+         }
+ 
++        /* BMCA uses Announce reception only to measure elapsed time. The
++         * servo can step the PHC between two consecutive receipts. Use the
++         * kernel's software ingress time on a monotonic scale for this message.
++         * All event timestamps and Follow_Up processing keep the PHC scale. */
++        if (size > 0 && (buf[0] & 0x0f) == PTP_MT_Announce) {
++            int64_t mono = clock_ns(CLOCK_MONOTONIC);
++            int64_t sw;
++            if (find_sw_timestamp(&msg, &sw)) {
++                int64_t age = clock_ns(CLOCK_REALTIME) - sw;
++                if (age >= 0 && age <= NS_PER_SEC && age < mono)
++                    mono -= age;
++            }
++            sec = (uint32_t)(mono / NS_PER_SEC);
++            ns = (uint32_t)(mono % NS_PER_SEC);
++        }
++
+         CLILOG(LINUX_NSD_TS_DEBUG, "RX TS: %u.%09u\n", sec, ns);
+ 
+         ptp_receive_enqueue(buf, (uint32_t)size, sec, ns, TP);

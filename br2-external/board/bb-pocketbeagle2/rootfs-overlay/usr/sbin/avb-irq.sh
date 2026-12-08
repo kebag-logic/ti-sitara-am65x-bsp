@@ -541,9 +541,14 @@ napi() {
 		echo 1 > "$t" || { napi_fail "$IF has no threaded NAPI; no thread changed"; return 1; }
 		turned=1
 		echo "avb-irq: $IF threaded NAPI on"
-		$SLEEP 0.2
 	fi
 	map=$(napi_map)
+	if [ -n "$turned" ] && echo "$map" | grep -q '^E '; then
+		# Creation may be asynchronous. Wait only when the first queue,
+		# NAPI-ID and thread snapshot is incomplete.
+		$SLEEP 0.2
+		map=$(napi_map)
+	fi
 	if echo "$map" | grep -q '^E '; then
 		undone="no NAPI thread changed"
 		if [ -n "$turned" ]; then
@@ -687,7 +692,7 @@ napi_verify() {
 		vfails=$((vfails + $(echo "$plan_relay" | grep -c '^E ')))
 	else
 		echo "$plan_relay" | sed -n "s/^O \\([rt]x\\) /  ok    \\1 priorities in the owner's order: /p"
-		PLAN=$(plan)
+		PLAN=$plan_relay
 		map=$(napi_map)
 		if echo "$map" | grep -q '^E '; then
 			echo "$map" | sed -n 's/^E /  FAIL  unresolved: /p'

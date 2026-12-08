@@ -81,7 +81,7 @@ before 'tdm8-uac2.sh gadget-up' "$queue"
 before 'S51cgroups start' 'avb-cgroup.sh exec-required system ./S10udevd queued'
 before 'udevadm trigger --type=subsystems --action=add' "$queue"
 before 'avb-shaper.sh admit' "$queue"
-before "$queue" 'milan-bridge.sh start'
+before 'milan-bridge.sh start' "$queue"
 before 'milan-bridge.sh start' "$settle"
 before "$settle" 'S11modules start'
 before 'avb-link.sh train' 'avb-prio.sh start'
@@ -98,7 +98,7 @@ before 'S50sshd start' 'S99bootgood start'
 [ "$(grep -cFx 'tdm8-uac2.sh gadget-up' "$TRACE")" = 1 ]
 [ "$(grep -cFx 'milan-bridge.sh start' "$TRACE")" = 1 ]
 [ ! -e "$t/run/avb.boot" ]
-for call in 'S35nftables start' "$queue" 'avb-link.sh train' 'avb-prio.sh start' 'avb-shaper.sh attach' \
+for call in 'S35nftables start' 'avb-link.sh train' 'avb-prio.sh start' 'avb-shaper.sh attach' \
 	'S41ptp0prio start' 'S51cgroups start' 'avb-irq.sh pin' 'avb-irq.sh napi'; do
 	reject boot "$call"
 	no_stack
@@ -107,10 +107,12 @@ for call in 'S35nftables start' "$queue" 'avb-link.sh train' 'avb-prio.sh start'
 	grep -Fxq 'S99bootgood start' "$TRACE"
 	! grep -Fxq 'S99zz-control-relay start' "$TRACE" || exit 1
 done
-reject boot "$settle"
-before 'milan-bridge.sh start' 'milan-bridge.sh stop'
-[ "$(cat "$TRACE.gate")" = held ]
-[ "$(cat "$t/run/avb.boot")" = failed ]
+for call in "$queue" "$settle"; do
+	reject boot "$call"
+	before 'milan-bridge.sh start' 'milan-bridge.sh stop'
+	[ "$(cat "$TRACE.gate")" = held ]
+	[ "$(cat "$t/run/avb.boot")" = failed ]
+done
 rm "$t/data/.growrootfs.done"
 boot
 before "$settle" 'S05growrootfs start'

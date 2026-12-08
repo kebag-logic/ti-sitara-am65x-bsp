@@ -6,7 +6,7 @@ Read `milan-dp` for `MEDIA_DIAG v=1` rows and `DIAG_CLOCK`.
 
 SIGUSR1 also asks mediad to log its counters from the housekeeping thread.
 
-The media block is version 7: install milan-ctrld, milan-mediad and milan-dp together.
+The media block is version 8. Install milan-ctrld, milan-mediad and milan-dp together.
 
 Older readers reject the new layout.
 
@@ -82,3 +82,5 @@ returns, listener dispatch, actual ring writes/consumption, path isolation and
 concurrent snapshots.
 
 Host tests cannot qualify UAC2/DWC3 or physical USB.
+
+Each diagnostic COUNTER_SAMPLE includes the producer’s monotonic time in nanoseconds, stream identity, counter validity and generation.

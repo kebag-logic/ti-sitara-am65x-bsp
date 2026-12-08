@@ -64,51 +64,21 @@ int main(void)
 	dp->n_sources = 5;
 	carrier = fab.link_up = true;
 	adp_init(a, &entity, &ports, 0, 0);
-	dp->maap_valid = true;
-	dp->maap_count = 5;
-	update_ethernet_adp(0);
-	assert(!a->enabled && a->timer == ADP_TIMER_NONE);
-	ethernet_control_ready = true;
-	dp->maap_count = 4;
-	update_ethernet_adp(0);
-	assert(!a->enabled && a->timer == ADP_TIMER_NONE && sends == 0);
-	dp->maap_count = 5;
-	update_ethernet_adp(0);
-	assert(a->state == ADP_STATE_DELAY &&
-	       a->last_draw == ADP_DRAW_STARTUP && delay == 91);
+	// Control becomes available before any of the five destinations is claimed.
+	enable_ethernet_adp(true);
+	assert(a->enabled && a->timer == ADP_TIMER_DELAY && delay == 91);
 	adp_timer_expired(a);
-	assert(sends == 1 && message == ADP_MSG_ENTITY_AVAILABLE &&
-	       index_sent == 0);
-	assert(a->state == ADP_STATE_WAITING &&
-	       a->timer == ADP_TIMER_ADVERTISE && delay == 5000);
-	dp->maap_valid = false;
-	update_ethernet_adp(0);
-	assert(!a->enabled && a->state == ADP_STATE_DOWN &&
-	       a->timer == ADP_TIMER_NONE);
-	assert(sends == 2 && message == ADP_MSG_ENTITY_DEPARTING &&
-	       index_sent == 1);
-	dp->maap_valid = true;
-	update_ethernet_adp(0);
-	assert(a->state == ADP_STATE_DELAY && a->last_draw == ADP_DRAW_STARTUP);
-	adp_timer_expired(a);
-	assert(sends == 3 && message == ADP_MSG_ENTITY_AVAILABLE &&
-	       index_sent == 0);
-	for (unsigned order = 0; order < 2; ++order) {
-		unsigned before = sends;
-		carrier = fab.link_up = false;
-		if (order == 0) adp_link_change(a, false);
-		dp->maap_valid = false;
-		update_ethernet_adp(0);
-		if (order == 1) adp_link_change(a, false);
-		assert(!a->enabled && sends == before);
-		carrier = fab.link_up = true;
-		adp_link_change(a, true);
-		assert(a->timer == ADP_TIMER_NONE);
-		dp->maap_valid = true;
-		update_ethernet_adp(0);
-		assert(a->last_draw == ADP_DRAW_DELAY && delay <= 4000);
-		adp_timer_expired(a);
-		assert(index_sent == order + 1);
-	}
-	puts("PASS readiness, 91 ms expiry, 5 s timer, withdrawal, departure, reacquisition and link draw");
+	assert(sends == 1 && message == ADP_MSG_ENTITY_AVAILABLE && index_sent == 0);
+	assert(!dp->maap_valid && a->timer == ADP_TIMER_ADVERTISE);
+	carrier = false;
+	adp_link_change(a, false);
+	assert(a->state == ADP_STATE_DOWN && sends == 1);
+	carrier = true;
+	adp_link_change(a, true);
+	assert(a->last_draw == ADP_DRAW_DELAY && delay <= 4000);
+	if (a->timer == ADP_TIMER_DELAY) adp_timer_expired(a);
+	assert(sends == 2 && index_sent == 1);
+	enable_ethernet_adp(false);
+	assert(sends == 3 && message == ADP_MSG_ENTITY_DEPARTING);
+	puts("PASS startup, unclaimed media, link return and departure");
 }

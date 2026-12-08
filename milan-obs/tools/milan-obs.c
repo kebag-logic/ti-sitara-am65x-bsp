@@ -993,13 +993,16 @@ static size_t perf_rec(const struct perf_event_mmap_page *m, size_t pg, size_t s
 {
 	const uint8_t *data = (const uint8_t *)m + pg;
 	struct perf_event_header eh;
-	size_t off = tail % size, n;
+	size_t off = tail & (size - 1), n, first; /* perf data pages are a power of two */
 
 	memcpy(&eh, data + off, sizeof eh); /* 8-byte aligned records: never split */
 	n = eh.size < outlen ? eh.size : outlen;
-	memset(out, 0, outlen);
-	for (size_t j = 0; j < n; ++j)
-		((uint8_t *)out)[j] = data[(off + j) % size];
+	first = n < size - off ? n : size - off;
+	memcpy(out, data + off, first);
+	if (first < n)
+		memcpy((uint8_t *)out + first, data, n - first);
+	if (n < outlen)
+		memset((uint8_t *)out + n, 0, outlen - n);
 	return eh.size;
 }
 
@@ -1116,9 +1119,13 @@ static int cmd_cpustated(int argc, char **argv)
 			size_t sz;
 
 			for (; tail < head; tail += sz) {
-				if (!(sz = perf_rec(pc[k].mp, pg, size, tail, &cr, sizeof cr)))
+				const uint8_t *data = (const uint8_t *)pc[k].mp + pg;
+				const struct perf_event_header *h = (const void *)(data + (tail & (size - 1)));
+				sz = h->size;
+				if (!sz)
 					break;
-				if (cr.h.type == PERF_RECORD_COMM) {
+				if (h->type == PERF_RECORD_COMM) {
+					perf_rec(pc[k].mp, pg, size, tail, &cr, sizeof cr);
 					ccache[cr.tid % TCACHE].tid = cr.tid;
 					memcpy(ccache[cr.tid % TCACHE].comm, cr.comm, 16);
 					ccache[cr.tid % TCACHE].comm[15] = 0;

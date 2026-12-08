@@ -5,6 +5,7 @@
 
 #include "aaf.h"
 
+#include <arpa/inet.h>
 #include <string.h>
 
 static void put_be(uint8_t *p, uint64_t v, unsigned bytes)
@@ -57,7 +58,8 @@ size_t aaf_build(uint8_t *out, size_t cap, const struct aaf_params *p, uint8_t s
 	uint8_t *d = h + AAF_HEADER_BYTES;
 	size_t count = (size_t)p->frames * p->channels;
 	for (size_t i = 0; i < count; ++i) {
-		put_be(d + 4u * i, (uint32_t)samples[i], 4);
+		uint32_t wire = htonl((uint32_t)samples[i]);
+		memcpy(d + 4u * i, &wire, sizeof wire);
 	}
 	return len;
 }
@@ -115,6 +117,8 @@ bool avtp_stream_peek(const uint8_t *frame, size_t len, struct avtp_stream_hdr *
 void aaf_samples_to_host(int32_t *dst, const uint8_t *src, size_t count)
 {
 	for (size_t i = 0; i < count; ++i) {
-		dst[i] = (int32_t)(uint32_t)get_be(src + 4u * i, 4);
+		uint32_t wire;
+		memcpy(&wire, src + 4u * i, sizeof wire);
+		dst[i] = (int32_t)ntohl(wire);
 	}
 }

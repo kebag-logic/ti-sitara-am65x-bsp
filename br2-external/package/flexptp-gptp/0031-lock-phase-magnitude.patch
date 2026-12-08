@@ -1,0 +1,122 @@
+Subject: [PATCH] gptp: require phase error magnitude to settle before reporting lock
+
+--- a/src/flexptp/ptp_types.h
++++ b/src/flexptp/ptp_types.h
+@@ -473,6 +473,7 @@
+  */
+ typedef struct {
+     double filtTimeErr; ///< 0.1Hz lowpass-filtered time error
++    double filtAbsTimeErr; ///< 0.1 Hz lowpass-filtered absolute time error for lock detection
+     bool locked;        ///< is the PTP locked to defined limit?
+     struct {
+         uint32_t rx;    ///< number of incoming messages dropped
+--- a/src/flexptp/stats.c
++++ b/src/flexptp/stats.c
+@@ -17,6 +17,7 @@
+ void ptp_clear_stats() {
+ 	memset(&S.stats, 0, sizeof(PtpStats));
+ 	S.stats.filtTimeErr = 100 * PTP_ACCURACY_LIMIT_NS; // prevent strange LOCKED-UNLOCKED-LOCKED series when starting up
++	S.stats.filtAbsTimeErr = S.stats.filtTimeErr;
+ }
+ 
+ // get statistics
+@@ -37,8 +38,11 @@
+ 	y = a * y_prev + (1 - a) * d; // filtering equation
+ 	S.stats.filtTimeErr = y;
+ 
++	// A phase sign reversal can cancel the signed mean before the clock settles.
++	S.stats.filtAbsTimeErr = a * S.stats.filtAbsTimeErr + (1 - a) * fabs((double)d);
++
+ 	// set locked state
+-	bool locked = ((fabs(S.stats.filtTimeErr) < (PTP_ACCURACY_LIMIT_NS)) && (ptp_get_current_master_clock_identity() != 0));
++	bool locked = ((S.stats.filtAbsTimeErr < PTP_ACCURACY_LIMIT_NS) && (ptp_get_current_master_clock_identity() != 0));
+ 
+ 	// print "[LOG-LCKD]" only once
+ 	bool lockStateChanged = (locked != S.stats.locked);
+--- a/src/flexptp/stats.h
++++ b/src/flexptp/stats.h
+@@ -42,7 +42,7 @@
+  * Expression to test if the clock could be considered locked measuring agains a specific filtered PTP time error
+  * @param th threshold in nanoseconds
+  */
+-#define PTP_IS_LOCKED(th) ((ptp_get_stats()->filtTimeErr < (th)) && (ptp_get_current_master_clock_identity() != 0)) ///< Is the PTP clock seemingly locked considering threshold passed?
++#define PTP_IS_LOCKED(th) ((ptp_get_stats()->filtAbsTimeErr < (th)) && (ptp_get_current_master_clock_identity() != 0)) ///< Is the PTP clock seemingly locked considering threshold passed?
+ 
+ #ifdef __cplusplus
+ }
+--- a/tests/linux/Makefile
++++ b/tests/linux/Makefile
+@@ -30,7 +30,7 @@
+ 
+ check: unit netns
+ 
+-unit: $(O)/test_txts $(O)/test_pdelay_negative $(O)/test_gmchange $(O)/test_servo_transient $(O)/test_servo_boot
++unit: $(O)/test_txts $(O)/test_pdelay_negative $(O)/test_gmchange $(O)/test_servo_transient $(O)/test_servo_boot $(O)/test_lock_phase
+ 	$(O)/test_txts
+ 	$(O)/test_pdelay_negative
+ 	$(O)/test_gmchange
+@@ -38,6 +38,12 @@
+ 	$(O)/test_servo_transient
+ 
+ 	$(O)/test_servo_boot
++
++	$(O)/test_lock_phase
++
++$(O)/test_lock_phase: test_lock_phase.c $(TOP)/src/flexptp/stats.c $(TOP)/linux/flexptpd_print.c
++	@mkdir -p $(O)
++	$(CC) $(PDELAY_FLAGS) -o $@ $^ -lm
+ 
+ $(O)/test_servo_boot: test_servo_boot.c $(TOP)/src/flexptp/servo/kalman_filter.c $(TOP)/linux/cli/cli.c $(TOP)/linux/flexptpd_print.c
+ 	@mkdir -p $(O)
+--- /dev/null
++++ b/tests/linux/test_lock_phase.c
+@@ -0,0 +1,49 @@
++/* SPDX-License-Identifier: MIT */
++#include <assert.h>
++#include <stdio.h>
++#include <flexptp/ptp_core.h>
++#include <flexptp/event.h>
++#include <flexptp/stats.h>
++#include <flexptp/settings_interface.h>
++
++PtpCoreState gPtpCoreState;
++static uint64_t master = 1;
++static unsigned locks, losses;
++
++uint64_t ptp_get_current_master_clock_identity(void) { return master; }
++void ptp_invoke_user_event_cb(PtpUserEventCode event)
++{
++    if (event == PTP_UEV_LOCKED) ++locks;
++    if (event == PTP_UEV_UNLOCKED) ++losses;
++}
++
++static void samples(int phase_ns, unsigned count)
++{
++    while (count--) ptp_collect_stats(phase_ns);
++}
++
++int main(void)
++{
++    gPtpCoreState.slave.messaging.syncPeriodMs = 125;
++    ptp_clear_stats();
++
++    /* Phase crosses zero during acquisition. Every sample remains outside
++     * the accuracy limit even as the signed average cancels. */
++    samples(-3000, 40);
++    samples(3000, 9);
++    assert(!locks && !ptp_get_stats()->locked);
++    for (unsigned i = 0; i < 80; ++i) {
++        ptp_collect_stats(i % 2 ? 750 : -750);
++        assert(!ptp_get_stats()->locked);
++    }
++    samples(-20, 100);
++    assert(locks == 1 && losses == 0 && ptp_get_stats()->locked);
++    samples(-300, 30);
++    assert(losses == 1 && !ptp_get_stats()->locked);
++    samples(20, 100);
++    assert(locks == 2 && ptp_get_stats()->locked);
++    master = 0;
++    ptp_collect_stats(0);
++    assert(losses == 2 && !ptp_get_stats()->locked);
++    puts("PASS lock acquisition, sign reversal, phase loss and master loss");
++}

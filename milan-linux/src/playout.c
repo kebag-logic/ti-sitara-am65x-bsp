@@ -81,6 +81,12 @@ long playout_write_record(struct playout *p, unsigned path, int64_t f, const str
 	int64_t next = atomic_load_explicit(&p->next, memory_order_acquire);
 	long written = 0;
 	unsigned late = 0, over = 0;
+	/* Validate the whole mapping once so reordered and duplicate routes
+	 * retain the individual assignment order below. */
+	bool adjacent = n == 8 && n_routes == 8 && ch >= 8 && routes[0].out <= ch - 8;
+	for (unsigned r = 0; adjacent && r < 8; ++r)
+		adjacent = routes[r].channel == r && routes[r].out == routes[0].out + r;
+
 	for (unsigned j = 0; j < frames; ++j) {
 		int64_t g = f + (int64_t)j;
 		if (g < next + (int64_t)PLAYOUT_GUARD) {
@@ -93,9 +99,13 @@ long playout_write_record(struct playout *p, unsigned path, int64_t f, const str
 		}
 		int32_t *cell = &p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch];
 		const int32_t *in = &samples[(size_t)j * n];
-		for (unsigned r = 0; r < n_routes; ++r) {
-			if (routes[r].channel < n && routes[r].out < ch) {
-				cell[routes[r].out] = in[routes[r].channel];
+		if (adjacent) {
+			memcpy(cell + routes[0].out, in, 8 * sizeof(*in));
+		} else {
+			for (unsigned r = 0; r < n_routes; ++r) {
+				if (routes[r].channel < n && routes[r].out < ch) {
+					cell[routes[r].out] = in[routes[r].channel];
+				}
 			}
 		}
 		if (p->diag_tags && path < MILAN_MEDIA_MAX_AAF && n_routes) {

@@ -151,26 +151,21 @@ set -- /etc/modules-load.d/*.conf
 if [ "$port_ok" = 1 ] && [ -e /data/.growrootfs.done ] && [ ! -e "$1" ] &&
    [ "$(cat /run/avb.boot 2>/dev/null)" = prepared ]; then
 	fast=1
-	step ./S07avb-early admit || port_ok=0
+	# The kernel has already registered the strict port and the bound gadget.
+	# Admit it and start the daemons before optional module probes use CPU0.
+	port_gate
 fi
+
 if [ "$port_ok" = 1 ]; then
-	step /usr/sbin/avb-cgroup.sh exec-required system ./S10udevd queued || port_ok=0
+	step /usr/sbin/avb-cgroup.sh exec-required system ./S10udevd queued || inhibit
 else
 	step ./S10udevd queued || failed=1
 fi
 
-finish_coldplug() {
-	step ./S10udevd settle && step ./S11modules start
-}
-
-# On a fresh card, keep partition growth after settle and before AVB
-# persistent writes. Configured modules and custom ifup hooks keep their
-# original coldplug dependency too.
-if [ "$fast" = 1 ]; then
-	port_gate
-	finish_coldplug || inhibit
-else
-	finish_coldplug || port_ok=0
+if ! step ./S10udevd settle || ! step ./S11modules start; then
+	inhibit
+fi
+if [ "$fast" != 1 ]; then
 	step ./S05growrootfs start || failed=1
 	port_gate
 fi

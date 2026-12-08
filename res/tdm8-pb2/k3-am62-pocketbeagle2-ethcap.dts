@@ -94,6 +94,14 @@
 #include <dt-bindings/net/ti-dp83867.h>
 #include "k3-am62-pocketbeagle2.dts"
 
+&{/reserved-memory} {
+	reset-stamp@8e000000 {
+		compatible = "kebag-logic,reset-stamp";
+		reg = <0 0x8e000000 0 0x1000>;
+		no-map;
+	};
+};
+
 / {
 	model = "BeagleBoard.org PocketBeagle 2 + Kebag-Logic Ethernet Cap rev B (DP83867 on RGMII2)";
 
@@ -270,6 +278,7 @@
 		 * 1000BASE-T EEE off from the probe on, for a driver that does
 		 * not (phylib's of_set_phy_eee_broken()).
 		 */
+		kebag-logic,boot-training;
 		eee-broken-100tx;
 		eee-broken-1000t;
 	};

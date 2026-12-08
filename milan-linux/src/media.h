@@ -17,7 +17,7 @@ extern bool media_diagnostics;
 
 #define MILAN_MEDIA_NAME "/milan-media"
 #define MILAN_MEDIA_MAGIC 0x3144454Du           // "MED1"
-#define MILAN_MEDIA_VERSION 7u
+#define MILAN_MEDIA_VERSION 8u
 // AAF streams each way the block reports: the 24 USB channels as 8 + 8 + 4 + 4
 #define MILAN_MEDIA_MAX_AAF 4u
 #define MILAN_MEDIA_DIAG_PATHS (MILAN_MEDIA_MAX_AAF + 1u) // includes the CRF input
@@ -80,6 +80,7 @@ struct milan_counters {
 	uint32_t valid;
 	uint32_t binds;                 // STREAM_INPUT: the sink's bind count these belong to
 	uint32_t value[MILAN_COUNTERS];
+	uint64_t sample_ns;             // diagnostic CLOCK_MONOTONIC time of the producer report
 };
 
 // The class measurement intervals (IEEE 802.1Q-2018 34.4, NOTE 1), Milan's

@@ -36,7 +36,6 @@ if echo 5 > "$n/bulk_mbps" 2>/dev/null; then exit 1; fi
 echo dummy_udc.0 > UDC
 dev=$(cat "$n/ifname")
 usb-net-priority.sh "$dev"
-ip link set "$dev" promisc on up
 ip addr add 192.0.2.1/24 dev "$dev"
 
 # veth sender -> bridge -> Linux cdc_ncm -> dummy HCD -> f_ncm/u_ether.
@@ -63,6 +62,9 @@ ip link set "$host" netns cable
 ip link set cv0 netns cable
 ip -n cable link add cb0 type bridge stp_state 0 forward_delay 0
 for nic in "$host" cv0; do ip -n cable link set "$nic" master cb0; ip -n cable link set "$nic" up; done
+# Open the host data interface before the gadget reports carrier. The
+# notification otherwise can arrive before cdc_ncm enables its status URB.
+ip link set "$dev" promisc on up
 ip -n cable link set cb0 up
 ip -n flood link set cv1 address 02:00:00:12:34:03 up
 ip -n flood addr add 192.0.2.2/24 dev cv1
@@ -96,10 +98,10 @@ fi
 
 # Capture after traversal, with capture direction and a test-only marker.
 ip netns exec flood tcpdump -Q in -i cv1 -s 64 -U -w "$out/in.pcap" \
-	'ether[30:4] = 0x50424321' 2>"$out/in.log" &
+	'ether[30:4] = 0x43544c21' 2>"$out/in.log" &
 cap_in=$!
 tcpdump -Q in -i "$dev" -s 64 -U -w "$out/out.pcap" \
-	'ether[30:4] = 0x50424321' 2>"$out/out.log" &
+	'ether[30:4] = 0x43544c21' 2>"$out/out.log" &
 cap_out=$!
 "$here/markers" "$dev" receive &
 receiver=$!

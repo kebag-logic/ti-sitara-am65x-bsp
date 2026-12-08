@@ -138,6 +138,27 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	if (m.diag_start_ns) {
+		for (unsigned dir = 0; dir < 2; ++dir) {
+			unsigned n = dir ? m.n_talkers : m.n_listeners;
+			unsigned k = dir ? MILAN_SO_FRAMES_TX : MILAN_SI_FRAMES_RX;
+			if (n > MILAN_MEDIA_MAX_AAF)
+				continue;
+			for (unsigned i = 0; i <= n; ++i) {
+				const struct milan_counters *c;
+				uint64_t id;
+				if (dir) {
+					c = i == n ? &m.crf_tx.milan : &m.talker[i].milan;
+					id = i == n ? m.crf_tx.stream_id : m.talker[i].stream_id;
+				} else {
+					c = i == n ? &m.crf.milan : &m.listener[i].milan;
+					id = i == n ? m.crf.stream_id : m.listener[i].stream_id;
+				}
+				printf("COUNTER_SAMPLE %s %u %u %llu %016llx %u %u %u %llu %u\n",
+				       dir ? "out" : "in", i, m.writer_pid, (unsigned long long)m.diag_start_ns,
+				       (unsigned long long)id, dir ? c->value[MILAN_SO_STREAM_START] : c->binds,
+				       c->valid, k, (unsigned long long)c->sample_ns, c->value[k]);
+			}
+		}
 		printf("DIAG_CLOCK mono_ns=%llu\n", (unsigned long long)milan_mono_ns());
 		for (unsigned path = 0; path < MILAN_MEDIA_DIAG_PATHS; ++path) {
 			for (unsigned k = 0; k < MEDIA_DIAG_KINDS; ++k) {

@@ -94,10 +94,13 @@ egress_add() { # <pref> <bytecode> <priority> <what>
 egress_start() {
 	# A reopened netdev can retain clsact. Clear our handles while the
 	# strict MAC is held, including BPF handles auto-assigned by tc.
-	for pref in 48001 48002 48003 48004 48005 48006 48007; do
-		$TC filter del dev "$IF" egress pref "$pref" 2>/dev/null || true
-	done
-	$TC qdisc show dev "$IF" | grep -q "qdisc clsact" || $TC qdisc add dev "$IF" clsact
+	if $TC qdisc show dev "$IF" | grep -q "qdisc clsact"; then
+		for pref in 48001 48002 48003 48004 48005 48006 48007; do
+			$TC filter del dev "$IF" egress pref "$pref" 2>/dev/null || true
+		done
+	else
+		$TC qdisc add dev "$IF" clsact
+	fi
 	egress_add "$PREF_BE" "$BPF_UNTAGGED" 0 "untagged"
 	egress_add "$PREF_TAGGED" "$BPF_TAGGED_NOT_SR" 0 "tagged, PCP neither 3 nor 2"
 	egress_add "$PREF_NETCTL" "$BPF_NETCTL" "$NETCTL_PRIO" "gPTP"

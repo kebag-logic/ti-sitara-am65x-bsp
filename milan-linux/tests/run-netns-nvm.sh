@@ -26,9 +26,9 @@
 #      debounced save, a second after the change, not yet made), and each
 #      response came within the 200 ms command timeout (Table 5.26). A kill
 #      inside the window: tests/run-netns-acmp-stall.sh
-#   6. an update to this model from the one it replaces, of the same shape
-#      under another entity_model_id (src/model_update.h): B's journal, set
-#      by a controller, is stamped as the earlier model's (tests/klj3.py) and B
+#   6. an update to this model from the one it replaces, with its earlier shape
+#      and entity_model_id: B's controller edits are encoded in the frozen
+#      predecessor layout (tests/klj3.py) and B
 #      boots with none of its own. It carries the earlier journal over, which
 #      stays as it was: the offset, both maps and the entity_name are kept.
 #      Once more with the earlier default name: the model's own name stands,
@@ -231,17 +231,17 @@ DEFAULT=$(sed -n 's/^  name: "\([^"]*\)".*/\1/p' "$HERE/../config/endstation_pb2
 check "this model's entity_model_id is not the one it replaces, 0x$OLD (IEEE 1722.1-2021 6.2.2.8)" \
 	"$([ "$NEW" != "$OLD" ]; echo $?)" "0x$NEW"
 SLOW=
-JB="$TMP/journal-$NEW.bin"
 update() { # <entity_name a controller sets before the update>
 	kill "$CB"; wait "$CB" 2>/dev/null || true
-	rm -f "$JB" "$JB.bindings" "$TMP/journal-$OLD.bin" "$TMP/journal-$OLD.bin.migrated"
+	case_dir=$(mktemp -d "$TMP/upgrade.XXXXXX")
+	JB="$case_dir/journal-$NEW.bin"
 	start_b
 	settings set --name "$1" > "$TMP/set6.log" 2>&1 || echo "  set: $(cat "$TMP/set6.log")"
 	sleep 3
 	kill "$CB"; wait "$CB" 2>/dev/null || true
-	python3 -I "$HERE/klj3.py" stamp "$JB" "$TMP/journal-$OLD.bin" "$OLD" > /dev/null || echo "  stamp: none sealed"
+	python3 -I "$HERE/klj3.py" predecessor "$JB" "$case_dir/journal-$OLD.bin" || exit 1
 	rm -f "$JB" "$JB.bindings"
-	sum=$(cksum < "$TMP/journal-$OLD.bin")
+	sum=$(cksum < "$case_dir/journal-$OLD.bin")
 	start_b
 	sleep 1
 }
@@ -250,7 +250,7 @@ check "an update keeps a controller's offset, both maps and its entity_name" \
 	"$(settings check > "$TMP/check6.log" 2>&1; echo $?)" "$(cat "$TMP/check6.log")"
 check "the update carried the earlier model's journal over, and left it as it was" \
 	"$(grep -q "journal-$NEW.bin carried from model" "$TMP/b.log" &&
-	   [ "$(cksum < "$TMP/journal-$OLD.bin")" = "$sum" ]; echo $?)" "$(last_boot)"
+	   [ "$(cksum < "$case_dir/journal-$OLD.bin")" = "$sum" ]; echo $?)" "$(last_boot)"
 update "PocketBeagle 2 bridge"
 check "an update replaces the earlier default entity_name with the model's own, the rest kept" \
 	"$(settings check --name "$DEFAULT" > "$TMP/check6.log" 2>&1; echo $?)" "$(cat "$TMP/check6.log")"
