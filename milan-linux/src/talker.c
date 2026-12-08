@@ -186,6 +186,18 @@ static bool same(const struct stream *a, const struct stream *b)
 static void route_samples(int32_t *samples, const int32_t *usb, unsigned frames, unsigned usb_channels,
 			  const int8_t *route, unsigned channels)
 {
+	/* A full stream usually selects eight adjacent USB channels. */
+	if (channels == 8 && route[0] >= 0 && (unsigned)route[0] + 8 <= usb_channels) {
+		unsigned j = 1;
+		while (j < 8 && route[j] == route[0] + (int)j)
+			++j;
+		if (j == 8) {
+			for (unsigned f = 0; f < frames; ++f)
+				memcpy(samples + f * 8, usb + f * usb_channels + route[0], 8 * sizeof(*usb));
+			return;
+		}
+	}
+
 	for (unsigned f = 0; f < frames; ++f) {
 		for (unsigned j = 0; j < channels; ++j) {
 			samples[f * channels + j] = route[j] == UNMAPPED ? 0 : usb[f * usb_channels + (unsigned)route[j]];
@@ -224,6 +236,12 @@ static void live_update(struct talker *tk, const struct report *r)
 	shmblk_begin(&tk->live);
 	memcpy(tk->live.t, r->t, sizeof r->t);
 	tk->live.x = r->x;
+	if (media_diagnostics) {
+		uint64_t stamp = milan_mono_ns();
+		for (unsigned i = 0; i < tk->cfg.n_streams; ++i)
+			tk->live.t[i].milan.sample_ns = stamp;
+		tk->live.x.milan.sample_ns = stamp;
+	}
 	tk->live.crf_pto_ns = r->crf_pto_ns;
 	tk->live.map_seq = r->map_seq;
 	shmblk_end(&tk->live);

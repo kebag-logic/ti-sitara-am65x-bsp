@@ -126,7 +126,7 @@ start() {
 	fi
 	case "$1" in
 	early|prepared) admit_port ;;
-	early-admitted) /usr/sbin/avb-shaper.sh admitted && /usr/sbin/avb-irq.sh napi-verify ;;
+	early-admitted) /usr/sbin/avb-shaper.sh admitted && taskset -c 1 /usr/sbin/avb-irq.sh napi-verify ;;
 	ifup) check_port && /usr/sbin/avb-shaper.sh admitted && /usr/sbin/avb-irq.sh napi-verify ;;
 	manual-ifup)
 		# A manual stanza owns IFF_UP. Do not open a port it left down.

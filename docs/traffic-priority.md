@@ -152,7 +152,7 @@ These points cannot be made strict with class A first, or are not shown. The own
 
 | Point | What remains | TRM words or source | State |
 |---|---|---|---|
-| PKTDMA channel buffers to PSI-L | round robin between the TX channels | 11.1.1.4.1.6: "round robin arbitration between the different threads for the use of the Transmit PSI-L interface" | no register; pending B5 (BOARD-CHECK), the owner rules |
+| PKTDMA channel buffers to PSI-L | round robin between the TX channels | 11.1.1.4.1.6: "round robin arbitration between the different threads for the use of the Transmit PSI-L interface" | no register. This silicon residual is accepted by the owner. |
 | Untagged gPTP, MRP and ATDECC toward the host | one host queue, arrival order, shared with every other untagged non-IP frame (ARP, LLDP, any EtherType) | 12.3.1.4.6.2 items 1-4: untagged non-IP frames take the port priority; the classifier outputs a flow, not a priority (12.3.1.4.6.1.12) | hardware limit; their RX flows and NAPI threads stay strict |
 | Tagged PCP 3 frames that are not AVTP | host queue 7, class A's, in arrival order | P0 `TX_PRI_MAP` `0x00007600` maps by priority, not by EtherType | their RX flow is not class A's: no rule steers them to flow 2 |
 | Tagged PCP 2 frames | host queue 6 with the untagged control frames; PCP 2 AVTP on ATDECC's flow | P0 `TX_PRI_MAP` `0x00007600`; no rule by PCP 2 | class B is disabled; port priority 7 with map `0x60007000` would avoid it |

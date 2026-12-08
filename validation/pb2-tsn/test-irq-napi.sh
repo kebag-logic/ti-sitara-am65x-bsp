@@ -202,6 +202,7 @@ EOF
 # the check's sleep: the tree moves on by "$T/next"
 cat > "$T/sleep" << EOF
 #!/bin/sh
+[ "\$1" != 0.2 ] || echo wait >> "$T/thread-creation-waits"
 [ -r "$T/next" ] || exit 0
 set -- \$(cat "$T/next")
 while [ "\$1" != "|" ]; do
@@ -246,6 +247,12 @@ if run napi && [ "$(state)" = "$WANT" ] && [ "$(cat "$T/sys/class/net/eth0/threa
 		"interactive 2, best effort RX 0 1 3 / TX 0 2 3 SCHED_OTHER nice 19 on CPU 0"
 else
 	bad "napi: exit $?, state $(state), want $WANT, output: $(out)"
+fi
+
+if [ ! -e "$T/thread-creation-waits" ]; then
+	ok "immediately available queue threads are placed without the creation wait"
+else
+	bad "already-published queue threads waited for creation"
 fi
 
 tree 1 zero

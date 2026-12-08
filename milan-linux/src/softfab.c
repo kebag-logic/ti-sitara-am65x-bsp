@@ -175,6 +175,9 @@ static void set_link(struct softfab *sf, bool up)
 {
 	if (up != sf->link_up) {
 		sf->link_up = up;
+		if (up) {
+			sf->link_up_ms = sf->model.now_ms;
+		}
 		mbx_model_set_link(&sf->model, 0, up);
 	}
 }

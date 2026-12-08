@@ -25,7 +25,9 @@ ALLOW = {
     ("milan-obs.c",
      "memcpy(&eh, data + off, sizeof eh); /* 8-byte aligned records: never split */"):
         "perf ring (normal cached mmap) to stack",
-    ("milan-obs.c", "memset(out, 0, outlen);"): "perf record buffer, stack",
+    ("milan-obs.c", "memcpy(out, data + off, first);"): "cached perf ring to stack",
+    ("milan-obs.c", "memcpy((uint8_t *)out + first, data, n - first);"): "wrapped cached perf ring to stack",
+    ("milan-obs.c", "memset((uint8_t *)out + n, 0, outlen - n);"): "missing perf record tail, stack",
     ("milan-obs.c", "memcpy(ccache[cr.tid % TCACHE].comm, cr.comm, 16);"):
         "perf COMM record copy to comm cache, both process memory",
     ("obs_lib.c", "memcpy(comm, r->u.comm, 16);"): "a record already copied out, to stack",

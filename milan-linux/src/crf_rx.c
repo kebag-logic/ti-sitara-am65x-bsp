@@ -32,6 +32,8 @@ static void live_update(struct crf_rx *x, const struct milan_media_crf *r)
 {
 	shmblk_begin(&x->live);
 	x->live.r = *r;
+	if (media_diagnostics)
+		x->live.r.milan.sample_ns = milan_mono_ns();
 	shmblk_end(&x->live);
 }
 

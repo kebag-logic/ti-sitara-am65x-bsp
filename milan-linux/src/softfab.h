@@ -88,6 +88,7 @@ struct softfab {
 	uint32_t tx_drained;            // the next model TX frame to transmit
 	uint32_t tx_mark;
 	bool link_up;
+	uint32_t link_up_ms;            // carrier rise on the mailbox clock
 	bool gm_known;
 	uint64_t gm_id;
 	uint8_t gm_domain;

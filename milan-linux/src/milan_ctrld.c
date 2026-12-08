@@ -24,8 +24,8 @@
 //   8    the mailbox opens with ADP held (ctrl_app_open_held), and AECP is
 //        released at the store's accepted terminal with the face
 //        acknowledged (ctrl_app_open_aecp);
-//   9    Ethernet ADP starts when AECP and ACMP accept requests and MAAP
-//        has an address for every source (Milan v1.2 5.6.1).
+//   9    Ethernet ADP starts when AECP and ACMP accept requests. MAAP assigns
+//        media destinations independently.
 // Two of the platform's parts have no counterpart: SRP is not attached (the
 // bridge has no SRP yet, #14), and the receive monitor's per-input format
 // contexts (#946) are fabric registers for AAF inputs above 0, of which this
@@ -406,35 +406,17 @@ static const struct acmp_env acmp_env = {
 	NULL, env_locked, env_source, env_srp, env_persist, env_changed,
 };
 
-// The Linux media fabric has one Ethernet interface. USB owns a separate
-// PAAD-AE instance. Drive the Ethernet instance through its public enable
-// transition so an armed DELAY always expires through the normal machine.
-static bool ethernet_control_ready;
-static bool ethernet_link_recovery;
-
-static void update_ethernet_adp(unsigned interface)
+// PAAD-AE owns its startup and link-up draws. Source destinations remain
+// unavailable to ACMP and the media plane until MAAP grants them.
+static void enable_ethernet_adp(bool enable)
 {
-	bool addressed = !dp->n_sources || (dp->maap_valid && dp->maap_count >= dp->n_sources);
-	struct adp *a = &app.adp.ifs[interface].adp;
-
-	if (ethernet_control_ready && !addressed && a->enabled && !fab.link_up) {
-		/* MAAP and ADP consume the same carrier edge. Handle either
-		 * delivery order without sending a departure on a dead link.
-		 */
-		adp_link_change(a, false);
-		ethernet_link_recovery = true;
-	}
-	if (ethernet_control_ready && addressed && ethernet_link_recovery) {
-		adp_enable_after_link_up(a);
-		ethernet_link_recovery = false;
-	} else {
-		adp_set_enable(a, ethernet_control_ready && addressed);
-	}
+	adp_set_enable(&app.adp.ifs[0].adp, enable);
 }
 
 static void maap_allocated(void *ctx, unsigned interface, uint64_t base, uint16_t count, bool valid)
 {
 	(void)ctx;
+	(void)interface;
 	if (valid) maap_store_allocated(&maap_saved, base, count);
 	milan_dp_begin(dp);
 	dp->maap_valid = valid;
@@ -446,7 +428,6 @@ static void maap_allocated(void *ctx, unsigned interface, uint64_t base, uint16_
 		s->dest_mac = s->dest_mac_valid ? base + i : 0u;
 	}
 	milan_dp_end(dp);
-	update_ethernet_adp(interface);
 	if (valid) {
 		say(LOG_INFO, "MAAP: %u addresses from %012llx", count, (unsigned long long)base);
 	} else {
@@ -1116,45 +1097,45 @@ static void srp_licence(void *ctx, unsigned interface, unsigned source, bool act
 	say(LOG_INFO, "source %u: %s", source, active ? "licensed (a Listener registered, reserved)" : "licence withdrawn");
 }
 
-// The interface's link rate, for SRP's admission: sysfs' speed once the link
-// is up, waited for up to 10 s; a speed under 100 Mb/s is waited on for 3 s,
-// as a PHY can report its first one (10 Mb/s) before autonegotiation ends;
-// 1 Gb/s if none comes, 4 Gb/s at most (the adapter's 32 bits).
+// Read the negotiated rate once per link transition. A delayed or unplugged
+// PHY must not block the USB endpoint. Use the lowest supported rate while
+// sysfs has no speed, and retry a transient 10 Mb/s startup reading.
+static bool rate_link_up;
+static uint64_t rate_next_ms;
+
 static uint32_t link_rate_bps(void)
 {
-	char path[96], carrier[96];
-	snprintf(path, sizeof path, "/sys/class/net/%s/speed", opt.ifname);
-	snprintf(carrier, sizeof carrier, "/sys/class/net/%s/carrier", opt.ifname);
+	char path[96];
 	long mbps = 0;
-	for (int i = 0; i < 100; ++i) {
-		long up = 0;
-		FILE *c = fopen(carrier, "r");
-		if (c == NULL) {
-			break;          // no sysfs view of the interface (a test's namespace): nothing to wait for
-		}
-		if (fscanf(c, "%ld", &up) != 1) {
-			up = 0;
-		}
-		fclose(c);
-		FILE *f = fopen(path, "r");
-		mbps = 0;
-		if (f != NULL) {
-			if (fscanf(f, "%ld", &mbps) != 1) {
-				mbps = 0;
-			}
-			fclose(f);
-		}
-		// up at a real rate, or up with any rate after 3 s of autonegotiation
-		if (up == 1 && (mbps >= 100 || (mbps > 0 && i >= 30))) {
-			break;
-		}
-		struct timespec ts = {0, 100000000};
-		nanosleep(&ts, NULL);
+	snprintf(path, sizeof path, "/sys/class/net/%s/speed", opt.ifname);
+	FILE *f = fopen(path, "r");
+	if (f == NULL && errno == ENOENT)
+		return 1000000000u; // synthetic interface without a sysfs view
+	if (f != NULL) {
+		if (fscanf(f, "%ld", &mbps) != 1)
+			mbps = 0;
+		fclose(f);
 	}
-	if (mbps <= 0) {
-		return 1000000000u;
+	return mbps <= 0 ? 10000000u : mbps > 4000 ? 4000000000u : (uint32_t)mbps * 1000000u;
+}
+
+static void refresh_link_rate(void)
+{
+	if (opt.no_srp || opt.link_mbps)
+		return;
+	uint64_t now = fab.model.now_ms;
+	if (rate_link_up == fab.link_up &&
+	    (!fab.link_up || srp_cfg.link_rate_bps > 10000000u || now < rate_next_ms))
+		return;
+
+	rate_link_up = fab.link_up;
+	rate_next_ms = now + 1000;
+	uint32_t rate = fab.link_up ? link_rate_bps() : 10000000u;
+	if (rate != srp_cfg.link_rate_bps) {
+		srp.config.link_rate_bps = srp_cfg.link_rate_bps = rate;
+		if (cbs.fd >= 0 && fab.link_up)
+			shaper_set(shaper.set_bps);
 	}
-	return mbps > 4000 ? 4000000000u : (uint32_t)mbps * 1000000u;
 }
 
 // Every source's Talker attribute from its STREAM_OUTPUT's current format, as
@@ -1342,8 +1323,7 @@ static bool boot(void)
 	copy_maps();
 	milan_dp_end(dp);
 	// step 9: ADP last, once AECP and ACMP accept requests (Milan v1.2 5.6.1)
-	ethernet_control_ready = true;
-	update_ethernet_adp(0);
+	enable_ethernet_adp(true);
 	return true;
 }
 
@@ -1496,6 +1476,7 @@ int main(int argc, char **argv)
 		stop_requested = 1;
 	}
 	while (!stop_requested) {
+		refresh_link_rate();
 		unsigned handled = ctrl_loop_service(&app.loop);
 		for (unsigned k = 0; k < acmp_cfg.n_sinks && k < ACMP_MAX_SINKS; ++k) {
 			if (tk_owed[k]) {
@@ -1537,8 +1518,7 @@ int main(int argc, char **argv)
 	exit_mark(EXIT_IDENTIFY);
 
 	// shut ADP down and serve the loop long enough for ENTITY_DEPARTING
-	ethernet_control_ready = false;
-	update_ethernet_adp(0);
+	enable_ethernet_adp(false);
 	uint64_t until = softfab_now_ms(&fab) + SHUTDOWN_MS;
 	while (softfab_now_ms(&fab) < until) {
 		unsigned handled = ctrl_loop_service(&app.loop);

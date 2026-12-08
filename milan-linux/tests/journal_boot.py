@@ -24,6 +24,11 @@ for cmd in (['ip','link','set','lo','up'],
     subprocess.run(cmd,check=True)
 oldpath=out/f'journal-{fixture.OLD:X}.bin'; newpath=out/f'journal-{fixture.NEW:X}.bin'
 saved=dict(fixture.SAVED); saved[10]=b'\0\x02'
+# The talker has a fixed format. Save the format its old wire descriptor
+# actually advertised, plus a controller name on the last old port.
+saved[92]=bytes.fromhex("0205022002006000")
+saved[94]=bytes.fromhex("0205022001006000")
+saved[222+21+44]=b"Stage return".ljust(64,b"\0")
 saved[222]=b'PocketBeagle 2 bridge'.ljust(64,b'\0')
 oldpath.write_bytes(fixture.container(saved=saved)+b'\xff'*fixture.SLOT)
 latest=struct.pack('>BBHQQ',3,0,2,0x020000FFFE000003,0x0200C0FFEE000002)
@@ -51,6 +56,9 @@ assert int(before['model_id'],16)==fixture.OLD
 assert before['settings']['ptos']['1']==1234567
 assert before['settings']['clock']['0']==2
 assert before['settings']['formats']['5/0']==fixture.SAVED[59].hex()
+assert before['settings']['formats']['6/0']==saved[92].hex()
+assert before['settings']['formats']['6/2']==saved[94].hex()
+assert before['settings']['names']['20/44/0']==saved[222+21+44].hex()
 assert before['settings']['maps']['14/0']==[[0,0,0,0]]
 assert before['settings']['maps']['15/0']==[[0,0,0,0]]
 assert before['settings']['bindings']['0']['talker']=='020000fffe000003'
@@ -67,7 +75,21 @@ own=re.search(r'^  name: "([^"]*)"',(Path(__file__).resolve().parent.parent/'con
 name=lambda snap: bytes.fromhex(snap['settings']['names']['0/0/0']).rstrip(b'\0').decode()
 assert name(before)=='PocketBeagle 2 bridge', name(before)
 assert name(after)==own, (name(after),own)
-expected=json.loads(json.dumps(before)); expected['settings']['names']['0/0/0']=after['settings']['names']['0/0/0']
+# Start from the destination model's factory defaults, measured with an
+# empty journal in an independent directory. Project each saved edit onto
+# its descriptor, then compare the entire wire state.
+defaults=out/'factory'
+defaults.mkdir()
+expected=boot('factory',newbin,newconf,defaults/newpath.name)
+settings=expected['settings']
+old=before['settings']
+for group, keys in {'clock':['0'], 'bindings':['0'], 'formats':['5/0','6/0'],
+                    'ptos':['1'], 'maps':['14/0','15/0']}.items():
+    for key in keys:
+        settings[group][key]=old[group][key]
+settings['names']['20/56/0']=old['names']['20/44/0']
+settings['names']['36/0/0']=old['names']['36/0/0']
+assert 'drop record' not in (out/'upgrade.log').read_text()
 journal_wire.compare(expected,after)
 assert oldpath.read_bytes()==oldbytes
 assert Path(str(oldpath)+'.migrated').read_bytes()==oldbytes
@@ -81,4 +103,4 @@ fallback=boot('fallback',oldbin,oldconf,oldpath)
 assert int(fallback['model_id'],16)==fixture.OLD
 journal_wire.compare(before,fallback)
 assert Path(str(oldpath)+'.migrated').read_bytes()==oldbytes
-print('PASS ...383 -> ...384, the former default name replaced, durable restart, unmodified ...383 fallback')
+print('PASS 24-channel -> 32-channel, the former default name replaced, durable restart, unmodified ...383 fallback')

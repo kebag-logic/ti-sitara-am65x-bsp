@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.96.34
+
+- Report gPTP lock only after the phase error magnitude settles, so a settling clock is no longer reported as locked.
+- Apply the initial gPTP phase at Sync ingress and correct the startup clock prediction.
+- Start the admitted AVB stack and copper link training earlier in boot, and keep discovery and clock readiness through startup.
+- Decouple control discovery from MAAP, and improve discovery recovery and saved model migration.
+- Shorten full-width sample copies in the media path.
+- Derive the USB device revision from the image version. Hosts see revision 96.34.
+
 ## 3.96.29
 
 - Ship the 32-channel USB bridge with diagnostics off by default.

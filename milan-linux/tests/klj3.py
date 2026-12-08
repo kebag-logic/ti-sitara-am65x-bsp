@@ -8,17 +8,17 @@ header (magic, format, sequence, record count, length, entity ID, model ID,
 layout; milan-fpga nvm_klj2.c nvm_klj2_header), its records, and a CRC-32 of
 all of it before the 4-octet trailer that holds it.
 
-  stamp SRC DST MODEL  DST is SRC with each sealed container's model ID set to
-                       MODEL and sealed again: the journal an earlier model
-                       saved, made from one this build saved
+  predecessor SRC DST  encode the four settings exercised by run-netns-nvm
+                       using the frozen predecessor record layout
   newest FILE TEXT     exit 0 when the sealed container of the highest sequence
                        holds TEXT; print its model ID and sequence
 
-usage: klj3.py stamp SRC DST MODEL | newest FILE TEXT
+usage: klj3.py predecessor SRC DST | newest FILE TEXT
 """
 
 from __future__ import annotations
 
+from pathlib import Path
 import struct
 import sys
 import zlib
@@ -39,16 +39,21 @@ def containers(image: bytes):
             yield at, length
 
 
-def stamp(src: str, dst: str, model: int) -> int:
-    image = bytearray(open(src, "rb").read())
-    n = 0
-    for at, length in list(containers(image)):
-        struct.pack_into("<II", image, at + 28, model & 0xFFFFFFFF, model >> 32)
-        struct.pack_into("<I", image, at + length - TRAILER, zlib.crc32(image[at:at + length - TRAILER]))
-        n += 1
-    open(dst, "wb").write(image)
-    print(f"stamp: {n} container(s) of {src} as model {model:016x} in {dst}")
-    return 0 if n else 1
+def predecessor(src: str, dst: str) -> int:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import journal_migration as fixture
+
+    image = Path(src).read_bytes()
+    sealed = list(containers(image))
+    if not sealed:
+        raise ValueError("no sealed current slot")
+    at, length = max(sealed, key=lambda slot: struct.unpack_from("<I", image, slot[0]+8)[0])
+    records = fixture.decode(image[at:at+length])
+    # PTO 1, input map 1, output map 0 and entity name have identical
+    # payloads in both models. All other predecessor records are erased.
+    saved = {record: records[record] for record in (126, 159, 190, 222)}
+    Path(dst).write_bytes(fixture.container(saved=saved) + b"\xff" * fixture.SLOT)
+    return 0
 
 
 def newest(path: str, text: str) -> int:
@@ -67,8 +72,8 @@ def newest(path: str, text: str) -> int:
 
 def main() -> int:
     a = sys.argv[1:]
-    if len(a) == 4 and a[0] == "stamp":
-        return stamp(a[1], a[2], int(a[3], 16))
+    if len(a) == 3 and a[0] == "predecessor":
+        return predecessor(a[1], a[2])
     if len(a) == 3 and a[0] == "newest":
         return newest(a[1], a[2])
     print(__doc__.strip().splitlines()[-1], file=sys.stderr)

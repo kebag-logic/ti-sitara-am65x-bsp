@@ -220,7 +220,8 @@ class Controller:
 # ---- milan-mediad's block, as media.h lays it out ----------------------------------------
 
 class Counters(ctypes.Structure):
-    _fields_ = [("valid", ctypes.c_uint32), ("binds", ctypes.c_uint32), ("value", ctypes.c_uint32 * 12)]
+    _fields_ = [("valid", ctypes.c_uint32), ("binds", ctypes.c_uint32), ("value", ctypes.c_uint32 * 12),
+                ("sample_ns", ctypes.c_uint64)]
 
 
 class Talker(ctypes.Structure):
@@ -303,7 +304,7 @@ SO0_VALUES = {0: 2, 1: 1, 2: 0, 3: 0, 4: 42}
 
 
 class FakeMedia:
-    """milan-mediad's media block (MED1, version 7) with chosen Milan counters: four AAF outputs and inputs, the
+    """milan-mediad's media block (MED1, version 8) with chosen Milan counters: four AAF outputs and inputs, the
     first of each counted, the CRF input after them, every output at the default presentation time offset."""
 
     def __init__(self, name: str):
@@ -320,7 +321,7 @@ class FakeMedia:
         self.f = open(self.path, "r+b")
         self.map = mmap.mmap(self.f.fileno(), size)
         self.m = Media.from_buffer(self.map)
-        self.m.magic, self.m.version, self.m.writer_pid = 0x3144454D, 7, os.getpid()
+        self.m.magic, self.m.version, self.m.writer_pid = 0x3144454D, 8, os.getpid()
         # the 4x4 + CRF model's media plane: four AAF outputs and inputs, the CRF input after them (index 4)
         self.m.n_talkers, self.m.n_listeners = len(AAF_CHANNELS), len(AAF_CHANNELS)
         self.set(listener=dict(frames_rx=8000, seq_mismatch=2, media_locked=3, media_unlocked=2),

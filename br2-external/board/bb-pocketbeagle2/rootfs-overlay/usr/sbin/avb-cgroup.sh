@@ -209,15 +209,14 @@ realtime() { # <pid>: has a SCHED_FIFO, SCHED_RR or SCHED_DEADLINE thread
 	return 1
 }
 
-ancestor() { # <pid>: SELF or one of its parents
+ancestors() {
 	q=$SELF
 	d=0
 	while [ -n "$q" ] && [ "$q" -gt 0 ] 2>/dev/null && [ "$d" -lt 64 ]; do
-		[ "$q" = "$1" ] && return 0
+		printf '%s ' "$q"
 		q=$(ppid_of "$q")
 		d=$((d + 1))
 	done
-	return 1
 }
 
 move() { # <group> <pid>
@@ -275,13 +274,14 @@ setup() {
 
 	# A snapshot can include its own pipeline or a boot helper that has
 	# exited by the time cgroup.procs is written. Fail only for live PIDs.
+	parents=" $(ancestors)"
 	sshd=$(sshd_pid)
 	nsys=0
 	nses=0
 	while read -r kind p _ _ g c; do
 		[ "$g" = / ] || continue
 		[ "$p" = 1 ] && continue
-		ancestor "$p" && continue
+		case "$parents" in *" $p "*) continue ;; esac
 		if kept "$c" || realtime "$p"; then
 			echo "avb-cgroup: $p $c stays in the root cgroup"
 			continue

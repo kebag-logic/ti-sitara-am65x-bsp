@@ -212,8 +212,11 @@ shared_start() {
 		{ echo "avb-shaper: $IF tx-$SHARED_QUEUE refuses limit_max $BE_BQL_BYTES (CONFIG_BQL?)" >&2; return 1; }
 }
 
+read_flags() { ethtool --show-priv-flags "$IF" 2>/dev/null; }
+read_stats() { ethtool -S "$IF" 2>/dev/null; }
+
 priv_flag() { # <flag> -> on|off, empty if the driver has no such flag
-	ethtool --show-priv-flags "$IF" 2>/dev/null |
+	read_flags |
 		awk -F: -v f="$1" '{ k = $1; gsub(/[ \t]/, "", k) } k == f { gsub(/[ \t]/, "", $2); print $2 }'
 }
 priv_rrobin() { priv_flag p0-rx-ptype-rrobin; }
@@ -222,7 +225,7 @@ priv_rrobin() { priv_flag p0-rx-ptype-rrobin; }
 # (ethtool -S, ethcap 0026; not a readback):
 # "<sent> <tx0's bin> <tx1's bin> ...", empty on a kernel without them
 sched_bins() {
-	ethtool -S "$IF" 2>/dev/null | awk -F: '
+	read_stats | awk -F: '
 		{ k = $1; v = $2; gsub(/[ \t]/, "", k); gsub(/[ \t]/, "", v) }
 		k == "tx_dma_sched_bins_sent" { sent = v }
 		k ~ /^tx[0-9]+_dma_sched_bin_sent$/ { n = k; sub(/^tx/, "", n); sub(/_.*/, "", n); bin[n + 0] = v; if (n + 1 > max) max = n + 1 }
@@ -241,7 +244,7 @@ SCHED_BINS=${AVB_DMA_SCHED_BINS:-yes}
 # (ethtool -S, ethcap 0030; not a readback):
 # "<sent> <the RX channel's> <tx0's> <tx1's> ...", empty on a kernel without them
 bus_levels() {
-	ethtool -S "$IF" 2>/dev/null | awk -F: '
+	read_stats | awk -F: '
 		{ k = $1; v = $2; gsub(/[ \t]/, "", k); gsub(/[ \t]/, "", v) }
 		k == "dma_bus_levels_sent" { sent = v }
 		k == "rx_dma_bus_level_sent" { rx = v }
@@ -254,13 +257,18 @@ bus_levels() {
 # levels never sent (a device tree without them: "0 0 0 ...") are the same
 # layout as levels sent 0: every channel on its reset level 0; both read
 # "1 0 0 ...".
-strict_state() {
+strict_state() (
+	# All predicates for one check use the same driver snapshot. A later
+	# check after reconfiguration always reads the hardware again.
+	flags=$(read_flags) && stats=$(read_stats) || exit 1
+	read_flags() { printf '%s\n' "$flags"; }
+	read_stats() { printf '%s\n' "$stats"; }
 	echo "$(priv_rrobin) $(priv_flag tx-dma-strict-bins) $(tx_channels) $(sched_bins)" \
 	     "$(priv_flag tx-dma-bins-reset) $(priv_flag dma-bus-levels) $(bus_levels)" |
 		awk '{ n = $3 + 0; f = 7 + n
 			if ($(f - 1) == "off" && $f == "0") { z = 1; for (i = f + 1; i <= NF; i++) if ($i != "0") z = 0; if (z) $f = "1" }
 			print }'
-}
+)
 
 # dma-bus-levels and tx-dma-bins-reset as AVB_DMA_BUS_LEVELS and
 # AVB_DMA_SCHED_BINS ask

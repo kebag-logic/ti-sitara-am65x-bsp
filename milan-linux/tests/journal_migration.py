@@ -101,7 +101,7 @@ class Migration(unittest.TestCase):
         small = bytes.fromhex("0205022001006000")
         row = struct.pack(">4H", 2, 1, 0, 0)
         name = b"Last port".ljust(64, b"\0")
-        saved = {61: small, 160: row.ljust(32, b"\xff"),
+        saved = {61: small, 94: small, 160: row.ljust(32, b"\xff"),
                  192: row.ljust(320, b"\xff"), 222+21+44: name}
         good = container(saved=saved, model=previous)
         torn = bytearray(container(seq=8, model=previous))
@@ -113,7 +113,7 @@ class Migration(unittest.TestCase):
         self.assertEqual(self.run_import().returncode, 0)
         added = b"".join(struct.pack(">4H", 2, ch, ch, 0) for ch in range(4,8))
         actual = decode(self.new.read_bytes())
-        self.assertEqual(actual, {61:small, 160:row.ljust(64,b"\xff"),
+        self.assertEqual(actual, {61:small, 94:bytes.fromhex("0205022002006000"), 160:row.ljust(64,b"\xff"),
                                   192:(row+added).ljust(320,b"\xff"), 222+21+56:name})
         self.assertEqual(self.run_import().returncode, 0)
         self.assertEqual(old.stat().st_ino, inode)

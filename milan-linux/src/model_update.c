@@ -151,6 +151,14 @@ static void carry(const struct model_update_target *t, uint8_t *out, unsigned gr
 		goto drop;
 	}
 	memcpy(payload, p, len < r.plen ? len : r.plen);
+	// The last two predecessor talkers had a single fixed four-channel
+	// format. The same descriptors now have one eight-channel format.
+	// Listener formats remain controller-selectable and carry verbatim.
+	if (group == NVM_G_FMTO && (index == 2 || index == 3)) {
+		const uint8_t previous[] = {2,5,2,32,1,0,96,0};
+		if (r.plen == sizeof previous && !memcmp(payload, previous, sizeof previous))
+			payload[4] = 2;
+	}
 	if (group == NVM_G_MAPI || group == NVM_G_MAPO) extend_map(payload,r.plen,index,group,out);
 	if (t->state->apply(t->state->ctx, group, r.index, payload, r.plen) != NVM_APPLIED) {
 		why = "value invalid in new model";
