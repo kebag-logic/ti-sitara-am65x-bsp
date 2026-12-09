@@ -1,13 +1,14 @@
 # Changelog
 
-## 3.96.38
+## 3.96.39
 
 - Re-admit the Ethernet port after an administrative restart, so it recovers without a reboot.
 - Announce the entity as soon as the link returns, then repeat the announcement so a late far side still sees it.
 - Never relay USB management traffic addressed to the board itself onto the Ethernet port.
 - Keep the AVB services running when the link is toggled rapidly.
 - Reset the gPTP lock status on every grandmaster change, so it is reported only after the clock has settled on the new grandmaster.
-- Derive the USB device revision from the image version. Hosts see revision 96.38.
+- Derive the USB device revision from the image version. Hosts see revision 96.39.
+- Kernel version string carries the neutral build identity.
 
 ## 3.96.34
 
