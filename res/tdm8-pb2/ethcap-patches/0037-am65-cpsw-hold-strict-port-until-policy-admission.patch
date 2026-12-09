@@ -160,7 +160,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  
  	am65_cpsw_destroy_txqs(common);
  	am65_cpsw_destroy_rxqs(common, false);
-@@ -1556,7 +1640,14 @@
+@@ -1556,7 +1640,19 @@
  	struct am65_cpsw_port *port = am65_ndev_to_port(ndev);
  	int ret;
  
@@ -170,13 +170,18 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
 +		port->phylink_started = false;
 +	}
 +	netif_addr_lock_bh(ndev);
++	/* Closing an admitted port outside suspend: the next open asks
++	 * userspace to admit again. Cleared only by a successful admission.
++	 */
++	if (port->avb_rules && !port->avb_fault && !port->avb_resume)
++		port->avb_readmit = true;
 +	port->avb_rules = 0;
 +	port->avb_fault = false;
 +	netif_addr_unlock_bh(ndev);
- 
+
  	netif_tx_stop_all_queues(ndev);
  
-@@ -1594,6 +1685,105 @@
+@@ -1594,6 +1690,107 @@
  	return true;
  }
  
@@ -249,8 +254,10 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
 +			    !cpsw_ale_ethertype_at(port->common->ale, r->ale_idx, r->proto))
 +				ret = -EINVAL;
 +		}
-+		if (!ret)
++		if (!ret) {
 +			port->avb_rules = expected;
++			port->avb_readmit = false;
++		}
 +	}
 +	netif_addr_unlock_bh(ndev);
 +
@@ -282,7 +289,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  static int am65_cpsw_nuss_ndo_slave_open(struct net_device *ndev)
  {
  	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
-@@ -1684,7 +1874,16 @@
+@@ -1684,7 +1881,28 @@
  	/* restore vlan configurations */
  	vlan_for_each(ndev, cpsw_restore_vlans, port);
  
@@ -293,6 +300,18 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
 +		netif_carrier_off(ndev);
 +		cpsw_ale_control_set(common->ale, port->port_id,
 +				     ALE_PORT_STATE, ALE_PORT_STATE_DISABLE);
++		/* Boot, ifup and PM resume admit their own opens. A plain
++		 * reopen (ip link set up) after an admitted close raises the
++		 * same event as PM resume, which raises its own once the ALE
++		 * is restored.
++		 */
++		if (port->avb_readmit && !port->avb_resume) {
++			char id[32];
++			char *env[] = { id, NULL };
++
++			snprintf(id, sizeof(id), "AVB_OPEN_ID=%u", port->avb_open_id);
++			kobject_uevent_env(&ndev->dev.kobj, KOBJ_CHANGE, env);
++		}
 +	} else {
 +		phylink_start(port->slave.phylink);
 +		port->phylink_started = true;
@@ -300,7 +319,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  
  	return 0;
  
-@@ -2971,7 +3170,7 @@
+@@ -2971,7 +3189,7 @@
  	 * 128k frames/s hung a board (a watchdog reset with nothing in the kernel log). Receive (and transmit through
  	 * the host port) pause for the few milliseconds of the restart; the link stays up.
  	 */
@@ -309,7 +328,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  	usleep_range(1000, 2000);
  	am65_cpsw_destroy_rxqs(common, true);
  }
-@@ -2985,7 +3184,7 @@
+@@ -2985,7 +3203,7 @@
  	if (ret)
  		return ret;	/* the host port stays blocked: no frame for a channel that is not there */
  
@@ -318,7 +337,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  
  	/* an IRQ that fired while its NAPI was off left itself disabled: the NAPI's next poll enables it again */
  	local_bh_disable();
-@@ -3054,6 +3253,22 @@
+@@ -3054,6 +3272,22 @@
  	}
  }
  
@@ -341,7 +360,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  static int am65_cpsw_xsk_pool_enable(struct net_device *ndev,
  				     struct xsk_buff_pool *pool, u16 qid)
  {
-@@ -3112,7 +3327,7 @@
+@@ -3112,7 +3346,7 @@
  	netdev_err(ndev, "AF_XDP zero-copy receive on RX flow %u failed to start: %d\n", qid, ret);
  	WRITE_ONCE(flow->xsk_pool, NULL);
  	flow->xsk_ndev = NULL;
@@ -350,7 +369,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  		netdev_err(ndev, "the RX channel did not start again\n");
  
  	if (tx)
-@@ -3152,7 +3367,7 @@
+@@ -3152,7 +3386,7 @@
  		flow->xsk_ndev = NULL;
  
  		if (running) {
@@ -359,7 +378,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  			if (ret)
  				netdev_err(ndev, "the RX channel did not start again after AF_XDP queue %u: %d\n",
  					   qid, ret);
-@@ -3382,7 +3597,10 @@
+@@ -3382,7 +3616,10 @@
  	int tmo;
  
  	/* disable forwarding */
@@ -370,7 +389,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  
  	cpsw_sl_ctl_set(port->slave.mac_sl, CPSW_SL_CTL_CMD_IDLE);
  
-@@ -3435,13 +3653,28 @@
+@@ -3435,13 +3672,28 @@
  	if (tx_pause)
  		mac_control |= CPSW_SL_CTL_RX_FLOW_EN;
  
@@ -400,7 +419,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  }
  
  static const struct phylink_mac_ops am65_cpsw_phylink_mac_ops = {
-@@ -4129,6 +4362,12 @@
+@@ -4129,6 +4381,12 @@
  	ndev_priv->msg_enable = AM65_CPSW_DEBUG;
  	mutex_init(&ndev_priv->mm_lock);
  	port->qos.link_speed = SPEED_UNKNOWN;
@@ -413,7 +432,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  	SET_NETDEV_DEV(port->ndev, dev);
  	device_set_node(&port->ndev->dev, of_fwnode_handle(port->slave.port_np));
  
-@@ -5166,6 +5405,7 @@
+@@ -5166,6 +5424,7 @@
  		netif_device_detach(ndev);
  		if (netif_running(ndev)) {
  			rtnl_lock();
@@ -421,7 +440,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  			ret = am65_cpsw_nuss_ndo_slave_stop(ndev);
  			rtnl_unlock();
  			if (ret < 0) {
-@@ -5231,6 +5471,17 @@
+@@ -5231,6 +5490,17 @@
  
  	writel(host_p->vid_context, host_p->port_base + AM65_CPSW_PORT_VLAN_REG_OFFSET);
  	cpsw_ale_restore(common->ale, common->ale_context);
@@ -441,7 +460,7 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
  }
 --- a/drivers/net/ethernet/ti/am65-cpsw-nuss.h
 +++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.h
-@@ -56,6 +56,15 @@
+@@ -56,6 +56,16 @@
  	void __iomem			*stat_base;
  	void __iomem			*fetch_ram_base;
  	bool				disabled;
@@ -452,12 +471,13 @@ replay, and apply and read back CBS before enabling the MAC at link-up.
 +	bool				phylink_started;
 +	bool				avb_fault;
 +	bool				avb_resume;
++	bool				avb_readmit;
 +	u32				avb_rules;
 +	u32				avb_open_id;
  	struct am65_cpsw_slave_data	slave;
  	bool				tx_ts_enabled;
  	enum hwtstamp_rx_filters	rx_ts_filter;
-@@ -203,6 +212,10 @@
+@@ -203,6 +213,10 @@
  };
  
  struct am65_cpsw_common {

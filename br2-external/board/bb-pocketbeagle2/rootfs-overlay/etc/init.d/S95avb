@@ -8,6 +8,10 @@
 # USB gadget. rcS runs all scripts even after a failure. Keep the outcome
 # until the ordinary start so neither ifup nor S95 retries a failed policy.
 BOOT_STATE=/run/avb.boot
+# Beside it: S95avb stop's marker (the port was closed on purpose; the
+# next admission clears it) and the runtime admission lock.
+STOPPED=${BOOT_STATE%/*}/avb.stopped
+ADMIT_LOCK=${BOOT_STATE%/*}/avb.admit
 
 ENV_FILE=/etc/avb/avb.env
 AVB_INTERFACE=eth0
@@ -92,7 +96,7 @@ admit_port() {
 		echo "S95avb: NAPI threads not placed: no AVB stack" >&2
 		return 1
 	}
-	check_port && /usr/sbin/avb-shaper.sh admit "$open_id"
+	check_port && /usr/sbin/avb-shaper.sh admit "$open_id" && rm -f "$STOPPED"
 }
 
 prepare_boot() {
@@ -151,6 +155,7 @@ stop() {
 	stack stop
 	/usr/sbin/avb-gptp.sh stop
 	# Closing the gated MAC revokes admission before removing live policy.
+	: > "$STOPPED"
 	[ ! -e "/sys/class/net/$AVB_INTERFACE/avb_policy" ] || ip link set "$AVB_INTERFACE" down || return 1
 	ip link set "$AVB_INTERFACE" allmulticast off
 	/usr/sbin/avb-prio.sh stop
@@ -257,20 +262,59 @@ complete_ifup() {
 }
 
 resume_port() {
-	# PM reopened this netdev held. Refresh PHY policy and place the new
+	# PM resume, or a plain reopen (ip link set up) of a port that was
+	# admitted, left this netdev held. Refresh PHY policy and place the new
 	# IRQ/NAPI instances without requesting another administrative open.
+	# The admission lock is held: an ifup or start that opened the port
+	# has finished and admitted it, or failed and closed it.
+	[ ! -e "$STOPPED" ] || return 0
+	IFS= read -r flags < "/sys/class/net/$AVB_INTERFACE/flags" || return 1
+	[ $((flags & 1)) -ne 0 ] || return 0
 	IFS= read -r open_id < "/sys/class/net/$AVB_INTERFACE/avb_open_id" || return 1
 	[ "${AVB_OPEN_ID:-}" = "$open_id" ] || return 0
 	/usr/sbin/avb-shaper.sh admitted && return 0
-	/usr/sbin/avb-irq.sh pin && /usr/sbin/avb-shaper.sh resume-phy && admit_port
+	/usr/sbin/avb-irq.sh pin && /usr/sbin/avb-shaper.sh resume-phy && admit_port && return 0
+	# A close or a reopen that landed during this admission makes its
+	# failure stale: a closed port has nothing to admit, and a reopen holds
+	# the port again under a new open ID and raises its own event, queued
+	# behind this one, which admits it. Only a failure for the open this
+	# event names, still up, is a refusal.
+	! open_current
 }
+
+# The port is up and its open is still the one AVB_OPEN_ID names.
+open_current() {
+	IFS= read -r flags < "/sys/class/net/$AVB_INTERFACE/flags" || return 1
+	[ $((flags & 1)) -ne 0 ] || return 1
+	IFS= read -r open_id < "/sys/class/net/$AVB_INTERFACE/avb_open_id" || return 1
+	[ "${AVB_OPEN_ID:-}" = "$open_id" ]
+}
+
+# Runtime paths that open, admit or close the port take one lock, so a
+# re-admission request waits for an ifup or start in flight. The lock is
+# held by flock itself (-o), never by the daemons start leaves running.
+case "$1" in
+prepare-ifup|complete-ifup|abort-ifup|resume-port|start|stop|restart)
+	if [ -z "${AVB_ADMIT_LOCKED:-}" ]; then
+		export AVB_ADMIT_LOCKED=1
+		exec /usr/bin/flock -o "$ADMIT_LOCK" sh "$0" "$@"
+	fi ;;
+esac
 
 case "$1" in
 prepare-boot) prepare_boot ;;
 prepare-ifup) prepare_ifup ;;
 complete-ifup) complete_ifup ;;
 abort-ifup) record_if_booting failed; port_failed ;;
-resume-port) resume_port || { nostack "resume placement or policy failed"; port_failed; } ;;
+# A refused re-admission takes the port down, as a refused open does, and
+# leaves the stack running: the daemons ride out a closed port as they ride
+# out any link loss, and the next ip link set up asks again. Stopping them
+# here would leave a later admitted open with no stack.
+resume-port)
+	resume_port || {
+		logger -t S95avb -p daemon.err "resume placement or policy failed: port taken down, stack kept" 2>/dev/null
+		port_failed
+	} ;;
 admit-early)
 	[ "$(cat "$BOOT_STATE" 2>/dev/null)" = prepared ] &&
 		[ "$(cat "${AVB_RUN_DIR:-/run/avb}/relay" 2>/dev/null)" = placed ] &&

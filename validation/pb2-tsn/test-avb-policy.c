@@ -28,6 +28,8 @@ struct am65_cpsw_common {
 	int ale, rx_ch_num_flows;
 	struct am65_cpsw_port *avb_host_owner;
 	bool avb_dma_ready, avb_wire_ready;
+	int port_num;
+	struct am65_cpsw_port *ports;
 };
 struct am65_cpsw_port {
 	struct net_device *ndev;
@@ -41,7 +43,7 @@ struct am65_cpsw_port {
 		} mqprio;
 	} qos;
 	unsigned avb_rules, avb_open_id, port_id;
-	bool avb_gated, avb_fault, phylink_started;
+	bool avb_gated, avb_fault, phylink_started, avb_resume, avb_readmit;
 };
 struct net_device {
 	struct am65_cpsw_port *port;
@@ -91,6 +93,12 @@ static int phy_modify(struct phy_device *p, int reg, int mask, int set)
 
 static int exhausted_proto = -1;
 static unsigned starts;
+/* Count re-admission requests (81-avb-resume.rules) and keep the last one. */
+static unsigned uevents;
+static char uevent_env[32];
+#define KOBJ_CHANGE 2
+#define kobject_uevent_env(kobj, action, env) \
+	((void)(action), ++uevents, snprintf(uevent_env, sizeof(uevent_env), "%s", (env)[0]))
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 #define WRITE_ONCE(v,x) ((v) = (x))
 #define BIT(n) (1U << (n))
@@ -180,6 +188,7 @@ int main(void)
 	am65_cpsw_host_dma_ready(&common, true);
 	port.qos.mqprio.cbs_tcs = BIT(3);
 	open_tail(&net);
+	assert(!uevents); /* the first open after probe is admitted by boot or ifup */
 #ifdef TEST_PHY_AN
 	/* Program the final advertisement on the attached, isolated PHY. */
 	phy.bmcr = BMCR_ISOLATE;
@@ -217,8 +226,10 @@ int main(void)
 	assert(common.steer[16].flow == 5 && am65_cpsw_active_rules(&common) == 0x7f8000);
 	am65_cpsw_steer_sync(&port);
 	expect_frame_delivery(true);
+	/* ip link set down; up: the reopen stays held and asks for admission. */
 	close_port(&net);
 	open_tail(&net);
+	assert(uevents == 1 && !strcmp(uevent_env, "AVB_OPEN_ID=2"));
 	expect_frame_delivery(false);
 	assert(!port.avb_rules && !port.phylink_started);
 	assert(avb_policy_store(&dev, NULL, policy, sizeof(policy)) == -ESTALE);
@@ -227,7 +238,7 @@ int main(void)
 	expect_frame_delivery(false);
 	assert(avb_policy_store(&dev, NULL, policy, sizeof(policy)) == sizeof(policy));
 	expect_frame_delivery(true);
-	assert(starts == 2);
+	assert(starts == 2 && !port.avb_readmit);
 	am65_cpsw_host_dma_ready(&common, false);
 	resolve(&net, 1000);
 	assert(!host_forwarding);
@@ -241,6 +252,7 @@ int main(void)
 	 */
 	close_port(&net);
 	open_tail(&net);
+	assert(uevents == 1); /* a faulted port is not offered again */
 	policy[0] = '3';
 	exhausted_proto = -1;
 	assert(avb_policy_store(&dev, NULL, policy, sizeof(policy)) == sizeof(policy));
@@ -260,8 +272,31 @@ int main(void)
 	resolve(&net, 1000);
 	assert(port.avb_fault && !host_forwarding && !forwarding && !gmii && !awake);
 	expect_frame_delivery(false);
+	/* PM: the open during resume stays silent; resume raises one event. */
+	close_port(&net);
+	open_tail(&net);
+	cbs_ok = true;
+	policy[0] = '4';
+	assert(avb_policy_store(&dev, NULL, policy, sizeof(policy)) == sizeof(policy));
+	suspend_mark(&port);
+	close_port(&net);
+	open_tail(&net);
+	assert(uevents == 1);
+	common.port_num = 1;
+	common.ports = &port;
+	resume_tail(&common);
+	assert(uevents == 2 && !strcmp(uevent_env, "AVB_OPEN_ID=5") && !port.avb_resume);
+	policy[0] = '5';
+	assert(avb_policy_store(&dev, NULL, policy, sizeof(policy)) == sizeof(policy));
+	/* A second flap before userspace admitted the first asks again. */
+	close_port(&net);
+	open_tail(&net);
+	close_port(&net);
+	open_tail(&net);
+	assert(uevents == 4 && !strcmp(uevent_env, "AVB_OPEN_ID=7") && port.avb_readmit);
 #ifdef TEST_PHY_AN
 	puts("PASS copper AN before filters, zero modeled ingress/direct egress until admission, no second BMCR restart");
 #endif
 	puts("PASS open held, ALE allocation refusal, instant 1G resolution, one admission, replay loss and CBS refusal");
+	puts("PASS reopen after admitted close requests admission once per open; boot, fault and PM reopen do not");
 }

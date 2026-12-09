@@ -1,0 +1,93 @@
+adp: advertise at the link-up transition and repeat it for 6 s
+
+--- a/third_party/tsn-c-stack/include/adp.h
++++ b/third_party/tsn-c-stack/include/adp.h
+@@ -85,6 +85,16 @@
+ #define ADP_ADVERTISE_MS 5000u          // Milan v1.2 Table 5.50
+ #define ADP_DELAY_MAX_MS 4000u          // Milan v1.2 Table 5.50
+ #define ADP_DELAY_STARTUP_MAX_MS 2000u  // Milan v1.2 5.6.3.5.2
++// The link-up announcement (IEEE 1722.1-2021 Figure 6-3, LINK_STATE_CHANGE)
++// is repeated: ADP_LINK_BURST_FRAMES ENTITY_AVAILABLEs, ADP_LINK_BURST_MS
++// apart, before the periodic schedule resumes. The local carrier can rise
++// seconds before the far side passes frames (an inline tap or a media
++// converter regenerates the link on its own), and a single announcement made
++// at the local transition is then lost. Thirteen frames 500 ms apart cover a
++// far side up to 6 s late with at most 500 ms from its return to the first
++// ENTITY_AVAILABLE it sees: 2 frames/s for 6 s, against one per 5 to 9 s.
++#define ADP_LINK_BURST_FRAMES 13u
++#define ADP_LINK_BURST_MS 500u
+ #define ADP_DEPARTING_OWED_MAX 2u
+ 
+ // IEEE 1722.1-2021 Table 6-1
+@@ -174,6 +184,7 @@
+ 	uint32_t rng;
+ 
+ 	bool available_owed;
++	uint8_t burst_left;                 // link-up ENTITY_AVAILABLEs still to send
+ 	uint32_t departing_owed;
+ 	uint32_t departing_index;
+ 
+--- a/third_party/tsn-c-stack/src/adp.c
++++ b/third_party/tsn-c-stack/src/adp.c
+@@ -94,6 +94,8 @@
+ 	return x ^ (x >> 16);
+ }
+ 
++static void advertise(struct adp *a);
++
+ // Milan v1.2 5.6.3.5.2; Milan v1.2 5.6.3.5.3
+ // IEEE 1722.1-2021 6.2.4.2.2
+ static void leave_down(struct adp *a, enum adp_draw kind)
+@@ -106,7 +108,16 @@
+ 	uint32_t id = (uint32_t)e->entity_id ^ (uint32_t)(e->entity_id >> 32);
+ 	uint32_t x = mix(mix(a->rng ^ sum) ^ id ^ ((uint32_t)a->interface << 24));
+ 	a->rng = x != 0u ? x : 1u;
+-	enter_delay(a, kind);
++	a->burst_left = ADP_LINK_BURST_FRAMES;
++	if (kind == ADP_DRAW_STARTUP) {
++		enter_delay(a, kind);                                   // Milan v1.2 5.6.3.5.2
++		return;
++	}
++	// IEEE 1722.1-2021 Figure 6-3: LINK_STATE_CHANGE sets doAdvertise when
++	// the link comes up, so the interface advertises at the transition
++	// instead of after a 0 to 4 s draw. The repeats follow from advertise().
++	a->state = ADP_STATE_DELAY;
++	advertise(a);
+ }
+ 
+ void adp_build(const struct adp *a, uint8_t message_type, uint32_t available_index, uint8_t *frame)
+@@ -185,6 +196,18 @@
+ 	}
+ 	a->available_owed = false;
+ 	a->available_index++;                                           // IEEE 1722.1-2021 6.2.2.15
++	// The link-up burst (ADP_LINK_BURST_FRAMES): the next frame follows
++	// ADP_LINK_BURST_MS later from DELAY, where a DISCOVER or a grandmaster
++	// change needs nothing more, since an advertisement is already due. The
++	// last frame of the burst enters WAITING, and the periodic schedule
++	// (5.6.3.5.9, 5.6.3.5.5) is unchanged from there.
++	if (a->burst_left > 1u) {
++		a->burst_left--;
++		timer_start(a, ADP_TIMER_DELAY, ADP_LINK_BURST_MS);
++		a->state = ADP_STATE_DELAY;
++		return;
++	}
++	a->burst_left = 0u;
+ 	timer_start(a, ADP_TIMER_ADVERTISE, ADP_ADVERTISE_MS);
+ 	a->state = ADP_STATE_WAITING;
+ }
+@@ -223,6 +246,7 @@
+ 	uint32_t index = a->available_index;
+ 	a->available_index = 0;
+ 	a->available_owed = false;
++	a->burst_left = 0u;
+ 	a->state = ADP_STATE_DOWN;
+ 	if (a->departing_owed == 0u) {
+ 		a->departing_index = index;
+@@ -288,6 +312,7 @@
+ 	if (a->state != ADP_STATE_DOWN) {
+ 		timer_stop(a);                                          // Milan v1.2 5.6.3.5.6 / 5.6.3.5.10
+ 		a->available_owed = false;
++		a->burst_left = 0u;
+ 		a->state = ADP_STATE_DOWN;
+ 	}
+ }

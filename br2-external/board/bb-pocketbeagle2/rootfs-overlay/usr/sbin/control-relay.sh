@@ -91,6 +91,12 @@ start() {
     trap 'stop' EXIT
     trap 'exit 1' HUP INT TERM
     nft -f "$RULES"
+    # The board's own addresses: frames to them are never relayed
+    # (control-relay.nft, set board). Read once here; neither MAC changes
+    # while the relay runs.
+    for dev in eth0 usb0; do
+        nft add element bridge control_relay board "{ $(cat "/sys/class/net/$dev/address") }"
+    done
     ip link add cr-br type bridge stp_state 0 mcast_snooping 0
     ip link add cr-eth type veth peer name cr-e
     ip link add cr-usb type veth peer name cr-u

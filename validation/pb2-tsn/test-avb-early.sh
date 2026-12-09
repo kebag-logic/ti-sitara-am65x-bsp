@@ -97,6 +97,7 @@ echo "PASS early/late admission, failed ifup, service unwind and management port
 # Revalidate the queue IDs of this PM open. Ignore a delayed event from
 # the prior open and keep a refused placement closed.
 reset_boot
+echo 0x1003 > "$t/sys/class/net/eth0/flags" # PM and a plain reopen keep IFF_UP
 AVB_OPEN_ID=0 "$t/etc/init.d/S95avb" resume-port
 [ ! -s "$TRACE" ]
 AVB_OPEN_ID=1 "$t/etc/init.d/S95avb" resume-port
@@ -107,4 +108,14 @@ reset_boot
 export AVB_OPEN_ID=1 FAIL_CALL='avb-irq.sh napi'
 reject "$t/etc/init.d/S95avb" resume-port
 [ "$(cat "$TRACE.gate")" = held ]
+# S95avb stop closed the port on purpose, or the port is down again.
+reset_boot
+: > "$t/run/avb.stopped"
+"$t/etc/init.d/S95avb" resume-port
+[ ! -s "$TRACE" ] && [ "$(cat "$TRACE.gate")" = held ]
+rm -f "$t/run/avb.stopped"
+echo 0x1002 > "$t/sys/class/net/eth0/flags"
+"$t/etc/init.d/S95avb" resume-port
+[ ! -s "$TRACE" ] && [ "$(cat "$TRACE.gate")" = held ]
 echo "PASS PM event, stale open ID and refused PM placement"
+echo "PASS no re-admission after S95avb stop or for a port closed again"
