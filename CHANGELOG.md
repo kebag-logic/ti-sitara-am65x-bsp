@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.96.40
+
+- Bring the Ethernet link back sooner after an AVB service restart: the PHY trains while the traffic filters are installed, as at boot.
+- Derive the USB device revision from the image version. Hosts see revision 96.40.
+
 ## 3.96.39
 
 - Re-admit the Ethernet port after an administrative restart, so it recovers without a reboot.
