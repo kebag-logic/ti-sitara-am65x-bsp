@@ -1,0 +1,8 @@
+# The Buildroot revision every PocketBeagle 2 root file system is built from
+# (upstream branch 2026.08.x). KEY=VALUE, readable by sh and make. fetch.sh
+# checks it out next to the BSP, and the reproducible PocketBeagle 2 build
+# (br2-external/external.mk) refuses any other revision. Moving the pin is a
+# reviewed change: every package in the image is rebuilt.
+BUILDROOT_REPO=https://gitlab.com/buildroot.org/buildroot.git
+BUILDROOT_BRANCH=2026.08.x
+BUILDROOT_REV=55f6fe7511fdc6b6254c747b07087189b712dbe7

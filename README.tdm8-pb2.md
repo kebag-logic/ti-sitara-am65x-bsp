@@ -643,7 +643,7 @@ Not done here: the pinned tag is what this BSP has been built and documented aga
 
 *Needs:* network access and `git`. *Produces:* `ti-linux-firmware/`,
 `optee_os/`, `u-boot-pb/`, `trusted-firmware-a/` and, next to the BSP,
-`../buildroot`. `linux/` is not cloned here: step 4's `fetch` phase does it, on
+`../buildroot` at the revision in `buildroot.pin`. `linux/` is not cloned here: step 4's `fetch` phase does it, on
 its own, into `linux/`.
 *Success:* those directories exist and are non-empty.
 
