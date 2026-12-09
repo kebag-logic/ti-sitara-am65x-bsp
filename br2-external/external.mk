@@ -39,4 +39,9 @@ define KL_LIBTOOL_NO_BUILD_RPATH
 endef
 $(foreach p,$(PACKAGES),$(if $(and $(filter target,$($(call UPPERCASE,$(p))_TYPE)),$(filter YES NO,$($(call UPPERCASE,$(p))_LIBTOOL_PATCH))),\
 	$(eval $(call UPPERCASE,$(p))_POST_CONFIGURE_HOOKS += KL_LIBTOOL_NO_BUILD_RPATH)))
+# The same with CMake: it links with the build tree's RPATH and empties it at
+# install, but the old string's bytes stay in the binary (fw_printenv). Linked
+# with the installed RPATH from the start instead.
+$(foreach p,$(PACKAGES),$(if $(and $(filter target,$($(call UPPERCASE,$(p))_TYPE)),$($(call UPPERCASE,$(p))_GENERATOR)),\
+	$(eval $(call UPPERCASE,$(p))_CONF_OPTS += -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON)))
 endif
