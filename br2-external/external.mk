@@ -12,3 +12,23 @@ define KL_USB_CATALOGUE_NAMES
 endef
 EUDEV_POST_PATCH_HOOKS += KL_USB_CATALOGUE_NAMES
 endif
+
+# Reproducible build (BR2_REPRODUCIBLE, bb_pocketbeagle2_avb_defconfig): the same
+# BSP commit gives the same root file system, byte for byte, in any directory.
+ifeq ($(BR2_REPRODUCIBLE),y)
+# Only with the Buildroot the BSP pins (buildroot.pin), unmodified.
+KL_BUILDROOT_REV := $(shell sed -n 's/^BUILDROOT_REV=//p' $(BR2_EXTERNAL_KL_AM62X_PATH)/../buildroot.pin)
+KL_BUILDROOT_HEAD := $(shell git -C $(TOPDIR) rev-parse -q --verify HEAD 2>/dev/null)
+ifneq ($(KL_BUILDROOT_HEAD),$(KL_BUILDROOT_REV))
+$(error Buildroot in $(TOPDIR) is at "$(KL_BUILDROOT_HEAD)", not at $(KL_BUILDROOT_REV) as buildroot.pin requires)
+endif
+ifneq ($(shell git -C $(TOPDIR) status --porcelain --untracked-files=no),)
+$(error Buildroot in $(TOPDIR) has local changes: the build would not be the pinned one)
+endif
+# Every date in the image is the BSP commit's, as the kernel's
+# KBUILD_BUILD_TIMESTAMP is (build-tdm8-uac2-pb2.sh), rather than Buildroot's
+# own commit date. One set in the environment wins.
+ifneq ($(origin SOURCE_DATE_EPOCH),environment)
+SOURCE_DATE_EPOCH := $(or $(shell git -C $(BR2_EXTERNAL_KL_AM62X_PATH) log -1 --format=%ct 2>/dev/null),$(SOURCE_DATE_EPOCH))
+endif
+endif

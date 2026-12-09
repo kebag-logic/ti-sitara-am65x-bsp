@@ -154,7 +154,14 @@ CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=kebag-logic
 export KBUILD_BUILD_TIMESTAMP="$(git -C "$HERE" show -s --format=%cD HEAD)"
 export KBUILD_BUILD_VERSION=1
-M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= "$@"; }
+# The same date for the bundle (its tar and squashfs) and the SD card: a rebuild
+# of this commit gives the same bytes. Buildroot's is the same (external.mk).
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$HERE" show -s --format=%ct HEAD)}"
+# The tree's path stays out of the objects' debug information, which the
+# kernel's and the modules' GNU build IDs hash: any checkout builds the same.
+KPREFIXMAP="-ffile-prefix-map=$KSRC=."
+M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= \
+	KCFLAGS="$KPREFIXMAP" KAFLAGS="$KPREFIXMAP" "$@"; }
 
 fetch() {
 	[ -f "$KSRC/Makefile" ] || git clone --depth 1 --branch "$KVER" \
@@ -822,7 +829,7 @@ bundle() {
 	export -f ab_slot_tree
 	export HERE KSRC OUTDIR STAGE CROSS DTB_NAME DTB_ASYNC_NAME DTB_STOCK DTB_ETHCAP_NAME
 	fakeroot -- bash -c '
-		set -e
+		set -e -o pipefail
 		ab_slot_tree "$1/slot" "$2" "$3"
 		if [ -n "$4" ]; then
 			cp -a "$4"/. "$1/slot"/
@@ -833,7 +840,10 @@ bundle() {
 		fi
 		sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$1/slot/boot/$DTB_ETHCAP_NAME.dtb"
 		python3 "$HERE/tools/version.py" stamp --target "$1/slot"
-		tar -C "$1/slot" --numeric-owner -czf "$1/content/rootfs.tar.gz" .
+		# reproducible archive: name order, one date (SOURCE_DATE_EPOCH), and
+		# no name or date in the gzip header
+		tar -C "$1/slot" --numeric-owner --sort=name --mtime="@$SOURCE_DATE_EPOCH" -cf - . |
+			gzip -n > "$1/content/rootfs.tar.gz"
 	' _ "$w" "$rel" "$roottar" "${ROOT_OVERLAY:-}"
 
 	# A kernel whose command line names its slot (PB2_CMDLINE_SLOT) boots
