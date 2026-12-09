@@ -31,4 +31,12 @@ endif
 ifneq ($(origin SOURCE_DATE_EPOCH),environment)
 SOURCE_DATE_EPOCH := $(or $(shell git -C $(BR2_EXTERNAL_KL_AM62X_PATH) log -1 --format=%ct 2>/dev/null),$(SOURCE_DATE_EPOCH))
 endif
+# No directory of the output tree in the RPATH libtool links into a target
+# binary: fix-rpath would blank it, but its length would stay in the binary
+# (board/common/libtool-no-build-rpath.py). Every target autotools package.
+define KL_LIBTOOL_NO_BUILD_RPATH
+	python3 $(BR2_EXTERNAL_KL_AM62X_PATH)/board/common/libtool-no-build-rpath.py $(@D) $(BASE_DIR)
+endef
+$(foreach p,$(PACKAGES),$(if $(and $(filter target,$($(call UPPERCASE,$(p))_TYPE)),$(filter YES NO,$($(call UPPERCASE,$(p))_LIBTOOL_PATCH))),\
+	$(eval $(call UPPERCASE,$(p))_POST_CONFIGURE_HOOKS += KL_LIBTOOL_NO_BUILD_RPATH)))
 endif
