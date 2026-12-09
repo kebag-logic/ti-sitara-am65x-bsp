@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.96.42
+
+- Rebuild every file of the image, the bundle and the SD card byte for byte from the release tag, in any directory: Buildroot is pinned (`buildroot.pin`), and all build dates are the BSP commit's.
+- No functional change from 3.96.41. Hosts see USB device revision 96.42.
+
 ## 3.96.41
 
 - Report the grandmaster's frequency change after a takeover from the last 6 s of Sync messages, closer to the rate on the wire. The clock's own rate and time at the takeover are unchanged.
