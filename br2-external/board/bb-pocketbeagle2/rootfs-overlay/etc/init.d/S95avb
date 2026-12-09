@@ -62,11 +62,12 @@ prepare_queues() {
 	/usr/sbin/avb-shaper.sh queues
 }
 
+prio_start() {
+	[ "$AVB_PRIO" != yes ] || /usr/sbin/avb-prio.sh start
+}
+
 classify_port() {
-	prepare_queues || return 1
-	if [ "$AVB_PRIO" = yes ]; then
-		/usr/sbin/avb-prio.sh start || return 1
-	fi
+	prepare_queues && prio_start
 }
 
 port_failed() {
@@ -141,7 +142,13 @@ start() {
 		if [ -e "/sys/class/net/$AVB_INTERFACE/avb_policy" ] && /usr/sbin/avb-shaper.sh admitted; then
 			check_port && /usr/sbin/avb-irq.sh napi-verify
 		else
-			classify_port && attach_port && admit_port
+			# The same order as prepare_boot: the strict queues before
+			# the PHY attaches, then the RX steering while the PHY
+			# trains behind the held MAC. The link is then usually up
+			# when the port is admitted, so the carrier comes with
+			# admission instead of on the next 1 s PHY poll after it.
+			# admit_port verifies the queues and the steering first.
+			prepare_queues && attach_port && prio_start && admit_port
 		fi ;;
 	esac || { port_failed; return 1; }
 	if ! /usr/sbin/avb-gptp.sh start || ! stack start; then
