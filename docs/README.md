@@ -1,8 +1,20 @@
 # Documentation
 
-Commands assume the repository root unless a guide explicitly changes directory. Source paths in code spans remain relative to that root.
+Commands run from the repository root by default. Code span paths are relative to it.
 
-Historical guides retain prior measurements, limitations, and procedures. They do not establish the current state of any connected device.
+Historical guides keep prior measurements, limits and procedures. They do not show any connected device's current state.
+
+## Start here
+
+| You are | You want | Read |
+|---|---|---|
+| Integrator | build, invariants, porting to SK-AM62B-P1 | [Integrator guide](integrator/README.md) |
+| Manager | the release page and the live numbers | [Manager guide](manager/README.md) |
+| Developer | tracing, classic issues, offline tests | [Developer guide](developer/README.md) |
+| Anyone | what went wrong and how it was fixed | [Findings](findings/README.md) |
+| Anyone | the projects this BSP builds on | [Related projects](related-projects.md) |
+
+Each guide links back to the pages below. Diagram sources sit in [diagrams](diagrams/render.sh).
 
 ## Current release
 
@@ -53,15 +65,17 @@ Historical guides retain prior measurements, limitations, and procedures. They d
 
 ## Known gaps
 
-- The historical guides disagree about deployed kernels, console ports, and firmware-update readiness. Verify configuration and recovery paths before applying their commands.
-- The AVB guide describes unsigned GP artifacts; the silicon guide records signed artifacts in practice. Follow the artifact checks in the silicon guide.
-- The Buildroot overview describes two boards; the repository also contains PocketBeagle 2 configuration. Its board guide supplies that build sequence.
-- `fetch.sh` contains a malformed `LINUX_REPO` assignment (a space after `=`) and empty `K3_IMG_GEN_PATH`, `LINUX_PATH`, and `SNAGBOOT_PATH` clone destinations. Inspect its source setup before running it; board guides also provide individual clone commands.
-- Version and release claims are retained as historical records. This documentation change does not rebuild images or revalidate hardware results.
-- Connection identifiers use `TARGET`, `JUMP_HOST`, `CONSOLE_HOST`, `ADDRESS`, and similar placeholders. Configure them locally before using any example.
-- Distinct endpoints in one example get distinct labels, such as `CAP_ADDRESS`, `ETH1_ADDRESS`, and `USB0_ADDRESS`.
-- Tunables tables give each board's shipped value from its tracked `tdm8.env`; address rows name that file instead of repeating the address.
+| Area | Gap | What to do |
+|---|---|---|
+| Historical guides | they disagree on kernels, console ports and firmware-update readiness | verify configuration and recovery paths first |
+| AVB guide | it describes unsigned GP artifacts; the silicon guide records signed ones | follow the silicon guide's artifact checks |
+| Buildroot overview | it describes two boards; PocketBeagle 2 configuration also exists | use the PocketBeagle 2 board guide's build sequence |
+| `fetch.sh` | malformed `LINUX_REPO` (a space after `=`); empty `K3_IMG_GEN_PATH`, `LINUX_PATH`, `SNAGBOOT_PATH` | inspect it first, or use the board guides' clone commands |
+| Version claims | kept as historical records; no image rebuilt, no hardware revalidated | treat them as history |
+| Connection names | `TARGET`, `JUMP_HOST`, `CONSOLE_HOST`, `ADDRESS` and similar placeholders | set them locally |
+| Endpoint labels | distinct endpoints get distinct labels: `CAP_ADDRESS`, `ETH1_ADDRESS`, `USB0_ADDRESS` | keep them apart |
+| Tunables tables | values come from each board's tracked `tdm8.env`; address rows name that file | read the file for addresses |
 
-The SRAM illustration shows the AM64 SDK 08.00 R5 SPL SRAM layout, with an SDK 08.01 note on the TF-A relocation.
-
-It is historical reference material, not an AM62x memory-layout specification.
+| Illustration | Shows | Status |
+|---|---|---|
+| [SRAM layout](assets/sram_layout_R5.png) | AM64 SDK 08.00 R5 SPL SRAM, with an SDK 08.01 TF-A relocation note | historical; not an AM62x memory map |

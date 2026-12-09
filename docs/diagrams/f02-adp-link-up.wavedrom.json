@@ -1,0 +1,27 @@
+{
+ "signal": [
+  {
+   "name": "local carrier",
+   "wave": "0.1........."
+  },
+  {
+   "name": "far side passes frames",
+   "wave": "0....1......"
+  },
+  {},
+  {
+   "name": "ENTITY_AVAILABLE (before)",
+   "wave": "0..10.....10"
+  },
+  {
+   "name": "ENTITY_AVAILABLE (fixed)",
+   "wave": "0.1010101010"
+  }
+ ],
+ "head": {
+  "text": "Announcing at link-up"
+ },
+ "foot": {
+  "text": "Before: one frame into a dead wire. After: immediate, then a burst."
+ }
+}

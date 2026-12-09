@@ -1,0 +1,34 @@
+{
+ "signal": [
+  {
+   "name": "port",
+   "wave": "3.4..5.....",
+   "data": [
+    "SLAVE",
+    "DISABLED",
+    "SLAVE"
+   ]
+  },
+  {
+   "name": "grandmaster",
+   "wave": "3.4..5.....",
+   "data": [
+    "GM A",
+    "the board",
+    "GM B"
+   ]
+  },
+  {},
+  {
+   "name": "locked (before)",
+   "wave": "1......0.1."
+  },
+  {
+   "name": "locked (fixed)",
+   "wave": "1.0......1."
+  }
+ ],
+ "head": {
+  "text": "Link flap: lock must not survive the grandmaster"
+ }
+}

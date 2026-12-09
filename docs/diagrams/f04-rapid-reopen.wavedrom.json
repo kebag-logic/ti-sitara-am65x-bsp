@@ -1,0 +1,43 @@
+{
+ "signal": [
+  {
+   "name": "reopen (open ID)",
+   "wave": "3.4.5......",
+   "data": [
+    "1",
+    "2",
+    "3"
+   ]
+  },
+  {
+   "name": "resume-port 1",
+   "wave": "0.2.0......",
+   "data": [
+    "stale"
+   ]
+  },
+  {
+   "name": "resume-port 3",
+   "wave": "0....2.0...",
+   "data": [
+    "admits"
+   ]
+  },
+  {},
+  {
+   "name": "AVB services (before)",
+   "wave": "1...0......"
+  },
+  {
+   "name": "AVB services (fixed)",
+   "wave": "1.........."
+  },
+  {
+   "name": "port admitted",
+   "wave": "0......1..."
+  }
+ ],
+ "head": {
+  "text": "Rapid reopen: a superseded admission"
+ }
+}
