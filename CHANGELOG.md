@@ -26,7 +26,7 @@
 
 ## 3.96.21
 
-- Bound milan-ctrld's exit to its deadline and keep the journal writer's failures visible (SIGTERM follow-up).
+- Bound milan-ctrld's exit after SIGTERM to its deadline and keep the journal writer's failures visible.
 - Give the AEM entity the release as firmware_version, apply the owner's hostname before syslogd, and run milan-rx-filter best effort.
 - Keep each CPSW receive steering rule matching while the rx-mode update rewrites it (ethcap 0022).
 - Keep CPU 0 responsive under flood: TX NAPI threads by queue, best-effort NAPI time-shared, layout checked before any write (ethcap 0023).
@@ -36,10 +36,10 @@
 
 Known issues:
 
-- D04: the 3.96.11 talker ships; it fails 26 of 38 pacing scenarios. The fix moves to a later build.
-- D06: USB audio is not bit-exact under stress. Deferred to a later build.
-- Deferred: D02 gm-rate estimator, D05 AECP p99 under stress, D11, D13, D15, and the boot-time target under 15 s.
-- Farm harness: usb-entity-link-flap can fail on the host's 0.25 s USB probe under load; 3.96.11 fails it the same way.
+- The 3.96.11 talker ships; it fails 26 of 38 pacing scenarios. The fix moves to a later build.
+- USB audio is not bit-exact under stress. Deferred to a later build.
+- Deferred: the grandmaster-rate estimator, AECP p99 latency under stress, three further open issues, and the boot-time target under 15 s.
+- Board test harness: the USB entity link-flap test can fail on the host's 0.25 s USB probe under load; 3.96.11 fails it the same way.
 
 ## 3.96.11
 
@@ -55,17 +55,17 @@ Known issues:
 
 ## 3.96.8
 
-- Merge FIX-LOAD3967B isolation, evidence and harness fixes with FIX-BOARD3965 NTP, MAAP persistence and board checks. Demote FIFO helpers to checked SCHED_OTHER/nice10; test production entries; preserve assertions.
+- Merge the load-test isolation, evidence and harness fixes with the board fixes for NTP, MAAP persistence and board checks. Demote FIFO helpers to checked SCHED_OTHER/nice10; test production entries; preserve assertions.
 
 ## 3.96.7
 
 - Stop playout during backoff so intentional queue refill does not count as USB underruns; preserve genuine underrun accounting. Measure loop pitch over its complete observation interval.
 - Account for servo tuning application time when estimating the previous grandmaster rate, reset unusable Sync history, and floor the signed frequency-change encoding.
-- 3.96.6 was skipped and never shipped; this release combines FIX-FLAKE and FIX-GMCHANGE.
+- 3.96.6 was skipped and never shipped; this release combines the intermittent-failure fixes and the grandmaster-change fixes.
 
 ## 3.96.5
 
-- Derive the Kebag-Logic prototype model identity and USB serial prefix from entity.conf (owner 12-03 23:10); retain certification_version 0.0.0.0.
+- Derive the Kebag-Logic prototype model identity and USB serial prefix from entity.conf; retain certification_version 0.0.0.0.
 
 - Preserve live media fixture mappings when replacing NVM test publishers.
 - Read control-plane media snapshots without truncatable mappings, retaining the last complete sample and following replacement publishers safely.
@@ -99,9 +99,9 @@ Fixed local USB entity visibility without an Ethernet link and suppressed duplic
 
 Retains the build-time compiled-device-tree EEE policy check and corrected first-boot checker introduced in 3.96.0.
 
-Adds relay duplicate coverage and farm tests for no-link USB discovery, link flaps, reconnects under load, rapid toggles and concurrent streams.
+Adds relay duplicate coverage and board tests for no-link USB discovery, link flaps, reconnects under load, rapid toggles and concurrent streams.
 
-The farm harness also grades registration timing from captured wire events.
+The board test harness also grades registration timing from captured wire events.
 
 Public payloads retain generic first-boot identity and persistent SSH provisioning.
 
@@ -115,4 +115,4 @@ Board identity and SSH host keys are created at first boot and retained on the p
 
 USB host discovery requires an active Ethernet link. A fix is pending.
 
-The owner selected MAJOR 3 and MINOR 96 for this release. Subsequent build changes increment PATCH.
+The maintainers selected MAJOR 3 and MINOR 96 for this release. Subsequent build changes increment PATCH.
