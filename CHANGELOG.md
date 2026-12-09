@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.96.41
+
+- Report the grandmaster's frequency change after a takeover from the last 6 s of Sync messages, closer to the rate on the wire. The clock's own rate and time at the takeover are unchanged.
+- Build the gPTP daemon from the pinned fork revision with this tree's Buildroot recipe, so the release rebuilds bit for bit from its tag.
+- Hosts see USB device revision 96.41.
+
 ## 3.96.40
 
 - Bring the Ethernet link back sooner after an AVB service restart: the PHY trains while the traffic filters are installed, as at boot.
