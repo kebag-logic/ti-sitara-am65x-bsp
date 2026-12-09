@@ -665,6 +665,9 @@ ab_slot_tree() {
 
 	rm -rf "$dir/lib/modules/$rel"
 	cp -a "$STAGE/lib/modules/$rel" "$dir/lib/modules/"
+	# these point into the build host's kernel tree, as post-build.sh notes:
+	# dangling on target, and they would make the slot depend on the build path
+	rm -f "$dir/lib/modules/$rel/build" "$dir/lib/modules/$rel/source"
 }
 
 abcard() {
