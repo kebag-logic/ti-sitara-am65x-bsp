@@ -73,7 +73,7 @@ Take this line from the 3.96.39 page:
 
 | Source |
 |---|
-| [Release v3.96.39 page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39) |
+| [Latest release page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest) |
 | [Release notes template](../release-notes-template.md) |
 | [Versioning](../versioning.md) |
 | [Changelog](../../CHANGELOG.md) |

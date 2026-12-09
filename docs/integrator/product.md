@@ -27,7 +27,7 @@ See [USB entity visibility](../usb-entity-visibility.md).
 
 | Part | Value | Source |
 |---|---|---|
-| Board | BeagleBoard.org PocketBeagle 2 rev A1, AM6254 | [release v3.96.39](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39) |
+| Board | BeagleBoard.org PocketBeagle 2 rev A1, AM6254 | [latest release](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest) |
 | Processor | four Arm Cortex-A53 cores | [build script header](../../build-tdm8-uac2-pb2.sh#L11) |
 | Ethernet | Ethernet Cap rev B: DP83867 on CPSW3G port 2 | [ethcap device tree](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts#L3) |
 | Memory | 512 MiB | [defconfig comment](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L90) |
@@ -55,7 +55,7 @@ See [USB entity visibility](../usb-entity-visibility.md).
 
 | Source |
 |---|
-| [Release v3.96.39 page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39) |
+| [Latest release page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest) |
 | [milan-linux README](../../milan-linux/README.md) |
 | [Traffic priority](../traffic-priority.md) |
 | [Link policy](../link-policy.md) |

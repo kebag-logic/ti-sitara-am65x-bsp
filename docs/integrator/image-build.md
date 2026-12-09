@@ -91,7 +91,7 @@ Then ship the matching `keyring.pem` in the overlay.
 | `tools/version.py stamp` | writes `VERSION_ID` into `/etc/os-release` | [`version.py`](../../tools/version.py#L27), [`post-build.sh`](../../br2-external/board/bb-pocketbeagle2/post-build.sh#L120) |
 | `usb-bcd-device` | packs MINOR and PATCH as `0xMMPP` | [`usb-bcd-device`](../../br2-external/board/common/rootfs-overlay/usr/sbin/usb-bcd-device) |
 | The gadget script | writes it to `bcdDevice` | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L258) |
-| Hosts see | `0x9639` for 3.96.39 | [release v3.96.39](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39) |
+| Hosts see | `0x9639` for 3.96.39 | [latest release](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest) |
 
 A changed `bcdDevice` makes hosts reload the audio configuration.
 
@@ -103,4 +103,4 @@ A changed `bcdDevice` makes hosts reload the audio configuration.
 | [Boot flow](../build/boot-flow.md) |
 | [A/B updates and recovery design](../build/safe-update.md) |
 | [Owner provisioning](../owner-provisioning.md) |
-| [Release v3.96.39 page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39) |
+| [Latest release page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest) |

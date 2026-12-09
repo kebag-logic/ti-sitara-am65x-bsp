@@ -43,7 +43,7 @@ On port 1, pass `-v port=1` to `check-q8-regs.awk`.
 |---|---|---|---|---|
 | 16 | USB device revision | `lsusb -v -d 1d6b:0104` | `bcdDevice` matches `VERSION` | [Image build](image-build.md#version-to-usb-device-revision) |
 | 17 | 32 x 32 audio | the host's audio settings | 32 channels each way | [`AVB_USB_CHANNELS`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L145) |
-| 18 | Entity under 20 s | stopwatch from power-on to the entity in a controller app | every one of ten boots under 20 s | [release page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39), known issues |
+| 18 | Entity under 20 s | stopwatch from power-on to the entity in a controller app | every one of ten boots under 20 s | [release page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest), known issues |
 | 19 | Entity without a link | unplug Ethernet, refresh the controller | the entity stays listed | [USB entity visibility](../usb-entity-visibility.md) |
 
 ## Update path
@@ -61,4 +61,4 @@ On port 1, pass `-v port=1` to `check-q8-regs.awk`.
 | [Invariants](invariants.md) |
 | [Developer guide: classic issues](../developer/classic-issues.md) |
 | TI SPRUJ40F, *AM62x SK EVM User's Guide*: [PDF](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) |
-| [Release v3.96.39 page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39) |
+| [Latest release page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest) |
