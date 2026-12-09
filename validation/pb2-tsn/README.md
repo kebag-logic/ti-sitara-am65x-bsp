@@ -362,7 +362,8 @@ frames across both IP versions, all DSCPs, untagged and all eight PCPs. Its
 RX result is a model, not a hardware measurement; the board plan in
 `docs/traffic-priority.md` remains required.
 
-The early-boot fixtures include `test-avb-early.sh` for policy and service failures and
+The early-boot fixtures include `test-avb-early.sh` for policy and service failures,
+`test-avb-restart-min.sh` for the `S95avb restart` call order and its failures, and
 `test-avb-ifup.sh /path/to/pb2-patched-host-busybox` for both traffic directions, custom ifup and management IPv4.
 Run `python3 test-avb-policy.py PATCHED_KERNEL OUTPUT_DIRECTORY` for the CPSW admission and ALE allocation model.
 The egress fixture `samples/prio-q8-pass/filters-tc.txt` is the output of `tc filter show dev eth0 egress`
