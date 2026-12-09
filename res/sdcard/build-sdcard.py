@@ -9,6 +9,7 @@ import re
 import shutil
 import struct
 import subprocess
+import uuid
 import zlib
 
 HERE = Path(__file__).resolve().parent
@@ -86,6 +87,12 @@ def main():
     # fakeroot spans extraction and mke2fs -d, preserving numeric target owners.
     if os.geteuid() != 0:
         raise SystemExit("run under fakeroot (or as root)")
+    # Reproducible card: mtools and mke2fs date everything SOURCE_DATE_EPOCH,
+    # by default the BSP commit's date (the kernel's KBUILD_BUILD_TIMESTAMP).
+    if "SOURCE_DATE_EPOCH" not in os.environ:
+        os.environ["SOURCE_DATE_EPOCH"] = subprocess.run(
+            ["git", "-C", HERE, "log", "-1", "--format=%ct"],
+            check=True, capture_output=True, text=True).stdout.strip()
     work = args.work_dir.resolve()
     out = args.output_dir.resolve()
     work.mkdir(parents=True, exist_ok=False)
@@ -117,7 +124,10 @@ def main():
     with boot.open("wb") as stream:
         stream.truncate(parts[0]["size"] * 512)
     # mformat preserves the exact FAT sector count required by the K3 ROM.
-    run("mformat", "-i", boot, "-R", "6", "-F", "-v", "BOOT", "::")
+    # The volume serial and the ext4 UUIDs and hash seeds are otherwise random:
+    # derived from the image name instead, so a rebuild is byte-identical.
+    serial = f"{zlib.crc32(args.name.encode()):08x}"
+    run("mformat", "-i", boot, "-R", "6", "-F", "-v", "BOOT", "-N", serial, "::")
     for name in ["tiboot3.bin", "tispl.bin", "u-boot.img", "boot.scr"]:
         source = args.boot_dir.resolve() / name
         assert source.is_file() and source.stat().st_size > 0, source
@@ -126,8 +136,10 @@ def main():
         image = inputs / f"{name}.ext4"
         with image.open("wb") as stream:
             stream.truncate(parts[index]["size"] * 512)
-        cmd = ["mke2fs", "-q", "-F", "-t", "ext4", "-L", name,
-               "-E", "lazy_itable_init=0,lazy_journal_init=0"]
+        fs_uuid = uuid.uuid5(uuid.NAMESPACE_URL, f"{args.name}/{name}")
+        seed = uuid.uuid5(fs_uuid, "hash_seed")
+        cmd = ["mke2fs", "-q", "-F", "-t", "ext4", "-L", name, "-U", fs_uuid,
+               "-E", f"lazy_itable_init=0,lazy_journal_init=0,hash_seed={seed}"]
         if name != "data":
             cmd += ["-d", slot]
         run(*cmd, image)
