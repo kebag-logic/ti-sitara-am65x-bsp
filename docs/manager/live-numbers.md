@@ -15,7 +15,7 @@ Commands run on the board, logged in as root.
 | CPU load | how busy the four processor cores are | `htop` | 65 to 67 % mean in the release load test | near 100 % for minutes | developer |
 | usb0 traffic | bytes over the USB control link | `ip -s link show usb0` | far below 50 Mbit/s | near 50 Mbit/s: usb0 used for bulk data | integrator |
 
-Sources: [release v3.96.39](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39), [milan-dp source](../../milan-linux/src/milan_dp.c), [usb0 cap](../integrator/invariants.md).
+Sources: [latest release](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest), [milan-dp source](../../milan-linux/src/milan_dp.c), [usb0 cap](../integrator/invariants.md).
 
 ## gPTP: worked example
 
@@ -103,5 +103,5 @@ Both are far below the 50 Mbit/s cap: normal.
 | [flexPTP lock limit, 100 ns](https://github.com/kebag-logic/flexPTP/blob/a5abe9d953ce4e17b974e1460eadcf5ea7ce7fe5/src/flexptp/ptp_defs.h#L144) |
 | [Lock rule after a grandmaster change, flexPTP](https://github.com/kebag-logic/flexPTP/blob/a5abe9d953ce4e17b974e1460eadcf5ea7ce7fe5/src/flexptp/stats.c#L62) |
 | [NCM bandwidth cap, patch 0004](../../res/tdm8-pb2/ncm-patches/0004-usb-gadget-ncm-pace-bulk-requests.patch) |
-| [Release v3.96.39 page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39): boot times, CPU, known issues |
+| [Latest release page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest): boot times, CPU, known issues |
 | IEEE 802.1AS-2011 10.2.3 and 10.2.12: grandmaster and slave synchronization, cited in the flexPTP lock reset |

@@ -91,5 +91,5 @@ The offline burst test replays this sequence with faked tools.
 | [flexPTP: the lock ends with the grandmaster](https://github.com/kebag-logic/flexPTP/blob/a5abe9d953ce4e17b974e1460eadcf5ea7ce7fe5/src/flexptp/stats.c#L62) |
 | [The burst test](../../validation/pb2-tsn/test-avb-resume-burst.sh) |
 | [Changelog, 3.96.39](../../CHANGELOG.md#39639) |
-| [Release v3.96.39: measured recovery times](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39) |
+| [Latest release: measured recovery times](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest) |
 | [Findings index](../findings/README.md) |

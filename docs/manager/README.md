@@ -47,4 +47,4 @@ Developers start from the [developer guide](../developer/README.md).
 | [Integrator guide](../integrator/README.md) |
 | [Developer guide](../developer/README.md) |
 | [Findings](../findings/README.md) |
-| [Release v3.96.39 page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39) |
+| [Latest release page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest) |
