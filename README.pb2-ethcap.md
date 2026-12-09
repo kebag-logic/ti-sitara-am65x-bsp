@@ -21,14 +21,10 @@ cap adds.
 
 ## Prebuilt image
 
-The [`pb2-ethcap-2026.10.07-r2`](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/pb2-ethcap-2026.10.07-r2)
-release carries the card this file describes, xz-compressed:
-
-```sh
-sha256sum -c SHA256SUMS --ignore-missing
-xzcat pocketbeagle2-ethcap-2026.10.07-r2.img.xz |
-  sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
-```
+The prebuilt card of `pb2-ethcap-2026.10.07-r2` is no longer published. Its sources stay at tag
+[`pb2-ethcap-2026.10.07-r2`](https://github.com/kebag-logic/ti-sitara-am65x-bsp/tree/pb2-ethcap-2026.10.07-r2).
+The current prebuilt card is on the
+[latest release](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest).
 
 The first boot grows `/` to the whole card (`README.tdm8-pb2.md` §5,
 "First boot fills the card"). Then log in as below.
