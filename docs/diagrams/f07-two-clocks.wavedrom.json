@@ -1,0 +1,13 @@
+{
+ "signal": [
+  {"name": "A: cmd (machine)", "wave": "0...10....."},
+  {"name": "A: reply (capture)", "wave": "0..10......"},
+  {"name": "A: verdict", "wave": "x...2......", "data": ["reply before command: dropped"]},
+  {},
+  {"name": "B: cmd (capture)", "wave": "0.10......."},
+  {"name": "B: reply (capture)", "wave": "0..10......"},
+  {"name": "B: verdict", "wave": "x...2......", "data": ["reply after command"]}
+ ],
+ "head": {"text": "Two clocks misjudge reply order"},
+ "foot": {"text": "A: mixed clocks. B: one clock."}
+}

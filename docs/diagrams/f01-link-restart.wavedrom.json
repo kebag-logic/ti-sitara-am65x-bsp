@@ -1,0 +1,40 @@
+{
+ "signal": [
+  {
+   "name": "ip link set eth0 down; up",
+   "wave": "1.01......."
+  },
+  {
+   "name": "open ID",
+   "wave": "3..4.......",
+   "data": [
+    "1",
+    "2"
+   ]
+  },
+  {},
+  {
+   "name": "AVB_OPEN_ID event (before)",
+   "wave": "0.........."
+  },
+  {
+   "name": "carrier (before)",
+   "wave": "1.0........"
+  },
+  {
+   "name": "AVB_OPEN_ID event (fixed)",
+   "wave": "0..10......"
+  },
+  {
+   "name": "S95avb resume-port (fixed)",
+   "wave": "0...1.0...."
+  },
+  {
+   "name": "carrier (fixed)",
+   "wave": "1.0....1..."
+  }
+ ],
+ "head": {
+  "text": "Software link restart"
+ }
+}

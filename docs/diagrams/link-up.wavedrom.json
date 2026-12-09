@@ -1,0 +1,43 @@
+{
+ "signal": [
+  {
+   "name": "ip link set eth0 up",
+   "wave": "01........."
+  },
+  {
+   "name": "admission gate",
+   "wave": "2.3........",
+   "data": [
+    "held",
+    "open (S95avb admits)"
+   ]
+  },
+  {
+   "name": "carrier",
+   "wave": "0...1......"
+  },
+  {
+   "name": "ADP ENTITY_AVAILABLE",
+   "wave": "0...1010101"
+  },
+  {
+   "name": "gPTP port",
+   "wave": "2...3.4....",
+   "data": [
+    "DISABLED",
+    "LISTENING",
+    "SLAVE"
+   ]
+  },
+  {
+   "name": "gPTP locked",
+   "wave": "0.......1.."
+  }
+ ],
+ "head": {
+  "text": "Link-up order (not to scale)"
+ },
+ "foot": {
+  "text": "Burst: 13 announcements, 500 ms apart"
+ }
+}

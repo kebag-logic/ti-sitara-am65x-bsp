@@ -1,0 +1,33 @@
+{
+ "signal": [
+  {
+   "name": "grandmaster",
+   "wave": "3...4......",
+   "data": [
+    "GM A",
+    "GM B"
+   ]
+  },
+  {
+   "name": "error vs GM",
+   "wave": "2...3...2..",
+   "data": [
+    "< 100 ns",
+    "settling",
+    "< 100 ns"
+   ]
+  },
+  {},
+  {
+   "name": "locked (before)",
+   "wave": "1.....0.1.."
+  },
+  {
+   "name": "locked (fixed)",
+   "wave": "1...0...1.."
+  }
+ ],
+ "head": {
+  "text": "Lock across a grandmaster change"
+ }
+}

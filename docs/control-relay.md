@@ -1,13 +1,23 @@
 # USB control bridge
 
-The USB CDC-NCM interface carries AVDECC control between a host controller and Ethernet. The relay accepts ATDECC frames and rejects other traffic.
+The USB CDC-NCM interface carries AVDECC control. It links a host controller and Ethernet.
 
-No gPTP, AAF, CRF, or ordinary IP forwarding crosses this bridge. USB audio uses the separate UAC2 function.
+| Traffic | Crosses the relay |
+|---|---|
+| ATDECC | yes |
+| gPTP, AAF, CRF | no |
+| Ordinary IP forwarding | no |
+| USB audio | no; it uses the separate UAC2 function |
+| Frames to the board's usb0 or eth0 MAC | no; the board's own stack takes them |
 
-A frame addressed to the board itself, to its usb0 or eth0 MAC address, is never copied across: the board's own stack receives it on the port it arrived on. The start script adds both addresses to the `board` set in `control-relay.nft`.
+The start script fills the `board` set in `control-relay.nft`. See [finding 3](findings/03-relay-board-frames.md).
 
-The filters are in `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/control-relay-avdecc.bpf` and `control-relay.nft` in that directory.
+| File | Path |
+|---|---|
+| Filters | `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/control-relay-avdecc.bpf` and `control-relay.nft` beside it |
+| Startup script | `br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/control-relay.sh` |
+| Host tests | `validation/control-relay/` |
 
-The startup script is `br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/control-relay.sh`. Host tests are under `validation/control-relay/`.
+The entity stays visible on USB without an Ethernet link. This holds since 3.96.1.
 
-The entity currently disappears from the USB host when Ethernet has no link. A correction is planned for the next patch release.
+See [Local entity visibility on USB](usb-entity-visibility.md).
