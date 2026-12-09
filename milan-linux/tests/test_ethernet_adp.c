@@ -69,15 +69,18 @@ int main(void)
 	assert(a->enabled && a->timer == ADP_TIMER_DELAY && delay == 91);
 	adp_timer_expired(a);
 	assert(sends == 1 && message == ADP_MSG_ENTITY_AVAILABLE && index_sent == 0);
-	assert(!dp->maap_valid && a->timer == ADP_TIMER_ADVERTISE);
+	// The startup ENTITY_AVAILABLE is the first of the link-up frames,
+	// 500 ms apart (patches/milan-fpga/0019).
+	assert(!dp->maap_valid && a->timer == ADP_TIMER_DELAY && delay == 500);
 	carrier = false;
 	adp_link_change(a, false);
 	assert(a->state == ADP_STATE_DOWN && sends == 1);
 	carrier = true;
+	// The link return advertises at once (IEEE 1722.1-2021 Figure 6-3,
+	// LINK_STATE_CHANGE), then repeats 500 ms later.
 	adp_link_change(a, true);
-	assert(a->last_draw == ADP_DRAW_DELAY && delay <= 4000);
-	if (a->timer == ADP_TIMER_DELAY) adp_timer_expired(a);
 	assert(sends == 2 && index_sent == 1);
+	assert(a->timer == ADP_TIMER_DELAY && delay == 500);
 	enable_ethernet_adp(false);
 	assert(sends == 3 && message == ADP_MSG_ENTITY_DEPARTING);
 	puts("PASS startup, unclaimed media, link return and departure");

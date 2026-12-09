@@ -6,6 +6,14 @@
 # Only virtual ports join this bridge. Physical eth0/usb0 keep their addresses,
 # packet sockets, XDP program, queues and IRQ placement.
 table bridge control_relay {
+    # The board's own unicast addresses, usb0's and eth0's, added by
+    # control-relay.sh at start. A frame addressed to the board is for its
+    # own stack, which receives it on the port it arrived on; the relay never
+    # copies it to the other side (the USB host's ssh to the board must not
+    # leave on eth0).
+    set board {
+        type ether_addr
+    }
     chain admit {
         meta priority set 0
         counter accept
@@ -49,6 +57,7 @@ table bridge control_relay {
     }
     chain forward {
         type filter hook forward priority -200; policy accept;
+        ether daddr @board counter drop
         iifname "cr-eth" oifname "cr-usb" goto allowed
         iifname "cr-usb" oifname "cr-eth" goto allowed
         iifname { "cr-eth", "cr-usb" } counter drop

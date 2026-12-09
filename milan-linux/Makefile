@@ -587,5 +587,15 @@ check-ethernet-adp: $(O)/test_ethernet_adp
 
 $(O)/test_ethernet_adp: tests/test_ethernet_adp.c src/milan_ctrld.c $(O)/fw/adp.o
 	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(O)/fw/adp.o
+
+# the ENTITY_AVAILABLEs a far side sees when it passes frames seconds after
+# the local carrier returns (patches/milan-fpga/0019)
+.PHONY: check-adp-link-return
+check: check-adp-link-return
+check-adp-link-return: $(O)/test_adp_link_return
+	$(O)/test_adp_link_return
+
+$(O)/test_adp_link_return: tests/test_adp_link_return.c $(O)/fw/adp.o
+	$(CC) $(OWN_CFLAGS) -o $@ $< $(O)/fw/adp.o
 check-adp-ready: $(O)/milan-ctrld
 	tests/run-netns-adp.sh $(O)/milan-ctrld config/entity.conf

@@ -299,6 +299,29 @@ def check_local_ip_once(endpoints, failures):
     run("ip", "addr", "del", "192.0.2.2/24", "dev", "usb0")
 
 
+def check_board_addressed(endpoints, failures):
+    # A frame addressed to the board itself, to its usb0 or its eth0 address,
+    # is for the board's own stack, which receives it on its arrival port.
+    # The relay copies it neither way: the USB host's ssh to the board must
+    # not leave on eth0, nor a wire peer's unicast to the board reach the USB
+    # host. A unicast to any other station still crosses, once, each way.
+    mac = {d: bytes.fromhex(Path(f"/sys/class/net/{d}/address").read_text().strip().replace(":", ""))
+           for d in ("usb0", "eth0", "host", "wire")}
+    remote = bytes.fromhex("020000000099")
+    cases = [("host", "wire", mac["usb0"], 0xb0a40001, 0), ("host", "wire", mac["eth0"], 0xb0a40002, 0),
+             ("wire", "host", mac["eth0"], 0xb0a40003, 0), ("wire", "host", mac["usb0"], 0xb0a40004, 0),
+             ("host", "wire", remote, 0xb0a40005, 1), ("wire", "host", remote, 0xb0a40006, 1)]
+    for src, dst, to, tag, want in cases:
+        for s in endpoints.values():
+            drain(s)
+        payload = bytes(20) + MAGIC + struct.pack("!I", tag)
+        endpoints[src].send(to + mac[src] + b"\x08\x00" + payload + bytes(max(0, 46 - len(payload))))
+        time.sleep(.1)
+        got = drain(endpoints[dst]).count(tag)
+        if got != want:
+            failures.append(f"IPv4 {src} -> {to.hex(':')} seen {got} times on {dst}, expected {want}")
+
+
 def check_flood_limits(endpoints, frame, failures):
     # Unpaced burst traffic must be policed before mirroring.
     # The offered-load assertion requires more than 2000 sent packets.
@@ -527,6 +550,7 @@ def main():
     if not args.baseline:
         frame = check_local_delivery(fixture, endpoints, failures)
         check_local_ip_once(endpoints, failures)
+        check_board_addressed(endpoints, failures)
         check_flood_limits(endpoints, frame, failures)
         check_avdecc_budget(endpoints, failures)
         check_relay_priority(fixture, endpoints, failures)

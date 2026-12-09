@@ -61,6 +61,7 @@ def observe(sock, peers, contest=False, bind=True):
     start = time.monotonic()
     reservation = None
     announced = None
+    probed = False
     conflicts = 0
     last_conflict = -1.0
     replies = set()
@@ -82,9 +83,12 @@ def observe(sock, peers, contest=False, bind=True):
                 if contest and elapsed < 4.5:
                     raise RuntimeError("failed to hold off the reservation")
             if available(frame) and announced is None:
-                if reservation is None:
-                    raise RuntimeError("ENTITY_AVAILABLE preceded MAAP ANNOUNCE")
+                # Discovery does not wait for MAAP (the entity is available
+                # before its destinations are claimed): ENTITY_AVAILABLE may
+                # come first, and the probes go once both are seen.
                 announced = elapsed
+            if announced is not None and reservation is not None and not probed:
+                probed = True
                 for source in range(SOURCES):
                     acmp(sock, 0, source, 500 + source)
                 if bind:

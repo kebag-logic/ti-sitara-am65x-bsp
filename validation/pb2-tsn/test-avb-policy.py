@@ -40,9 +40,16 @@ for caller in ("am65_cpsw_xsk_pool_disable", "am65_cpsw_xsk_pool_enable"):
     assert "am65_cpsw_rx_recover(common)" in function(caller)
 close = function("am65_cpsw_nuss_ndo_slave_stop")
 close = close[close.index("if (port->phylink_started)"):close.index("phylink_disconnect_phy")]
+# PM suspend marks the port before closing it; resume raises the event.
+mark = re.search(r"port->avb_resume = [^;]*;", function("am65_cpsw_nuss_suspend")).group()
+resumed = function("am65_cpsw_nuss_resume")
+resumed = resumed.split("cpsw_ale_restore(common->ale, common->ale_context);", 1)[1].split("return 0;", 1)[0]
 with (out / "policy.inc").open("a") as out_file:
     out_file.write("static void close_port(struct net_device *ndev) {\n"
                    "struct am65_cpsw_port *port = ndev->port;\n" + close + "}\n")
+    out_file.write("static void suspend_mark(struct am65_cpsw_port *port) {\n" + mark + "\n}\n"
+                   "static void resume_tail(struct am65_cpsw_common *common) {\n"
+                   "struct am65_cpsw_port *port; int i;\n" + resumed + "}\n")
 exe = out / "test-avb-policy"
 # A partial driver-only replay can still run the original admission test.
 # Supply the release Linux tree to exercise the PHY restart decision too.
