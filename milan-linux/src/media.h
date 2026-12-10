@@ -17,7 +17,7 @@ extern bool media_diagnostics;
 
 #define MILAN_MEDIA_NAME "/milan-media"
 #define MILAN_MEDIA_MAGIC 0x3144454Du           // "MED1"
-#define MILAN_MEDIA_VERSION 8u
+#define MILAN_MEDIA_VERSION 9u
 // AAF streams each way the block reports: the 24 USB channels as 8 + 8 + 4 + 4
 #define MILAN_MEDIA_MAX_AAF 4u
 #define MILAN_MEDIA_DIAG_PATHS (MILAN_MEDIA_MAX_AAF + 1u) // includes the CRF input
@@ -169,6 +169,9 @@ struct milan_media_talker {
 	int32_t level_avg_milli;        // frames x 1000
 	int32_t late_max_ns;            // the largest send delay after a slot, last interval
 	uint32_t pto_ns;                // the presentation time offset it stamps (Milan v1.2 5.3.7.6)
+	int32_t late_worst_ns;          // the largest send delay after a slot since the talker started
+	int32_t late_worst_wake_ns;     // that slot's wake, after its planned wake (the slot's time less lead_ns)
+	uint64_t late_last_ns;          // CLOCK_MONOTONIC when the last late slot's PDUs were sent (0: none)
 	struct milan_counters milan;    // its STREAM_OUTPUT
 };
 
