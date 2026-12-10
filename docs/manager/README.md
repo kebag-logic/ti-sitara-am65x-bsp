@@ -27,7 +27,7 @@ No engineering background is needed.
 | Time error | how far the board's clock is from the grandmaster, in ns | [`milan_dp.c`](../../milan-linux/src/milan_dp.c#L66) |
 | ns, ppb | nanosecond, a billionth of a second; parts per billion | |
 | AAF, CRF | the audio stream format; the clock reference stream format | [milan-linux README](../../milan-linux/README.md) |
-| bcdDevice | the version number a computer sees on the USB device | [Image build](../integrator/image-build.md#version-to-usb-device-revision) |
+| bcdDevice | the version number a computer sees on the USB device, `0x4000` for 4.0.0 | [Versioning](../versioning.md#usb-device-revision) |
 | usb0 | the USB network link that carries control messages | [USB control bridge](../control-relay.md) |
 
 ## Who to call

@@ -13,7 +13,7 @@ The table names the enforcing file and the check.
 | Rule | Enforced by | Checked by |
 |---|---|---|
 | Strict order: class A, gPTP, MRP, ATDECC and MAAP, best effort | [`avb-shaper.sh`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-shaper.sh#L78) queue layout, [`avb-prio.sh`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-prio.sh) classifiers, [`ti,tx-dma-strict-priority`](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts#L222) with ethcap patches `0024` to `0034` | [`check-prio.sh`](../../validation/pb2-tsn/check-prio.sh), [Traffic priority](../traffic-priority.md) |
-| CBS on class A only | [`AVB_SHAPER=cbs`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L40), [`AVB_CLASS_B_MBIT=0`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L40), [CBS offload patch](../../res/tdm8-pb2/ethcap-patches/0011-am65-cpsw-cbs-offload.patch) | [`avb-shaper.sh verify`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-shaper.sh#L553), [`check-shaper.sh`](../../validation/pb2-tsn/check-shaper.sh) |
+| CBS on class A only | [`AVB_SHAPER=cbs`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L40), [`AVB_CLASS_B_MBIT=0`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L60), [CBS offload patch](../../res/tdm8-pb2/ethcap-patches/0011-am65-cpsw-cbs-offload.patch) | [`avb-shaper.sh verify`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-shaper.sh#L553), [`check-shaper.sh`](../../validation/pb2-tsn/check-shaper.sh) |
 | PAUSE and EEE off | [`eee-broken-*`](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts#L282) in the device tree, [`avb-link.sh`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-link.sh), [`avb-pause`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/network/if-pre-up.d/avb-pause) | [`check-ethcap-dtb.sh`](../../res/tdm8-pb2/check-ethcap-dtb.sh), `avb-link.sh check`, [Link policy](../link-policy.md) |
 | USB entity visible without an Ethernet link | [`usb_control.c`](../../milan-linux/src/usb_control.c) gives the entity a usb0 socket | [USB entity visibility](../usb-entity-visibility.md) tests |
 | usb0 at most 50 Mbit/s each way | [NCM patch `0004`](../../res/tdm8-pb2/ncm-patches/0004-usb-gadget-ncm-pace-bulk-requests.patch) caps `bulk_mbps` at 50; [`TDM8_NCM_BULK_MBPS=50`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/uac2-milan.env#L17) | read back by [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L338) |
@@ -32,10 +32,10 @@ The kernel holds the port closed after every open.
 
 | Step | Script action | Source |
 |---|---|---|
-| Place NAPI threads on their CPUs | `avb-irq.sh napi` | [`admit_port`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L89) |
-| Verify queues, shaper and PHY policy | `avb-shaper.sh verify`, `avb-link.sh check` | [`check_port`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L78) |
-| Arm the port for this open | `avb-shaper.sh admit <open id>` | [`admit_port`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L89) |
-| On failure | the port goes down | [`port_failed`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L72) |
+| Place NAPI threads on their CPUs | `avb-irq.sh napi` | [`admit_port`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L90) |
+| Verify queues, shaper and PHY policy | `avb-shaper.sh verify`, `avb-link.sh check` | [`check_port`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L79) |
+| Arm the port for this open | `avb-shaper.sh admit <open id>` | [`admit_port`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L90) |
+| On failure | the port goes down | [`port_failed`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L73) |
 
 A refused admission never leaves the port open.
 
@@ -44,9 +44,9 @@ A refused admission never leaves the port open.
 | CPU | Work | Source |
 |---|---|---|
 | 0 | housekeeping, `flexptpd`, `milan-ctrld`, interrupts, usb0 receive | [CPU placement comment](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L160) |
-| 1 | talker thread, class A transmit NAPI | [`AVB_RT_CPU=1`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L160) |
-| 2 | listener and CRF input threads, class A receive NAPI | [`AVB_RX_CPU=2`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L160) |
-| 3 | playout to the gadget, USB controller interrupt | [`AVB_PLAYOUT_CPU=3`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L160) |
+| 1 | talker thread, class A transmit NAPI | [`AVB_RT_CPU=1`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L170) |
+| 2 | listener and CRF input threads, class A receive NAPI | [`AVB_RX_CPU=2`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L171) |
+| 3 | playout to the gadget, USB controller interrupt | [`AVB_PLAYOUT_CPU=3`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L172) |
 
 The kernel command line isolates CPUs 1 to 3.
 

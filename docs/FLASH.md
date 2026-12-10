@@ -4,7 +4,11 @@ The release image works on cards of 8 GB or more. Read [VERSION](../VERSION) for
 
 The expanded image is 4,119,855,104 bytes. Its final partition contains a fresh 256 MiB ext4 filesystem, without deployment material.
 
-The generic MBR disk signature is `0x424f5350` (“BOSP”). Firmware environment, boot, and both root-slot offsets and sizes remain fixed.
+The generic MBR disk signature is `0x424f5350` (“BOSP”).
+
+Firmware environment, boot, and both root-slot offsets and sizes remain fixed.
+
+The file system labels are `BOOT`, `rootfs.0`, `rootfs.1` and `data`; their UUIDs are the same on every card of one release ([Image build: factory card](integrator/image-build.md#factory-card)).
 
 | Region | Offset, bytes | Size, bytes |
 | --- | ---: | ---: |
@@ -39,7 +43,11 @@ On Windows, compare `Get-FileHash` output against the checksum file. Flash the c
 
 ## First boot
 
-Log in as `root` with password `root`, then run `passwd`. Ethernet uses DHCP; USB control requires no IP address.
+Log in as `root` with password `root`, then run `passwd`.
+
+The new password lives in the booted slot, so repeat it after each update, or use the access keys below.
+
+Ethernet uses DHCP; USB control requires no IP address.
 
 First boot generates stable identity and persistent SSH host keys. [Owner provisioning](owner-provisioning.md) explains overrides and access keys.
 

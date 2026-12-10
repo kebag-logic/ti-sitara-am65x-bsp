@@ -20,14 +20,14 @@ Most of the port is device tree and configuration.
 | PHY | DP83867 at MDIO address 0 | two DP83867, addresses 0 and 1 | [ethcap tree](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts#L250); [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.12.1-2 |
 | CPSW port used | port 2 (RGMII2); port 1 disabled | port 1 has PHY 0; port 2 has PHY 1 | [ethcap tree](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts#L230); [upstream SK tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62x-sk-common.dtsi#L450), [port 2](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am625-sk-common.dtsi#L218) |
 | PHY reference clock | not documented here | 25 MHz from an LMK1C1103 buffer | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.1 |
-| PTP clock | CPTS of CPSW3G | the same CPTS, same SoC | [defconfig comment](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L70); [upstream AM62 tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62-main.dtsi#L716) |
+| PTP clock | CPTS of CPSW3G | the same CPTS, same SoC | [defconfig comment](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L75); [upstream AM62 tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62-main.dtsi#L716) |
 | Bridge audio path | UAC2 USB gadget | UAC2 USB gadget, unchanged | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L256) |
 | On-board audio | none | TLV320AIC3106 codec on McASP, unused | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.5 |
 | USB-C for the gadget | `usb0`, `dr_mode = "peripheral"` | J13 on USB0, dual role through a TPS65988 | [upstream PB2 tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62-pocketbeagle2.dts#L379); [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.10.2, [upstream SK tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62x-sk-common.dtsi#L360) |
 | Power | not documented here | USB Type-C input, 5 V to 15 V | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.1.3 |
 | Reset | not documented here | RESETSTATz resets main-domain peripherals | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.2 |
 | Boot media | microSD | microSD, 32 GB eMMC, OSPI; DIP switches select | [`system.conf`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/rauc/system.conf); [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.11.3, 2.1.6.16.2 |
-| Console | `ttyS3` on header pins | `ttyS2` on the XDS110 USB port | [PB2 defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L24); [SK defconfig](../../br2-external/configs/ti_sk_am62b_avb_defconfig) |
+| Console | `ttyS3` on header pins | `ttyS2` on the XDS110 USB port | [PB2 defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L29); [SK defconfig](../../br2-external/configs/ti_sk_am62b_avb_defconfig) |
 | Ethernet pin mux | RGMII2 on header pins | on-board RGMII pins in the upstream tree | [ethcap tree](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts); [upstream SK tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62x-sk-common.dtsi#L219) |
 
 The upstream SK tree also serves SK-AM62B-P1 in this BSP.

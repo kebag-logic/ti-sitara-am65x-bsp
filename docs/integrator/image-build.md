@@ -12,7 +12,7 @@ One external tree, a few pinned sources, one version file.
 | Post-build | [`post-build.sh`](../../br2-external/board/bb-pocketbeagle2/post-build.sh#L120) | modules, executable bits, version stamp |
 | Build script | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L2) | kernel, bootloader, `abcard`, `bundle` actions |
 
-Release builds use `./build-tdm8-uac2-pb2.sh bundle`.
+Release builds use `./build-tdm8-uac2-pb2.sh bundle`. A release rebuilds byte for byte from its tag: see [Rebuilding a release from its tag](../build/reproducible-build.md).
 
 See [Versioning](../versioning.md) and [Buildroot external tree](../build/buildroot.md).
 
@@ -69,13 +69,39 @@ See `PB2_ETHCAP_APPEND` in [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.
 | Health | `S99bootgood` runs `rauc status mark-good` | [`S99bootgood`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S99bootgood) |
 | Unhealthy boot | `S04watchdog` reboots; three attempts, then the other slot | [`S99bootgood`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S99bootgood) |
 
+## Factory card
+
+![Factory card: environments, boot FAT, root slots A and B, persistent storage](../diagrams/factory-card.svg)
+
+*Figure 2. The factory card, from [`layout.json`](../../res/sdcard/layout.json).*
+
+| Part | Device | Label | Content | Source |
+|---|---|---|---|---|
+| U-Boot environment | raw, at 512 KiB and 768 KiB | | two redundant copies | [Flashing the SD image](../FLASH.md) |
+| Boot | `mmcblk1p1`, FAT, 300 MiB | `BOOT` | `tiboot3.bin`, `tispl.bin`, `u-boot.img`, `boot.scr` | [`build-sdcard.py`](../../res/sdcard/build-sdcard.py#L131) |
+| Root slot A | `mmcblk1p2`, ext4, 1.5 GiB | `rootfs.0` | the release's root | [`system.conf`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/rauc/system.conf) |
+| Root slot B | `mmcblk1p3`, ext4, 1.5 GiB | `rootfs.1` | the same root on a new card | [`system.conf`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/rauc/system.conf) |
+| Persistent storage | `mmcblk1p4`, ext4, 256 MiB | `data` | empty; identity, SSH host keys and settings after first boot | [Owner provisioning](../owner-provisioning.md) |
+
+`build-sdcard.py` derives every file system UUID from the image name, so all cards of one release are identical ([`build-sdcard.py`](../../res/sdcard/build-sdcard.py#L127)). An update writes only the slot not booted.
+
+## Root login
+
+| Item | Value | Source |
+|---|---|---|
+| User and password | `root` / `root`, on the serial console and over ssh | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L14) |
+| Stored as | a SHA-256 crypt hash with a fixed salt, so the build repeats | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L14) |
+| A changed password | lives in the booted slot's `/etc/shadow`; an update installs a new slot with `root` again | [`system.conf`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/rauc/system.conf), [Owner provisioning](../owner-provisioning.md) |
+
+Prefer keys in `/data/etc/ssh/authorized_keys`: they survive updates.
+
 ## Signing
 
 | Item | Value | Source |
 |---|---|---|
-| Bundle command | `rauc bundle --cert --key` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L781) |
-| Default certificate | `res/rauc/rauc-dev.cert.pem` | [`RAUC_CERT`](../../build-tdm8-uac2-pb2.sh#L560) |
-| Default key | `res/rauc/rauc-dev.key.pem`, not in the repository | [`RAUC_KEY`](../../build-tdm8-uac2-pb2.sh#L560) |
+| Bundle command | `rauc bundle --cert --key` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L890) |
+| Default certificate | `res/rauc/rauc-dev.cert.pem` | [`RAUC_CERT`](../../build-tdm8-uac2-pb2.sh#L567) |
+| Default key | `res/rauc/rauc-dev.key.pem`, not in the repository | [`RAUC_KEY`](../../build-tdm8-uac2-pb2.sh#L567) |
 | Board keyring | `/etc/rauc/keyring.pem` | [`system.conf`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/rauc/system.conf) |
 | No RTC on the board | the signing time is used for validity | [`use-bundle-signing-time`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/rauc/system.conf) |
 
@@ -87,13 +113,13 @@ Then ship the matching `keyring.pem` in the overlay.
 
 | Step | Result | Source |
 |---|---|---|
-| `VERSION` holds `MAJOR.MINOR.PATCH` | for example `3.96.39` | [`VERSION`](../../VERSION), [Versioning](../versioning.md) |
-| `tools/version.py stamp` | writes `VERSION_ID` into `/etc/os-release` | [`version.py`](../../tools/version.py#L27), [`post-build.sh`](../../br2-external/board/bb-pocketbeagle2/post-build.sh#L120) |
-| `usb-bcd-device` | packs MINOR and PATCH as `0xMMPP` | [`usb-bcd-device`](../../br2-external/board/common/rootfs-overlay/usr/sbin/usb-bcd-device) |
+| `VERSION` holds `MAJOR.MINOR.PATCH` | for example `4.0.0` | [`VERSION`](../../VERSION), [Versioning](../versioning.md) |
+| `tools/version.py stamp` | writes `VERSION_ID` into `/etc/os-release` | [`version.py`](../../tools/version.py#L31), [`post-build.sh`](../../br2-external/board/bb-pocketbeagle2/post-build.sh#L120) |
+| `usb-bcd-device` | packs 3.x as `0xMMPP` (MINOR, PATCH) and 4.x as `0xAMPP` (MAJOR, MINOR, PATCH) | [`usb-bcd-device`](../../br2-external/board/common/rootfs-overlay/usr/sbin/usb-bcd-device) |
 | The gadget script | writes it to `bcdDevice` | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L258) |
-| Hosts see | `0x9639` for 3.96.39 | [release v3.96.39](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39) |
+| Hosts see | `0x4000` for 4.0.0, `0x9642` for 3.96.42 | [Versioning: USB device revision](../versioning.md#usb-device-revision) |
 
-A changed `bcdDevice` makes hosts reload the audio configuration.
+A changed `bcdDevice` makes hosts reload the audio configuration. The build refuses a 4.x version the packing cannot hold ([`version.py`](../../tools/version.py#L18)).
 
 ## References
 
@@ -103,4 +129,5 @@ A changed `bcdDevice` makes hosts reload the audio configuration.
 | [Boot flow](../build/boot-flow.md) |
 | [A/B updates and recovery design](../build/safe-update.md) |
 | [Owner provisioning](../owner-provisioning.md) |
+| [Rebuilding a release from its tag](../build/reproducible-build.md) |
 | [Release v3.96.39 page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39) |
