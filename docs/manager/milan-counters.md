@@ -12,7 +12,7 @@ A controller app reads them with the GET_COUNTERS command.
 | Clock domain: lock | yes | `milan-dp -g`, field `locked` |
 | Stream inputs and outputs | yes | `milan-dp`, `milan_stream_input<k>` and `milan_stream_output<k>` lines |
 
-Sources: [AECP status](../../milan-linux/AECP-STATUS.md), [milan-dp source](../../milan-linux/src/milan_dp.c#L269).
+Sources: [AECP status](../../milan-linux/AECP-STATUS.md), [milan-dp source](../../milan-linux/src/milan_dp.c#L270).
 
 ## Network interface and clock
 
@@ -88,4 +88,4 @@ Input counters restart at each new connection.
 | Milan v1.2 5.4.2.25, IEEE 1722.1-2021 Table 7-154: lock counters, cited in [the flexPTP lock reset](https://github.com/kebag-logic/flexPTP/blob/a5abe9d953ce4e17b974e1460eadcf5ea7ce7fe5/src/flexptp/stats.c#L62) |
 | Milan v1.2 5.3.8.10 and Table 5.4: counter reset at binding, cited in [USB entity visibility](../usb-entity-visibility.md#protocol-references) |
 | [AECP status](../../milan-linux/AECP-STATUS.md) |
-| [milan-dp source](../../milan-linux/src/milan_dp.c#L269) |
+| [milan-dp source](../../milan-linux/src/milan_dp.c#L270) |

@@ -77,7 +77,7 @@ Every stream port's map is dynamic, the outputs' too (Milan v1.2 5.3.3.9): no AU
 | `0014-aecp-identify-notification` | a press that starts identification sends IDENTIFY_NOTIFICATION (IEEE 1722.1-2021 7.4.39, Milan v1.2 5.4.5.4) after its SET_CONTROL fan-out and each second while it lasts, as la_avdecc takes one: to 91:e0:f0:01:00:01, controller_entity_id 90:e0:f0:ff:fe:01:00:01 (IDENTIFY.md). `tests/test_identify.c`, `test_identify_timeout.c` and `identify_integration.py` check it |
 | `0015-builder-vendor-prefix` | the builder's hash-derived `entity_model_id` takes its vendor prefix as a parameter, a 24-bit OUI or a 36-bit OUI-36 (`entity.vendor_oui`, up to 6 or 9 digits); undeclared it is the OUI it was, and the board's pinned model ID does not move. milan-fpga's `test_builder.py` gate 8b checks it |
 | `0016-loop-mrp-first` | a host build that defines `CTRL_LOOP_MRP_FIRST`, as milan-ctrld's does, takes the board's traffic order in the control loop (`ctrl_loop.h`, MRP FIRST): each pass serves SRP's MSRP and MVRP records first, in the drain slice the tiers give it, then AECP's and the other ATDECC channels'; an owed MRPDU build is given whole after any pass; MRP's polls run first. An FPGA image cannot define it. `tests/test_loop_order.c` and `tests/run-netns-aecp-mrp-storm.sh` check it (docs/traffic-priority.md) |
-| `0019-adp-announce-at-link-up` | tsn-c-stack's ADP: a LINK_UP sends ENTITY_AVAILABLE at the transition (IEEE 1722.1-2021 Figure 6-3, LINK_STATE_CHANGE) rather than after a 0 to 4 s draw. Both that frame and the startup frame (still after its 0 to 2 s draw, Milan v1.2 5.6.3.5.2) start 13 frames 500 ms apart. The periodic 5 s + 0 to 4 s schedule then resumes unchanged, and available_index counts every frame (6.2.2.15). The local carrier can rise seconds before the far side passes frames (an inline tap, a media converter), so the far side sees an advertisement within 500 ms of its return for returns up to 6 s late. `tests/test_adp_link_return.c` checks it |
+| `0019-adp-announce-at-link-up` | tsn-c-stack's ADP: a LINK_UP sends ENTITY_AVAILABLE at the transition (IEEE 1722.1-2021 Figure 6-3, LINK_STATE_CHANGE) rather than after a 0 to 4 s draw. Both that frame and the startup frame (still after its 0 to 2 s draw, Milan v1.2 5.6.3.5.2) start 13 frames 500 ms apart. When S95avb's start opened the port, milan-bridge.sh passes milan-ctrld `-A`: a link already up when ADP is enabled is then that link-up, announced at once, not a startup. The periodic 5 s + 0 to 4 s schedule then resumes unchanged, and available_index counts every frame (6.2.2.15). The local carrier can rise seconds before the far side passes frames (an inline tap, a media converter), so the far side sees an advertisement within 500 ms of its return for returns up to 6 s late. `tests/test_adp_link_return.c` checks it |
 
 `tools/gen-config.sh` generates every file milan-ctrld reads about the entity from it, through milan-fpga's own generators: `entity.conf` (the ADP fields, `adp_entity.py`), `aecp_entity_gen.h` (the AEM image, `aecp_entity.py`), `srp_entity_gen.h` (the shape header, `srp_entity.py`) and `nvm_shape_gen.h` (the store's shape).
 
@@ -260,6 +260,11 @@ Increases apply before the corresponding licence opens. Decreases wait one secon
 * **Reports** go to `/dev/shm/milan-media`, printed by `milan-dp`:
   `talker_frames_tx`, `_underruns`, `_overruns`, `_late`, `_level_min/max/avg`,
   `_pitch`, `_locked`, and `gptp_corr_ns`/`gptp_residual_ns`; and
+  with diagnostics on, the late slots: `_late` counts slots sent more than
+  50 us after their time, `_late_max_ns` is the worst delay of the last
+  interval, `_late_worst_ns` the worst since the talker started,
+  `_late_worst_wake_ns` how late that slot's wake was, and `_late_last_ns`
+  the `CLOCK_MONOTONIC` time the last late slot was sent (0: none); and
   `milan_stream_output0`, STREAM_OUTPUT 0's Milan counters (Milan v1.2 Table
   5.4), which GET_COUNTERS serves ([AECP-STATUS.md](AECP-STATUS.md)).
 

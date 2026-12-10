@@ -27,10 +27,10 @@ The failure was stale. A newer event was already queued to admit.
 
 | Change | Where |
 |---|---|
-| One lock serialises admission, start, stop and `ifup` | [S95avb, the lock](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L303) |
-| A run whose open ID is stale leaves quietly | [S95avb, open check](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L293) |
+| One lock serialises admission, start, stop and `ifup` | [S95avb, the lock](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L306) |
+| A run whose open ID is stale leaves quietly | [S95avb, open check](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L296) |
 | A deliberate stop is remembered and respected | [S95avb, stop marker](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L13) |
-| A real refusal takes the port down; the stack stays | [S95avb, refusal](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L320) |
+| A real refusal takes the port down; the stack stays | [S95avb, refusal](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L323) |
 
 ## Regression test
 

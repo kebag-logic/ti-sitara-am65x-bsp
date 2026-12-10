@@ -30,7 +30,7 @@ The gate behaved as designed. Nothing was asking it to open.
 | The next open raises a `change` event with `AVB_OPEN_ID` | [patch 0037, open](../../res/tdm8-pb2/ethcap-patches/0037-am65-cpsw-hold-strict-port-until-policy-admission.patch#L308) |
 | A successful admission clears the mark | [patch 0037, admit](../../res/tdm8-pb2/ethcap-patches/0037-am65-cpsw-hold-strict-port-until-policy-admission.patch#L259) |
 | udev runs `S95avb resume-port` for the event | [the udev rule](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/udev/rules.d/81-avb-resume.rules) |
-| `resume-port` places IRQs, sets PHY policy, admits | [S95avb](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L271) |
+| `resume-port` places IRQs, sets PHY policy, admits | [S95avb](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L274) |
 
 ## Regression test
 

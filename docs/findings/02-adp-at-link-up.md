@@ -1,6 +1,8 @@
 # Finding 2: no announcement at link-up, and the late far side
 
 > Fixed in 3.96.39. Product defect in the discovery stack.
+>
+> The service-restart case was fixed in 4.0.0.
 
 ## Symptom
 
@@ -19,6 +21,7 @@ After a link return, controllers saw the entity seconds late. Sometimes they mis
 | ADP at link-up | it waited a random 0 to 4 s first |
 | The far side | an inline tap or converter can pass frames seconds late |
 | The one early frame | it was lost; the next came 5 to 9 s later |
+| A service restart | its start brings the carrier up before milan-ctrld, so ADP took the startup path: a random 0 to 2 s delay |
 
 ## Fix
 
@@ -27,6 +30,8 @@ After a link return, controllers saw the entity seconds late. Sometimes they mis
 | Announce at the link-up transition itself | [patch 0019](../../milan-linux/patches/milan-fpga/0019-adp-announce-at-link-up.patch#L55) |
 | Repeat: 13 frames, 500 ms apart | [patch 0019, the burst](../../milan-linux/patches/milan-fpga/0019-adp-announce-at-link-up.patch#L17) |
 | Startup keeps its random delay | [patch 0019, startup](../../milan-linux/patches/milan-fpga/0019-adp-announce-at-link-up.patch#L47) |
+| A start that opened the port says so | [S95avb, `AVB_PORT_OPENED`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L153) |
+| milan-ctrld `-A` then announces a link already up as a link-up | [`milan_ctrld.c`](../../milan-linux/src/milan_ctrld.c#L414) |
 | Then the periodic schedule resumes unchanged | [patch 0019, the end](../../milan-linux/patches/milan-fpga/0019-adp-announce-at-link-up.patch#L63) |
 
 It covers a far side up to 6 s late.
@@ -38,6 +43,10 @@ Its first frame then arrives within 500 ms.
 | Test | Proves | Command |
 |---|---|---|
 | ADP link return | an announcement within 500 ms of a far side up to 6 s late | `make check-adp-link-return` in `milan-linux` |
+
+No host test covers the restart hand-off yet.
+
+On the board, run `/etc/init.d/S95avb restart`: the first ADP frame follows the first frame on the wire.
 
 ## Spec references
 

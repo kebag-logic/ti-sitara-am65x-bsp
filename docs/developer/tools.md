@@ -6,7 +6,7 @@ Each observability tool in the image, with its command.
 
 | Tool or log | Shows | Command | Needs DIAG | Source |
 |---|---|---|---|---|
-| `S95avb status` | interrupts, shaper, traffic order, link, gPTP, stack | `/etc/init.d/S95avb status` | no | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L185) |
+| `S95avb status` | interrupts, shaper, traffic order, link, gPTP, stack | `/etc/init.d/S95avb status` | no | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L188) |
 | Boot state | where the AVB start is | `cat /run/avb.boot` | no | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L10) |
 | udev events | each port reopen to admit | `udevadm monitor --kernel --property --subsystem-match=net` | no | [`81-avb-resume.rules`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/udev/rules.d/81-avb-resume.rules) |
 | `milan-dp` | control-to-media handover, stream state, counters | `milan-dp` | no | [`milan_dp.c`](../../milan-linux/src/milan_dp.c#L179) |
@@ -14,7 +14,7 @@ Each observability tool in the image, with its command.
 | `flexptpd-status` | the same block, flexPTP's names | `flexptpd-status flexptpd.eth0` | no | [flexptpd README](https://github.com/kebag-logic/flexPTP/blob/a5abe9d953ce4e17b974e1460eadcf5ea7ce7fe5/linux/README.md#the-status-block) |
 | flexptpd log | lock changes, grandmaster changes | `tail -f /var/log/flexptpd.log` | no | [`AVB_GPTP_LOG`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L24), [`flexptpd.conf`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/flexptpd.conf) |
 | `milan-gptp-watch` | PHC offset judged from the wire | `milan-gptp-watch -i eth0` | no | [`gptp_watch.c`](../../milan-linux/src/gptp_watch.c#L246) |
-| syslog | `S95avb` refusals and stops | `grep S95avb /var/log/messages` | no | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L322) |
+| syslog | `S95avb` refusals and stops | `grep S95avb /var/log/messages` | no | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L325) |
 | Slot verdict | `good`, `unhealthy` or `uncommitted` | `cat /run/bootgood` | no | [`S99bootgood`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S99bootgood) |
 | `avb-trace.sh` | persistent record across reboots | `tail -f /var/lib/avb-trace/trace.log` | yes | [`avb-trace.sh`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-trace.sh#L6) |
 | Media diagnostics | `MEDIA_DIAG` rows, `DIAG_CLOCK` | `milan-dp` | yes | [Media diagnostics](../media-diagnostics.md) |
@@ -29,7 +29,7 @@ Each observability tool in the image, with its command.
 | `prepared` | queues, classifiers and PHY policy set; training | [`S95avb prepare-boot`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L103) |
 | `admitted` | the port admitted before the stack started | [`S07avb-early`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S07avb-early) |
 | `starting`, `started` | early stack start in progress, done | [`S07avb-early`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S07avb-early) |
-| `ifup`, `manual-ifup` | an ifup stanza owns the port | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L233) |
+| `ifup`, `manual-ifup` | an ifup stanza owns the port | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L236) |
 | `failed` | a step failed; see the boot log | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L103) |
 | file absent | `S95avb start` completed | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L10) |
 
@@ -62,6 +62,7 @@ Sources: [kernel patch 0037](../../res/tdm8-pb2/ethcap-patches/0037-am65-cpsw-ho
 | `source<k>=`, `sink<k>=` | each stream's ID, address, VLAN, state | [`milan_dp.c`](../../milan-linux/src/milan_dp.c#L99) |
 | `clock_source`, `clock_locked` | the media clock and its lock | [`milan_dp.c`](../../milan-linux/src/milan_dp.c#L179) |
 | `talker_*`, `listener_*`, `crf_*` | stream health counters | [`milan_dp.c`](../../milan-linux/src/milan_dp.c#L179) |
+| `talker_late_worst_ns`, `_late_worst_wake_ns`, `_late_last_ns` | with diagnostics on: the worst send delay since start, that slot's late wake, the time of the last late slot | [`milan_dp.c`](../../milan-linux/src/milan_dp.c#L191) |
 | `milan_stream_input<k>=` | counters as GET_COUNTERS serves them | [Milan counters](../manager/milan-counters.md) |
 
 ## `milan-dp -g` and `flexptpd-status`
@@ -116,7 +117,7 @@ Sources: [the journal setting](../../br2-external/board/bb-pocketbeagle2/rootfs-
 
 | Source |
 |---|
-| [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L185) |
+| [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L188) |
 | [`avb-trace.sh` header](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-trace.sh#L6) |
 | [milan-dp source](../../milan-linux/src/milan_dp.c#L179) |
 | [flexptpd README: the status block](https://github.com/kebag-logic/flexPTP/blob/a5abe9d953ce4e17b974e1460eadcf5ea7ce7fe5/linux/README.md#the-status-block) |
