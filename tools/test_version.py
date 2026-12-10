@@ -32,6 +32,15 @@ class VersionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 module.version(self.root)
 
+    def test_bcd_device_range(self):
+        for value in ['4.10.0', '4.0.100', '10.0.0', '4.00.00']:
+            (self.root / 'VERSION').write_text(value + '\n')
+            with self.assertRaises(ValueError):
+                module.version(self.root)
+        for value in ['3.96.42', '3.99.99', '4.0.0', '4.9.99', '9.0.1']:
+            (self.root / 'VERSION').write_text(value + '\n')
+            self.assertEqual(module.version(self.root), value)
+
     def test_bump_required_except_docs(self):
         (self.root / 'docs').mkdir()
         (self.root / 'docs/test.md').write_text('Documentation.\n')

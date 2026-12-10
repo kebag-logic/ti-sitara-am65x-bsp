@@ -13,6 +13,10 @@ def version(root=ROOT):
     value = (root / "VERSION").read_text()
     if not SEMVER.fullmatch(value):
         raise ValueError("VERSION must contain MAJOR.MINOR.PATCH without leading zeros")
+    major, minor, patch = map(int, value.split('.'))
+    # From 4.0.0 the USB bcdDevice packs MAJOR, MINOR and PATCH as 0xAMPP (usb-bcd-device, docs/versioning.md)
+    if major >= 4 and (major > 9 or minor > 9 or patch > 99):
+        raise ValueError("From 4.0.0 VERSION must fit bcdDevice 0xAMPP: MAJOR <= 9, MINOR <= 9, PATCH <= 99")
     return value.strip()
 
 
