@@ -134,6 +134,7 @@ static struct {
 	const char *serial_number;      // -S: the ENTITY's serial_number, NULL or "" for the generated one
 	bool use_syslog;
 	bool no_srp;
+	bool adp_link_up;
 	int verbose;
 } opt = {
 	.ifname = "eth0",
@@ -408,8 +409,14 @@ static const struct acmp_env acmp_env = {
 
 // PAAD-AE owns its startup and link-up draws. Source destinations remain
 // unavailable to ACMP and the media plane until MAAP grants them.
+// -A: the caller opened the port for this start, so a link already up at
+// enable is that open's link-up (IEEE 1722.1-2021 Figure 6-3), not a startup.
 static void enable_ethernet_adp(bool enable)
 {
+	if (enable && opt.adp_link_up) {
+		adp_enable_after_link_up(&app.adp.ifs[0].adp);
+		return;
+	}
 	adp_set_enable(&app.adp.ifs[0].adp, enable);
 }
 
@@ -1356,6 +1363,8 @@ static void usage(FILE *to)
 		"  -S SERIAL  the ENTITY's serial_number: milan-bridge.sh gives the USB gadget's serial\n"
 		"             number, TDM8_SERIAL. Each field holds 64 octets; a longer value is cut\n"
 		"             there, at a UTF-8 character's boundary, with a warning\n"
+		"  -A         the port was opened for this start: a link up when ADP is enabled is announced\n"
+		"             as a link-up (at once, then the burst), not after the 0 to 2 s startup draw\n"
 		"  -s         log to syslog\n"
 		"  -v         more logging (twice: the firmware's own prints)\n"
 		"SIGUSR1 logs the state; SIGTERM or SIGINT departs (ENTITY_DEPARTING) and exits.\n");
@@ -1364,7 +1373,7 @@ static void usage(FILE *to)
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:e:g:d:m:N:V:R:L:Q:B:I:F:S:nsvh")) != -1) {
+	while ((c = getopt(argc, argv, "i:e:g:d:m:N:V:R:L:Q:B:I:F:S:Ansvh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'B': opt.identify_input = optarg; break;
@@ -1403,6 +1412,7 @@ static int parse(int argc, char **argv)
 			*(c == 'F' ? &opt.firmware_version : &opt.serial_number) = optarg;
 			break;
 		case 's': opt.use_syslog = true; break;
+		case 'A': opt.adp_link_up = true; break;
 		case 'n': opt.no_srp = true; break;
 		case 'v': opt.verbose++; break;
 		case 'h': usage(stdout); exit(0);
