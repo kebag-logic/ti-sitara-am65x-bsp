@@ -1,13 +1,27 @@
 # Changelog
 
+## 4.0.0
+
+Release name "4.00.00". VERSION, tags and file names say `4.0.0`.
+
+- 4.0.0 is the validated 3.96.42 software under a new major version, by owner decision. It rebuilds byte for byte from its tag, like 3.96.42.
+- Only the version, the build date and the USB device revision differ from 3.96.42 in the image.
+- Since 3.96.40: a grandmaster's frequency change after a takeover is measured over the last 6 s of Sync messages.
+- Since 3.96.40: the gPTP daemon builds from its pinned fork revision with this tree's recipe.
+- Since 3.96.40: Buildroot is pinned, and the image, the bundle and the SD card rebuild byte for byte from the tag.
+- Hosts see USB device revision 40.00 (`0x4000`). From 4.0.0 it packs MAJOR, one-digit MINOR and two-digit PATCH; the build refuses versions it cannot pack.
+- New: how to rebuild a release from its tag, the factory card layout and root login are documented.
+
 ## 3.96.42
 
-- Rebuild every file of the image, the bundle and the SD card byte for byte from the release tag, in any directory: Buildroot is pinned (`buildroot.pin`), and all build dates are the BSP commit's.
+- Rebuild every file of the image, the bundle and the SD card byte for byte from the release tag, in any directory.
+- Pin Buildroot (`buildroot.pin`), and take every build date from the BSP commit.
 - No functional change from 3.96.41. Hosts see USB device revision 96.42.
 
 ## 3.96.41
 
-- Report the grandmaster's frequency change after a takeover from the last 6 s of Sync messages, closer to the rate on the wire. The clock's own rate and time at the takeover are unchanged.
+- Report the grandmaster's frequency change after a takeover from the last 6 s of Sync messages, closer to the rate on the wire.
+- The clock's own rate and time at the takeover are unchanged.
 - Build the gPTP daemon from the pinned fork revision with this tree's Buildroot recipe, so the release rebuilds bit for bit from its tag.
 - Hosts see USB device revision 96.41.
 
@@ -71,7 +85,8 @@ Known issues:
 
 ## 3.96.8
 
-- Merge the load-test isolation, evidence and harness fixes with the board fixes for NTP, MAAP persistence and board checks. Demote FIFO helpers to checked SCHED_OTHER/nice10; test production entries; preserve assertions.
+- Merge the load-test isolation, evidence and harness fixes with the board fixes for NTP, MAAP persistence and board checks.
+- Demote FIFO helpers to checked SCHED_OTHER/nice10; test production entries; preserve assertions.
 
 ## 3.96.7
 
