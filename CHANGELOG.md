@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.0.1
+
+- Boot falls back to slot A only after one retry of the environment read; a pending update into B is kept.
+- Before, a failed first card access in U-Boot made the first reboot after an update into B come up on A.
+- The factory card's `boot.scr` is now built from the tree, with Buildroot's `mkimage`, so the tag rebuilds the whole card.
+- The three loaders come from outside the tree and are pinned by sha256. They are byte for byte those of 4.0.0.
+- Hosts see USB device revision 40.01 (`0x4001`).
+
 ## 4.0.0
 
 Release name "4.00.00". VERSION, tags and file names say `4.0.0`.
