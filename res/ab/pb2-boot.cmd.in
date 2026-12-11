@@ -3,8 +3,8 @@
 # Run as /boot.scr on the boot partition by bootstd's "script" bootmeth, the
 # first in the board's bootmeths ("script extlinux efi pxe"); the A/B card
 # carries no extlinux.conf. Not by envboot: with BOOTSTD, TI's mmc.env leaves
-# loadbootscript undefined. build-tdm8-uac2-pb2.sh abcard fills @APPEND@ and
-# makes boot.scr with mkimage. @BOOTVER@ is the bootloader build: it ends up
+# loadbootscript undefined. build-tdm8-uac2-pb2.sh abcard and bootdir fill
+# @APPEND@ and make boot.scr with mkimage. @BOOTVER@ is the bootloader build: it ends up
 # on the kernel command line (pb2.boot=), so Linux can tell which boot
 # partition it came from.
 #
