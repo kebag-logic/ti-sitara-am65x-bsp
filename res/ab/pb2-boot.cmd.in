@@ -31,7 +31,58 @@ led led-2 on
 led led-3 on
 led led-4 on
 
-test -n "${BOOT_ORDER}" || setenv BOOT_ORDER "A B"
+# No BOOT_ORDER means U-Boot is running on its built-in environment: every
+# stored one has it (the card image's, RAUC's), the built-in one does not.
+# U-Boot gets there when both stored copies fail their CRC (env/common.c
+# env_import_redund -> ENV_INVALID), or when its first access to the card at
+# env load fails (env/mmc.c env_mmc_load: init_mmc_for_env error ->
+# env_set_default). The second was seen on a board: the first reboot after
+# a RAUC install into B came up on A. So:
+#  1. retry once: re-initialise the card (`mmc dev 1` forces mmc_init,
+#     cmd/mmc.c do_mmc_dev) and read both copies again, picking one the way
+#     env_import_redund does: a copy whose CRC holds (`env import -c`), and
+#     of two, the higher flag, 255 -> 0 counting as a wrap;
+#  2. if that gives no BOOT_ORDER either, write a complete default slot
+#     environment and boot slot A.
+if test -z "${BOOT_ORDER}"; then
+	setexpr bc_e1 ${kernel_addr_r} + 0
+	setexpr bc_e2 ${kernel_addr_r} + 40000
+	# 0x80000 and 0xC0000, 0x1f000 bytes each (res/uboot/pb2-ab-env.sh)
+	if mmc dev 1 && mmc read ${bc_e1} 400 f8 && mmc read ${bc_e2} 600 f8; then
+		setexpr bc_f ${bc_e1} + 4
+		setexpr.b bc_f1 *${bc_f}
+		setexpr bc_f ${bc_e2} + 4
+		setexpr.b bc_f2 *${bc_f}
+		setenv bc_new ${bc_e1}
+		setenv bc_old ${bc_e2}
+		if test 0x${bc_f2} -gt 0x${bc_f1}; then
+			setenv bc_new ${bc_e2}
+			setenv bc_old ${bc_e1}
+		fi
+		if test 0x${bc_f1} -eq 0xff && test 0x${bc_f2} -eq 0; then
+			setenv bc_new ${bc_e2}
+			setenv bc_old ${bc_e1}
+		fi
+		if test 0x${bc_f2} -eq 0xff && test 0x${bc_f1} -eq 0; then
+			setenv bc_new ${bc_e1}
+			setenv bc_old ${bc_e2}
+		fi
+		env import -c ${bc_new} 1f000 || env import -c ${bc_old} 1f000
+	fi
+	for v in bc_e1 bc_e2 bc_f bc_f1 bc_f2 bc_new bc_old; do
+		setenv ${v}
+	done
+	if test -n "${BOOT_ORDER}"; then
+		echo "BOOTCHOOSER: stored environment read on the retry (BOOT_ORDER=${BOOT_ORDER})"
+		setenv bc_retry 1
+	else
+		echo "BOOTCHOOSER: no stored environment: saving defaults, slot A"
+		setenv BOOT_ORDER "A B"
+		setenv BOOT_A_LEFT 3
+		setenv BOOT_B_LEFT 3
+	fi
+fi
+
 test -n "${BOOT_A_LEFT}" || setenv BOOT_A_LEFT 3
 test -n "${BOOT_B_LEFT}" || setenv BOOT_B_LEFT 3
 
@@ -60,6 +111,16 @@ for slot in ${BOOT_ORDER}; do
 	fi
 done
 
+# After a successful retry U-Boot's own bookkeeping still describes the
+# built-in environment: gd->env_valid ENV_VALID and env_flags 0. One saveenv
+# would write flag 1 into the redundant copy only (env/mmc.c env_mmc_save,
+# env/common.c env_export), and if RAUC's newest copy was the redundant one,
+# the older primary would win the next start. Saving twice writes both
+# copies, flags 1 and 2, with the same content.
+if test -n "${bc_retry}"; then
+	setenv bc_retry
+	saveenv
+fi
 saveenv
 
 # both slots used up: start over rather than stop
