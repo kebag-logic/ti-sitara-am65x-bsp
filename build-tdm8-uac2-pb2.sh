@@ -1,7 +1,7 @@
 #!/bin/bash
 # Usage: build-tdm8-uac2-pb2.sh ACTION [ACTION_ARGUMENTS].
 # Actions: fetch, shim, dts, config, dtb, build, stage, deploy, probe,
-# bootloader, sdimage, abcard, bundle, bootbundle, all (default), image.
+# bootloader, sdimage, abcard, bundle, bootbundle, bootdir, all (default), image.
 # Inputs: sources, cross-toolchain and environment settings documented below.
 # Outputs: kernel, modules, staged files or update images; deploy/all access a device.
 
@@ -65,6 +65,7 @@
 #        abcard     = build the RAUC A/B microSD image, flashed once (no root needed; ROOT_OVERLAY as for bundle)
 #        bundle     = build a signed RAUC bundle for an A/B card (no root needed)
 #        bootbundle = build a signed RAUC bundle of the boot partition (no root needed)
+#        bootdir    = the factory card's boot files: boot.scr made here, hash-checked loaders
 # Env:   KVER BOARD JOBS CROSS_COMPILE PB2_DEFAULT_LABEL PB2_ETHCAP_APPEND UBOUT_PB2 UB_VARIANT
 #        PB2_CMDLINE_SLOT PB2_CMDLINE_BOOTVER ROOTTAR ROOT_OVERLAY BR_HOST VERSION
 set -e
@@ -596,6 +597,53 @@ ab_check_region() {
 	fi
 }
 
+# The bootchooser, with the ethcap label's arguments and the bootloader build,
+# as a FIT script: the board's U-Boot sources no legacy image
+# (res/ab/pb2-mkscr.sh). <mkimage> <work dir>: leaves boot.cmd and boot.scr there.
+ab_boot_scr() {
+	sed -e "/^setenv cargs /s|@APPEND@|$(ab_append)|" \
+	    -e "/^setenv cargs /s|@BOOTVER@|$(ab_bootver)|" \
+	    "$HERE/res/ab/pb2-boot.cmd.in" > "$2/boot.cmd"
+	"$HERE/res/ab/pb2-mkscr.sh" "$1" "$2/boot.cmd" "$2/boot.scr"
+}
+
+# The factory card's boot files, for res/sdcard/build-sdcard.py --boot-dir.
+# boot.scr is made here, with Buildroot's mkimage and dtc (host-uboot-tools in
+# the defconfig) and SOURCE_DATE_EPOCH, so the tag gives the same bytes. The
+# three loaders are built outside this tree: they are copied only if they are
+# the ones res/sdcard/pb2-loaders.sha256 lists. <loaders dir> <out dir>
+bootdir() {
+	local src="${1:?usage: $0 bootdir <loaders dir> <out dir>}"
+	local out="${2:?usage: $0 bootdir <loaders dir> <out dir>}"
+	local list="$HERE/res/sdcard/pb2-loaders.sha256" w f
+
+	for f in mkimage dtc; do
+		[ -x "$BR_HOST/bin/$f" ] || { echo "missing: $BR_HOST/bin/$f (host-uboot-tools, see the defconfig)" >&2; exit 1; }
+	done
+	[ ! -e "$out" ] || { echo "$out exists" >&2; exit 1; }
+	(cd "$src" && sha256sum --check --strict "$list") || {
+		echo "$src: the loaders are not the ones $list lists" >&2
+		exit 1
+	}
+
+	w=$(mktemp -d)
+	trap 'rm -rf "$w"' EXIT
+	# pb2-mkscr.sh and mkimage take dtc from PATH: Buildroot's comes first
+	( PATH="$BR_HOST/bin:$PATH"; ab_boot_scr "$BR_HOST/bin/mkimage" "$w" )
+
+	mkdir -p "$out"
+	for f in tiboot3.bin tispl.bin u-boot.img; do
+		cp "$src/$f" "$out/$f"
+	done
+	cp "$w/boot.scr" "$out/boot.scr"
+	(cd "$out" && sha256sum --check --strict "$list")
+	rm -rf "$w"
+	trap - EXIT
+
+	"$BR_HOST/bin/mkimage" -l "$out/boot.scr"
+	grep -ao 'pb2\.boot=[0-9][^ "]*' "$out/boot.scr"
+}
+
 # The boot partition, exactly AB_BOOT_MB: RAUC gives p1 half the region, and
 # the K3 ROM wants the FAT's total-sector count to match its partition. Made
 # as build-spare-sd.sh makes it (mformat keeps that count; mkfs.vfat 4.2 does
@@ -615,13 +663,7 @@ ab_boot_vfat() {
 		exit 1
 	}
 
-	# the bootchooser, with the ethcap label's arguments and the bootloader
-	# build, as a FIT script: the board's U-Boot sources no legacy image
-	# (res/ab/pb2-mkscr.sh)
-	sed -e "/^setenv cargs /s|@APPEND@|$(ab_append)|" \
-	    -e "/^setenv cargs /s|@BOOTVER@|$(ab_bootver)|" \
-	    "$HERE/res/ab/pb2-boot.cmd.in" > "$w/boot.cmd"
-	"$HERE/res/ab/pb2-mkscr.sh" "$mkimage" "$w/boot.cmd" "$w/boot.scr"
+	ab_boot_scr "$mkimage" "$w"
 
 	truncate -s "${AB_BOOT_MB}M" "$w/boot.vfat"
 	mformat -i "$w/boot.vfat" -R 6 -F -v BOOT ::
@@ -912,7 +954,8 @@ sdimage) shift 2>/dev/null; sdimage "$@" ;;
 abcard) shift 2>/dev/null; abcard "$@" ;;
 bundle) shift 2>/dev/null; bundle "$@" ;;
 bootbundle) shift 2>/dev/null; bootbundle "$@" ;;
+bootdir) shift 2>/dev/null; bootdir "$@" ;;
 all)    fetch; shim; dts; config; dtb; build; deploy ;;
 image)  fetch; shim; dts; config; dtb; build; stage ;;
-*) echo "Usage: $0 {fetch|shim|dts|config|dtb|build|stage|deploy|probe|bootloader|sdimage|abcard|bundle|bootbundle|all|image}"; exit 1 ;;
+*) echo "Usage: $0 {fetch|shim|dts|config|dtb|build|stage|deploy|probe|bootloader|sdimage|abcard|bundle|bootbundle|bootdir|all|image}"; exit 1 ;;
 esac

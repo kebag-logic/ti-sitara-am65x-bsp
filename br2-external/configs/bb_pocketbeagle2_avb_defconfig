@@ -103,3 +103,7 @@ BR2_PACKAGE_NFTABLES=y
 # firmware and milan-obs, installed off; /data/etc/milan-obs.env MILAN_OBS=on
 # is the one switch.
 BR2_PACKAGE_MILAN_OBS=y
+# Host only, nothing on the target: mkimage with FIT support and dtc, so that
+# build-tdm8-uac2-pb2.sh bootdir makes the card's boot.scr from this tree.
+BR2_PACKAGE_HOST_UBOOT_TOOLS=y
+BR2_PACKAGE_HOST_UBOOT_TOOLS_FIT_SUPPORT=y
