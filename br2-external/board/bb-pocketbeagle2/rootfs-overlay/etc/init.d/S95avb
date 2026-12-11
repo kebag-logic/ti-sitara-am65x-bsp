@@ -148,7 +148,10 @@ start() {
 			# when the port is admitted, so the carrier comes with
 			# admission instead of on the next 1 s PHY poll after it.
 			# admit_port verifies the queues and the steering first.
-			prepare_queues && attach_port && prio_start && admit_port
+			# This start opened the port: the stack starts on its fresh
+			# link (milan-bridge.sh, milan-ctrld -A).
+			prepare_queues && attach_port && prio_start && admit_port &&
+				export AVB_PORT_OPENED=1
 		fi ;;
 	esac || { port_failed; return 1; }
 	if ! /usr/sbin/avb-gptp.sh start || ! stack start; then

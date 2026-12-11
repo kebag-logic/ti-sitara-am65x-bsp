@@ -280,6 +280,10 @@ How a boot picks its slot:
 
   It takes one attempt of the first slot in `BOOT_ORDER` that has any (`BOOT_A_LEFT`, `BOOT_B_LEFT`, 3 each), then boots that slot's kernel with the `ethcap` label's arguments, `root=` the slot and `rauc.slot=`.
 
+  No `BOOT_ORDER` means U-Boot started on its built-in environment. The script then reads both stored copies once more, so a pending update into B is kept.
+
+  Only if neither copy holds `BOOT_ORDER` does it write the defaults and boot slot A.
+
   A kernel that does not boot, or panics (`panic=5`), resets the board, which costs that slot an attempt.
 
   Its last step before `booti` starts the hardware watchdog (RTI0, 60 s), so a kernel that hangs before Linux takes the watchdog over resets the board too.

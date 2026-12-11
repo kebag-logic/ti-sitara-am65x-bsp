@@ -37,4 +37,8 @@ git clone $TFA_REPO $TFA_PATH
 git clone $K3_IMG_GEN_REPO $K3_IMG_GEN_PATH
 git clone $LINUX_REPO $LINUX_PATH
 git clone $SNAGBOOT_REPO $SNAGBOOT_PATH
-git clone -b 2026.05 $BUILDROOT_REPO $BUILDROOT_PATH   # latest Buildroot release
+# Buildroot at the pinned revision (buildroot.pin), not a branch head: the
+# release tag then names the exact Buildroot its images are built from.
+. "$SCRIPT_DIR/buildroot.pin"
+git clone -b "$BUILDROOT_BRANCH" "$BUILDROOT_REPO" "$BUILDROOT_PATH" &&
+	git -C "$BUILDROOT_PATH" checkout --detach "$BUILDROOT_REV"

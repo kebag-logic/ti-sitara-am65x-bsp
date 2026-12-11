@@ -41,6 +41,7 @@ Each guide links back to the pages below. Diagram sources sit in [diagrams](diag
 - [Manual kernel loading](build/load-kernel.md)
 - [Configfs mounting](build/configfs.md)
 - [A/B updates and recovery design](build/safe-update.md)
+- [Rebuilding a release from its tag](build/reproducible-build.md)
 
 ## Audio and networking
 

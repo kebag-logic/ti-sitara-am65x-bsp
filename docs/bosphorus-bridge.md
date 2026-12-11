@@ -42,7 +42,7 @@ On Windows, verify SHA-256 using `Get-FileHash`, then flash and validate the com
 
 ## First boot
 
-Log in as `root` with password `root`, then run `passwd`. Ethernet uses DHCP. USB has no configured IP address; AVDECC needs none.
+Log in as `root` with password `root`, then run `passwd`; repeat it after each update ([Image build: root login](integrator/image-build.md#root-login)). Ethernet uses DHCP. USB has no configured IP address; AVDECC needs none.
 
 First boot creates stable identity and SSH host keys on the persistent partition. See [owner provisioning](owner-provisioning.md) before updating an existing deployment.
 

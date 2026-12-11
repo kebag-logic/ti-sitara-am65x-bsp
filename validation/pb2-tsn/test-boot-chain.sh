@@ -101,8 +101,8 @@ moved() { # <script>: its paths under $T
 moved "$OVL/etc/init.d/S95avb" > "$T/S95avb"
 moved "$OVL/etc/init.d/S99bootgood" > "$T/S99bootgood"
 moved "$OVL/etc/init.d/S04watchdog" > "$T/S04watchdog"
-# the chooser: from the defaults to its "BOOTCHOOSER: slot" line
-sed -n '/^test -n "\${BOOT_ORDER}"/,/^echo "BOOTCHOOSER: slot/p' "$CMD" > "$T/chooser"
+# the chooser: from the attempt defaults to its "BOOTCHOOSER: slot" line (every boot here has a stored BOOT_ORDER; test-pb2-bootchooser.sh runs the retry)
+sed -n '/^test -n "\${BOOT_A_LEFT}"/,/^echo "BOOTCHOOSER: slot/p' "$CMD" > "$T/chooser"
 grep -q 'setexpr BOOT_A_LEFT' "$T/chooser" || { bad "no slot chooser in $CMD"; exit 1; }
 
 setenv() { eval "$1=\"\${2:-}\""; }
@@ -118,7 +118,7 @@ boot() {
 	: > "$T/running"
 	rm -f "$T/run/avb.boot" "$T/run/bootgood" "$T/run/bootdeadline.pid" "$T/run/avb/relay"
 	. "$T/uboot.env"
-	pb2_dtb= cargs= bootslot= rootpart=
+	pb2_dtb= cargs= bootslot= rootpart= bc_retry=
 	. "$T/chooser" > "$T/chooser.out"
 	slot=$bootslot
 	if [ "${3:-}" = noab ]; then echo "console=ttyS2 root=/dev/mmcblk1p2" > "$T/cmdline"

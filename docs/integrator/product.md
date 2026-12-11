@@ -12,8 +12,8 @@ The Bosphorus bridge connects USB hosts to Milan networks.
 |---|---|---|
 | USB audio | UAC2 gadget, 32 channels each way | [`AVB_USB_CHANNELS=32`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L145) |
 | USB control | CDC-NCM network `usb0`; only AVDECC is relayed | [USB control bridge](../control-relay.md) |
-| Milan talker | four 8-channel AAF streams and one CRF stream | [`AVB_TALKER_CHANNELS`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L145), [`AVB_CLASS_A_CRF_STREAMS=1`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L52) |
-| Milan listener | four 8-channel AAF inputs and one CRF input | [`AVB_LISTENER_CHANNELS`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L145), [CRF input](../../milan-linux/README.md#the-crf-input-stream_input-4) |
+| Milan talker | four 8-channel AAF streams and one CRF stream | [`AVB_TALKER_CHANNELS`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L146), [`AVB_CLASS_A_CRF_STREAMS=1`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L53) |
+| Milan listener | four 8-channel AAF inputs and one CRF input | [`AVB_LISTENER_CHANNELS`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L147), [CRF input](../../milan-linux/README.md#the-crf-input-stream_input-4) |
 | Control plane | `milan-ctrld`, milan-fpga's control firmware on Linux | [milan-linux README](../../milan-linux/README.md) |
 | Media plane | `milan-mediad`, AAF and CRF on the media clock | [milan-linux README](../../milan-linux/README.md) |
 | Time | `flexptpd`, an IEEE 802.1AS end station | [flexptpd README](https://github.com/kebag-logic/flexPTP/blob/a5abe9d953ce4e17b974e1460eadcf5ea7ce7fe5/linux/README.md) |
@@ -30,7 +30,7 @@ See [USB entity visibility](../usb-entity-visibility.md).
 | Board | BeagleBoard.org PocketBeagle 2 rev A1, AM6254 | [latest release](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest) |
 | Processor | four Arm Cortex-A53 cores | [build script header](../../build-tdm8-uac2-pb2.sh#L11) |
 | Ethernet | Ethernet Cap rev B: DP83867 on CPSW3G port 2 | [ethcap device tree](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts#L3) |
-| Memory | 512 MiB | [defconfig comment](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L90) |
+| Memory | 512 MiB | [defconfig comment](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L95) |
 | USB | USB-C in peripheral role | [upstream `k3-am62-pocketbeagle2.dts`](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62-pocketbeagle2.dts#L379) |
 
 ## Software on the board

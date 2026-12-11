@@ -11,10 +11,12 @@ The builder requests the kernel-required `usb%d` name template and verifies the 
 The product, VID/PID and audio attributes are unchanged.
 
 Both PB2 gadget builders read `VERSION_ID` from `/etc/os-release` before binding.
-For a canonical numeric `MAJOR.MINOR.PATCH`, the four BCD nibbles hold two
-decimal digits each for minor and patch. Thus 3.96.28 gives `0x9628` and
-3.96.5 gives `0x9605`. The major version is omitted. A missing, malformed
-or duplicate field, or a minor or patch above 99 (including 3.100.1), emits a
+For a canonical numeric `MAJOR.MINOR.PATCH` with MAJOR below 4, the four
+BCD nibbles hold two decimal digits each for minor and patch. Thus 3.96.28
+gives `0x9628` and 3.96.5 gives `0x9605`. From MAJOR 4 to 9 they hold the
+major, a one-digit minor and a two-digit patch: 4.0.0 gives `0x4000` and
+4.1.0 gives `0x4100`. A missing, malformed or duplicate field, a minor or
+patch above 99 (including 3.100.1), or a 4.x minor above 9 emits a
 diagnostic and uses `0x0000`. Overflow never wraps. A failed descriptor write
 stops setup before bind.
 

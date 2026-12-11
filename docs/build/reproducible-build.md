@@ -1,0 +1,113 @@
+# Rebuilding a release from its tag
+
+Since 3.96.42, one release commit gives the same bytes in any directory.
+
+This holds for the kernel, the root file system, the update bundle's payload and the factory card.
+
+This page tells you what the tag fixes, what your build host still supplies, and how to prove that your build is the release.
+
+![Tag, pins, build host, outputs and the hashes to compare](../diagrams/reproducible-build.svg)
+
+*Figure 1. What the tag pins, what the host adds, and what to compare.*
+
+## What the tag pins
+
+| Input | Pinned by | Source |
+|---|---|---|
+| This tree | the tag `vX.Y.Z`, set on the release commit itself | [Versioning](../versioning.md#tagging-and-merging) |
+| Buildroot | `BUILDROOT_REV` on branch `2026.08.x`; the build refuses any other revision or local changes | [`buildroot.pin`](../../buildroot.pin), [`external.mk`](../../br2-external/external.mk#L20) |
+| gPTP daemon | the fork revision in `flexptp.pin` | [`flexptp.pin`](../../br2-external/package/flexptp-gptp/flexptp.pin) |
+| milan-fpga sources | `milan-fpga.pin`, sha256 checked | [`milan-fpga.pin`](../../milan-linux/milan-fpga.pin) |
+| Kernel | the `linux` gitlink; the `v7.1` tag that the `fetch` phase clones into an empty `linux/` gives the same bytes | [`.gitmodules`](../../.gitmodules), [`KVER`](../../build-tdm8-uac2-pb2.sh#L73), [the clone](../../build-tdm8-uac2-pb2.sh#L168) |
+| Every build date | `SOURCE_DATE_EPOCH` = the release commit's committer date | [`external.mk`](../../br2-external/external.mk#L31), [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L160) |
+| Build ID | `VERSION` + the commit's 12-digit SHA | [`version.py`](../../tools/version.py#L27) |
+| Card loaders | `tiboot3.bin`, `tispl.bin` and `u-boot.img` by sha256 only: they are built outside this tree | [`pb2-loaders.sha256`](../../res/sdcard/pb2-loaders.sha256) |
+
+## What makes the bytes repeat
+
+| Mechanism | Effect | Source |
+|---|---|---|
+| `BR2_REPRODUCIBLE=y` | Buildroot's own reproducibility mode: dates, locale, sorted archives | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L5), [Buildroot manual, "Reproducible builds"](https://buildroot.org/downloads/manual/manual.html#reproducible) |
+| Root password as a fixed-salt hash | the password is still `root`; a clear-text value got a random salt on every build | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L14) |
+| `-ffile-prefix-map` on the kernel | the tree's path leaves the debug info that build IDs hash | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L163) |
+| libtool and CMake build RPATHs | no build-directory bytes stay in a binary | [`libtool-no-build-rpath.py`](../../br2-external/board/common/libtool-no-build-rpath.py) |
+| Slot archive | `tar --sort=name --mtime=@SOURCE_DATE_EPOCH`, `gzip -n` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L887) |
+| Factory card | FAT serial, ext4 UUIDs and hash seeds derived from the image name | [`build-sdcard.py`](../../res/sdcard/build-sdcard.py#L127) |
+| Boot script | `bootdir` makes `boot.scr` with Buildroot's `mkimage` and `dtc`, dated by `SOURCE_DATE_EPOCH` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L632) |
+
+Two consequences show on the board. Every file carries the commit date. Every card of one release carries the same file system UUIDs. Nothing on the board reads either: `fstab` names `/dev/mmcblk1pN`.
+
+## What the tag does not pin
+
+| Item | Why it matters | What to do |
+|---|---|---|
+| Host tools outside Buildroot | the kernel's `aarch64-linux-gnu-gcc` and GNU ld, GNU tar and gzip (slot archive), e2fsprogs and mtools (card), xz, fakeroot, python 3: another version can change bytes | record their versions next to your hashes |
+| The bundle's signature | RAUC's CMS signature carries the signing time, so the `.raucb` file differs on every signing | compare the payload, not the whole `.raucb` |
+| The loaders | `tiboot3.bin`, `tispl.bin`, `u-boot.img` come from outside this tree; the tag holds only their sha256 | take them from the release; `bootdir` refuses any other |
+| `config` with a reachable `BOARD` | `config` reads a live board's kernel configuration when `BOARD` answers ssh | set `BOARD` to an unreachable name |
+| A rebased or merged copy | another commit has another date and SHA, so other bytes | build from the tagged commit, not from a merge commit |
+
+## Build from the tag
+
+Run in a clean clone of the tag. Do not set `SOURCE_DATE_EPOCH`, `KCFLAGS` or `KAFLAGS`.
+
+```sh
+git clone -b vX.Y.Z https://github.com/kebag-logic/ti-sitara-am65x-bsp.git bsp && cd bsp
+git clone -b 2026.08.x https://gitlab.com/buildroot.org/buildroot.git ../buildroot
+git -C ../buildroot checkout --detach "$(sed -n 's/^BUILDROOT_REV=//p' buildroot.pin)"
+BOARD=offline.invalid ./build-tdm8-uac2-pb2.sh config
+./build-tdm8-uac2-pb2.sh dtb && ./build-tdm8-uac2-pb2.sh build
+make -C ../buildroot O=$PWD/../buildroot-pb2 BR2_EXTERNAL=$PWD/br2-external bb_pocketbeagle2_avb_defconfig
+make -C ../buildroot O=$PWD/../buildroot-pb2
+make -C ../buildroot O=$PWD/../buildroot-pb2 host-rauc host-squashfs host-genimage host-dosfstools host-mtools
+BR_HOST=$PWD/../buildroot-pb2/host RAUC_KEY=YOUR_KEY ./build-tdm8-uac2-pb2.sh bundle OUT/bosphorus-X.Y.Z.raucb
+unsquashfs -d OUT/x OUT/bosphorus-X.Y.Z.raucb
+BR_HOST=$PWD/../buildroot-pb2/host ./build-tdm8-uac2-pb2.sh bootdir LOADERS OUT/boot
+fakeroot python3 res/sdcard/build-sdcard.py --genimage ../buildroot-pb2/host/bin/genimage \
+    --rootfs-tar OUT/x/rootfs.tar.gz --boot-dir OUT/boot --work-dir OUT/w --output-dir OUT/sd
+xz -T8 -2 -k OUT/sd/sdcard-X.Y.Z.img
+```
+
+`LOADERS` holds the release's `tiboot3.bin`, `tispl.bin` and `u-boot.img`. They are built outside this tree and pinned by hash only.
+
+`bootdir` copies them only if they match [`pb2-loaders.sha256`](../../res/sdcard/pb2-loaders.sha256). It adds `boot.scr`, made from the tree.
+
+Buildroot builds `mkimage` and `dtc` for `bootdir` (host-uboot-tools in the [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig)); nothing of it goes on the board.
+
+The system `mke2fs` and `mtools` must come first on `PATH` for the card step.
+
+`bundle` checks the version against `origin/main`, which a clone from GitHub has.
+
+The two Buildroot lines do what [`fetch.sh`](../../fetch.sh) does for Buildroot, without its known gaps (see the [documentation index](../README.md#known-gaps)).
+
+The [board guide](../audio/tdm8-pb2.md) explains each kernel phase.
+
+## Prove it is the release
+
+The release page lists four hashes. Compare yours:
+
+| File | Command |
+|---|---|
+| Bundle payload | `head -c N bosphorus-X.Y.Z.raucb \| sha256sum` |
+| Root archive | `sha256sum OUT/x/rootfs.tar.gz` |
+| Card image | `sha256sum OUT/sd/sdcard-X.Y.Z.img` |
+| Compressed card | `sha256sum OUT/sd/sdcard-X.Y.Z.img.xz` |
+
+`N` is where the signature starts: the squashfs size, rounded up to 4 KiB.
+
+```sh
+N=$(python3 -c "import struct,sys;f=open(sys.argv[1],'rb');f.seek(40);print((struct.unpack('<Q',f.read(8))[0]+4095)//4096*4096)" bosphorus-X.Y.Z.raucb)
+```
+
+The squashfs superblock stores `bytes_used` at offset 40 ([squashfs format](https://dr-emann.github.io/squashfs/squashfs.html#_the_superblock)).
+
+`rauc info --keyring=CERT bosphorus-X.Y.Z.raucb` then checks the signature. A different signing key changes only the bytes after `N`.
+
+## References
+
+| Source |
+|---|
+| [Versioning](../versioning.md) |
+| [How the image is built](../integrator/image-build.md) |
+| [Flashing the SD image](../FLASH.md) |
+| [Changelog, 3.96.42](../../CHANGELOG.md#39642) |

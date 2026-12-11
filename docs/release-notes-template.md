@@ -2,14 +2,18 @@
 
 Copy everything below the line into the GitHub release body. Replace each `{{PLACEHOLDER}}`, then delete the guidance comments.
 
-Release title: `PocketBeagle 2 + Ethernet Cap rev B — {{VERSION}} (Bosphorus bridge)`
+Release title: `PocketBeagle 2 + Ethernet Cap rev B — {{DISPLAY_VERSION}} (Bosphorus bridge)`
 
 Placeholders:
 
 | Placeholder | Value |
 |---|---|
-| `{{VERSION}}` | The contents of `VERSION`, for example `3.96.1` |
-| `{{PREVIOUS_TAG}}` | The tag this release supersedes, for example `v3.96.0` |
+| `{{VERSION}}` | The contents of `VERSION`, for example `4.0.0`. File names, tags and links use it |
+| `{{DISPLAY_VERSION}}` | The title's name for it: `4.00.00` for 4.0.0 (two-digit MINOR and PATCH), otherwise `{{VERSION}}` |
+| `{{PREVIOUS_TAG}}` | The tag this release supersedes, for example `v3.96.42` |
+| `{{BCD}}` | The USB device revision, for example `0x4000` ([Versioning](versioning.md#usb-device-revision)) |
+| `{{SHA_PAYLOAD}}` | The SHA-256 of the bundle's first N bytes, its signed payload ([Rebuilding a release](build/reproducible-build.md#prove-it-is-the-release)) |
+| `{{SHA_ROOTTAR}}` | The SHA-256 of the bundle's `rootfs.tar.gz` |
 | `{{IMG_BYTES}}` | The size of the uncompressed image, in bytes |
 | `{{IMG_SIZE}}`, `{{XZ_SIZE}}` | Human-readable image sizes, for example `4.1 GB` and `92 MB` |
 | `{{KERNEL_RELEASE}}` | `uname -r` on a board running the image |
@@ -20,6 +24,7 @@ Before publishing:
 
 - Run the banned-token check on the finished notes.
 - Check every claim against the tagged tree.
+- Check that the tag is on the release commit: `git show -s --format=%h v{{VERSION}}` is the SHA in the image's `BUILD_ID`.
 - State the board status honestly: a build-host check is not a board boot.
 
 ---
@@ -81,7 +86,8 @@ The bundle installs into the inactive slot, and the previous slot stays as a fal
 | Serial console | `main_uart0` on **P1.30** (TX) / **P1.32** (RX), 115200 8N1 |
 | Ethernet (cap) | `eth0`, **DHCP**. This is the Milan AVB port. |
 | USB-C | **CDC-NCM** network `usb0`, with **no IP address** by default, plus **UAC2** audio |
-| Login | `root` / `root`, over the console or ssh. SSH password login is enabled. |
+| USB device revision | `{{BCD}}` (`lsusb` shows it as `bcdDevice`) |
+| Login | `root` / `root`, over the console or ssh. SSH password login is enabled. A changed password lasts until the next update. |
 | Identity | Created on first boot under `/data`, and kept across updates |
 
 > ⚠️ The default root password is not secret, and SSH accepts it on `eth0`. Run `passwd` at first login, before the board sits on any network you do not control.
@@ -142,3 +148,14 @@ The Buildroot rootfs keeps its per-package licenses. This repository is Apache-2
 {{SHA_XZ}}  sdcard-{{VERSION}}.img.xz
 {{SHA_RAUCB}}  bosphorus-{{VERSION}}.raucb
 ```
+
+## Rebuild it yourself
+
+The files rebuild byte for byte from tag `v{{VERSION}}`. The bundle's signature differs on every signing, so compare its payload:
+
+```
+{{SHA_PAYLOAD}}  bundle payload (bytes before the signature)
+{{SHA_ROOTTAR}}  rootfs.tar.gz inside the bundle
+```
+
+Recipe and what the tag does not pin: [`docs/build/reproducible-build.md`](https://github.com/kebag-logic/ti-sitara-am65x-bsp/blob/v{{VERSION}}/docs/build/reproducible-build.md).

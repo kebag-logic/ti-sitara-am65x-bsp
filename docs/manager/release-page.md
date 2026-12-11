@@ -8,14 +8,14 @@ The [release notes template](../release-notes-template.md) fixes its order.
 
 | Section | What it tells you | What good looks like |
 |---|---|---|
-| Title | board and version | `PocketBeagle 2 + Ethernet Cap rev B — 3.96.39 (Bosphorus bridge)` |
+| Title | board and version | `PocketBeagle 2 + Ethernet Cap rev B — 4.00.00 (Bosphorus bridge)` |
 | Status | what was checked, and where | the exact binaries ran on a board |
 | What's new | one line per visible change | matches the [changelog](../../CHANGELOG.md) |
 | Boot and gPTP times | measured start-up times | entity seen in under 20 s |
 | Latency, CPU | estimates and one measured load | CPU well below 100 % |
 | In-house qualification | the in-house test campaign verdict | **PASS** |
 | Known issues | what is still open | read every line; each names its effect |
-| Checksums | file fingerprints | your download's `sha256sum` matches |
+| Checksums | file fingerprints, and the bundle payload's | your download's `sha256sum` matches; a rebuild from the tag matches too |
 
 "In-house qualification" is the internal test campaign.
 
@@ -25,34 +25,35 @@ Its detailed results are not published.
 
 | Part | Example | Meaning | Source |
 |---|---|---|---|
-| Version | `3.96.39` | MAJOR.MINOR.PATCH | [Versioning](../versioning.md) |
-| PATCH | `39` | goes up by one for every new build | [Versioning](../versioning.md) |
-| MINOR, MAJOR | `96`, `3` | change only by owner decision | [Versioning](../versioning.md) |
-| Tag | `v3.96.39` | marks the published source | [Versioning](../versioning.md) |
-| `bcdDevice` | `0x9639` | MINOR and PATCH, as the computer sees it | [Image build](../integrator/image-build.md#version-to-usb-device-revision) |
+| Version | `4.0.0` | MAJOR.MINOR.PATCH | [Versioning](../versioning.md) |
+| Display name | `4.00.00` | the same version with two-digit MINOR and PATCH; page text only | [Versioning](../versioning.md) |
+| PATCH | `0` | goes up by one for every new build | [Versioning](../versioning.md) |
+| MINOR, MAJOR | `0`, `4` | change only by owner decision | [Versioning](../versioning.md) |
+| Tag | `v4.0.0` | marks the published source, the exact commit the files were built from | [Versioning](../versioning.md#tagging-and-merging) |
+| `bcdDevice` | `0x4000` | MAJOR, MINOR and PATCH, as the computer sees it | [Versioning](../versioning.md#usb-device-revision) |
 
 ## Where to read the version
 
 | Where | Command or place | Shows |
 |---|---|---|
-| On the board | `grep VERSION_ID /etc/os-release` | `VERSION_ID="3.96.39"` |
-| Linux computer | `lsusb -v -d 1d6b:0104` and find `bcdDevice` | `bcdDevice 96.39` |
-| Windows computer | the device's hardware IDs | revision `9639` |
-| Controller app | the entity's firmware version | `3.96.39` |
+| On the board | `grep VERSION_ID /etc/os-release` | `VERSION_ID="4.0.0"` |
+| Linux computer | `lsusb -v -d 1d6b:0104` and find `bcdDevice` | `bcdDevice 40.00` |
+| Windows computer | the device's hardware IDs | revision `4000` |
+| Controller app | the entity's firmware version | `4.0.0` |
 
 Sources: [version tool](../../tools/version.py), [Windows hosts](../windows-hosts.md), [Versioning](../versioning.md).
 
 ## Worked example
 
-A computer shows `bcdDevice 96.38`.
+A computer shows `bcdDevice 96.42`.
 
-The release page says `3.96.39`.
+The release page says `4.00.00`.
 
 | Question | Answer |
 |---|---|
-| Which image runs? | 3.96.38, one build older |
-| Is it a problem? | Check "What's new" in 3.96.39 |
-| What to do? | Ask the integrator to install the 3.96.39 bundle |
+| Which image runs? | 3.96.42, the last 3.x build |
+| Is it a problem? | Check "What's new" in 4.0.0: it is 3.96.42's content, renamed, so nothing functional is missing |
+| What to do? | Ask the integrator to install the 4.0.0 bundle, so the board reports the released version |
 
 ## Reading a known issue
 
@@ -75,6 +76,7 @@ Take this line from the 3.96.39 page:
 |---|
 | [Latest release page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest) |
 | [Release notes template](../release-notes-template.md) |
+| [Rebuilding a release from its tag](../build/reproducible-build.md) |
 | [Versioning](../versioning.md) |
 | [Changelog](../../CHANGELOG.md) |
 | [Windows hosts](../windows-hosts.md) |

@@ -399,6 +399,8 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 	double level_sum = 0;
 	unsigned level_n = 0;
 	int32_t late_max = 0;
+	int32_t late_worst = 0, late_worst_wake = 0;
+	uint64_t late_last = 0;
 	uint64_t overruns = 0, late = 0;
 	long pitch = 1000000;
 	int64_t last_send = 0;          // when the last slot's PDUs were sent, on the monotonic clock
@@ -636,9 +638,14 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			int64_t sent = gptp_now(c->clk) - t;
 			if (sent > c->late_ns) {
 				late++;
+				late_last = (uint64_t)milan_mono_ns();
 			}
 			if (sent > late_max) {
 				late_max = sent > INT32_MAX ? INT32_MAX : (int32_t)sent;
+			}
+			if (sent > late_worst) {
+				late_worst = sent > INT32_MAX ? INT32_MAX : (int32_t)sent;
+				late_worst_wake = woke > INT32_MAX ? INT32_MAX : (int32_t)woke;
 			}
 		}
 		if (fifo.state == TFIFO_RUNNING) {
@@ -671,6 +678,9 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 				r->overruns = overruns;
 				r->late = late;
 				r->late_max_ns = late_max;
+				r->late_worst_ns = late_worst;
+				r->late_worst_wake_ns = late_worst_wake;
+				r->late_last_ns = late_last;
 				if (level_n > 0) {
 					r->level_avg_milli = avg;
 				}

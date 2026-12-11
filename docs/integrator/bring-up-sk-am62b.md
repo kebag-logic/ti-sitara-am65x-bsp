@@ -20,7 +20,7 @@ Log in on `ttyS2`, the XDS110 USB port.
 
 | # | Invariant or item | Verify with | Expect | Source |
 |---|---|---|---|---|
-| 4 | Image version | `grep VERSION_ID /etc/os-release` | the content of `VERSION` | [`version.py`](../../tools/version.py#L27) |
+| 4 | Image version | `grep VERSION_ID /etc/os-release` | the content of `VERSION` | [`version.py`](../../tools/version.py#L31) |
 | 5 | Four cores up | `nproc` | `4` | [`S99bootgood`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S99bootgood) |
 | 6 | Strict CPSW tree | `ls /proc/device-tree/bus@f0000/ethernet@8000000/ti,tx-dma-strict-priority` | the file exists | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L31) |
 | 7 | One AVB port | `ls /sys/class/net` | `eth0`, `usb0`, `lo`, no `eth1` | [`0037` port check](../../res/tdm8-pb2/ethcap-patches/0037-am65-cpsw-hold-strict-port-until-policy-admission.patch#L426) |
@@ -31,7 +31,7 @@ Log in on `ttyS2`, the XDS110 USB port.
 | 12 | usb0 cap | `cat /sys/kernel/config/usb_gadget/g/functions/ncm.*/bulk_mbps` | `50` | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L338) |
 | 13 | Diagnostics off | `avb-diag enabled; echo $?` | `1` | [`avb-diag`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-diag) |
 | 14 | gPTP running | `milan-dp -g` | `port_state=SLAVE`, then `locked=1` | [`milan_dp.c`](../../milan-linux/src/milan_dp.c#L52) |
-| 15 | Bridge daemons | `/etc/init.d/S95avb status` | interrupts, shaper, gPTP and stack sections, no errors | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L178) |
+| 15 | Bridge daemons | `/etc/init.d/S95avb status` | interrupts, shaper, gPTP and stack sections, no errors | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L188) |
 
 Step 9 uses port 2 register addresses by default.
 

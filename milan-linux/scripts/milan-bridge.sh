@@ -171,6 +171,10 @@ start() {
 	firmware=
 	[ ! -r "$VERSION_FILE" ] || read -r firmware < "$VERSION_FILE"
 	nosrp=
+	# S95avb sets AVB_PORT_OPENED=1 when its start opened the port: milan-ctrld
+	# -A then announces a link that is already up as that open's link-up
+	adplink=
+	[ "${AVB_PORT_OPENED:-}" != 1 ] || adplink=-A
 	shaper=
 	if [ "$SRP" = none ]; then
 		nosrp=-n
@@ -187,6 +191,7 @@ start() {
 		-F "$firmware" \
 		-S "$SERIAL" \
 		$nosrp \
+		$adplink \
 		$shaper \
 		-s || return 1
 

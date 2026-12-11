@@ -56,7 +56,7 @@ Windows may cache older descriptors for the same identifiers. The device then ap
 |---|---|---|
 | VID | `1D6B` | `tdm8-uac2.sh` |
 | PID | `0104` | `tdm8-uac2.sh` |
-| Revision | follows the release: `9639` for 3.96.39 | `usb-bcd-device`, from `VERSION` |
+| Revision | follows the release: `4000` for 4.0.0, `9642` for 3.96.42 | `usb-bcd-device`, from `VERSION` ([Versioning](versioning.md#usb-device-revision)) |
 
 Confirm the hardware IDs before editing the cache key. Microsoft documents the [cache key format](https://learn.microsoft.com/en-us/windows-hardware/drivers/usbcon/usb-device-specific-registry-settings).
 

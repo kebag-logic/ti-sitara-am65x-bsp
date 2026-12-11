@@ -64,7 +64,7 @@ Npcap is the separate capture prerequisite for the controller, not a USB network
 
 Failure triage: record driver store, descriptor and SetupAPI evidence before making changes.
 
-VID/PID retain the development values. PB2 derives bcdDevice from the image minor and patch at boot, as described in README.md.
+VID/PID retain the development values. PB2 derives bcdDevice from the image version at boot, as described in README.md: 4.0.0 gives `REV_4000`.
 
 A stale cached device or previous third-party driver association is not a successful fresh-install test.
 

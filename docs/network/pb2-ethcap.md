@@ -246,6 +246,6 @@ ptp4l -i eth0 -2 -m --tx_timestamp_timeout=20   # gPTP needs an AVB switch or pe
 | `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/network/interfaces` | `eth0` static `/24` address on the AVB subnet, as shipped in this file; it is distinct from the MYIR and SK board addresses |
 | `br2-external/board/bb-pocketbeagle2/post-build.sh` | sshd: `PermitRootLogin yes`, `PasswordAuthentication yes` |
 
-**SSH password login.** root logs in with the password `root` (`BR2_TARGET_GENERIC_ROOT_PASSWD`), as well as with the keys in `/root/.ssh/authorized_keys`.
+**SSH password login.** root logs in with the password `root` (`BR2_TARGET_GENERIC_ROOT_PASSWD`, stored as a fixed-salt hash), as well as with the keys in `/root/.ssh/authorized_keys`.
 
 Everyone knows that password, and `eth0` puts the board on a real network: run `passwd` before the board leaves the bench.

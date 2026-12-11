@@ -72,6 +72,7 @@ crf_locked=1
 | `listener_seq_mismatch` | packets missing or out of order | does not grow |
 | `listener_stream_interrupted` | the incoming stream paused | does not grow |
 | `listener_underruns`, `talker_underruns` | audio arrived too late to play | does not grow |
+| `talker_late`, `talker_late_worst_ns` | with diagnostics on: slots sent over 50 us late, and the worst delay since start, in ns | does not grow; worst under 50 000 |
 
 Streams 1 to 3 use `listener1_`, `listener2_`, `listener3_` prefixes.
 

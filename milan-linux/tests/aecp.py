@@ -232,7 +232,8 @@ class Talker(ctypes.Structure):
                 ("stream_stops", ctypes.c_uint64), ("underruns", ctypes.c_uint64), ("overruns", ctypes.c_uint64),
                 ("late", ctypes.c_uint64), ("send_errors", ctypes.c_uint64), ("level_target", ctypes.c_int32),
                 ("level_min", ctypes.c_int32), ("level_max", ctypes.c_int32), ("level_avg_milli", ctypes.c_int32),
-                ("late_max_ns", ctypes.c_int32), ("pto_ns", ctypes.c_uint32), ("milan", Counters)]
+                ("late_max_ns", ctypes.c_int32), ("pto_ns", ctypes.c_uint32), ("late_worst_ns", ctypes.c_int32),
+                ("late_worst_wake_ns", ctypes.c_int32), ("late_last_ns", ctypes.c_uint64), ("milan", Counters)]
 
 
 class Listener(ctypes.Structure):
@@ -304,7 +305,7 @@ SO0_VALUES = {0: 2, 1: 1, 2: 0, 3: 0, 4: 42}
 
 
 class FakeMedia:
-    """milan-mediad's media block (MED1, version 8) with chosen Milan counters: four AAF outputs and inputs, the
+    """milan-mediad's media block (MED1, version 9) with chosen Milan counters: four AAF outputs and inputs, the
     first of each counted, the CRF input after them, every output at the default presentation time offset."""
 
     def __init__(self, name: str):
@@ -321,7 +322,7 @@ class FakeMedia:
         self.f = open(self.path, "r+b")
         self.map = mmap.mmap(self.f.fileno(), size)
         self.m = Media.from_buffer(self.map)
-        self.m.magic, self.m.version, self.m.writer_pid = 0x3144454D, 8, os.getpid()
+        self.m.magic, self.m.version, self.m.writer_pid = 0x3144454D, 9, os.getpid()
         # the 4x4 + CRF model's media plane: four AAF outputs and inputs, the CRF input after them (index 4)
         self.m.n_talkers, self.m.n_listeners = len(AAF_CHANNELS), len(AAF_CHANNELS)
         self.set(listener=dict(frames_rx=8000, seq_mismatch=2, media_locked=3, media_unlocked=2),
