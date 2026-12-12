@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+VERSION reads 4.0.2-rc4 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc3.
+
 - The SK-AM62B-P1 runs the PocketBeagle 2's kernel, image and RAUC bundle on an A/B card. Its own files are picked at boot from the device tree.
 - USB loopback on every board: the computer's input has 34 channels. Channels 33 and 34, "Loopback 01" and "Loopback 02", carry back what the computer plays on output channels 1 and 2, bit for bit, at a constant latency (about 6 ms by design), with or without Milan streams ([docs/usb-names.md](docs/usb-names.md#the-usb-loopback)).
 - The USB descriptors change only by that: 34 input channels and their 2 names. The output side, the AVDECC model, the streams and the `ios` profile (still 32 × 32) are unchanged. `TDM8_LOOPBACK_CHANNELS=0` in `/data/etc/avb/local.env` turns the loopback off.
