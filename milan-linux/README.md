@@ -269,8 +269,11 @@ Increases apply before the corresponding licence opens. Decreases wait one secon
   `_skipped` counts slots never sent because the talker woke too late for
   them to be played (their sequence numbers are skipped too, with no mr
   and no tu: time did not move, the talker did; a forward step of gPTP
-  time, which moves gPTP time and not `CLOCK_MONOTONIC`, rebases with mr
-  and tu as a step back does); and
+  time by more than 50 ms, which moves gPTP time and not
+  `CLOCK_MONOTONIC`, rebases with mr and tu as a step back does; a smaller
+  one is a late wake); a slot owed after a late wake is still sent if it
+  can arrive 125 us before its presentation time, so a wake later than
+  that by less than the PTO costs no audio; and
   `milan_stream_output0`, STREAM_OUTPUT 0's Milan counters (Milan v1.2 Table
   5.4), which GET_COUNTERS serves ([AECP-STATUS.md](AECP-STATUS.md)).
 

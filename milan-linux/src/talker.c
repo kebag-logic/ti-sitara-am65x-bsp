@@ -31,7 +31,8 @@
 #define PRIME_WAIT_NS 20000000          // a start waits this long for the first frames
 #define RESTART_LATE_NS 50000000        // no stream active: this far behind its slots, skip to the current one
 #define RESTART_EARLY_NS 50000000       // this far ahead too: the time base jumped back
-#define STEP_NS 1000000                 // gPTP time ran this far ahead of the monotonic clock between wakes: it stepped forward
+#define SKIP_MARGIN_NS 125000          // a late slot is sent if it can arrive this long before its presentation time
+#define STEP_NS RESTART_LATE_NS         // gPTP time ran this far ahead of the monotonic clock between wakes: it stepped forward
 #define MAX_CHANNELS 64u
 #define MAX_FRAMES 64u
 #define MAX_PDUS (MILAN_MEDIA_MAX_AAF + 1u)
@@ -433,8 +434,12 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		int64_t woke = now_gptp - (t - c->lead_ns);
 		// A late wake is the talker's (stopped or not scheduled: both clocks
 		// moved, the skip below) or a forward step of gPTP time (it moved
-		// further than the monotonic clock, beyond any rate difference): a
-		// jump of the time base, as a step back is
+		// further than the monotonic clock, beyond any rate difference). A
+		// step past STEP_NS is a jump of the time base, as a step back is
+		// (v4.0.1 rebased past the same 50 ms); a smaller one is a late wake
+		// like any other. The two clocks are read one after the other, so a
+		// thread preempted between the reads sees them apart by as long as
+		// it was off its core (2.5 ms on the host model): no step either
 		int64_t mono_adv = now_mono - prev_mono;
 		bool stepped = prev_mono != 0 && (now_gptp - prev_gptp) - mono_adv > STEP_NS + mono_adv / 1000;
 		prev_gptp = now_gptp;
@@ -462,26 +467,40 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		}
 		// A late wake (the process was stopped, or not scheduled) owes the
 		// slots since. The pace sends them back no faster than a shaper
-		// would (below), which takes SLOT_NS / pace slots per slot owed: a
-		// lag of one PTO at the pace of 10 Gb/s takes a hundred PTOs, and
-		// every PDU of it can be too late to be played. Slots whose
-		// presentation time is less than half the shortest PTO away are
-		// not sent: the streams skip to the current slot and their sequence
-		// numbers with them, which a listener sees as lost PDUs (IEEE
-		// 1722-2016 4.4.4.6), on an unchanged media clock (no mr) and
-		// certain time (no tu). Time and clock did not move, the talker did.
-		int64_t pto_min = 2 * RESTART_LATE_NS;
+		// would (below), which takes SLOT_NS / pace slots per slot owed, so
+		// the lag only shrinks from here. A slot is still sent if it can
+		// reach a listener one class A interval before its presentation
+		// time: a wake that late costs no audio (the stamps are as ever,
+		// 1722-2016 4.4.4.2). The slots older than that are not sent: the
+		// streams skip them and their sequence numbers with them, which a
+		// listener sees as lost PDUs (IEEE 1722-2016 4.4.4.6), on an
+		// unchanged media clock (no mr) and certain time (no tu). Time and
+		// clock did not move, the talker did. With no stream active, all
+		// the slots owed are skipped.
+		bool any = crf.active;
+		int64_t pto_min = INT64_MAX;
 		for (unsigned i = 0; i < n; ++i) {
-			if (outs[i].active && outs[i].s.pto_ns < pto_min) {
-				pto_min = outs[i].s.pto_ns;
+			if (outs[i].active) {
+				any = true;
+				if (outs[i].s.pto_ns < pto_min) {
+					pto_min = outs[i].s.pto_ns;
+				}
 			}
 		}
 		if (crf.active && crf.s.pto_ns < pto_min) {
 			pto_min = crf.s.pto_ns;
 		}
-		bool skip = woke > (int64_t)c->fixed_delay_ns + pto_min / 2 && woke >= SLOT_NS;
+		int64_t keep = any ? (int64_t)c->fixed_delay_ns + pto_min - SKIP_MARGIN_NS : 0;
+		if (keep < 0) {
+			keep = 0;
+		}
+		bool skip = woke > keep && woke >= SLOT_NS && (any || woke > RESTART_LATE_NS);
 		if (skip) {
-			uint64_t k_skip = (uint64_t)(woke / SLOT_NS);
+			// down to a lag of keep, never past the current slot
+			uint64_t k_skip = (uint64_t)((woke - keep + SLOT_NS - 1) / SLOT_NS);
+			if (k_skip > (uint64_t)(woke / SLOT_NS)) {
+				k_skip = (uint64_t)(woke / SLOT_NS);
+			}
 			for (uint64_t j = 0; j < k_skip; ++j) {
 				if (crf.active && media_clock_crf_event(mc, f + (int64_t)j * MEDIA_CLOCK_SLOT_FRAMES)) {
 					crf.seq++;
