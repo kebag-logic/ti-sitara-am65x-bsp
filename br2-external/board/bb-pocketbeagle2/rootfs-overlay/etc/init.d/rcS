@@ -20,6 +20,11 @@ step() {
 	event "end=$rc" "$@"
 	[ "$rc" = 0 ] && return 0
 	echo "rcS: $* exited $rc" >&2
+	# Kept with diagnostics off too: S04watchdog's deadline saves it to /data
+	# when the boot fails. Only failures are written: a boot whose steps all
+	# pass writes nothing.
+	read -r uptime _ < /proc/uptime
+	echo "$uptime rcS: $* exited $rc" 2>/dev/null >> /run/rcS.failures
 	return "$rc"
 }
 

@@ -291,7 +291,9 @@ How a boot picks its slot:
   `pb2.boot=` on the kernel command line names the bootloader build.
 - **`S99bootgood`** marks the booted slot good (`rauc status mark-good`, which gives it its attempts back) once the root file system is writable, `flexptpd` runs and, with `AVB_STACK=native`, so do the bridge's daemons.
 
-  It leaves its verdict in `/run/bootgood`.
+  It leaves its verdict in `/run/bootgood`. With `unhealthy`, `/run/bootgood.why` names the criterion that failed.
+
+  A good boot logs `failed-boot evidence present: <dirs>` when earlier failed boots left evidence on `/data`, and leaves it there.
 - **`S04watchdog`** pets the hardware watchdog, and starts the boot deadline:
   - the watchdog is RTI0, petted by busybox `watchdog`; the script runs before S05growrootfs and loads `rti_wdt` itself.
 
@@ -299,7 +301,12 @@ How a boot picks its slot:
 
     Once started, it cannot be stopped;
   - on an A/B slot, a slot that is not healthy 150 s into the boot
-    (`BOOT_DEADLINE_S`) is rebooted.
+    (`BOOT_DEADLINE_S`) is rebooted;
+  - before that reboot, it saves the evidence to `/data/log/failed-boot/<slot>-<n>/`: the verdict and failed criterion, `dmesg`, syslog, and the init steps that failed.
+
+    Only the newest 3 entries are kept, each under 2 MiB, and only when `/data` is mounted read-write with 32 MiB free.
+
+    The copy holds the reboot back by 20 s at most.
 
 So a slot that never gets healthy, or hangs, is left after its 3 attempts, and the board is back on the other one, with no hands on it.
 

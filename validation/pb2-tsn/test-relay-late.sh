@@ -170,6 +170,7 @@ boot() {
 	unset AVB_SYSFS AVB_PROC AVB_TASKSET AVB_CHRT AVB_RENICE AVB_LOGGER
 	relay=$(cat "$T/run/avb/relay" 2>/dev/null)
 	verdict=$(cat "$T/run/bootgood" 2>/dev/null)
+	why=$(cat "$T/run/bootgood.why" 2>/dev/null)
 	marks=$(grep '^rauc status mark-good' "$T/log" | sed 's/^rauc status mark-good //')
 	running=$(tr '\n' ' ' < "$T/running" | sed 's/ $//')
 	said=$(cat "$T/s95.out" "$T/gadgets.out" "$T/syslog" | tr '\n' ' ')
@@ -197,10 +198,11 @@ else
 fi
 
 boot yes yes no
-if [ "$s95" = 0 ] && [ "$relay" = deferred ] && [ "$verdict" = unhealthy ] && [ -z "$marks" ]; then
-	ok "the gadget never up, AVB_CONTROL_RELAY=yes: recorded deferred, not marked good"
+if [ "$s95" = 0 ] && [ "$relay" = deferred ] && [ "$verdict" = unhealthy ] && [ -z "$marks" ] &&
+	[ "$why" = "usb0's control relay not placed (relay: deferred)" ]; then
+	ok "the gadget never up, AVB_CONTROL_RELAY=yes: recorded deferred, not marked good, the criterion named: $why"
 else
-	bad "no gadget, AVB_CONTROL_RELAY=yes: want relay deferred, unhealthy, no mark-good; said: $said"
+	bad "no gadget, AVB_CONTROL_RELAY=yes: want relay deferred, unhealthy (the relay criterion), no mark-good; why '$why'; said: $said"
 fi
 
 boot no yes no

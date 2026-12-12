@@ -68,7 +68,7 @@ before() {
 }
 boot() {
 	reset_boot
-	rm -f "$t/keys" "$t/usb" "$t/run/usb_gadgets.early"
+	rm -f "$t/keys" "$t/usb" "$t/run/usb_gadgets.early" "$t/run/rcS.failures"
 	export FAIL_CALL="${1:-}"
 	"$t/rcS"
 }
@@ -98,6 +98,8 @@ before 'S50sshd start' 'S99bootgood start'
 [ "$(grep -cFx 'tdm8-uac2.sh gadget-up' "$TRACE")" = 1 ]
 [ "$(grep -cFx 'milan-bridge.sh start' "$TRACE")" = 1 ]
 [ ! -e "$t/run/avb.boot" ]
+# a boot whose steps all pass leaves no rcS.failures (S04watchdog saves it)
+[ ! -e "$t/run/rcS.failures" ]
 for call in 'S35nftables start' 'avb-link.sh train' 'avb-prio.sh start' 'avb-shaper.sh attach' \
 	'S41ptp0prio start' 'S51cgroups start' 'avb-irq.sh pin' 'avb-irq.sh napi'; do
 	reject boot "$call"
@@ -106,6 +108,7 @@ for call in 'S35nftables start' 'avb-link.sh train' 'avb-prio.sh start' 'avb-sha
 	grep -Fxq 'S04watchdog start' "$TRACE"
 	grep -Fxq 'S99bootgood start' "$TRACE"
 	! grep -Fxq 'S99zz-control-relay start' "$TRACE" || exit 1
+	grep -q '^[0-9.]* rcS: .* exited [1-9]' "$t/run/rcS.failures"
 done
 for call in "$queue" "$settle"; do
 	reject boot "$call"

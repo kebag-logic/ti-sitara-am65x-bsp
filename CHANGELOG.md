@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A boot that the deadline reboots first saves its evidence to `/data/log/failed-boot`: the failed health criterion, `dmesg`, syslog and the failed init steps. The newest three are kept.
+
 ## 4.0.2-rc1
 
 Release candidate for testing, not qualified.
