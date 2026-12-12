@@ -872,7 +872,14 @@ int main(int argc, char **argv)
 		m.gptp_calibrated = clk.calibrated;
 		follow_clock_source(&mclock, dp, refs, opt.crf, opt.listener ? (unsigned)nl : 0u, gptp_now(&clk));
 		m.clock.source = mclock.source;
-		m.clock.locked = mclock.locked;
+		// CLOCK_DOMAIN 0's lock (aecp_far.c): an AAF clock source lost is still
+		// locked while the timeline holds over for it (MEDIA_CLOCK_HOLDOVER_NS),
+		// as Milan v1.2 5.3.11.2 leaves "locked" to the manufacturer and Annex
+		// B.1 recommends that holdover; unlocked once it expires. mclock.locked
+		// itself stays the reference's (the listener's synchronized() reads it)
+		bool held = mclock.following && mclock.lost && mclock.ref_source == mclock.source &&
+			    mclock.source >= MEDIA_CLOCK_AAF0;
+		m.clock.locked = mclock.locked || held;
 		m.clock.rate_ppb = media_clock_rate_ppb(&mclock);
 		m.clock.restarts = mclock.restarts;
 		// Start of the read interval: consumers can prove an after-event bracket.

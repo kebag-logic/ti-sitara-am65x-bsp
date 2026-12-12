@@ -250,7 +250,8 @@ struct milan_media_crf_tx {
 // (media_clock.h), as milan-mediad follows CLOCK_SOURCE.
 struct milan_media_clock {
 	uint8_t source;                 // the CLOCK_SOURCE set: 0 INTERNAL, 1 CRF, 2 + k AAF input k
-	uint8_t locked;                 // following it: always for INTERNAL, an input while its clock holds
+	uint8_t locked;                 // following it: always for INTERNAL, an input while its clock holds,
+					// and an AAF input lost while held over for it (milan_mediad.c)
 	uint8_t pad[6];
 	int64_t rate_ppb;               // the media clock against gPTP, a faster one positive
 	uint64_t restarts;              // media clock restarts: a new CLOCK_SOURCE, a new run of an input
