@@ -97,9 +97,24 @@ case $1 in
 esac
 
 echo "Going to build the ${DEFAULT_OUT_FOLDER}"
-# Bin output
 
-cd $TFA_PATH
+# Every tree must be a real checkout before anything runs: this script has no
+# `set -e`, so a missing tree made a `cd` fail and the next make ran in
+# whatever directory was left - U-Boot's A53 command inside optee_os, writing
+# OP-TEE objects into out_*/a53 with the 64-bit compiler on 32-bit code.
+nosrc=""
+for d in "$TFA_PATH" "$UBOOT_SRC" "$OPTEE_PATH"; do
+	[ -f "$d/Makefile" ] || nosrc="$nosrc $d"
+done
+[ -d "$LNX_FW_PATH/ti-sysfw" ] || nosrc="$nosrc $LNX_FW_PATH"
+if [ -n "$nosrc" ]; then
+	set +x
+	echo "build.sh: no source tree at:$nosrc" >&2
+	echo "  run ./fetch.sh (u-boot-official: mainline v2026.04; MYIR needs its local branch)" >&2
+	exit 1
+fi
+
+cd "$TFA_PATH" || exit 1
 #Prepare the A53 to be woken-up
 make CROSS_COMPILE=$CC64 ARCH=aarch64 PLAT=k3 SPD=opteed TARGET_BOARD=$TFA_BOARD EARLY_CONSOLE=1 LOG_LEVEL=50
 
@@ -137,18 +152,18 @@ if [ "$1" = "PB2" ]; then
 	${SCRIPT_DIR}/res/uboot/pb2-ab-env.sh "${PB2_AB_ENV:-on}" "$UBOOT_SRC"
 fi
 
-cd $UBOOT_SRC
+cd "$UBOOT_SRC" || exit 1
 #Prepare the R5 Wakeup Domain processor
 make ARCH=arm CROSS_COMPILE=$CC32 ${DEFAULT_R5_CONFIG} O=${UB_R5_PATH} -j$(nproc) V=1
 make ARCH=arm CROSS_COMPILE=$CC32 O=${UB_R5_PATH} BINMAN_INDIRS=${LNX_FW_PATH} -j$(nproc) -j$(nproc)
 
 
-cd $OPTEE_PATH
+cd "$OPTEE_PATH" || exit 1
 make CROSS_COMPILE=$CC32 CROSS_COMPILE64=$CC64 CFG_ARM64_core=y $OPTEE_EXTRA_ARGS \
 	      PLATFORM=$OPTEE_PLATFORM -j$(nproc)
 #
 ##build A53 uboot
-cd $UBOOT_SRC
+cd "$UBOOT_SRC" || exit 1
 make ARCH=arm CROSS_COMPILE=$CC64 $DEFAULT_A53_CONFIG O=$UB_A53_PATH
 make ARCH=arm CROSS_COMPILE=$CC64 BINMAN_INDIRS=$LNX_FW_PATH  O=$UB_A53_PATH \
 	       BL31=$BL31_PATH TEE=$TEE_PATH -j$(nproc)
