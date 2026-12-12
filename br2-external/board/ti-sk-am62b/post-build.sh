@@ -76,7 +76,7 @@ fi
 echo "post-build: sk-am62b /etc/inittab getty on ttyS2"
 
 # the SK entity model, from the milan-bridge package
-grep -qx 'entity_model_id=0x024B4C534B000101' "$D/etc/milan/entity.conf" 2>/dev/null || {
+grep -qx 'entity_model_id=0x024B4C534B000102' "$D/etc/milan/entity.conf" 2>/dev/null || {
 	echo "post-build: no SK entity model in $BOARD/etc/milan (BR2_PACKAGE_MILAN_BRIDGE_BOARD_PROFILES)" >&2
 	exit 1
 }

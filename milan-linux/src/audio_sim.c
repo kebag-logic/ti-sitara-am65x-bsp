@@ -122,6 +122,7 @@ struct sim {
 	uint64_t consumed;              // frames taken
 	uint64_t ramp_n;                // the ramp counter of the next frame
 	uint32_t ramp_wrap;             // N: frames before the ramp wraps
+	unsigned shift;                 // the ramp's samples shifted left by this
 };
 
 static int64_t tai_now(void)
@@ -163,7 +164,7 @@ static long sim_read(struct audio_src *src, int32_t *buf, unsigned frames)
 	for (unsigned f = 0; f < frames; ++f) {
 		uint32_t n = (uint32_t)(s->ramp_n % s->ramp_wrap);
 		for (unsigned c = 0; c < src->channels; ++c) {
-			buf[f * src->channels + c] = (int32_t)(n * src->channels + c);
+			buf[f * src->channels + c] = (int32_t)((n * src->channels + c) << s->shift);
 		}
 		s->ramp_n++;
 	}
@@ -212,6 +213,18 @@ struct audio_src *audio_sim_open(unsigned channels, unsigned rate, double host_p
 	s->t_start = tai_now();
 	s->ramp_wrap = (uint32_t)((1ull << 32) / channels);
 	return &s->src;
+}
+
+struct audio_src *audio_sim_codec_open(unsigned channels, unsigned rate, double ppm, unsigned shift)
+{
+	struct audio_src *src = audio_sim_open(channels, rate, ppm);
+	if (src != NULL) {
+		struct sim *s = (struct sim *)src;
+		s->shift = shift;
+		s->ramp_wrap = (uint32_t)((1ull << (32u - shift)) / channels);
+		src->pitch_min = src->pitch_max = 1000000;
+	}
+	return src;
 }
 
 // ---- the sink: a host taking the gadget's IN packets -------------------------

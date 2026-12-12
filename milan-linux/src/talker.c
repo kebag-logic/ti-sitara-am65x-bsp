@@ -51,7 +51,7 @@ struct stream {
 };
 
 // Which USB channel each AAF output's channel carries: route[i][j] for channel j
-// of output i, or UNMAPPED
+// of output i, or UNMAPPED. A tap's channel k is usb_channels + k.
 typedef int8_t routes_t[MILAN_MEDIA_MAX_AAF][MAX_STREAM_CHANNELS];
 
 // An output while it streams.
@@ -111,6 +111,28 @@ static void streams_of(const struct talker *tk, const struct milan_dp *dp, struc
 // a row {s, j, c, 0} of port p sends USB channel offset[p] + c in channel j of output s, the clusters of port p
 // being the USB channels of output p's run (offset[p] its first). A channel no row names carries silence. Before
 // milan-ctrld publishes any output map, each output carries its own run, as the model's default map does.
+static unsigned tap_channels(const struct talker_cfg *c)
+{
+	unsigned n = 0;
+	for (unsigned i = 0; i < c->n_taps; ++i) {
+		n += c->taps[i]->channels;
+	}
+	return n;
+}
+
+// The source of cluster `cluster` of port p: a USB channel of the port's run,
+// or past the run of the taps' port, a tap's channel; UNMAPPED for neither.
+static int cluster_source(const struct talker_cfg *c, unsigned p, const unsigned *offset, unsigned cluster)
+{
+	if (cluster < c->channels[p]) {
+		return (int)(offset[p] + cluster);
+	}
+	if (p == c->tap_port && cluster - c->channels[p] < tap_channels(c)) {
+		return (int)(c->usb_channels + cluster - c->channels[p]);
+	}
+	return UNMAPPED;
+}
+
 static void routes_of(const struct talker_cfg *c, const struct milan_dp *dp, const unsigned *offset, routes_t route)
 {
 	memset(route, UNMAPPED, sizeof(routes_t));
@@ -127,9 +149,10 @@ static void routes_of(const struct talker_cfg *c, const struct milan_dp *dp, con
 		for (unsigned r = 0; r < m->count && r < MILAN_DP_OUT_MAP_ROWS; ++r) {
 			const struct milan_dp_mapping *x = &m->rows[r];
 			// AECP checked each row against the model (aecp_maps.c); one outside this run's layout is dropped
-			if (x->stream < c->n_streams && x->channel < c->channels[x->stream] && x->cluster < c->channels[p] &&
+			int from = cluster_source(c, p, offset, x->cluster);
+			if (x->stream < c->n_streams && x->channel < c->channels[x->stream] && from != UNMAPPED &&
 			    x->cluster_channel == 0u) {
-				route[x->stream][x->channel] = (int8_t)(offset[p] + x->cluster);
+				route[x->stream][x->channel] = (int8_t)from;
 			}
 		}
 	}
@@ -184,9 +207,22 @@ static bool same(const struct stream *a, const struct stream *b)
 	       a->vlan_tci == b->vlan_tci && a->pto_ns == b->pto_ns;
 }
 
-// One output's samples for a slot, by its routes, from the USB frames
-static void route_samples(int32_t *samples, const int32_t *usb, unsigned frames, unsigned usb_channels,
-			  const int8_t *route, unsigned channels)
+// One sample of a slot's frame f: a USB channel's, a tap's, or silence.
+static int32_t sample_of(int route, const int32_t *usb, const int32_t *tap, unsigned f, unsigned usb_channels,
+			 unsigned tap_width)
+{
+	if (route == UNMAPPED) {
+		return 0;
+	}
+	if ((unsigned)route < usb_channels) {
+		return usb[f * usb_channels + (unsigned)route];
+	}
+	return tap[f * tap_width + (unsigned)route - usb_channels];
+}
+
+// One output's samples for a slot, by its routes, from the USB frames and the taps'
+static void route_samples(int32_t *samples, const int32_t *usb, const int32_t *tap, unsigned frames,
+			  unsigned usb_channels, unsigned tap_width, const int8_t *route, unsigned channels)
 {
 	/* A full stream usually selects eight adjacent USB channels. */
 	if (channels == 8 && route[0] >= 0 && (unsigned)route[0] + 8 <= usb_channels) {
@@ -202,7 +238,20 @@ static void route_samples(int32_t *samples, const int32_t *usb, unsigned frames,
 
 	for (unsigned f = 0; f < frames; ++f) {
 		for (unsigned j = 0; j < channels; ++j) {
-			samples[f * channels + j] = route[j] == UNMAPPED ? 0 : usb[f * usb_channels + (unsigned)route[j]];
+			samples[f * channels + j] = sample_of(route[j], usb, tap, f, usb_channels, tap_width);
+		}
+	}
+}
+
+// Every tap's frames of the slot from frame f, side by side in one frame of tap_width.
+static void read_taps(const struct talker_cfg *c, int64_t f, int32_t *tap, unsigned frames, unsigned tap_width)
+{
+	int32_t one[MAX_FRAMES * TALKER_MAX_TAP_CHANNELS];
+	for (unsigned i = 0, at = 0; i < c->n_taps; at += c->taps[i]->channels, ++i) {
+		const unsigned ch = c->taps[i]->channels;
+		c->taps[i]->read(c->taps[i], f, one, frames);
+		for (unsigned k = 0; k < frames; ++k) {
+			memcpy(&tap[k * tap_width + at], &one[k * ch], sizeof(int32_t) * ch);
 		}
 	}
 }
@@ -319,6 +368,12 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 	struct servo servo;
 	servo_init(&servo, c->level_target, (double)src->pitch_min - 1e6, (double)src->pitch_max - 1e6);
 	src->set_pitch(src, 1000000);
+	const unsigned tap_width = tap_channels(c);
+	for (unsigned i = 0; i < c->n_taps; ++i) {
+		if (c->taps[i]->restart != NULL) {
+			c->taps[i]->restart(c->taps[i]);
+		}
+	}
 
 	// start on a buffer that holds level_target frames, or on silence if the
 	// host is not sending
@@ -391,6 +446,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 	}
 
 	static int32_t usb[MAX_FRAMES * MAX_CHANNELS];
+	static int32_t tap[MAX_FRAMES * TALKER_MAX_TAP_CHANNELS];
 	static int32_t samples[MAX_FRAMES * MAX_CHANNELS];
 	static uint8_t frames[MAX_PDUS][FRAME_BYTES];
 	struct mmsghdr msgs[MAX_PDUS];
@@ -590,6 +646,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		if (!have) {
 			memset(usb, 0, sizeof(int32_t) * fpp * c->usb_channels);
 		}
+		read_taps(c, f, tap, fpp, tap_width);
 
 		if (phc_stepped(tk)) {
 			tu = true;
@@ -602,7 +659,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			if (!o->active) {
 				continue;
 			}
-			route_samples(samples, usb, fpp, c->usb_channels, route[i], c->channels[i]);
+			route_samples(samples, usb, tap, fpp, c->usb_channels, tap_width, route[i], c->channels[i]);
 			struct aaf_params p = {
 				.stream_id = o->s.stream_id,
 				.vlan_tci = o->s.vlan_tci,
@@ -932,7 +989,8 @@ int talker_start(struct talker *tk, const struct talker_cfg *cfg)
 		}
 	}
 	if (cfg->n_streams > MILAN_MEDIA_MAX_AAF || sum > cfg->usb_channels || cfg->usb_channels > MAX_CHANNELS ||
-	    cfg->frames_per_pdu > MAX_FRAMES || cfg->level_target > cfg->level_max) {
+	    cfg->frames_per_pdu > MAX_FRAMES || cfg->level_target > cfg->level_max || cfg->n_taps > TALKER_MAX_TAPS ||
+	    tap_channels(cfg) > TALKER_MAX_TAP_CHANNELS || (cfg->n_taps > 0 && cfg->tap_port >= cfg->n_streams)) {
 		return EINVAL;
 	}
 	pthread_attr_t attr;

@@ -43,6 +43,10 @@ struct audio_src *audio_alsa_open(const char *pcm, const char *ctl, unsigned cha
 // (validation/pb2-tsn/ramplib.py, shift 0) in 125 us microframes.
 struct audio_src *audio_sim_open(unsigned channels, unsigned rate, double host_ppm);
 
+// A codec's capture whose crystal runs ppm off gPTP: the same ramp, each sample
+// shifted left by `shift`, at a pitch fixed at 1000000 (a crystal takes none).
+struct audio_src *audio_sim_codec_open(unsigned channels, unsigned rate, double ppm, unsigned shift);
+
 struct audio_sink {
 	// Frames written and not yet in a USB packet (the PCM's delay).
 	long (*delay)(struct audio_sink *s);

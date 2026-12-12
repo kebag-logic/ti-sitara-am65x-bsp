@@ -79,7 +79,7 @@ CTRLD_SRCS := src/identify.c src/identify_button.c src/milan_ctrld.c src/usb_con
 	src/cluster_names.c
 CTRLD_OBJS := $(addprefix $(O)/,$(notdir $(CTRLD_SRCS:.c=.o)))
 MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/servo.c src/talker_fifo.c src/cushion.c \
-	src/gptp_time.c src/alsa_port.c src/audio_alsa.c src/audio_sim.c src/asrc.c src/datapath.c src/media.c \
+	src/gptp_time.c src/alsa_port.c src/audio_alsa.c src/audio_sim.c src/asrc.c src/jack_in.c src/datapath.c src/media.c \
 	src/shmblk.c src/media_clock.c
 MEDIAD_OBJS := $(addprefix $(O)/,$(notdir $(MEDIAD_SRCS:.c=.o)))
 DP_OBJS := $(addprefix $(O)/,milan_dp.o datapath.o media.o shmblk.o gptp_shm.o)
@@ -247,12 +247,15 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_cushion.c src/cushion.c src/servo.c src/talker_fifo.c -lm
 
 # the SK-AM62B-P1's headphone jack (config/sk-am62b): its model built into
-# $(O)/sk, its cluster names, maps and drift on two bridges (run-netns-jack.sh)
+# $(O)/sk, its cluster names, maps and drift on two bridges (run-netns-jack.sh);
+# its microphone mapped into a stream, a crystal fast and slow (run-netns-jack-in.sh)
 .PHONY: check-sk-jack
 check: check-sk-jack
 check-sk-jack:
 	$(MAKE) CFG=config/sk-am62b O=$(O)/sk all
 	tests/run-netns-jack.sh $(O)/sk
+	JPPM=150 tests/run-netns-jack-in.sh $(O)/sk
+	JPPM=-150 tests/run-netns-jack-in.sh $(O)/sk
 
 # the ALSA glue (alsa_port.h) on alsa-lib's null PCM, its xruns and suspends
 # injected; and no ALSA call outside it
@@ -266,6 +269,15 @@ $(O)/test_alsa_port: tests/test_alsa_port.c src/alsa_port.c src/alsa_port.h
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_alsa_port.c src/alsa_port.c \
 		-Wl,--wrap=snd_pcm_avail,--wrap=snd_pcm_readi,--wrap=snd_pcm_writei,--wrap=snd_pcm_start \
 		-Wl,--wrap=snd_pcm_prepare,--wrap=snd_pcm_resume,--wrap=snd_pcm_state -lasound -lpthread
+
+# the microphone tap (jack_in.h) on a fake codec, slot by slot: priming, drift, xruns
+.PHONY: check-jack-in
+check: check-jack-in
+check-jack-in: $(O)/test_jack_in
+	$(O)/test_jack_in
+$(O)/test_jack_in: tests/test_jack_in.c src/jack_in.c src/jack_in.h src/asrc.c src/asrc.h src/servo.c src/shmblk.c
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_jack_in.c src/jack_in.c src/asrc.c src/servo.c src/shmblk.c -lm
 
 # the headphone jack's rate converter (asrc.h) on a fake codec: its rate, response, delay and errors
 .PHONY: check-asrc
