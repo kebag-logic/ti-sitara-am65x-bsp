@@ -305,12 +305,10 @@ reason it can receive at all.
 | `res/tdm8-sk/k3-am625-sk-tdm8.dts` | McASP1 8×8 device tree. `#include`s mainline `k3-am625-sk.dts`. |
 | `res/tdm8-sk/k3-am625-sk-tdm8-j3.dts` | McASP0-on-J3 capture-only device tree. |
 | `res/tdm8-sk/apply-tdm8-sk-dts.sh` | Idempotently copies both into `linux/arch/arm64/boot/dts/ti/` and registers them in that `Makefile`. |
-| `res/kl-sk-am62b.config` | Kernel fragment: the SK delta on top of `arm64 defconfig` + `res/kl-tdm8-uac2.config`. Pins `CONFIG_LOCALVERSION="-tdm8-sk"`. |
-| `build-tdm8-uac2-sk.sh` | `fetch → shim → dts → config → dtb → build → {deploy \| stage}`. |
+| `build-tdm8-uac2-sk.sh` | The kernel steps are `build-tdm8-uac2-pb2.sh`'s; `stage`, `deploy` and the A/B `card`. |
 | `br2-external/board/common/rootfs-overlay/` | The board-independent half of the rootfs overlay, **moved out of `board/myir-am62x/`**: `usr/sbin/tdm8-uac2.sh`, `etc/init.d/S99usb_gadgets`, `root/setup_gadgets.sh`, `root/remove_usb.sh`. Both boards' defconfigs now list two overlay dirs. |
-| `br2-external/board/ti-sk-am62b/` | SK `post-build.sh` (default `KL_MODDIR=.kstage-tdm8-sk/lib/modules`) plus this board's `etc/tdm8/tdm8.env`, `etc/network/interfaces` and `root/.ssh/authorized_keys`. |
-| `br2-external/configs/ti_sk_am62b_avb_defconfig` | Buildroot config. Mirrors the MYIR one minus RAUC/`libubootenv` (no A/B layout on this board yet) plus `libgpiod` for the `MCASP1_FET_*` lines. |
-| `build.sh` | New `SK` target: `am62x_evm_{r5,a53}_defconfig` → `u-boot-official/out_sk/`. |
+| `br2-external/board/ti-sk-am62b/` | `post-build.sh`, run by `bb_pocketbeagle2_avb_defconfig`: the SK's board files under `/usr/share/board/sk-am62b/`, from `board-data/` and the PocketBeagle 2's. |
+| `build.sh` | `SK` target: the PocketBeagle 2's U-Boot, TF-A, OP-TEE and TI firmware commits with `am62x_evm_{r5,a53}_defconfig` -> `u-boot-pb/out_sk/`. |
 | `build-spare-sd.sh` | Gained `BOOTSRC` / `UBOUT` / `R5_NAME` / `R5` / `TISPL` / `UB` overrides. MYIR defaults unchanged. |
 
 Shared with the MYIR board: `res/tdm8/kl-tdm8-dummy.c`,
@@ -377,7 +375,7 @@ For the McASP1 tree that is: the model string, `dr_mode`, `tdm-slots 2 → 8`, `
 
 Run one board's `image` or `all` through to the end before starting the other's; switching boards means a full reconfigure and rebuild either way.
 
-The two kernels do *not* collide once built — `-tdm8` vs `-tdm8-sk` keeps `/lib/modules` and the staged `Image-*.gz` apart.
+There is one kernel, the PocketBeagle 2's, built by `build-tdm8-uac2-pb2.sh` with the SK's trees beside its own.
 
 ---
 
@@ -393,7 +391,7 @@ BOARD=TARGET ./build-tdm8-uac2-sk.sh all
 ./build-tdm8-uac2-sk.sh dts      # both SK .dts into linux/ + ti/Makefile
 ./build-tdm8-uac2-sk.sh config   # arm64 defconfig + the two fragments
 ./build-tdm8-uac2-sk.sh dtb      # tdm8, tdm8-j3 and stock SK dtbs -> res/tdm8-sk/
-./build-tdm8-uac2-sk.sh build    # shim again, then Image.gz + modules -> .kstage-tdm8-sk/
+./build-tdm8-uac2-sk.sh build    # build-tdm8-uac2-pb2.sh build: Image.gz + modules -> .kstage-tdm8-pb2/
 ./build-tdm8-uac2-sk.sh deploy   # scp + a new extlinux menu, originals kept
 ```
 
@@ -414,222 +412,51 @@ This path leaves the rootfs alone. For `alsaloop`, `amixer`, `libsamplerate` and
 
 ## 5. Build it into the image
 
-Same ordering rules as [MYIR TDM8 and UAC2, section 5](tdm8-uac2.md#5-build-it-into-the-image) — the numbered steps there apply,
-with these substitutions:
+The SK runs the PocketBeagle 2's software: the same kernel, root file system and RAUC bundle, on an A/B card of the PocketBeagle 2's layout. See [One software stack](../integrator/porting-sk-am62b.md#one-software-stack).
 
-| MYIR | SK-AM62B-P1 |
-|---|---|
-| `./build.sh MYIR` | `./build.sh SK` |
-| `./build-tdm8-uac2.sh image` | `./build-tdm8-uac2-sk.sh image` |
-| `.kstage-tdm8/lib/modules` | `.kstage-tdm8-sk/lib/modules` |
-| `res/spare-sd/boot` | `res/spare-sd-sk/boot` |
-| `myir_am62x_avb_defconfig` | `ti_sk_am62b_avb_defconfig` |
-| `tiboot3-am62x-gp-myc-am62x.bin` | `tiboot3-am62x-hs-fs-evm.bin` |
-| kernel release `7.1.0-tdm8` | `7.1.0-tdm8-sk` |
+Only the device trees, the loaders' board configuration and the files picked at boot are the SK's own ([board detection](../integrator/porting-sk-am62b.md#board-detection)).
 
 ### The commands, in order
 
-From the BSP root. The numbers are the steps below.
-
-[MYIR TDM8 and UAC2, section 5](tdm8-uac2.md#5-build-it-into-the-image) has the same list for the MYIR board, and [PocketBeagle 2 TDM8 and UAC2](tdm8-pb2.md) for the PocketBeagle 2.
+From the BSP root:
 
 ```sh
-# 0. host prerequisites - docs/build/prerequisites.md, and ./fetch.sh once for the sources
-./build.sh SK                                # 1. bootloaders -> u-boot-official/out_sk
-./build-tdm8-uac2-sk.sh image                # 2. kernel + patches + shim + DTBs + modules
-sed -i 's/^TDM8_ENABLE=no/TDM8_ENABLE=yes/' \
-  br2-external/board/ti-sk-am62b/rootfs-overlay/etc/tdm8/tdm8.env  # 3. start at boot
-# 4. rootfs - MUST follow 2 and 3
-make -C ../buildroot O=$PWD/../buildroot-sk \
-     BR2_EXTERNAL=$PWD/br2-external ti_sk_am62b_avb_defconfig
-make -C ../buildroot O=$PWD/../buildroot-sk
-BOOTSRC=res/spare-sd-sk/boot UBOUT=u-boot-official/out_sk \
-R5_NAME=tiboot3-am62x-hs-fs-evm.bin KIMG_NAME=Image-7.1.0-tdm8-sk.gz \
-ROOTTAR=../buildroot-sk/images/rootfs.tar.gz \
-  ./build-spare-sd.sh res/spare-sd-sk/sk-am62b-tdm8.img            # 5. the card image
-sudo dd if=res/spare-sd-sk/sk-am62b-tdm8.img of=/dev/sdX \
-     bs=4M conv=fsync status=progress                              # 6. flash
+# 0. host prerequisites: [Host prerequisites](../build/prerequisites.md)
+./fetch.sh                                   # 1. sources, and loaders-src/ at res/uboot/loaders.pin
+./build.sh SK                                # 2. the SK's loaders -> u-boot-pb/out_sk
+BOARD=none ./build-tdm8-uac2-sk.sh card      # 3. kernel, rootfs, bundle, factory card
+sudo dd if=res/sdcard-sk/sdcard-sk-am62b-p1-<version>.img of=/dev/sdX \
+     bs=4M conv=fsync status=progress        # 4. flash
 ```
 
-Step 2 is where the codec shim **and** `res/tdm8/patches/*.patch` reach the
-kernel tree; there is no separate patch step. On the board afterwards:
+Step 3 builds the one kernel with `build-tdm8-uac2-pb2.sh`, so its release is `7.1.0-tdm8-pb2-rt`. Buildroot builds `bb_pocketbeagle2_avb_defconfig` into `../buildroot-pb2`.
 
-```sh
-arecord -D hw:TDM8,0 -c8 -f S32_LE -r48000 -d3 /tmp/c.wav
-ls -l /tmp/c.wav        # exit 0 and exactly 4608044 bytes
-```
+It writes the shared bundle `bosphorus-<version>.raucb` and the SK's card `sdcard-sk-am62b-p1-<version>.img` to `res/sdcard-sk/`. A PocketBeagle 2 installs the same bundle.
 
-### Step 0 — host prerequisites
+### Loaders
 
-See [Host prerequisites and source trees](../build/prerequisites.md). For this pipeline: an `aarch64-linux-gnu-` toolchain for
-the A53 side, `arm-none-linux-gnueabihf-` for the R5 SPL and OP-TEE, `bc`, `dtc`,
-`python3`, and — for step 5 — `sudo`, a loadable `loop` module, `mtools`,
-`e2fsprogs` and `util-linux`.
+`./build.sh SK` builds U-Boot, TF-A, OP-TEE and the TI firmware at the PocketBeagle 2's commits, with `am62x_evm_{r5,a53}_defconfig`.
 
-```sh
-which aarch64-linux-gnu-gcc arm-none-linux-gnueabihf-gcc dtc bc python3 mformat mkfs.ext4
-grep -qw loop /proc/devices && echo "step 5 will work"
-```
+The card takes the `hs-fs` `tiboot3`: SK-AM62B-P1 ships HS-FS silicon. Confirm with the banner line `SoC:   AM62X SR1.0 HS-FS`. See [silicon variants](../boards/silicon.md).
 
-### Step 1 — bootloaders
+binman signs the loaders, so a rebuild is never byte-identical. The card takes only the three that `res/sdcard/sk-loaders.sha256` lists.
 
-```sh
-./build.sh SK
-```
+### Which device tree boots
 
-Produces `u-boot-official/out_sk/r5/tiboot3-am62x-{gp,hs-fs,hs}-evm.bin`,
-`out_sk/a53/tispl.bin` and `out_sk/a53/u-boot.img`.
+The bootchooser loads `/boot/${sk_dtb}` from the slot, `k3-am625-sk-usb.dtb` (the bridge) by default. Every SK tree is in the slot.
 
-#### Which `tiboot3` — this matters, and it is board-specific
+For a TDM8 tree: `fw_setenv sk_dtb k3-am625-sk-tdm8.dtb`, then reboot.
 
-The three are different *containers*, not one image with three signatures
-(`arch/arm/dts/k3-am625-sk-binman.dtsi`):
+### TDM8 bring-up card
 
-| variant | SPL content | TIFS firmware blob | keyfile |
-|---|---|---|---|
-| `gp` | `u_boot_spl_unsigned` | `ti-fs-firmware-am62x-gp.bin`, plain | `ti-degenerate-key.pem` |
-| `hs-fs` | `u_boot_spl_fs` | `…-hs-fs-enc.bin`, **encrypted**, + `-hs-fs-cert.bin` | `custMpk.pem` |
-| `hs` | `u_boot_spl` | `…-hs-enc.bin`, **encrypted**, + `-hs-cert.bin` | `custMpk.pem` |
-
-A GP device's ROM ignores the certificate but needs the GP TIFS build; an HS-FS device's ROM authenticates the certificate and needs the HS-FS TIFS.
-
-Neither boots the other's image. The ROM rejects the wrong variant before UART output, so a wrong `tiboot3.bin` looks like a dead board.
-
-**Use the `hs-fs` image**: SK-AM62B-P1 ships HS-FS silicon, and binman symlinks `tiboot3.bin` to exactly that one.
-
-A symlink alone proves nothing: the MYIR board links `tiboot3.bin` to HS-FS despite being GP.
-
-See [Silicon security variants and bootloader selection](../boards/silicon.md). For MYIR, `build-spare-sd.sh` therefore defaults to `tiboot3-am62x-gp-myc-am62x.bin`.
-
-Confirm on your own board from the U-Boot banner — `print_cpuinfo()` in
-`arch/arm/mach-k3/common.c` prints the device type after the family and
-revision:
-
-```
-SoC:   AM62X SR1.0 HS-FS        <- or GP, or HS-SE
-```
-
-Linux's `k3-socinfo.c` does not expose this in sysfs, so U-Boot is the place to look.
-
-If your board says **GP**, nothing needs rebuilding — `build.sh SK` made all three variants and `build-spare-sd.sh` just copies `$R5` to `::tiboot3.bin`, so swap that one file on the finished card:
-
-```sh
-mcopy -o -i res/spare-sd-sk/sk-am62b-tdm8.img@@1048576 \
-  u-boot-official/out_sk/r5/tiboot3-am62x-gp-evm.bin ::tiboot3.bin
-```
-
-or pass `R5_NAME=tiboot3-am62x-gp-evm.bin` to step 5 and rebuild the image.
-
-### Step 2 — kernel, device trees, modules
-
-```sh
-./build-tdm8-uac2-sk.sh image
-```
-
-`image` is `fetch → shim → dts → config → dtb → build → stage`; it touches no
-board. Outputs: `linux/arch/arm64/boot/Image.gz`, `res/tdm8-sk/*.dtb`,
-`.kstage-tdm8-sk/lib/modules/7.1.0-tdm8-sk/`, and a staged
-`res/spare-sd-sk/boot/` with all three extlinux labels.
-
-### Step 3 — which variant starts at boot
-
-`br2-external/board/ti-sk-am62b/rootfs-overlay/etc/tdm8/tdm8.env` ships
-`TDM8_ENABLE=yes` and `TDM8_DIRECTION=capture`. Set the direction to match the
-boot label **before** step 4:
-
-- the default `tdm8` (McASP1) label is duplex, so set `TDM8_DIRECTION=duplex`;
-- the `tdm8-j3` label is capture only, so keep `TDM8_DIRECTION=capture`; the gadget then advertises 8-in / 0-out.
-
-> **Stale-content flag:** earlier revisions of this guide said the file ships `duplex`. The tracked file ships `capture`,
-> while `build-tdm8-uac2-sk.sh` selects the duplex `tdm8` label by default.
->
-> This guide does not say which of the two is intended.
-
-### Step 4 — rootfs
-
-One Buildroot checkout, two boards: `.config` and `output/` are per build
-directory, so building the SK in `../buildroot` itself overwrites the MYIR ones.
-Give the SK its own output directory instead:
-
-```sh
-make -C ../buildroot O=$PWD/../buildroot-sk \
-     BR2_EXTERNAL=$PWD/br2-external ti_sk_am62b_avb_defconfig
-make -C ../buildroot O=$PWD/../buildroot-sk
-```
-
-Images then land in `../buildroot-sk/images/` — note that is `<O>/images/`, not
-`<O>/output/images/`, which is what step 5's `ROOTTAR` has to point at.
-
-In-tree works too if you do not care about the MYIR `.config`:
-
-```sh
-cd ../buildroot
-make BR2_EXTERNAL=$(pwd)/../ti-sitara-am65x-bsp/br2-external ti_sk_am62b_avb_defconfig
-make
-cd ../ti-sitara-am65x-bsp
-```
-
-Re-run defconfig even on an existing tree. Both boards' defconfigs now list two overlay directories; an older `.config` silently misses `tdm8-uac2.sh`.
-
-```sh
-tar tzf ../buildroot-sk/images/rootfs.tar.gz |
-  grep -cE 'lib/modules/7\.1\.0-tdm8-sk/.*(kl-tdm8-dummy|davinci-mcasp|simple-card)|usr/sbin/tdm8-uac2\.sh|etc/tdm8/tdm8\.env|usr/bin/alsaloop'
-# expect 6 or more
-```
-
-### Step 5 — the microSD image
-
-```sh
-BOOTSRC=res/spare-sd-sk/boot \
-UBOUT=u-boot-official/out_sk \
-R5_NAME=tiboot3-am62x-hs-fs-evm.bin \
-KIMG_NAME=Image-7.1.0-tdm8-sk.gz \
-ROOTTAR=../buildroot-sk/images/rootfs.tar.gz \
-  ./build-spare-sd.sh res/spare-sd-sk/sk-am62b-tdm8.img
-```
-
-`ROOTTAR` is not optional — without it the script falls back to the MYIR board snapshot. Use `../buildroot/output/images/rootfs.tar.gz` if you built in-tree.
-
-`KIMG_NAME` is only the presence check; the whole staged `res/spare-sd-sk/boot/` tree is copied, so the card boots `tdm8` by default with `tdm8-j3` and `notdm8` on the serial console.
-
-The card comes out as MBR p1 = FAT32 (`tiboot3.bin`, `tispl.bin`, `u-boot.img`,
-`Image-*.gz`, `ti/*.dtb`, `extlinux/`) and p2 = ext4 rootfs. That is what the
-SK's U-Boot wants: `boot_targets` starts at `mmc1`, and the extlinux bootmeth
-looks for `extlinux/extlinux.conf` under both `/` and `/boot/`.
-
-The A/B card (`build-spare-sd-ab.sh`) and the RAUC bundle are **not** ported to
-this board — `res/ab/boot.cmd`, the MYIR `fw_env.config` offsets and
-`etc/rauc/system.conf` are all MYIR-specific. The SK gets the single-slot image
-only.
-
-### Step 6 — verify, then flash
-
-```sh
-IMG=res/spare-sd-sk/sk-am62b-tdm8.img
-mdir -i $IMG@@1048576 ::
-mdir -i $IMG@@1048576 ::/ti
-mtype -i $IMG@@1048576 ::/extlinux/extlinux.conf | head -5     # default tdm8
-
-dtc -q -I dtb -O dts res/tdm8-sk/k3-am625-sk-tdm8.dtb |
-  sed -n '/audio-controller@2b10000 {/,/^\t\t};/p'
-# -> status = "okay"; tdm-slots = <0x08>; serial-dir = <0x01 0x00 0x02 0x00 ...>
-
-strings linux/arch/arm64/boot/Image | grep -m1 'Linux version'   # 7.1.0-tdm8-sk
-ls .kstage-tdm8-sk/lib/modules/                                  # 7.1.0-tdm8-sk
-
-sudo dd if=$IMG of=/dev/sdX bs=4M conv=fsync status=progress
-```
-
-Set the boot-mode switches to **SD** before powering up — `SW2: 01000000`,
-`SW1: 11000010`, ON = 1 (U-Boot `doc/board/ti/am62x_sk.rst`). Console is the
-XDS110 USB debug port, `ttyS2`, 115200 8N1.
+`./build-tdm8-uac2-sk.sh image` still stages a single-slot extlinux card in `res/spare-sd-sk/boot` with one label per tree, for TDM8 work only.
 
 ---
 
 ## 6. Bring-up
 
 ```sh
-uname -r                                   # 7.1.0-tdm8-sk
+uname -r                                   # 7.1.0-tdm8-pb2-rt
 cat /proc/device-tree/model                # ... + Kebag-Logic TDM8 ...
 
 # start the FPGA clocking BCLK/FSYNC FIRST - McASP is the slave and will not

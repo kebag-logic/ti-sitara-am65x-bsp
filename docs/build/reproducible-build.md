@@ -18,8 +18,8 @@ This page tells you what the tag fixes, what your build host still supplies, and
 | Buildroot | `BUILDROOT_REV` on branch `2026.08.x`; the build refuses any other revision or local changes | [`buildroot.pin`](../../buildroot.pin), [`external.mk`](../../br2-external/external.mk#L20) |
 | gPTP daemon | the fork revision in `flexptp.pin` | [`flexptp.pin`](../../br2-external/package/flexptp-gptp/flexptp.pin) |
 | milan-fpga sources | `milan-fpga.pin`, sha256 checked | [`milan-fpga.pin`](../../milan-linux/milan-fpga.pin) |
-| Kernel | the `linux` gitlink; the `v7.1` tag that the `fetch` phase clones into an empty `linux/` gives the same bytes | [`.gitmodules`](../../.gitmodules), [`KVER`](../../build-tdm8-uac2-pb2.sh#L73), [the clone](../../build-tdm8-uac2-pb2.sh#L168) |
-| Every build date | `SOURCE_DATE_EPOCH` = the release commit's committer date | [`external.mk`](../../br2-external/external.mk#L31), [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L160) |
+| Kernel | the `linux` gitlink; the `v7.1` tag that the `fetch` phase clones into an empty `linux/` gives the same bytes | [`.gitmodules`](../../.gitmodules), [`KVER`](../../build-tdm8-uac2-pb2.sh#L73), [the clone](../../build-tdm8-uac2-pb2.sh#L174) |
+| Every build date | `SOURCE_DATE_EPOCH` = the release commit's committer date | [`external.mk`](../../br2-external/external.mk#L31), [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L166) |
 | Build ID | `VERSION` + the commit's 12-digit SHA | [`version.py`](../../tools/version.py#L27) |
 | Card loaders | `tiboot3.bin`, `tispl.bin` and `u-boot.img` by sha256 only: they are built outside this tree | [`pb2-loaders.sha256`](../../res/sdcard/pb2-loaders.sha256) |
 
@@ -29,11 +29,11 @@ This page tells you what the tag fixes, what your build host still supplies, and
 |---|---|---|
 | `BR2_REPRODUCIBLE=y` | Buildroot's own reproducibility mode: dates, locale, sorted archives | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L5), [Buildroot manual, "Reproducible builds"](https://buildroot.org/downloads/manual/manual.html#reproducible) |
 | Root password as a fixed-salt hash | the password is still `root`; a clear-text value got a random salt on every build | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L14) |
-| `-ffile-prefix-map` on the kernel | the tree's path leaves the debug info that build IDs hash | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L163) |
+| `-ffile-prefix-map` on the kernel | the tree's path leaves the debug info that build IDs hash | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L169) |
 | libtool and CMake build RPATHs | no build-directory bytes stay in a binary | [`libtool-no-build-rpath.py`](../../br2-external/board/common/libtool-no-build-rpath.py) |
-| Slot archive | `tar --sort=name --mtime=@SOURCE_DATE_EPOCH`, `gzip -n` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L887) |
-| Factory card | FAT serial, ext4 UUIDs and hash seeds derived from the image name | [`build-sdcard.py`](../../res/sdcard/build-sdcard.py#L127) |
-| Boot script | `bootdir` makes `boot.scr` with Buildroot's `mkimage` and `dtc`, dated by `SOURCE_DATE_EPOCH` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L632) |
+| Slot archive | `tar --sort=name --mtime=@SOURCE_DATE_EPOCH`, `gzip -n` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L915) |
+| Factory card | FAT serial, ext4 UUIDs and hash seeds derived from the image name | [`build-sdcard.py`](../../res/sdcard/build-sdcard.py#L131) |
+| Boot script | `bootdir` makes `boot.scr` with Buildroot's `mkimage` and `dtc`, dated by `SOURCE_DATE_EPOCH` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L653) |
 
 Two consequences show on the board. Every file carries the commit date. Every card of one release carries the same file system UUIDs. Nothing on the board reads either: `fstab` names `/dev/mmcblk1pN`.
 
