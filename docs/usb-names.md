@@ -51,7 +51,7 @@ Wait a few seconds after a rename before rebooting. A name saved only by the sto
 | Path | `/var/lib/milan/cluster-names-<model>`, as `milan-bridge.sh cluster-names-path` prints it |
 | Written by | milan-ctrld `-C` (`milan-linux/src/cluster_names.c`), at start and after each saved name |
 | Read by | `tdm8-uac2.sh` with `TDM8_CHANNEL_NAMES=milan` (`uac2-milan.env`) |
-| Format | 64 lines in cluster order: 32 input names, then 32 output names |
+| Format | 64 lines in cluster order: 32 input names, then 32 output names. The SK-AM62B-P1's model has 66: the jack's "Jack Out L" and "Jack Out R" after the inputs', which no USB channel takes (`TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2`, set by the SK post-build) |
 | Writes | a new file, synced, renamed over the old one |
 
 Rules on reading:

@@ -95,6 +95,8 @@ TDM8_OUT_TERMINAL_TYPE=${TDM8_OUT_TERMINAL_TYPE:-}
 # (milan-bridge.sh -C), TDM8_CHANNEL_NAMES_FILE or, empty,
 # TDM8_STATE_DIR/cluster-names-<entity model>, holding TDM8_CHANNELS input
 # names then TDM8_CHANNELS output names. An empty line keeps the default.
+# TDM8_CHANNEL_NAMES_EXTRA_INPUTS input clusters no USB channel carries come
+# between them (the SK-AM62B-P1's headphone jack: 2) and name nothing here.
 TDM8_IN_NAME=${TDM8_IN_NAME:-}
 TDM8_OUT_NAME=${TDM8_OUT_NAME:-}
 TDM8_IN_SOURCE_NAME=${TDM8_IN_SOURCE_NAME:-"$TDM8_IN_NAME Source"}
@@ -103,6 +105,7 @@ TDM8_IN_CHANNEL_PREFIX=${TDM8_IN_CHANNEL_PREFIX:-Input}
 TDM8_OUT_CHANNEL_PREFIX=${TDM8_OUT_CHANNEL_PREFIX:-Output}
 TDM8_CHANNEL_NAMES=${TDM8_CHANNEL_NAMES:-}
 TDM8_CHANNEL_NAMES_FILE=${TDM8_CHANNEL_NAMES_FILE:-}
+TDM8_CHANNEL_NAMES_EXTRA_INPUTS=${TDM8_CHANNEL_NAMES_EXTRA_INPUTS:-0}
 # TDM8_ECM and its address variables remain the provisioned network policy.
 # Only the USB-to-Milan profile selects NCM; other board profiles keep ECM.
 TDM8_NET_FUNCTION=${TDM8_NET_FUNCTION:-ecm}
@@ -286,8 +289,8 @@ cluster_names_file() {
 	fi
 	[ -r "$cf" ] || return 0
 	lines=$(($(wc -l < "$cf")))
-	if [ "$lines" != $((2 * TDM8_CHANNELS)) ]; then
-		echo "tdm8-uac2: $cf names $lines clusters, not $((2 * TDM8_CHANNELS)): default channel names" >&2
+	if [ "$lines" != $((2 * TDM8_CHANNELS + TDM8_CHANNEL_NAMES_EXTRA_INPUTS)) ]; then
+		echo "tdm8-uac2: $cf names $lines clusters, not $((2 * TDM8_CHANNELS + TDM8_CHANNEL_NAMES_EXTRA_INPUTS)): default channel names" >&2
 		return 0
 	fi
 	echo "$cf"
@@ -349,9 +352,9 @@ uac2_names() {
 		located=$(popcount "$mask")
 		n=$((n - located))
 		[ "$n" -gt 0 ] || continue
-		# the file's input names first, then its output names
+		# the file's input names first, then any extra input clusters', then its output names
 		if [ "$dir" = p ]; then prefix=$TDM8_IN_CHANNEL_PREFIX; first=1
-		else prefix=$TDM8_OUT_CHANNEL_PREFIX; first=$((TDM8_CHANNELS + 1)); fi
+		else prefix=$TDM8_OUT_CHANNEL_PREFIX; first=$((TDM8_CHANNELS + TDM8_CHANNEL_NAMES_EXTRA_INPUTS + 1)); fi
 		first=$((first + located))
 		names=$(channel_names "$prefix" "$n" "$names_file" "$first" $((located + 1)))
 		if set_channel_names "$1/${dir}_ch_names" "$names"; then continue; fi
