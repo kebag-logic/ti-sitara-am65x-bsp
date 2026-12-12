@@ -253,7 +253,7 @@ static void usage(FILE *to)
 		"  -R NS       the USB IN requests already filled, for the playout (500000: 4 x 125 us)\n"
 		"  -Q NS       frames the playout keeps queued beyond them (500000)\n"
 		"  -J NS       no input writes a frame the playout takes within this (default one frame,\n"
-		"              20834: a frame that lands before its presentation time is played)\n"
+		"              20833: a frame that lands before its presentation time is played)\n"
 		"  -T NS       no PDU for this long is STREAM_INTERRUPTED (10000000)\n"
 		"  -S PPM      instead of the gadget, a simulated USB host PPM off gPTP (tests)\n"
 		"  -W FILE     with -S, the WAV the simulated host records the listener's stream into\n"

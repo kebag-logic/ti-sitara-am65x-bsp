@@ -266,7 +266,10 @@ Increases apply before the corresponding licence opens. Decreases wait one secon
   `_late_worst_wake_ns` how late that slot's wake was, and `_late_last_ns`
   the `CLOCK_MONOTONIC` time the last late slot was sent (0: none);
   `_skipped` counts slots never sent because the talker woke too late for
-  them to be played (their sequence numbers are skipped too); and
+  them to be played (their sequence numbers are skipped too, with no mr
+  and no tu: time did not move, the talker did; a forward step of gPTP
+  time, which moves gPTP time and not `CLOCK_MONOTONIC`, rebases with mr
+  and tu as a step back does); and
   `milan_stream_output0`, STREAM_OUTPUT 0's Milan counters (Milan v1.2 Table
   5.4), which GET_COUNTERS serves ([AECP-STATUS.md](AECP-STATUS.md)).
 
@@ -310,13 +313,39 @@ The rest of this section describes that servo, which the single-stream listener 
 
 The playout plays what the inputs `milan-ctrld` settled on (ACMP, BIND_RX) wrote into the gadget's playback PCM, so the host records them with `arecord`.
 
-A frame with presentation time *T* must reach the host's USB IN packet at *T*.
+The playout presents a frame with presentation time *T* at *T*: the
+playout thread takes it from the ring at *T* (plus at most the guard,
+`-J`, one frame by default), and from then on the frame is in the USB
+gadget's hands.
+
+The gadget holds it for a fixed time before the host sees it: the IN
+requests already filled (`-R`, `TDM8_REQ_NUMBER` × 125 us, normally
+500 us) and the frames queued beyond them (`-Q`, `AVB_PLAYOUT_QUEUE_NS`,
+normally 500 us). So a frame with presentation time *T* reaches the
+host's USB IN packet at *T* + `-R` + `-Q`, normally *T* + 1 ms.
+
+### The fixed USB latency (for integrators)
+
+* The presentation time is met at the playout, not at the USB host.
+  IEEE 1722-2016 4.3.3 puts the media interface's conversion outside the
+  listener's buffer; the USB leg is that conversion.
+* Every frame reaches the host the same time after its presentation
+  time: `-R` + `-Q`, 1000 us with the defaults. `milan-dp` shows it as
+  `playout_usb_latency_ns`.
+* It is the same at every start, relock and media clock restart. The
+  host model measured it constant within half a USB microframe
+  (±62.5 us), the phase of the 125 us IN packets.
+* The USB port is therefore not sample-aligned with other listeners of
+  the same stream: it is 1 ms later. A host that needs alignment
+  subtracts `playout_usb_latency_ns`.
+* This is why the presentation time offset can go down to the protocol's
+  floor of 0 (Milan v1.2 5.3.7.6, 5.4.2.9): the 1 ms of the gadget is
+  no longer taken from it.
+* The talker side and the CRF input are unchanged.
 
 For a PDU queued at gPTP time t, its first frame leaves near t + (queued frames) / 48 000 + `-R`.
 
-The `-R` term covers filled IN requests: `TDM8_REQ_NUMBER` × 125 us, normally 500 us.
-
-The difference from *T* is the presentation error:
+The difference from *T* + `-R` + `-Q` is the presentation error:
 
 * The first PDU of a stream is placed: silence is queued until the error is
   nought.

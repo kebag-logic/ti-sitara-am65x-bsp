@@ -48,6 +48,8 @@ USBCH=${AVB_USB_CHANNELS:-8}
 TCH=${AVB_TALKER_CHANNELS:-$USBCH}
 LCH=${AVB_LISTENER_CHANNELS:-$USBCH}
 QUEUE=${AVB_PLAYOUT_QUEUE_NS:-500000}
+# no input writes a frame the playout takes within this; 20833 is one frame
+GUARD=${AVB_PLAYOUT_GUARD_NS:-20833}
 XSK=${AVB_XSK-3,2}
 ENTITY=${AVB_ENTITY_CONF:-/etc/milan/entity.conf}
 PTO=${AVB_PTO_NS:-2000000}
@@ -220,6 +222,7 @@ start() {
 		-M "$LEVEL_MAX" \
 		-R "$INFLIGHT" \
 		-Q "$QUEUE" \
+		-J "$GUARD" \
 		-P "$MPRIO" \
 		-a "$CPU" \
 		-b "$RXCPU" \
