@@ -877,7 +877,8 @@ def check_counters(g: peer.Grader, c: Controller, media: FakeMedia) -> None:
     media.counters("crf", 0xF3F, 0, SI1_VALUES)
     time.sleep(0.3)
     avb = got.get((D_AVB_INTERFACE, 0), [])
-    g.check("GET_COUNTERS AVB_INTERFACE: LINK_UP 1, GPTP_GM_CHANGED 1", len(avb) == 12 and (avb[0], avb[5]) == (1, 1),
+    g.check("GET_COUNTERS AVB_INTERFACE: LINK_UP 1, GPTP_GM_CHANGED 0 (the first grandmaster known since boot is no "
+            "change, Milan v1.2 Table 5.1)", len(avb) == 12 and (avb[0], avb[5]) == (1, 0),
             str(avb))
 
 
@@ -1231,7 +1232,7 @@ def check_gm_changes(g: peer.Grader, c: Controller, ptp: Flexptpd) -> None:
                        and parse_aecp(f[14:])["cmd"] == GET_COUNTERS
                        and u16(parse_aecp(f[14:])["payload"], 0) == D_AVB_INTERFACE, 0.1, t)
     g.check("flexptpd restarted with the same grandmaster: GPTP_GM_CHANGED unchanged, no unsolicited GET_COUNTERS "
-            "of the AVB_INTERFACE", n >= 1 and gm_changed() == n and late is None, f"{n} -> {gm_changed()}")
+            "of the AVB_INTERFACE", n >= 0 and gm_changed() == n and late is None, f"{n} -> {gm_changed()}")
     for k, gm in ((1, peer.GM_B), (2, GM)):
         t = time.monotonic()
         ptp.gm = gm

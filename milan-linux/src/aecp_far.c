@@ -468,9 +468,12 @@ void aecp_far_poll(struct aecp_far *f)
 		raise_counters(f, AVB_INTERFACE, 0);
 		mbx_model_face_event(&sf->model, 0, MBX_MODEL_EV_AVB, 0, 0);
 	}
+	// GPTP_GM_CHANGED counts a change from one grandmaster to another (Milan
+	// v1.2 Table 5.1, "Number of gPTP GM changes, since boot"); the first one
+	// known since boot replaces none, and is not counted
 	uint64_t gm = sf->gm_known ? sf->gm_id : 0u;
 	if (gm != f->gm_id || sf->as_capable != f->as_capable) {
-		if (gm != f->gm_id && gm != 0u) {
+		if (gm != f->gm_id && gm != 0u && f->gm_id != 0u) {
 			f->gm_changes++;
 			raise_counters(f, AVB_INTERFACE, 0);
 		}
