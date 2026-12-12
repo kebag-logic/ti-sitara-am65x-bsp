@@ -33,6 +33,7 @@ UBOOT_PB_PATH=${SCRIPT_DIR}/u-boot-pb
 TFA_PATH=${SCRIPT_DIR}/trusted-firmware-a
 K3_IMG_GEN_PATH=${SCRIPT_DIR}/k3-image-gen
 SNAGBOOT_PATH=${SCRIPT_DIR}/snagboot
+LOADERS_SRC=${SCRIPT_DIR}/loaders-src        # ./build.sh SK, see res/uboot/loaders.pin
 BUILDROOT_PATH=${SCRIPT_DIR}/../buildroot   # sibling of ti-bsp; build with BR2_EXTERNAL=../ti-sitara-am65x-bsp/br2-external
 
 failed=""
@@ -76,6 +77,30 @@ clone "$TFA_PATH" -b "$TFA_TAG" "$TFA_REPO"
 pin "$TFA_PATH" "$TFA_TAG"
 clone "$K3_IMG_GEN_PATH" "$K3_IMG_GEN_REPO"
 clone "$SNAGBOOT_PATH" "$SNAGBOOT_REPO"
+# The sources of the PocketBeagle 2's pinned loaders (res/uboot/loaders.pin),
+# which ./build.sh SK builds the SK-AM62B-P1's loaders from: worktrees of the
+# three clones above at those commits, in loaders-src/, so that the clones
+# keep their own pins for the other boards. U-Boot is u-boot-pb itself.
+. "$SCRIPT_DIR/res/uboot/loaders.pin"
+# worktree DIR REPO REV: an existing DIR is left as it is, with a warning when
+# it is not at REV
+worktree() {
+	if [ -e "$1/.git" ]; then
+		if [ "$(git -C "$1" rev-parse HEAD)" != "$3" ]; then
+			echo "fetch.sh: warning: $1 is not at the pinned $3" >&2
+		fi
+		return 0
+	fi
+	if ! { [ -e "$2/.git" ] && git -C "$2" worktree add --detach "$1" "$3"; }; then
+		failed="$failed $1@$3"
+	fi
+}
+worktree "$LOADERS_SRC/trusted-firmware-a" "$TFA_PATH" "$TFA_REV"
+worktree "$LOADERS_SRC/optee_os" "$OPTEE_PATH" "$OPTEE_REV"
+worktree "$LOADERS_SRC/ti-linux-firmware" "$LNX_FW_PATH" "$TI_FW_REV"
+if [ -e "$UBOOT_PB_PATH/.git" ] && [ "$(git -C "$UBOOT_PB_PATH" rev-parse HEAD)" != "$UBOOT_PB_REV" ]; then
+	echo "fetch.sh: warning: $UBOOT_PB_PATH is not at $UBOOT_PB_REV, which ./build.sh SK needs" >&2
+fi
 # Buildroot at the pinned revision (buildroot.pin), not a branch head: the
 # release tag then names the exact Buildroot its images are built from.
 . "$SCRIPT_DIR/buildroot.pin"

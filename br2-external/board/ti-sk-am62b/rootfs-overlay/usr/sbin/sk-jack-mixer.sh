@@ -5,9 +5,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: MIT
 
-# milan-bridge.sh runs this as AVB_JACK_SETUP (/etc/avb/avb.env, set by the
-# SK's post-build). The codec's DACs reach HPLOUT and HPROUT, the 3.5 mm jack
-# (k3-am625-sk-usb.dts), through its HP mixers, which the driver resets to off:
+# milan-bridge.sh runs this as AVB_JACK_SETUP (the SK's /etc/avb/avb.env:
+# made by its post-build, bound at boot by board-detect.sh). The codec's
+# DACs reach HPLOUT and HPROUT, the 3.5 mm jack (k3-am625-sk-usb.dts),
+# through its HP mixers, which the driver resets to off:
 # DACL1 into the left HP mixer, DACR1 into the right, at 0 dB from the PCM to
 # the output stage, the output stage at 0 dB and unmuted. The control names are
 # tlv320aic3x.c's (Linux 7.1). Nothing reads or writes the mixer after this:

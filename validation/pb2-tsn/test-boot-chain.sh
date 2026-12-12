@@ -49,6 +49,8 @@
 # usage: test-boot-chain.sh [BSP root]
 #   BUSYBOX=/path/to/busybox test-boot-chain.sh   runs the scripts under
 #   BusyBox ash, with the BusyBox applets they use first in PATH
+#   BOOT_BOARD=sk test-boot-chain.sh   the SK-AM62B-P1's chooser instead:
+#   pb2-boot.cmd.in through res/ab/sk-boot.sed (the init scripts are the same)
 # Exit 0 = pass, 1 = fail.
 
 set -u
@@ -62,6 +64,16 @@ trap 'rm -rf "$T"' EXIT INT TERM
 FAILS=0
 ok()  { echo "  ok    $*"; }
 bad() { echo "  FAIL  $*"; FAILS=$((FAILS + 1)); }
+
+case "${BOOT_BOARD:-pb2}" in
+pb2) ;;
+sk)
+	[ -f "$CMD" ] && [ -f "$BSP/res/ab/sk-boot.sed" ] || { bad "no $CMD or res/ab/sk-boot.sed"; exit 1; }
+	sed -f "$BSP/res/ab/sk-boot.sed" "$CMD" > "$T/sk-boot.cmd" || { bad "sk-boot.sed"; exit 1; }
+	CMD=$T/sk-boot.cmd
+	echo "  info  the SK-AM62B-P1's chooser (res/ab/sk-boot.sed)" ;;
+*) bad "BOOT_BOARD=$BOOT_BOARD: pb2 or sk"; exit 1 ;;
+esac
 
 for f in "$OVL/etc/init.d/S95avb" "$OVL/etc/init.d/S99bootgood" "$OVL/etc/init.d/S04watchdog" "$CMD"; do
 	[ -f "$f" ] || { bad "no $f"; exit 1; }
@@ -159,7 +171,7 @@ boot() {
 		"$T/run/failed-boot.done"
 	echo "1.00 rcS: ./S95avb exited 1 (the test)" > "$T/run/rcS.failures"
 	. "$T/uboot.env"
-	pb2_dtb= cargs= bootslot= rootpart= bc_retry=
+	pb2_dtb= sk_dtb= cargs= bootslot= rootpart= bc_retry=
 	. "$T/chooser" > "$T/chooser.out"
 	slot=$bootslot
 	if [ "${3:-}" = noab ]; then echo "console=ttyS2 root=/dev/mmcblk1p2" > "$T/cmdline"

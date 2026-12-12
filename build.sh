@@ -32,7 +32,10 @@ PB2_R5_CONFIG=am6232_pocketbeagle2_r5_defconfig
 
 # TI AM625 Starter Kit (SK-AM62B / SK-AM62B-P1). U-Boot calls the SK "evm";
 # its control DTB is ti/k3-am625-sk, and binman symlinks tiboot3.bin to the
-# HS-FS image, which is the silicon the SK-AM62B-P1 ships with.
+# HS-FS image, which is the silicon the SK-AM62B-P1 ships with. The SK boots
+# the PocketBeagle 2's chain: these defconfigs from the PocketBeagle 2's tree
+# (u-boot-pb, which carries them untouched), with TF-A, OP-TEE and the TI
+# firmware at the commits of its pinned loaders (res/uboot/loaders.pin).
 SK_AM62B_A53_CONFIG=am62x_evm_a53_defconfig
 SK_AM62B_R5_DFU_CONFIG="am62x_evm_r5_defconfig am62x_r5_usbdfu.config"
 SK_AM62B_R5_CONFIG=am62x_evm_r5_defconfig
@@ -61,6 +64,7 @@ BL31_PATH=$TFA_PATH/build/k3/$TFA_BOARD/release/bl31.bin
 TEE_PATH=$OPTEE_PATH/out/arm-plat-k3/core/tee-raw.bin
 
 echo "Starting building/image creator"
+BUILD_BOARD=""
 case $1 in
 	'PB2')
 		DEFAULT_OUT_FOLDER="bp2"
@@ -87,9 +91,25 @@ case $1 in
 		echo "build.sh: PB2 loaders built here are not the ones res/sdcard/pb2-loaders.sha256 pins (TF-A $(git -C "$TFA_PATH" describe --tags 2>/dev/null || echo '?'))" >&2
 		;;
 	'SK'|'SK-AM62B'|'SK-AM62B-P1')
+		BUILD_BOARD=SK
 		DEFAULT_OUT_FOLDER="sk"
-		UB_R5_PATH=${UBOOT_DIR}/out_${DEFAULT_OUT_FOLDER}/r5
-		UB_A53_PATH=${UBOOT_DIR}/out_${DEFAULT_OUT_FOLDER}/a53
+		# the PocketBeagle 2's U-Boot tree, the same bootloader source
+		UBOOT_SRC=$UBOOT_DIR_PB
+		UB_R5_PATH=${UBOOT_DIR_PB}/out_${DEFAULT_OUT_FOLDER}/r5
+		UB_A53_PATH=${UBOOT_DIR_PB}/out_${DEFAULT_OUT_FOLDER}/a53
+		[ -d "$UBOOT_DIR_PB" ] || {
+			echo "SK builds from BeagleBoard's U-Boot fork at $UBOOT_DIR_PB, as PB2" >&2
+			echo "run ./fetch.sh first (clones it at v2025.04-rc4-pocketbeagle2)" >&2
+			exit 1
+		}
+		# TF-A, OP-TEE and the TI firmware at the commits of the PocketBeagle
+		# 2's pinned loaders: fetch.sh's worktrees in loaders-src/, so the
+		# trees above stay at their own pins for the other boards
+		TFA_PATH=${SCRIPT_DIR}/loaders-src/trusted-firmware-a/
+		OPTEE_PATH=${SCRIPT_DIR}/loaders-src/optee_os
+		LNX_FW_PATH=${SCRIPT_DIR}/loaders-src/ti-linux-firmware/
+		BL31_PATH=$TFA_PATH/build/k3/$TFA_BOARD/release/bl31.bin
+		TEE_PATH=$OPTEE_PATH/out/arm-plat-k3/core/tee-raw.bin
 
 		DEFAULT_A53_CONFIG=$SK_AM62B_A53_CONFIG
 		DEFAULT_R5_DFU_CONFIG=$SK_AM62B_R5_DFU_CONFIG
@@ -118,6 +138,26 @@ if [ -n "$nosrc" ]; then
 	echo "build.sh: no source tree at:$nosrc" >&2
 	echo "  run ./fetch.sh (u-boot-official: mainline v2026.04; MYIR needs its local branch)" >&2
 	exit 1
+fi
+
+# SK: the same sources as the PocketBeagle 2's pinned loaders, or nothing.
+# Only each tree's commit is checked: the fix scripts below edit u-boot-pb.
+if [ "$BUILD_BOARD" = SK ]; then
+	. "$SCRIPT_DIR/res/uboot/loaders.pin"
+	off=""
+	for p in "$UBOOT_SRC=$UBOOT_PB_REV" "$TFA_PATH=$TFA_REV" \
+	         "$OPTEE_PATH=$OPTEE_REV" "$LNX_FW_PATH=$TI_FW_REV"; do
+		d=${p%=*}
+		have=$(git -C "$d" rev-parse HEAD 2>/dev/null)
+		[ "$have" = "${p##*=}" ] || off="$off
+  $d is at ${have:-no commit}, the pin is ${p##*=}"
+	done
+	if [ -n "$off" ]; then
+		set +x
+		echo "build.sh: SK builds from the PocketBeagle 2 loaders' sources (res/uboot/loaders.pin):$off" >&2
+		echo "  ./fetch.sh makes loaders-src/ at those commits; check u-boot-pb out at its pin" >&2
+		exit 1
+	fi
 fi
 
 # OpenSSL 4 removed the ENGINE API, which U-Boot's host tools still call
@@ -158,6 +198,12 @@ ${SCRIPT_DIR}/res/uboot/fix-pylibfdt-swig.sh "$UBOOT_SRC"
 # See res/uboot/fix-binman-pkg-resources.sh.
 ${SCRIPT_DIR}/res/uboot/fix-binman-pkg-resources.sh "$UBOOT_SRC"
 
+# SK-AM62B: mainline am62x_evm sets no kernel_comp_addr_r/kernel_comp_size,
+# so booti refuses the gzipped Image of every extlinux label (err=-14).
+if [ "$DEFAULT_OUT_FOLDER" = sk ]; then
+	${SCRIPT_DIR}/res/uboot/fix-pb2-kernel-comp.sh "$UBOOT_SRC" "$UBOOT_SRC/board/ti/am62x/am62x.env"
+fi
+
 # PocketBeagle 2 only. All three are no-ops on any other tree, but run them
 # just for PB2 so a MYIR/SK build cannot be surprised by them.
 if [ "$1" = "PB2" ]; then
@@ -182,6 +228,15 @@ if [ "$1" = "PB2" ]; then
 	${SCRIPT_DIR}/res/uboot/pb2-ab-env.sh "${PB2_AB_ENV:-on}" "$UBOOT_SRC"
 fi
 
+# SK only: the PocketBeagle 2's A/B environment and RTI0 watchdog on the SK's
+# own defconfig and U-Boot device tree, and its bootmeths order and
+# kernel_comp_* in the SK's environment. The console needs nothing: R5, TF-A,
+# OP-TEE, U-Boot and Linux all use main_uart0 (the XDS110 USB port) already.
+# SK_AB_ENV=off removes it.
+if [ "$BUILD_BOARD" = SK ]; then
+	${SCRIPT_DIR}/res/uboot/pb2-ab-env.sh "${SK_AB_ENV:-on}" "$UBOOT_SRC" sk
+fi
+
 cd "$UBOOT_SRC" || exit 1
 #Prepare the R5 Wakeup Domain processor
 make ARCH=arm CROSS_COMPILE=$CC32 ${DEFAULT_R5_CONFIG} O=${UB_R5_PATH} -j$(nproc) V=1
@@ -197,6 +252,12 @@ cd "$UBOOT_SRC" || exit 1
 make ARCH=arm CROSS_COMPILE=$CC64 $DEFAULT_A53_CONFIG O=$UB_A53_PATH
 make ARCH=arm CROSS_COMPILE=$CC64 BINMAN_INDIRS=$LNX_FW_PATH  O=$UB_A53_PATH \
 	       BL31=$BL31_PATH TEE=$TEE_PATH -j$(nproc)
+
+# SK: U-Boot's built-in environment as text, which the factory card's stored
+# copy is made from (res/sdcard/sk-factory-env.txt, build-tdm8-uac2-sk.sh)
+if [ "$BUILD_BOARD" = SK ]; then
+	make ARCH=arm CROSS_COMPILE=$CC64 O=$UB_A53_PATH u-boot-initial-env
+fi
 
 ##mkimage -A arm64 -O linux -T kernel -C none -a 0x80008000 -e 0x80008000 -n "Linux kernel" -d linux/arch/arm/boot/Image uImage
 #mkimage -r -f fitImage.its fitimage #-k $UBOOT_PATH/arch/arm/mach-k3/keys -K $UBOOT_PATH/build/$ARMV8/dts/dt.dtb fitImage
