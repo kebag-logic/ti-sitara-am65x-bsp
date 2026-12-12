@@ -18,6 +18,9 @@
 /.kstage-tdm8-pb2
 /res/spare-sd/
 /res/spare-sd-sk/
+# AVB policy test the kernel build scripts compile (validation/pb2-tsn)
+/res/tdm8-pb2/avb-policy-test/
+/res/tdm8-sk/avb-policy-test/
 # PocketBeagle 2: the staged boot/ tree IS tracked (see the commit "PB2: prepare the work for the TDM8 to usb bridge"), but the
 # 1.6 GB card image build-spare-sd.sh writes next to it is not. It is sparse, so
 # `du` under-reports it as ~190M - do not be fooled into adding it.
