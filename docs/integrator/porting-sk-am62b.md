@@ -24,7 +24,7 @@ Most of the port is device tree and configuration.
 | PHY reference clock | not documented here | 25 MHz from an LMK1C1103 buffer | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.1 |
 | PTP clock | CPTS of CPSW3G | the same CPTS, same SoC | [defconfig comment](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L79); [upstream AM62 tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62-main.dtsi#L716) |
 | Bridge audio path | UAC2 USB gadget | UAC2 USB gadget, unchanged | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L256) |
-| On-board audio | none | TLV320AIC3106 codec on McASP1, its 3.5 mm jack the bridge's jack output (playback only) | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.5; [The jack output](#the-jack-output) |
+| On-board audio | none | TLV320AIC3106 codec on McASP1, its 3.5 mm jack the bridge's jack output and its microphone the jack input | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.5; [The jack output](#the-jack-output) |
 | USB-C for the gadget | `usb0`, `dr_mode = "peripheral"` | J13 on USB0, dual role through a TPS65988 | [upstream PB2 tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62-pocketbeagle2.dts#L379); [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.10.2, [upstream SK tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62x-sk-common.dtsi#L360) |
 | Power | not documented here | USB Type-C input, 5 V to 15 V | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.1.3 |
 | Reset | not documented here | RESETSTATz resets main-domain peripherals | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.2 |
@@ -52,7 +52,7 @@ See the [SK build script](../../build-tdm8-uac2-sk.sh#L6).
 | Bootchooser | [`pb2-boot.cmd.in`](../../res/ab/pb2-boot.cmd.in) | done: the same script through [`sk-boot.sed`](../../res/ab/sk-boot.sed): no LED lines, `sk_dtb`, `sk.boot=` | [Boot flow](#boot-flow) |
 | Bootloader files | PB2 `tiboot3.bin` | done: the same U-Boot, TF-A, OP-TEE and TI firmware commits ([`loaders.pin`](../../res/uboot/loaders.pin)), built for the SK's board configuration, HS-FS | [Silicon variants](../boards/silicon.md) |
 | Console | `ttyS3` | `ttyS2`: the SK's `inittab`, picked at boot | [Board detection](#board-detection) |
-| Entity model | [`config/`](../../milan-linux/config), model ID `0x024B4C4250420202` | done: [`config/sk-am62b/`](../../milan-linux/config/sk-am62b), model ID `0x024B4C534B000101`, the PB2 model plus the jack's two clusters; `BR2_PACKAGE_MILAN_BRIDGE_BOARD_PROFILES` builds it into the same image | [The jack output](#the-jack-output) |
+| Entity model | [`config/`](../../milan-linux/config), model ID `0x024B4C4250420202` | done: [`config/sk-am62b/`](../../milan-linux/config/sk-am62b), model ID `0x024B4C534B000102`, the PB2 model plus the jack's three clusters (two out, one in); `BR2_PACKAGE_MILAN_BRIDGE_PROFILE` in the SK defconfig | [The jack output](#the-jack-output) |
 
 ### The new device tree
 
@@ -143,19 +143,20 @@ To boot another of the slot's trees: `fw_setenv sk_dtb k3-am625-sk-tdm8.dtb`.
 
 ## The jack output
 
-The SK adds one thing the PocketBeagle 2 cannot have: its 3.5 mm headphone jack as a Milan output. Only the SK image has it.
+The SK adds one thing the PocketBeagle 2 cannot have: its 3.5 mm jack, the headphones a Milan output and the microphone a Milan input. Only the SK image has it.
 
-The PocketBeagle 2's model, AEM, USB descriptors and daemons' behaviour are unchanged.
+The PocketBeagle 2's model and AEM are unchanged. Its USB descriptors change only by the USB loopback every board has ([usb-names.md](../usb-names.md#the-usb-loopback)).
 
 | Piece | What it does | Source |
 |---|---|---|
 | Device tree | Reuses mainline's codec, MCLK, McASP1 and `simple-audio-card` "AM62x-SKEVM" (Linux 7.1 `k3-am62x-sk-common.dtsi` lines 93-126, 243-250, 385-395, 503-517); makes the card playback only, headphone routes only | [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts) |
 | Entity model | STREAM_PORT_INPUT 3 has 10 AUDIO_CLUSTERs: "AVB In 25" to "AVB In 32", then "Jack Out L" and "Jack Out R" (descriptors 32 and 33); the outputs' clusters follow at 34 to 65 | [`endstation_sk_am62b_bridge.yaml`](../../milan-linux/config/sk-am62b/endstation_sk_am62b_bridge.yaml) |
-| Media plane | `milan-mediad -j PCM`: a second playout on the board's media clock, into the codec through a software rate converter the playout's servo steers | [`asrc.h`](../../milan-linux/src/asrc.h), [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) |
+| Entity model, input | STREAM_PORT_OUTPUT 3 has 9 AUDIO_CLUSTERs: "AVB Out 25" to "AVB Out 32", then "Jack In" (descriptor 66) | [`endstation_sk_am62b_bridge.yaml`](../../milan-linux/config/sk-am62b/endstation_sk_am62b_bridge.yaml) |
+| Media plane | `milan-mediad -j PCM`: a second playout on the board's media clock, into the codec through a software rate converter the playout's servo steers; the codec's capture through another converter, a talker tap for "Jack In" ([`jack_in.h`](../../milan-linux/src/jack_in.h)); every PCM through the ALSA glue ([`alsa_port.h`](../../milan-linux/src/alsa_port.h)) | [`asrc.h`](../../milan-linux/src/asrc.h), [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) |
 | Start | `AVB_JACK_PCM`, `AVB_JACK_SETUP` in `avb.env` (SK post-build); `milan-bridge.sh` sets the mixer once, then passes `-j` | [SK post-build](../../br2-external/board/ti-sk-am62b/post-build.sh), [`sk-jack-mixer.sh`](../../br2-external/board/ti-sk-am62b/rootfs-overlay/usr/sbin/sk-jack-mixer.sh) |
-| USB names | `TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2`: the gadget skips the jack's two names in the cluster-names file | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh) |
+| USB names | `TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2`, `TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS=1`: the gadget skips the jack's three names in the cluster-names file | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh) |
 
-How to connect it from a controller, its latency and its clocking: [bring-up checklist, the jack output](bring-up-sk-am62b.md#the-jack-output).
+How to connect it from a controller, its latency and its clocking: [bring-up checklist, the jack output](bring-up-sk-am62b.md#the-jack-output) and [the jack input](bring-up-sk-am62b.md#the-jack-input).
 
 ## What stays
 
