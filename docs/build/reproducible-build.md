@@ -72,6 +72,10 @@ xz -T8 -2 -k OUT/sd/sdcard-X.Y.Z.img
 
 `bootdir` copies them only if they match [`pb2-loaders.sha256`](../../res/sdcard/pb2-loaders.sha256). It adds `boot.scr`, made from the tree.
 
+[`build.sh`](../../build.sh) `PB2` does not rebuild those loaders. It builds TF-A at the `v2.16.0` that [`fetch.sh`](../../fetch.sh) pins, without `EARLY_CONSOLE`; the pinned loaders predate both. `bootdir` refuses what it builds.
+
+A PB2 loader rebuild needs a new pin list, after a boot test of the new loaders on a PocketBeagle 2.
+
 Buildroot builds `mkimage` and `dtc` for `bootdir` (host-uboot-tools in the [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig)); nothing of it goes on the board.
 
 The system `mke2fs` and `mtools` must come first on `PATH` for the card step.
@@ -101,7 +105,7 @@ N=$(python3 -c "import struct,sys;f=open(sys.argv[1],'rb');f.seek(40);print((str
 
 The squashfs superblock stores `bytes_used` at offset 40 ([squashfs format](https://dr-emann.github.io/squashfs/squashfs.html#_the_superblock)).
 
-`rauc info --keyring=CERT bosphorus-X.Y.Z.raucb` then checks the signature. A different signing key changes only the bytes after `N`.
+`rauc info` with the signing certificate as its keyring checks the signature of `bosphorus-X.Y.Z.raucb`. A different signing key changes only the bytes after `N`.
 
 ## References
 

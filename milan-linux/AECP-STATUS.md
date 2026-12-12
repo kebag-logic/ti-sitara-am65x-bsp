@@ -83,7 +83,7 @@ The face's windows are answered by `src/aecp_far.c` from what the board has:
 | SET_STREAM_INFO | an output's presentation time offset, saved, published to the talker for its next stream (5.4.2.9) |
 | GET_AVB_INFO | flexptpd: grandmaster, mean link delay, asCapable, gPTP enabled; SRP_ENABLED while SRP runs; SR class A on the Domain SRP declares. Notified when any of them changes (Milan v1.2 5.4.5.2, Table 5.22): the grandmaster, asCapable, the link delay (flexptpd moves it by a nanosecond now and then, at most once per Pdelay exchange, 1 s) and the SR class A priority and VLAN ID of an adopted Domain |
 | GET_AS_PATH | flexptpd's path trace (status block layout 3, or an earlier flexptpd's layout 2): the grandmaster first, then each time-aware system on the way, the board last, up to 63 entries; notified when it moves. From a flexptpd of layout 1, or a trace too long to carry, only the board as grandmaster or a grandmaster directly attached. While flexptpd's port has selected no grandmaster (down, not asCapable, or listening), the board alone, its own grandmaster (IEEE 802.1AS-2020 10.3.13.2.1, 10.3.13.2.4 h)) |
-| GET_COUNTERS | AVB_INTERFACE LINK_UP, LINK_DOWN, GPTP_GM_CHANGED (each change of the grandmaster flexptpd reports; a restart of flexptpd with the same one is none), each change notified; CLOCK_DOMAIN LOCKED, UNLOCKED (on INTERNAL flexptpd's lock, while its status is live; on a media clock input milan-mediad's media clock locked to it); every STREAM_INPUT and STREAM_OUTPUT from the counters milan-mediad keeps for it (below) |
+| GET_COUNTERS | AVB_INTERFACE LINK_UP, LINK_DOWN, GPTP_GM_CHANGED (each change of the grandmaster flexptpd reports; the first one known since boot and a restart of flexptpd with the same one are none), each change notified; CLOCK_DOMAIN LOCKED, UNLOCKED (INTERNAL always locked, the device generating that media clock itself; on a media clock input milan-mediad's media clock locked to it, an AAF input still locked for the 5 s it is held over after it is lost; SET_CLOCK_SOURCE to a locked source counts neither); every STREAM_INPUT and STREAM_OUTPUT from the counters milan-mediad keeps for it (below) |
 | ADD/REMOVE_AUDIO_MAPPINGS | taken on either port type once milan-mediad routes that direction by the maps, also on a streaming output (GET_MILAN_INFO TALKER_DYNAMIC_MAPPINGS_WHILE_RUNNING); NOT_SUPPORTED before |
 | F_COMMIT (settings) | acknowledged at once, its clock source, input formats and output offsets published in the datapath block |
 
@@ -119,11 +119,13 @@ Milan v1.2 Tables 5.4 and 5.6 instead describe observation intervals.
 
 | Stream | Who counts it | What it counts |
 | --- | --- | --- |
-| STREAM_INPUT 0..3, AAF | milan-mediad's listener | FRAMES_RX: each PDU of the bound stream, whatever its format. SEQ_NUM_MISMATCH: intervals with a non-sequential sequence_num. MEDIA_RESET: with the mr bit toggled (IEEE 1722-2016 4.4.4.3). TIMESTAMP_UNCERTAIN: with tu set (4.4.4.7). UNSUPPORTED_FORMAT: with a PDU not in the input's current format. LATE_TIMESTAMP and EARLY_TIMESTAMP: with a valid (tv) stamp in the past, or more than 4 x PTO ahead. MEDIA_LOCKED, MEDIA_UNLOCKED: the presentation servo's lock. STREAM_INTERRUPTED: no PDU played for 10 ms (none arriving, or only ones too far ahead or of another format), or a run of jumps to put the stream back on time |
+| STREAM_INPUT 0..3, AAF | milan-mediad's listener | FRAMES_RX: each PDU of the bound stream, whatever its format. SEQ_NUM_MISMATCH: intervals with a non-sequential sequence_num. MEDIA_RESET: with the mr bit toggled (IEEE 1722-2016 4.4.4.3). TIMESTAMP_UNCERTAIN: with tu set (4.4.4.7). UNSUPPORTED_FORMAT: with a PDU not in the input's current format. LATE_TIMESTAMP: with a valid (tv) stamp too late for its frames to be presented, so lost; a PDU drained after its presentation time but still played is not late. EARLY_TIMESTAMP: with one more than 4 x PTO ahead. MEDIA_LOCKED, MEDIA_UNLOCKED: the presentation servo's lock. STREAM_INTERRUPTED: no PDU played for 10 ms (none arriving, or only ones too far ahead or of another format), or a run of jumps to put the stream back on time |
 | STREAM_INPUT 4, CRF | milan-mediad's CRF receive path (`src/crf_rx.c`) | the same header counters for CRF PDUs (IEEE 1722-2016 10.4); UNSUPPORTED_FORMAT for a PDU not in the Milan CRF format (Milan v1.2 Table 7.1); LATE and EARLY on its timestamp; MEDIA_LOCKED once 25 stamps in a row step on the 2 ms grid of the format, MEDIA_UNLOCKED when a step leaves it, mr toggles, or the stream stops (STREAM_INTERRUPTED: no Milan PDU processed for 10 ms, none arriving or only ones too far ahead) |
 | STREAM_OUTPUT 0..3, AAF, and 4, CRF | milan-mediad's talker | STREAM_START, STREAM_STOP; FRAMES_TX: each PDU it sent; MEDIA_RESET and TIMESTAMP_UNCERTAIN: intervals in which what it sent had mr toggled or tu set. Its PDUs toggle mr at each media clock restart, a new CLOCK_SOURCE or a new run of the input it follows (README, the talker), and MEDIA_RESET counts it; on INTERNAL alone it stays 0. They carry tu from a grandmaster change or a step of gPTP time until it has been stable for 2 s (IEEE 1722-2016 4.4.4.7, Milan v1.2 4.3.5.2). The last three are zeroed at each start (Table 5.4) |
 
 A STREAM_INPUT's counters are zeroed each time it goes from not bound to bound (Milan v1.2 5.3.8.10), however fast the bindings follow one another.
+
+A BIND_RX to another talker while bound is a new binding too, so it zeroes them: MEDIA_LOCKED 1 and MEDIA_UNLOCKED 0 once locked. A BIND_RX to the talker it is bound to zeroes nothing.
 
 milan-ctrld counts binding changes per sink in the owning datapath block. ACMP writes BINDING.BOUND before answering BIND_RX or UNBIND_RX.
 
@@ -155,11 +157,13 @@ It also queues binding bursts while both daemons are held, then sends GET_COUNTE
 
 `tests/run-netns-rxfail.sh` makes each setup step fail in each input.
 
-CLOCK_DOMAIN LOCKED and UNLOCKED follow flexptpd's lock while its status block is live: its update count must be seen to move.
+On INTERNAL, CLOCK_DOMAIN 0 is always locked (Milan v1.2 5.3.11.2 leaves "locked" to the manufacturer): LOCKED 1 and UNLOCKED 0 from the start, and switching to INTERNAL from an unlocked input is one LOCKED. flexptpd's lock and status do not move them.
+
+flexptpd's status is live only while its update count is seen to move.
 
 Two seconds without updates expires the status, whether flexptpd stopped, became stuck mid-write, or stopped updating.
 
-Expiry records one UNLOCKED and clears asCapable. LOCKED requires resumed updates.
+Expiry clears asCapable, the link delay and the path. They come back when updates resume.
 
 **Milan v1.3.** It is not among the specifications here.
 

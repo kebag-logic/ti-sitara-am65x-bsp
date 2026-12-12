@@ -15,7 +15,7 @@ CLOCK_DOMAIN 0's CLOCK_SOURCE (SET_CLOCK_SOURCE) and reads the DUT's PDUs off th
              jump unlocks the AAF input (MEDIA_UNLOCKED) until it is on the media clock again
   CRF        CLOCK_SOURCE 1: the DUT's AAF stamps step by 125 012.5 ns (six frames of the slow clock) and its CRF
              output's by 2 000 200 ns; mr toggled; the media block's clock is source 1, locked, -100 ppm; the
-             CLOCK_DOMAIN counted its lock; the listener lands on its frames, no jump, the AAF input locked
+             CLOCK_DOMAIN, locked on INTERNAL, stays locked across the switch (no LOCKED, no UNLOCKED); the listener lands on its frames, no jump, the AAF input locked
              throughout; the talker's level servo and
              the playout's servo bring the USB host's two pitches down toward the slow clock
   holdover   1 s without CRF PDUs: the CLOCK_DOMAIN unlocks and the clock holds over, stamps still 125 012.5 ns
@@ -23,6 +23,9 @@ CLOCK_DOMAIN 0's CLOCK_SOURCE (SET_CLOCK_SOURCE) and reads the DUT's PDUs off th
              restart; the CRF back: locked again, its new run another restart, mr toggled twice
   AAF        CLOCK_SOURCE 2, the AAF input 0: the same 125 012.5 ns steps, locked, no jump, the input locked
              throughout
+  AAF held   the AAF input 0, the clock source, disconnected 2 s: the CLOCK_DOMAIN held locked (no LOCKED, no
+             UNLOCKED), no restart; disconnected 7 s: UNLOCKED once the 5.5 s holdover expires, LOCKED at the
+             reconnect (Milan v1.2 5.3.11.2, Annex B.1)
   internal   CLOCK_SOURCE 0 again: exactly 125 000 ns, mr toggled
 
 usage (inside the namespace): clock.py --dut veth0 --peer veth1 --build DIR --entity FILE --tmp DIR
@@ -198,8 +201,9 @@ def grade_crf(g, d: Dut, mr_before: set) -> set:
     g.check("CRF: STREAM_OUTPUT 0's MEDIA_RESET counted the restart once (Milan v1.2 Table 5.17)",
             None not in (resets, now_resets) and now_resets == resets + 1, f"{resets} -> {now_resets}")
     now = domain_counts(d.c)
-    g.check("CRF: CLOCK_DOMAIN LOCKED counted, LOCKED = UNLOCKED + 1",
-            None not in now + locks and now[0] > locks[0] and now[0] == now[1] + 1, f"{locks} -> {now}")
+    g.check("CRF: SET_CLOCK_SOURCE from INTERNAL to the CRF input, locked: CLOCK_DOMAIN LOCKED and UNLOCKED "
+            "unchanged, no transient unlock while milan-mediad takes the new source, LOCKED = UNLOCKED + 1",
+            None not in now + locks and now == locks and now[0] == now[1] + 1, f"{locks} -> {now}")
     j0, starts, x0 = d.jumps(), d.view().get("talker_starts"), d.lock0()
     time.sleep(3.0)
     g.check("CRF: the listener lands on the media clock's frames, no jump in 3 s", d.jumps() == j0,
@@ -252,8 +256,12 @@ def grade_holdover(g, d: Dut, crf_stream, mr_before: set) -> set:
 
 def grade_aaf(g, d: Dut) -> set:
     """CLOCK_SOURCE 2, the AAF input 0: followed. Returns the mr it sends."""
+    locks = domain_counts(d.c)
     g.check("SET_CLOCK_SOURCE CLOCK_DOMAIN 0 to 2, the AAF input 0: SUCCESS", set_source(d.c, 2) == aecp.SUCCESS)
     time.sleep(SETTLE_S)
+    now = domain_counts(d.c)
+    g.check("AAF: SET_CLOCK_SOURCE from the CRF input to the AAF input 0, both locked: CLOCK_DOMAIN LOCKED and "
+            "UNLOCKED unchanged, no transient unlock", None not in now + locks and now == locks, f"{locks} -> {now}")
     check_followed(g, d, "AAF", 2)
     aaf, crf = d.pdus(1.5)
     check_steps(g, "AAF: the DUT's streams on the AAF input's clock", aaf, crf, SLOW_SLOT_NS, SLOW_CRF_NS, exact=False)
@@ -262,6 +270,41 @@ def grade_aaf(g, d: Dut) -> set:
     g.check("AAF: the listener lands on the media clock's frames, no jump in 3 s", d.jumps() == j0,
             f"{j0} -> {d.jumps()}")
     check_locked(g, d, "AAF, 3 s, the source followed", x0)
+    return mr_of(aaf)
+
+
+def grade_aaf_holdover(g, d: Dut, a, eid: int, wire) -> set:
+    """CLOCK_SOURCE 2, the AAF input 0 disconnected: held over (Milan v1.2 5.3.11.2, Annex B.1). UNBIND_RX for 2 s
+    and BIND_RX again: the CLOCK_DOMAIN stays locked throughout, no restart. UNBIND_RX for 7 s: unlocked once the
+    holdover (MEDIA_CLOCK_LOSS_NS + MEDIA_CLOCK_HOLDOVER_NS, 5.5 s) expires, and locked again after BIND_RX.
+    Returns the mr it sends."""
+    locks, restarts = domain_counts(d.c), int(d.view().get("clock_restarts", "-1"))
+    aecp.unbind(g, wire, eid, 0, 0)
+    time.sleep(1.0)
+    mid, held = domain_counts(d.c), d.view().get("clock_locked")
+    time.sleep(1.0)
+    aecp.bind(g, c=d.c, wire=wire, eid=eid, a=a, luid=0, tuid=0, stream=aecp.TALKER_STREAM_AAF)
+    time.sleep(SETTLE_S)
+    now, again = domain_counts(d.c), int(d.view().get("clock_restarts", "-1"))
+    g.check("AAF source disconnected 2 s and connected again: CLOCK_DOMAIN LOCKED and UNLOCKED unchanged (held "
+            "over, the media block's clock locked meanwhile), no media clock restart",
+            None not in locks + mid + now and mid == locks and now == locks and held == "1" and again == restarts,
+            f"{locks} -> {mid} (clock_locked {held}) -> {now}, restarts {restarts} -> {again}")
+    aecp.unbind(g, wire, eid, 0, 0)
+    time.sleep(4.5)
+    before = domain_counts(d.c)
+    time.sleep(2.5)
+    expired = domain_counts(d.c)
+    g.check("AAF source disconnected 7 s: locked for 4.5 s, then UNLOCKED + 1 once the 5.5 s holdover expired",
+            None not in before + expired and before == locks and expired == (locks[0], locks[1] + 1),
+            f"{locks} -> 4.5 s {before} -> 7 s {expired}")
+    aecp.bind(g, c=d.c, wire=wire, eid=eid, a=a, luid=0, tuid=0, stream=aecp.TALKER_STREAM_AAF)
+    time.sleep(SETTLE_S)
+    back = domain_counts(d.c)
+    g.check("AAF source connected again: LOCKED + 1, LOCKED = UNLOCKED + 1",
+            None not in back + expired and back == (expired[0] + 1, expired[1]) and back[0] == back[1] + 1,
+            f"{expired} -> {back}")
+    aaf, _ = d.pdus(0.5)
     return mr_of(aaf)
 
 
@@ -290,7 +333,7 @@ def start(a, dut_mac: bytes):
     c = aecp.Controller(wire, dut_mac, eid, (peer.CONTROLLER,))
     wire.wait(lambda f: peer.is_sub(peer.SUB_ADP, peer.ADP_AVAILABLE)(f), 7.0)
     mediad = subprocess.Popen([os.path.join(a.build, "milan-mediad"), "-i", a.dut, "-r", "talker,crfout,listener,crf",
-                               "-S", "0", "-P", "0", "-o", str(counters.PTO_NS), "-Q", "20000000",
+                               "-S", "0", "-P", "0", "-o", str(counters.PTO_NS), "-e", str(counters.EARLY_NS), "-Q", "20000000",
                                "-T", str(counters.INTERRUPT_NS), "-d", a.shm, "-m", a.media],
                               stdout=logs[1], stderr=logs[1])
     return eid, ptp, wire, c, [ctrld, mediad], logs
@@ -320,6 +363,7 @@ def main() -> int:
         mr = grade_crf(g, d, mr)
         mr = grade_holdover(g, d, crf, mr)
         mr = grade_aaf(g, d)
+        mr = grade_aaf_holdover(g, d, a, eid, wire)
         grade_back(g, d, mr)
     finally:
         if talker is not None:

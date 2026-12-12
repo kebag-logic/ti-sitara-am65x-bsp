@@ -11,8 +11,9 @@ set -x
 
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
-CC32=arm-none-linux-gnueabihf-
-CC64=aarch64-linux-gnu-
+# override for a differently named 32-bit Arm toolchain, e.g. CC32=arm-linux-gnueabihf-
+CC32=${CC32:-arm-none-linux-gnueabihf-}
+CC64=${CC64:-aarch64-linux-gnu-}
 
 LNX_FW_PATH=${SCRIPT_DIR}/ti-linux-firmware/
 OPTEE_PATH=${SCRIPT_DIR}/optee_os
@@ -78,6 +79,12 @@ case $1 in
 		DEFAULT_A53_CONFIG=$PB2_A53_CONFIG
 		DEFAULT_R5_DFU_CONFIG=$PB2_R5_DFU_CONFIG
 		DEFAULT_R5_CONFIG=$PB2_R5_CONFIG
+		# The PB2 release cards carry the loaders res/sdcard/pb2-loaders.sha256
+		# pins, built before TF-A was pinned at v2.16.0 without EARLY_CONSOLE.
+		# What this builds differs from them, and build-tdm8-uac2-pb2.sh bootdir
+		# refuses it: a PB2 loader rebuild needs a new pin list, and a PB2 boot
+		# test of the new loaders, before it reaches a card.
+		echo "build.sh: PB2 loaders built here are not the ones res/sdcard/pb2-loaders.sha256 pins (TF-A $(git -C "$TFA_PATH" describe --tags 2>/dev/null || echo '?'))" >&2
 		;;
 	'SK'|'SK-AM62B'|'SK-AM62B-P1')
 		DEFAULT_OUT_FOLDER="sk"
@@ -96,11 +103,50 @@ case $1 in
 esac
 
 echo "Going to build the ${DEFAULT_OUT_FOLDER}"
-# Bin output
 
-cd $TFA_PATH
+# Every tree must be a real checkout before anything runs: this script has no
+# `set -e`, so a missing tree made a `cd` fail and the next make ran in
+# whatever directory was left - U-Boot's A53 command inside optee_os, writing
+# OP-TEE objects into out_*/a53 with the 64-bit compiler on 32-bit code.
+nosrc=""
+for d in "$TFA_PATH" "$UBOOT_SRC" "$OPTEE_PATH"; do
+	[ -f "$d/Makefile" ] || nosrc="$nosrc $d"
+done
+[ -d "$LNX_FW_PATH/ti-sysfw" ] || nosrc="$nosrc $LNX_FW_PATH"
+if [ -n "$nosrc" ]; then
+	set +x
+	echo "build.sh: no source tree at:$nosrc" >&2
+	echo "  run ./fetch.sh (u-boot-official: mainline v2026.04; MYIR needs its local branch)" >&2
+	exit 1
+fi
+
+# OpenSSL 4 removed the ENGINE API, which U-Boot's host tools still call
+# (lib/rsa/rsa-sign.c, up to at least v2026.04): mkimage and dumpimage fail
+# to link with "undefined reference to ENGINE_*". U-Boot takes its OpenSSL
+# flags from pkg-config, so point it at an OpenSSL 3 (Arch: openssl-3).
+if pkg-config --atleast-version=4 libcrypto 2>/dev/null; then
+	ossl3=""
+	for d in /usr/lib/openssl-3/pkgconfig /usr/lib64/openssl-3/pkgconfig; do
+		[ -f "$d/libcrypto.pc" ] && { ossl3=$d; break; }
+	done
+	if [ -z "$ossl3" ]; then
+		set +x
+		echo "build.sh: OpenSSL $(pkg-config --modversion libcrypto) has no ENGINE API;" >&2
+		echo "  U-Boot's tools need OpenSSL 3: install it (Arch: pacman -S openssl-3)" >&2
+		echo "  or set PKG_CONFIG_PATH to its pkgconfig directory" >&2
+		exit 1
+	fi
+	export PKG_CONFIG_PATH="$ossl3${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
+
+cd "$TFA_PATH" || exit 1
 #Prepare the A53 to be woken-up
-make CROSS_COMPILE=$CC64 ARCH=aarch64 PLAT=k3 SPD=opteed TARGET_BOARD=$TFA_BOARD EARLY_CONSOLE=1 LOG_LEVEL=50
+# No EARLY_CONSOLE=1: since v2.14 it makes bl31_main call
+# plat_setup_early_console(), which the TI K3 port does not define, and the
+# link fails. K3 registers its UART in early platform setup anyway.
+# This is the TF-A release's, so it holds for every board, the PocketBeagle 2
+# too: see the PB2 case above for its pinned loaders.
+make CROSS_COMPILE=$CC64 ARCH=aarch64 PLAT=k3 SPD=opteed TARGET_BOARD=$TFA_BOARD LOG_LEVEL=50
 
 # U-Boot's vendored pylibfdt does not build with SWIG >= 4.3 (Arch ships 4.5.x),
 # and binman needs it to assemble tiboot3.bin / tispl.bin. Idempotent no-op once
@@ -111,6 +157,12 @@ ${SCRIPT_DIR}/res/uboot/fix-pylibfdt-swig.sh "$UBOOT_SRC"
 # u-boot-pb (PocketBeagle 2) is that old; a no-op on u-boot-official.
 # See res/uboot/fix-binman-pkg-resources.sh.
 ${SCRIPT_DIR}/res/uboot/fix-binman-pkg-resources.sh "$UBOOT_SRC"
+
+# SK-AM62B: mainline am62x_evm sets no kernel_comp_addr_r/kernel_comp_size,
+# so booti refuses the gzipped Image of every extlinux label (err=-14).
+if [ "$DEFAULT_OUT_FOLDER" = sk ]; then
+	${SCRIPT_DIR}/res/uboot/fix-pb2-kernel-comp.sh "$UBOOT_SRC" "$UBOOT_SRC/board/ti/am62x/am62x.env"
+fi
 
 # PocketBeagle 2 only. All three are no-ops on any other tree, but run them
 # just for PB2 so a MYIR/SK build cannot be surprised by them.
@@ -136,18 +188,18 @@ if [ "$1" = "PB2" ]; then
 	${SCRIPT_DIR}/res/uboot/pb2-ab-env.sh "${PB2_AB_ENV:-on}" "$UBOOT_SRC"
 fi
 
-cd $UBOOT_SRC
+cd "$UBOOT_SRC" || exit 1
 #Prepare the R5 Wakeup Domain processor
 make ARCH=arm CROSS_COMPILE=$CC32 ${DEFAULT_R5_CONFIG} O=${UB_R5_PATH} -j$(nproc) V=1
 make ARCH=arm CROSS_COMPILE=$CC32 O=${UB_R5_PATH} BINMAN_INDIRS=${LNX_FW_PATH} -j$(nproc) -j$(nproc)
 
 
-cd $OPTEE_PATH
+cd "$OPTEE_PATH" || exit 1
 make CROSS_COMPILE=$CC32 CROSS_COMPILE64=$CC64 CFG_ARM64_core=y $OPTEE_EXTRA_ARGS \
 	      PLATFORM=$OPTEE_PLATFORM -j$(nproc)
 #
 ##build A53 uboot
-cd $UBOOT_SRC
+cd "$UBOOT_SRC" || exit 1
 make ARCH=arm CROSS_COMPILE=$CC64 $DEFAULT_A53_CONFIG O=$UB_A53_PATH
 make ARCH=arm CROSS_COMPILE=$CC64 BINMAN_INDIRS=$LNX_FW_PATH  O=$UB_A53_PATH \
 	       BL31=$BL31_PATH TEE=$TEE_PATH -j$(nproc)

@@ -7,6 +7,7 @@ int main(void)
 	media_diagnostics = true;
 	struct playout p = {0};
 	p.cfg.channels = 2;
+	p.cfg.guard_frames = 12; // the lateness and overrun counts below assume a 12-frame guard
 	p.ring_frames = 32;
 	p.ring = calloc(64, sizeof *p.ring);
 	p.diag_tags = calloc(32 * MILAN_MEDIA_MAX_AAF, sizeof *p.diag_tags);

@@ -77,6 +77,7 @@
 
 #include "acmp_nvm.h"
 #include "binding_log.h"
+#include "cluster_names.h"
 #include "maap_store.h"
 #include "crc32.h"
 #include "aecp_entity_gen.h"
@@ -118,12 +119,14 @@
 static struct {
 	const char *ifname;
 	const char *identify_input;
+	const struct identify_source *identify_source; // -b
 	const char *identify_led;
 	const char *entity_path;
 	const char *gptp_shm;           // flexptpd's status block, NULL for none
 	const char *dp_name;
 	const char *media_name;         // milan-mediad's block, for AECP's counters
 	const char *journal;            // the saved-state journal file, NULL for one in memory
+	const char *cluster_names;      // the AUDIO_CLUSTERs' names for the USB gadget, NULL for none
 	uint16_t vlan;
 	unsigned link_mbps;             // -L: the link rate SRP admits against, 0 for sysfs' speed
 	unsigned gptp_poll_ms;
@@ -139,6 +142,7 @@ static struct {
 } opt = {
 	.ifname = "eth0",
 	.identify_led = "auto",
+	.identify_source = NULL,        // pb2-identify unless -b says otherwise
 	.entity_path = "/etc/milan/entity.conf",
 	.gptp_shm = NULL,               // "flexptpd.<interface>" unless -g says otherwise
 	.dp_name = MILAN_DP_NAME,
@@ -395,12 +399,37 @@ static void sink_bound(void *ctx, unsigned sink, bool bound)
 	milan_dp_end(dp);
 }
 
+// A bound sink re-patched to another talker (BIND_RX with no UNBIND_RX: the
+// BOUND bit never moves) is a new binding too (Milan v1.2 5.3.8.2, 5.5.2.4):
+// counted as one, so its counters start from zero (listener.c follow) and read
+// zero until they do (aecp_far.c), as after a not-bound to bound change. A
+// BIND_RX to the talker it is bound to is not (5.5.3.5.43 step 2). ACMP tells
+// the change once it has answered, before it serves the next command.
 static void env_changed(void *ctx, unsigned sink)
 {
 	(void)ctx;
 	const struct acmp_sink *k = &app.acmp.acmp.sinks[sink];
 	say(LOG_INFO, "sink %u: %s, talker %016llx/%u, acmp status %u", sink, k->bound ? "bound" : "unbound",
 	    (unsigned long long)k->binding.talker_entity_id, k->binding.talker_unique_id, k->acmp_status);
+	static struct {
+		bool bound;
+		uint64_t talker;
+		uint16_t unique_id;
+	} last[MILAN_DP_MAX_SINKS];
+	if (sink >= MILAN_DP_MAX_SINKS) {
+		return;
+	}
+	bool repatched = k->bound && last[sink].bound && (k->binding.talker_entity_id != last[sink].talker ||
+							   k->binding.talker_unique_id != last[sink].unique_id);
+	last[sink].bound = k->bound;
+	last[sink].talker = k->binding.talker_entity_id;
+	last[sink].unique_id = k->binding.talker_unique_id;
+	if (repatched && dp != NULL) {
+		say(LOG_INFO, "sink %u: re-patched to another talker, a new binding", sink);
+		milan_dp_begin(dp);
+		dp->sinks[sink].binds += 1u;
+		milan_dp_end(dp);
+	}
 }
 
 static const struct acmp_env acmp_env = {
@@ -1221,6 +1250,35 @@ static enum nvm_apply restore_apply(void *ctx, unsigned group, unsigned index, c
 	return binding.port.apply(ctx, group, index, p, len);
 }
 
+// The AUDIO_CLUSTERs' object_names as AECP serves them, saved names restored,
+// to the file the USB gadget names its channels from (cluster_names.h).
+static void post_cluster_names(void)
+{
+	static uint8_t now[CLUSTER_NAMES_MAX][CLUSTER_NAME_BYTES];
+	unsigned n = 0;
+	for (size_t k = 0; k < AECP_ENTITY_DESCRIPTORS && n < CLUSTER_NAMES_MAX; ++k) {
+		const struct aecp_descriptor *d = &descriptors[k];
+		if (d->configuration == 0u && d->type == 20u && d->index == n && d->length >= 4u + CLUSTER_NAME_BYTES) {
+			memcpy(now[n++], d->value + 4u, CLUSTER_NAME_BYTES);   // object_name (7.2.16)
+		}
+	}
+	cluster_names_post((const uint8_t (*)[CLUSTER_NAME_BYTES])now, n);
+}
+
+// A name record saved: the next tick posts the clusters' names again.
+static atomic_bool names_saved;
+
+static int latch_names(void *ctx, unsigned group, unsigned index, uint8_t *p, unsigned len)
+{
+	if (group == NVM_G_NAME) atomic_store(&names_saved, true);
+	return binding.port.latch(ctx, group, index, p, len);
+}
+
+static void cluster_names_tick(void)
+{
+	if (atomic_exchange(&names_saved, false)) post_cluster_names();
+}
+
 static bool boot(void)
 {
 	if (!load_image() || !compose()) {
@@ -1266,7 +1324,12 @@ static bool boot(void)
 	}
 	restore_port = binding.port;
 	restore_port.apply = restore_apply;
+	restore_port.latch = latch_names;
 	nvm_store_boot(&journal_port, &restore_port);
+	// a naming aid for the gadget's next build: without it the bridge still runs
+	rc = cluster_names_start(opt.cluster_names, say);
+	if (rc != 0) say(LOG_WARNING, "cluster names %s: %s; not written", opt.cluster_names, strerror(-rc));
+	post_cluster_names();
 	if (former_name) {
 		// saved again under this model, as a controller's SET_NAME is
 		say(LOG_INFO, "saved state: the entity_name saved was a former default; the model's own stands");
@@ -1287,7 +1350,7 @@ static bool boot(void)
 		say(LOG_ERR, "binding log: no writer: %s", strerror(-rc));
 		return false;
 	}
-	if (!ctrl_loop_add_tick(&app.loop, nvm_store_tick) ||
+	if (!ctrl_loop_add_tick(&app.loop, nvm_store_tick) || !ctrl_loop_add_tick(&app.loop, cluster_names_tick) ||
 	    !ctrl_loop_set_step(&app.loop, nvm_store_step, NULL, nvm_store_clock, NULL)) {
 		say(LOG_ERR, "no room for the store's tick and step");
 		return false;
@@ -1342,13 +1405,17 @@ static void usage(FILE *to)
 		"usage: milan-ctrld [options]\n"
 		"  -i IFACE   AVB interface (eth0)\n"
 		"  -B INPUT   the USER button toggles Identify (IDENTIFY.md): its evdev device, \"auto\" for\n"
-		"             pb2-identify, read on CPU 0 at SCHED_OTHER\n"
+		"             the one -b names, read on CPU 0 at SCHED_OTHER\n"
+		"  -b NAME    the identify key's evdev device: pb2-identify (KEY_PROG1, PocketBeagle 2 USER,\n"
+		"             the default) or tps65219-pwrbutton (KEY_POWER, the PMIC's push button: SK-AM62B-P1 SW5)\n"
 		"  -I LED     the LED Identify blinks, a sysfs directory (auto: the device tree's leds/led-3)\n"
 		"  -e FILE    entity description (/etc/milan/entity.conf), the compiled AEM image's\n"
 		"  -g NAME    flexptpd's gPTP status block, a shm_open() name (flexptpd.IFACE), \"none\" for no gPTP\n"
 		"  -d NAME    datapath block, a shm_open() name (" MILAN_DP_NAME ")\n"
 		"  -m NAME    milan-mediad's media block, for AECP's stream counters (" MILAN_MEDIA_NAME ")\n"
 		"  -N FILE    saved-state journal (/var/lib/milan/journal.bin), \"none\" for one in memory\n"
+		"  -C FILE    the AUDIO_CLUSTERs' names, one a line, for the USB gadget's channel names at its\n"
+		"             next build (milan-bridge.sh: /var/lib/milan/cluster-names-MODEL); none without it\n"
 		"  -V VID     VLAN of the talker's streams (2)\n"
 		"  -R B,MS    the AECP ingress bucket: B tokens (1..255), one more every MS ms (255,1: 1000\n"
 		"             commands/s after a burst of 255; 16,5 is the FPGA's, sized to its service budget)\n"
@@ -1373,10 +1440,17 @@ static void usage(FILE *to)
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:e:g:d:m:N:V:R:L:Q:B:I:F:S:Ansvh")) != -1) {
+	while ((c = getopt(argc, argv, "i:e:g:d:m:N:C:V:R:L:Q:B:b:I:F:S:Ansvh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'B': opt.identify_input = optarg; break;
+		case 'b':
+			opt.identify_source = identify_source_find(optarg);
+			if (opt.identify_source == NULL) {
+				fprintf(stderr, "milan-ctrld: -b %s: pb2-identify or tps65219-pwrbutton\n", optarg);
+				return -1;
+			}
+			break;
 		case 'I': opt.identify_led = optarg; break;
 		case 'e': opt.entity_path = optarg; break;
 		case 'g':
@@ -1386,6 +1460,7 @@ static int parse(int argc, char **argv)
 		case 'd': opt.dp_name = optarg; break;
 		case 'm': opt.media_name = optarg; break;
 		case 'N': opt.journal = strcmp(optarg, "none") == 0 ? NULL : optarg; break;
+		case 'C': opt.cluster_names = strcmp(optarg, "none") == 0 ? NULL : optarg; break;
 		case 'V': opt.vlan = (uint16_t)strtoul(optarg, NULL, 0); break;
 		case 'R':
 			if (sscanf(optarg, "%u,%u", &opt.aecp_burst, &opt.aecp_refill_ms) != 2 || opt.aecp_burst == 0u ||
@@ -1418,6 +1493,9 @@ static int parse(int argc, char **argv)
 		case 'h': usage(stdout); exit(0);
 		default: usage(stderr); return -1;
 		}
+	}
+	if (opt.identify_source == NULL) {
+		opt.identify_source = identify_source_find("pb2-identify");
 	}
 	return optind == argc ? 0 : -1;
 }
@@ -1481,7 +1559,7 @@ int main(int argc, char **argv)
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGUSR1, &sa, NULL);
 
-	if (opt.identify_input && identify_start(opt.identify_input, opt.identify_led) != 0) {
+	if (opt.identify_input && identify_start(opt.identify_input, opt.identify_source, opt.identify_led) != 0) {
 		say(LOG_ERR, "identify worker: %s", strerror(errno));
 		stop_requested = 1;
 	}
@@ -1544,13 +1622,17 @@ int main(int argc, char **argv)
 	exit_mark(EXIT_SAVE);
 	exit_deadline_us = (atomic_load(&stop_at_us) != 0 ? atomic_load(&stop_at_us) : exit_at_us[EXIT_LOOP]) +
 			   (int64_t)EXIT_DEADLINE_MS * 1000;
-	const char *left[4];
+	const char *left[5];
 	unsigned n_left = 0;
 	if (binding_log_close_within(&blog, exit_left_ms()) != 0) {
 		left[n_left++] = "binding log";
 	}
 	if (maap_store_close_within(&maap_saved, exit_left_ms()) != 0) {
 		left[n_left++] = "MAAP log";
+	}
+	cluster_names_tick();   // a name saved since the loop's last pass
+	if (cluster_names_close_within(exit_left_ms()) != 0) {
+		left[n_left++] = "cluster names";
 	}
 	exit_mark(EXIT_LOGS);
 	unsigned budget_ms = exit_left_ms() < NVM_DRAIN_MS ? exit_left_ms() : NVM_DRAIN_MS;

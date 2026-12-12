@@ -46,6 +46,7 @@ int main(int argc, char **argv)
         assert(rc == -1);
         if (strcmp(argv[3], "none") == 0) {
             input_path = "auto";
+            source = identify_source_find("pb2-identify");
             atomic_store(&stopping, false);
             atomic_store(&desired, false);
             pthread_t thread;

@@ -13,7 +13,10 @@
 #                 AAF talkers (AVB_TALKER_CHANNELS) and the CRF talker on
 #                 AVB_RT_CPU, the AAF listeners (AVB_LISTENER_CHANNELS) and the
 #                 CRF input on AVB_RX_CPU, the playout to the host on
-#                 AVB_PLAYOUT_CPU, SCHED_FIFO near AVB_MEDIAD_PRIO
+#                 AVB_PLAYOUT_CPU, SCHED_FIFO near AVB_MEDIAD_PRIO; with
+#                 AVB_JACK_PCM, a headphone jack's playout too (the
+#                 SK-AM62B-P1's codec, docs/integrator/bring-up-sk-am62b.md),
+#                 after AVB_JACK_SETUP has set its mixer once
 #
 # AVB_SRP_DOMAIN=none runs milan-ctrld with -n, for a direct link to a peer
 # without SRP: a settled listener does not wait for a talker registration that
@@ -31,7 +34,7 @@
 # "status" logs both daemons' state to syslog (SIGUSR1) and prints the
 # datapath and media blocks (milan-dp).
 #
-# usage: milan-bridge.sh {start|stop|restart|status|journal-path}
+# usage: milan-bridge.sh {start|stop|restart|status|journal-path|cluster-names-path}
 
 ENV_FILE=${AVB_ENV:-/etc/avb/avb.env}
 if [ -r "$ENV_FILE" ]; then . "$ENV_FILE"; fi
@@ -48,6 +51,8 @@ USBCH=${AVB_USB_CHANNELS:-8}
 TCH=${AVB_TALKER_CHANNELS:-$USBCH}
 LCH=${AVB_LISTENER_CHANNELS:-$USBCH}
 QUEUE=${AVB_PLAYOUT_QUEUE_NS:-500000}
+# no input writes a frame the playout takes within this; 20833 is one frame
+GUARD=${AVB_PLAYOUT_GUARD_NS:-20833}
 XSK=${AVB_XSK-3,2}
 ENTITY=${AVB_ENTITY_CONF:-/etc/milan/entity.conf}
 PTO=${AVB_PTO_NS:-2000000}
@@ -58,6 +63,9 @@ INFLIGHT=${AVB_USB_IN_FLIGHT_NS:-500000}
 SRP=${AVB_SRP_DOMAIN:-msrp}
 VERSION_FILE=${AVB_VERSION_FILE:-/etc/bsp-version}
 SERIAL=${TDM8_SERIAL:-}
+# the identify key's evdev device (milan-ctrld -b): the board's device tree
+# decides which exists, pb2-identify or tps65219-pwrbutton (IDENTIFY.md)
+BUTTON=${AVB_IDENTIFY_BUTTON:-pb2-identify}
 # Separate model journals preserve A/B rollback; milan-ctrld validates and
 # imports a known predecessor of the same entity before creating this one.
 # Derive from entity.conf, the identity source shared with AEM and USB.
@@ -79,10 +87,22 @@ journal-*.bin)
 		esac ;;
 	esac ;;
 esac
+# The AUDIO_CLUSTERs' names, controller renames included, for the USB gadget's
+# channel names at the next boot (tdm8-uac2.sh, docs/usb-names.md): per model,
+# as the journal is. "none" writes no file.
+CLUSTER_NAMES=${AVB_CLUSTER_NAMES:-/var/lib/milan/cluster-names-${MODEL:-unknown}}
 RUN=${AVB_RUN_DIR:-/run/avb}
 # the board's cgroup helper (avb-cgroup.sh on the PocketBeagle 2): the daemons
 # start outside a login's cgroup, wherever start was typed
 CGROUP_HELPER=${AVB_CGROUP_HELPER:-}
+
+# The SK-AM62B-P1's headphone jack (milan-mediad -j): its playback PCM, empty
+# for none, as on the PocketBeagle 2; the frames its playout keeps queued in the
+# codec; and what sets the codec's mixer once before milan-mediad opens it
+# (nothing touches the mixer at run time)
+JACK_PCM=${AVB_JACK_PCM:-}
+JACK_QUEUE=${AVB_JACK_QUEUE_NS:-4000000}
+JACK_SETUP=${AVB_JACK_SETUP:-}
 
 # milan-ctrld's datapath block (datapath.h MILAN_DP_NAME), which milan-mediad
 # waits for
@@ -185,9 +205,11 @@ start() {
 	daemon milan-ctrld \
 		-i "$IF" \
 		-B auto \
+		-b "$BUTTON" \
 		-e "$ENTITY" \
 		-V "$VID" \
 		-N "$JOURNAL" \
+		-C "$CLUSTER_NAMES" \
 		-F "$firmware" \
 		-S "$SERIAL" \
 		$nosrp \
@@ -206,6 +228,13 @@ start() {
 	if [ -n "$XSK" ]; then
 		xsk="-x $XSK"
 	fi
+	jack=
+	if [ -n "$JACK_PCM" ]; then
+		if [ -n "$JACK_SETUP" ] && ! "$JACK_SETUP"; then
+			echo "milan-bridge: $JACK_SETUP failed: the jack may stay silent" >&2
+		fi
+		jack="-j $JACK_PCM -q $JACK_QUEUE"
+	fi
 	daemon milan-mediad \
 		-i "$IF" \
 		$xsk \
@@ -220,10 +249,12 @@ start() {
 		-M "$LEVEL_MAX" \
 		-R "$INFLIGHT" \
 		-Q "$QUEUE" \
+		-J "$GUARD" \
 		-P "$MPRIO" \
 		-a "$CPU" \
 		-b "$RXCPU" \
 		-A "$PLAYCPU" \
+		$jack \
 		-s || return 1
 
 	# both have had their first second; without milan-ctrld, a milan-mediad
@@ -264,5 +295,6 @@ stop)    stop ;;
 restart) stop; start ;;
 status)  status ;;
 journal-path) printf '%s\n' "$JOURNAL" ;;
-*) echo "usage: $0 {start|stop|restart|status|journal-path}" >&2; exit 1 ;;
+cluster-names-path) printf '%s\n' "$CLUSTER_NAMES" ;;
+*) echo "usage: $0 {start|stop|restart|status|journal-path|cluster-names-path}" >&2; exit 1 ;;
 esac

@@ -27,10 +27,15 @@ class VersionTests(unittest.TestCase):
         return subprocess.check_output(['git', '-C', str(self.root), *args], text=True).strip()
 
     def test_semver(self):
-        for value in ['1.2', '01.2.3', '1.2.3-rc1', '1.2.3\nextra', '-1.2.3']:
+        for value in ['1.2', '01.2.3', '1.2.3-rc', '1.2.3-rc01', '1.2.3-beta1', '1.2.3\nextra', '-1.2.3']:
             (self.root / 'VERSION').write_text(value)
             with self.assertRaises(ValueError):
                 module.version(self.root)
+
+    def test_release_candidate(self):
+        (self.root / 'VERSION').write_text('4.0.2-rc0\n')
+        self.assertEqual(module.version(self.root), '4.0.2-rc0')
+        self.assertTrue(module.key('4.0.1') < module.key('4.0.2-rc0') < module.key('4.0.2-rc1') < module.key('4.0.2'))
 
     def test_bcd_device_range(self):
         for value in ['4.10.0', '4.0.100', '10.0.0', '4.00.00']:

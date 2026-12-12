@@ -71,9 +71,15 @@ static int exercise(void)
 	// A phase re-placement is stopped deliberately; only real starvation
 	// may count an underrun. A single pitch sample is not a rate verdict:
 	// microframe quantization alone takes it outside the +/-50 ppm band.
+	// The 25 ms stall starves the sink for 41 microframes when the writer
+	// wakes on the sink's 125 us microframe grid (both from t = 1 s here),
+	// 42 at any other phase: the last write before the stall left up to one
+	// microframe less queued. The writer's grid is PLAYOUT_TICK_PHASE_NS
+	// past whole ticks, and a gadget's microframes have no fixed phase to
+	// it, so both are the same real starvation.
 	unsigned mean = (unsigned)(pitches / samples);
 	int bad = scenario == 1 ? rep.underruns != 0 :
-	          scenario == 2 ? rep.underruns != 41 : rep.underruns != 0;
+	          scenario == 2 ? rep.underruns < 41 || rep.underruns > 42 : rep.underruns != 0;
 	if (scenario == 0) bad |= minpitch >= 999870 || mean < 999870 || mean > 999970;
 	if (scenario == 3) bad |= mean >= 999870;
 	return bad;

@@ -42,6 +42,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "asrc.h"
 #include "audio_src.h"
 #include "cbs_qdisc.h"
 #include "datapath.h"
@@ -65,14 +66,19 @@ static struct {
 	const char *sim;                // simulated host's ppm, NULL for the gadget
 	const char *sim_wav;            // the simulated host's recording of the listener's stream
 	const char *playback;
+	const char *jack;               // -j: the headphone jack's PCM (asrc.h), NULL for none
+	int jack_port;                  // -p: its STREAM_PORT_INPUT, -1 for the last AAF input's
+	int64_t jack_queue_ns;          // -q: frames its playout keeps queued in the codec
 	bool talker, listener, crf, crf_out;
 	const char *talker_runs;        // -t: channels per AAF output
 	const char *listener_runs;      // -l: channels per AAF input
 	int64_t in_flight_ns;
 	int64_t queue_ns;
+	int64_t guard_ns;
 	int64_t interrupt_ns;
 	unsigned channels;
 	uint32_t pto_ns;
+	int64_t early_ns;               // -e: the listeners' window, 0 for the defaults below
 	uint32_t fixed_delay_ns;        // -F: added to every PDU's presentation time with its PTO
 	unsigned level_target;
 	unsigned level_max;
@@ -100,6 +106,8 @@ static struct {
 	.crf_out = true,
 	.in_flight_ns = 500000,
 	.queue_ns = 500000,
+	.jack_port = -1,
+	.jack_queue_ns = 4000000,
 	.interrupt_ns = 10000000,
 	.dp_name = MILAN_DP_NAME,
 	.media_name = MILAN_MEDIA_NAME,
@@ -250,9 +258,17 @@ static void usage(FILE *to)
 		"  -l LIST     channels of each AAF input, in order (-c: one input)\n"
 		"  -R NS       the USB IN requests already filled, for the playout (500000: 4 x 125 us)\n"
 		"  -Q NS       frames the playout keeps queued beyond them (500000)\n"
+		"  -J NS       no input writes a frame the playout takes within this (default one frame,\n"
+		"              20833: a frame that lands before its presentation time is played)\n"
 		"  -T NS       no PDU for this long is STREAM_INTERRUPTED (10000000)\n"
 		"  -S PPM      instead of the gadget, a simulated USB host PPM off gPTP (tests)\n"
 		"  -W FILE     with -S, the WAV the simulated host records the listener's stream into\n"
+		"  -j PCM      a headphone jack's playback PCM (none): the clusters of the -p port past its\n"
+		"              input's run play into its 2 channels, through a software rate converter\n"
+		"              that follows the media clock; sim:PPM[:WAV] simulates a codec PPM off gPTP\n"
+		"              (tests), recording into WAV\n"
+		"  -p PORT     the jack's STREAM_PORT_INPUT (the last AAF input's)\n"
+		"  -q NS       frames the jack's playout keeps queued in the codec (4000000)\n"
 		"  -K          with -S, the simulated host plays back what it records (a looping peer)\n"
 		"  -k MS       with -K, the simulated host's own record-to-playback delay, as a real host's\n"
 		"              loopback has (0: none). The loop's only slack: -Q stays under the PTO\n"
@@ -264,6 +280,8 @@ static void usage(FILE *to)
 		"              that late still sends them on time (125000: one class A interval)\n"
 		"  -c N        the gadget's channels each way (8)\n"
 		"  -o NS       presentation time offset (2000000)\n"
+		"  -e NS       listeners: the farthest ahead a PDU may be stamped and still play (0: the AAF\n"
+		"              inputs 2126000, Milan v1.2 4.4.2.1; the CRF input max(4 x -o, 8000000))\n"
 		"  -F NS       the fixed delay every PDU's presentation time adds to its PTO, 0 to 125000,\n"
 		"              for its departure after the time it is sent for (125000; Milan v1.2 5.3.7.6)\n"
 		"  -L FRAMES   buffer level the servo holds (48 = 1 ms)\n"
@@ -336,7 +354,7 @@ static int runs(const char *arg, unsigned out[MILAN_MEDIA_MAX_AAF])
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:T:S:W:Kk:G:B:w:c:o:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
+	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:J:T:S:W:j:p:q:Kk:G:B:w:c:o:e:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'I': opt.vlan_ifname = optarg; break;
@@ -353,9 +371,13 @@ static int parse(int argc, char **argv)
 		case 'l': opt.listener_runs = optarg; break;
 		case 'R': opt.in_flight_ns = strtoll(optarg, NULL, 0); break;
 		case 'Q': opt.queue_ns = strtoll(optarg, NULL, 0); break;
+		case 'J': opt.guard_ns = strtoll(optarg, NULL, 0); break;
 		case 'T': opt.interrupt_ns = strtoll(optarg, NULL, 0); break;
 		case 'S': opt.sim = optarg; break;
 		case 'W': opt.sim_wav = optarg; break;
+		case 'j': opt.jack = optarg; break;
+		case 'p': opt.jack_port = atoi(optarg); break;
+		case 'q': opt.jack_queue_ns = strtoll(optarg, NULL, 0); break;
 		case 'K': opt.sim_loop = true; break;
 		case 'k': opt.sim_loop_ms = (unsigned)strtoul(optarg, NULL, 0); break;
 		case 'G': opt.pace_ns = strtoll(optarg, NULL, 0); break;
@@ -369,6 +391,7 @@ static int parse(int argc, char **argv)
 		case 'w': opt.lead_ns = strtoll(optarg, NULL, 0); break;
 		case 'c': opt.channels = (unsigned)strtoul(optarg, NULL, 0); break;
 		case 'o': opt.pto_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
+		case 'e': opt.early_ns = strtoll(optarg, NULL, 0); break;
 		case 'F': opt.fixed_delay_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
 		case 'L': opt.level_target = (unsigned)strtoul(optarg, NULL, 0); break;
 		case 'M': opt.level_max = (unsigned)strtoul(optarg, NULL, 0); break;
@@ -514,6 +537,51 @@ static void follow_clock_source(struct media_clock *mc, const struct milan_dp *d
 	media_clock_follow(mc, source, ref, now);
 }
 
+// The headphone jack's channels: a stereo pair (the AEM's "Jack Out L" and "Jack Out R")
+#define JACK_CHANNELS 2u
+// how far off the media clock the codec's crystal may run (asrc.h)
+#define JACK_RANGE_PPM 1000
+
+// -j: the jack's sink, the codec's PCM behind the rate converter; sim:PPM[:WAV]
+// a codec whose crystal runs PPM off gPTP, recording what it plays into WAV.
+// NULL when it cannot open
+static struct audio_sink *jack_open(const char *spec)
+{
+	struct audio_sink *raw;
+	if (strncmp(spec, "sim:", 4) == 0) {
+		char *end;
+		double ppm = strtod(spec + 4, &end);
+		raw = audio_sim_sink_open(JACK_CHANNELS, 48000, ppm, *end == ':' ? end + 1 : NULL);
+		if (raw != NULL) {
+			// a crystal, not a USB host: it takes no pitch
+			raw->pitch_min = raw->pitch_max = 1000000;
+		}
+	} else {
+		raw = audio_alsa_sink_open(spec, NULL, JACK_CHANNELS, 48000);
+	}
+	return raw != NULL ? audio_asrc_open(raw, JACK_RANGE_PPM) : NULL;
+}
+
+// The jack's playout, when it changes state and every 10 s while it plays: the
+// media block has no room for it
+static void jack_report(const struct playout *jack, bool every)
+{
+	static struct milan_media_playout last;
+	struct milan_media_playout p;
+	playout_report(jack, &p);
+	if (!every && p.active == last.active && p.locked == last.locked && p.jumps == last.jumps &&
+	    p.underruns == last.underruns) {
+		return;
+	}
+	last = p;
+	if (!every || p.active) {
+		say(LOG_INFO, "jack %s%s | frames %llu placements %llu jumps %llu underruns %llu | pitch %u queue %d | "
+		    "presentation error avg %d ns", p.active ? "active" : "idle", p.locked ? ", locked" : "",
+		    (unsigned long long)p.frames, (unsigned long long)p.placements, (unsigned long long)p.jumps,
+		    (unsigned long long)p.underruns, p.pitch, p.queue_frames, p.err_avg_ns);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	if (parse(argc, argv) != 0) {
@@ -539,6 +607,20 @@ int main(int argc, char **argv)
 		say(LOG_ERR, "-t/-l: up to %u streams of at least one channel, %u channels in all", MILAN_MEDIA_MAX_AAF,
 		    opt.channels);
 		return 2;
+	}
+	if (opt.jack != NULL) {
+		if (opt.jack_port < 0) {
+			opt.jack_port = nl - 1;
+		}
+		if (!opt.listener || opt.jack_port < 0 || opt.jack_port >= nl) {
+			say(LOG_ERR, "-j: the jack plays the clusters of one of the AAF inputs' ports (-r listener, -p 0..%d)",
+			    nl - 1);
+			return 2;
+		}
+		if (opt.jack_queue_ns < 1000000 || opt.jack_queue_ns > 20000000) {
+			say(LOG_ERR, "-q: a queue of 1000000 to 20000000 ns");
+			return 2;
+		}
 	}
 	struct gptp_time clk;
 	int rc = gptp_time_open(&clk, opt.ifname);
@@ -610,6 +692,19 @@ int main(int argc, char **argv)
 	}
 	if (stop_requested) {
 		return 0;
+	}
+	// the codec's driver may still be probing at boot: up to 10 s for its PCM,
+	// and without the jack after that, the rest runs as it would without -j
+	struct audio_sink *jack_snk = NULL;
+	for (int i = 0; opt.jack != NULL && jack_snk == NULL && !stop_requested; ++i) {
+		jack_snk = jack_open(opt.jack);
+		if (jack_snk == NULL && i == 10) {
+			say(LOG_ERR, "-j %s: the jack's PCM does not open; running without the jack", opt.jack);
+			break;
+		}
+		if (jack_snk == NULL) {
+			sleep(1);
+		}
 	}
 	// frames past -M are dropped before they can fill the gadget's capture
 	// buffer, whose overrun would lose them uncounted (cushion.h)
@@ -701,18 +796,41 @@ int main(int argc, char **argv)
 		    opt.crf_out ? ", CRF output" : "", opt.pto_ns, opt.fixed_delay_ns, (long long)opt.lead_ns,
 		    opt.level_target, opt.level_max, clk.phc_index);
 	}
+	// The listeners' window is the remote talkers', not this talker's -o (PTO401).
+	// AAF inputs: Milan v1.2 4.4.2.1 has a Listener buffer received audio for up
+	// to 2.126 ms, 2 ms (the maximum presentation time offset) + 125 us (timing
+	// uncertainty) + 1 us (gPTP), the STREAM_INPUT buffer_length it advertises
+	// (Milan v1.2 5.3.3.4, IEEE 1722.1-2021 7.4.77: TTmax <= Tbuf - TUmax - PSTmax).
+	// A PDU stamped farther ahead is EARLY_TIMESTAMP. The CRF input carries no
+	// audio to buffer (4.4.2.1 does not cover it): its window stays as it was.
+	int64_t early = opt.early_ns > 0 ? opt.early_ns : MILAN_LISTENER_BUFFER_NS;
+	int64_t crf_early = opt.early_ns > 0 ? opt.early_ns
+			   : 4 * (int64_t)opt.pto_ns > 8000000 ? 4 * (int64_t)opt.pto_ns : 8000000;
 	static struct playout po;
 	struct playout_cfg pcfg = {
 		.channels = opt.channels,
 		.in_flight_ns = opt.sim != NULL ? 0 : opt.in_flight_ns,
 		.queue_ns = opt.queue_ns,
-		.ahead_ns = 4 * (int64_t)opt.pto_ns,
+		// whole frames, rounded up: no input writes closer to the writer than asked
+		.guard_frames = opt.guard_ns > 0 ? (unsigned)((opt.guard_ns * 48 + 999999) / 1000000) : 0,
+		.ahead_ns = early,
 		.rt_priority = below,
 		.cpu = opt.playout_cpu,
 		.snk = snk,
 		.clk = &clk,
 		.mc = &mclock,
 	};
+	// the jack's playout: the same media clock and frames as the gadget's, into
+	// the codec through the rate converter, whose pitch its servo steers as it
+	// steers the gadget's. Audio leaves the jack -q (and the codec's own
+	// filters) after its presentation time: nothing lies before the codec's
+	// queue, so no in-flight time
+	static struct playout jack;
+	struct playout_cfg jcfg = pcfg;
+	jcfg.channels = JACK_CHANNELS;
+	jcfg.in_flight_ns = 0;
+	jcfg.queue_ns = opt.jack_queue_ns;
+	jcfg.snk = jack_snk;
 	static struct listener ls;
 	// the CRF input's PDUs in another subtype that the listener receives (crf_rx.h)
 	static struct crf_rx_others crf_others;
@@ -720,6 +838,7 @@ int main(int argc, char **argv)
 		.ifname = opt.ifname,
 		.n_streams = (unsigned)nl,
 		.pto_ns = opt.pto_ns,
+		.early_ns = early,
 		.interrupt_ns = opt.interrupt_ns,
 		.rt_priority = below,
 		.cpu = opt.rx_cpu,
@@ -733,13 +852,28 @@ int main(int argc, char **argv)
 		.crf_others = opt.crf ? &crf_others : NULL,
 	};
 	memcpy(lcfg.channels, lch, sizeof lch);
+	if (opt.listener && jack_snk != NULL) {
+		rc = playout_start(&jack, &jcfg);
+		if (rc != 0) {
+			say(LOG_ERR, "the jack's playout: %s; running without the jack", strerror(rc));
+			jack_snk->close(jack_snk);
+			jack_snk = NULL;
+		} else {
+			lcfg.jack = &jack;
+			lcfg.jack_port = (unsigned)opt.jack_port;
+			lcfg.jack_channels = JACK_CHANNELS;
+			say(LOG_INFO, "jack on %s: the clusters of STREAM_PORT_INPUT %d past its %u channels, as mapped; "
+			    "audio leaves it a constant %lld ns after its presentation time, and the codec's filters",
+			    opt.jack, opt.jack_port, lch[opt.jack_port], (long long)jcfg.queue_ns);
+		}
+	}
 
 	static struct crf_rx crf;
 	struct crf_rx_cfg ccfg = {
 		.ifname = opt.ifname,
 		// the CRF input follows the AAF inputs
 		.sink = (unsigned)nl,
-		.early_ns = 4 * (int64_t)opt.pto_ns,
+		.early_ns = crf_early,
 		.interrupt_ns = opt.interrupt_ns,
 		// below the listener: it carries no audio
 		.rt_priority = below > 1 ? below - 1 : below,
@@ -768,9 +902,15 @@ int main(int argc, char **argv)
 			say(LOG_ERR, "listener threads: %s", strerror(rc));
 			return 1;
 		}
-		say(LOG_INFO, "listener on %s: %u AAF inputs of %s channels, USB IN pipeline %lld ns, queue %lld ns",
-		    opt.ifname, lcfg.n_streams, opt.listener_runs ? opt.listener_runs : "all",
-		    (long long)pcfg.in_flight_ns, (long long)pcfg.queue_ns);
+		say(LOG_INFO, "listener on %s: %u AAF inputs of %s channels, USB IN pipeline %lld ns, queue %lld ns, "
+		    "guard %u frames; audio is presented at the presentation time and reaches the USB host a constant "
+		    "%lld ns after it", opt.ifname, lcfg.n_streams, opt.listener_runs ? opt.listener_runs : "all",
+		    (long long)pcfg.in_flight_ns, (long long)pcfg.queue_ns, playout_guard(&pcfg),
+		    (long long)(pcfg.in_flight_ns + pcfg.queue_ns));
+		// a stream whose PDUs arrive with less margin than this is not played
+		// (counted LATE_TIMESTAMP): its talker's PTO must cover it plus the path
+		say(LOG_INFO, "listener: plays PDUs that arrive %lld ns or more before their presentation time, "
+		    "and up to %lld ns before it (-e)", (long long)playout_lead_ns(&pcfg), (long long)early);
 	}
 
 	// every ring, umem and thread stack is allocated by now: lock them, and what
@@ -845,7 +985,14 @@ int main(int argc, char **argv)
 		m.gptp_calibrated = clk.calibrated;
 		follow_clock_source(&mclock, dp, refs, opt.crf, opt.listener ? (unsigned)nl : 0u, gptp_now(&clk));
 		m.clock.source = mclock.source;
-		m.clock.locked = mclock.locked;
+		// CLOCK_DOMAIN 0's lock (aecp_far.c): an AAF clock source lost is still
+		// locked while the timeline holds over for it (MEDIA_CLOCK_HOLDOVER_NS),
+		// as Milan v1.2 5.3.11.2 leaves "locked" to the manufacturer and Annex
+		// B.1 recommends that holdover; unlocked once it expires. mclock.locked
+		// itself stays the reference's (the listener's synchronized() reads it)
+		bool held = mclock.following && mclock.lost && mclock.ref_source == mclock.source &&
+			    mclock.source >= MEDIA_CLOCK_AAF0;
+		m.clock.locked = mclock.locked || held;
 		m.clock.rate_ppb = media_clock_rate_ppb(&mclock);
 		m.clock.restarts = mclock.restarts;
 		// Start of the read interval: consumers can prove an after-event bracket.
@@ -880,6 +1027,9 @@ int main(int argc, char **argv)
 		if (tick % 100u == 99u) {
 			loop_report();
 		}
+		if (lcfg.jack != NULL) {
+			jack_report(&jack, tick % 100u == 99u);
+		}
 	}
 	loop_report();
 	if (need_src && opt.pace_ns < 0 && !opt.link_mbps) {
@@ -896,6 +1046,10 @@ int main(int argc, char **argv)
 		playout_stop(&po);
 		playout_report(&po, &m.playout);
 	}
+	if (lcfg.jack != NULL) {
+		playout_stop(&jack);
+		jack_report(&jack, true);
+	}
 	if (opt.crf) {
 		crf_rx_stop(&crf);
 		crf_rx_report(&crf, &m.crf);
@@ -908,6 +1062,9 @@ int main(int argc, char **argv)
 	}
 	if (snk != NULL) {
 		snk->close(snk);
+	}
+	if (jack_snk != NULL) {
+		jack_snk->close(jack_snk);
 	}
 	gptp_time_close(&clk);
 	return 0;

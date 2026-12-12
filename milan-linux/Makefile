@@ -32,8 +32,15 @@
 # netlink headers. tools/fetch-milan-fpga.sh fetches the pinned tree
 # (milan-fpga.pin); tools/gen-config.sh writes config/ from the board's
 # end-station config.
+#
+# CFG names the entity the daemons are built for: the directory of its
+# generated headers and entity.conf. config/ is the PocketBeagle 2 bridge's;
+# config/sk-am62b the SK-AM62B-P1's, the same plus its headphone jack's two
+# clusters (make CFG=config/sk-am62b O=build/sk). The tests below run on
+# config/ unless they say otherwise.
 
 MILAN_FPGA ?= .milan-fpga
+CFG ?= config
 CC ?= cc
 O ?= build
 PREFIX ?= /usr
@@ -44,10 +51,10 @@ NVM := $(MILAN_FPGA)/sw/firmware/ctrl_nvm
 STACK := $(MILAN_FPGA)/third_party/tsn-c-stack
 LWSRP := $(MILAN_FPGA)/third_party/lwSRP
 FW_DIRS := mbx host port loop adp maap acmp app aecp srp
-# config/ holds the generated headers: the AEM image, the shape, the store's shape
+# $(CFG) holds the generated headers: the AEM image, the shape, the store's shape
 FW_INC := $(addprefix -I$(CTRL)/,$(FW_DIRS)) -I$(STACK)/include -I$(LWSRP)/src/include -I$(LWSRP)/src \
-	-I$(NVM) -Iconfig -DLWSRP_MILAN=1
-SHAPE := -include config/srp_entity_gen.h -DCTRL_HOST_PLATFORM -DCTRL_LOOP_MRP_FIRST
+	-I$(NVM) -I$(CFG) -DLWSRP_MILAN=1
+SHAPE := -include $(CFG)/srp_entity_gen.h -DCTRL_HOST_PLATFORM -DCTRL_LOOP_MRP_FIRST
 FW_SRCS := $(addprefix $(CTRL)/,mbx/mbx.c loop/ctrl_loop.c port/ctrl_pool.c port/ctrl_debug.c port/shlan_port.c) \
 	$(STACK)/src/adp.c $(CTRL)/adp/adp_mbx.c $(STACK)/src/maap.c $(CTRL)/maap/maap_mbx.c \
 	$(CTRL)/maap/maap_csr.c $(STACK)/src/acmp.c $(addprefix $(CTRL)/,acmp/acmp_mbx.c acmp/acmp_nvm.c \
@@ -61,17 +68,18 @@ FW_OBJS := $(addprefix $(O)/fw/,$(notdir $(FW_SRCS:.c=.o)))
 # (milan-fpga srp_arms.py LWSRP_SOURCES, twin_fw.py LWSRP_FLAGS)
 LWSRP_SRCS := $(addprefix $(LWSRP)/src/,core/mrp_mad.c core/mrp_pdu.c ports/timer.c modules/msrp.c modules/mvrp.c)
 LWSRP_OBJS := $(addprefix $(O)/lwsrp/,$(notdir $(LWSRP_SRCS:.c=.o)))
-GEN := config/srp_entity_gen.h config/aecp_entity_gen.h config/nvm_shape_gen.h
+GEN := $(CFG)/srp_entity_gen.h $(CFG)/aecp_entity_gen.h $(CFG)/nvm_shape_gen.h
 
 FW_CFLAGS := -std=c11 -O2 -DNDEBUG -Wall -Wextra -Werror -pedantic $(FW_INC) $(SHAPE)
 LWSRP_CFLAGS := -std=c11 -O2 -Wall -Wextra -Wpedantic $(FW_INC) $(SHAPE)
 OWN_CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc $(FW_INC) $(SHAPE) $(CFLAGS)
 
 CTRLD_SRCS := src/identify.c src/identify_button.c src/milan_ctrld.c src/usb_control.c src/softfab.c src/gptp_shm.c src/datapath.c src/shmblk.c src/entity_conf.c \
-	src/nvm_file.c src/aecp_far.c src/media.c src/cbs_qdisc.c src/binding_log.c src/crc32.c src/model_update.c src/maap_store.c
+	src/nvm_file.c src/aecp_far.c src/media.c src/cbs_qdisc.c src/binding_log.c src/crc32.c src/model_update.c src/maap_store.c \
+	src/cluster_names.c
 CTRLD_OBJS := $(addprefix $(O)/,$(notdir $(CTRLD_SRCS:.c=.o)))
 MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/servo.c src/talker_fifo.c src/cushion.c \
-	src/gptp_time.c src/audio_alsa.c src/audio_sim.c src/datapath.c src/media.c src/shmblk.c src/media_clock.c
+	src/gptp_time.c src/audio_alsa.c src/audio_sim.c src/asrc.c src/datapath.c src/media.c src/shmblk.c src/media_clock.c
 MEDIAD_OBJS := $(addprefix $(O)/,$(notdir $(MEDIAD_SRCS:.c=.o)))
 DP_OBJS := $(addprefix $(O)/,milan_dp.o datapath.o media.o shmblk.o gptp_shm.o)
 
@@ -119,16 +127,27 @@ $(O)/test_phy_reg: tests/test_phy_reg.c src/phy_reg.c
 check-phyreg: $(O)/test_phy_reg
 	$(O)/test_phy_reg
 
+# the cluster names milan-ctrld leaves for the USB gadget (docs/usb-names.md)
+$(O)/test_cluster_names: tests/test_cluster_names.c src/cluster_names.c src/cluster_names.h
+	@mkdir -p $(O)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc -o $@ tests/test_cluster_names.c src/cluster_names.c -lpthread
+
+check-cluster-names: $(O)/test_cluster_names
+	$(O)/test_cluster_names
+check: check-cluster-names
+
 # the gPTP judge stands alone: it needs neither the firmware nor the daemons
 $(O)/milan-gptp-watch: src/gptp_watch.c
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ $<
 
-# config/ is what the board's end-station config generates at the pinned
-# milan-fpga (tools/gen-config.sh); the generators need the tree's
-# protocol-processor and gptp-processor (tools/fetch-milan-fpga.sh --with-submodules)
+# config/ and config/sk-am62b are what each board's end-station config
+# generates at the pinned milan-fpga (tools/gen-config.sh); the generators need
+# the tree's protocol-processor and gptp-processor (tools/fetch-milan-fpga.sh
+# --with-submodules)
 check-config:
 	tools/gen-config.sh --check $(MILAN_FPGA)
+	tools/gen-config.sh --check $(MILAN_FPGA) config/sk-am62b/endstation_sk_am62b_bridge.yaml
 
 # the entity as a la_avdecc 4.3.x controller sees it: a source tree and its
 # CMake build of la_avdecc_controller_static (tests/milan-compat/build.sh)
@@ -185,6 +204,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	tests/run-netns-nvm.sh $(O)
 	tests/run-netns-nvm-slow.sh $(O)
 	tests/run-netns-nvm-board.sh $(O)
+	tests/run-netns-cluster-names.sh $(O)
 	tests/run-netns-acmp-stall.sh $(O)
 	tests/run-netns-maap-stall.sh $(O)
 	tests/run-netns-4x4.sh $(O)
@@ -196,6 +216,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	tests/run-netns-aecp-storm.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-aecp-mrp-storm.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-inventory.sh $(O)
+	$(MAKE) check-sk-jack
 
 $(O)/test_gptp: tests/test_gptp.c src/gptp_time.c src/gptp_shm.c src/gptp_time.h src/gptp_shm.h
 	@mkdir -p $(O)
@@ -224,6 +245,24 @@ $(O)/test_binding_log: config/nvm_shape_gen.h tests/test_binding_log.c src/bindi
 $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c src/servo.h src/talker_fifo.c src/talker_fifo.h
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_cushion.c src/cushion.c src/servo.c src/talker_fifo.c -lm
+
+# the SK-AM62B-P1's headphone jack (config/sk-am62b): its model built into
+# $(O)/sk, its cluster names, maps and drift on two bridges (run-netns-jack.sh).
+# Its drift is timed against the host clock, so check runs it last, from the
+# end of its recipe, with no other test beside it.
+.PHONY: check-sk-jack
+check-sk-jack:
+	$(MAKE) CFG=config/sk-am62b O=$(O)/sk all
+	tests/run-netns-jack.sh $(O)/sk
+
+# the headphone jack's rate converter (asrc.h) on a fake codec: its rate, response, delay and errors
+.PHONY: check-asrc
+check: check-asrc
+check-asrc: $(O)/test_asrc
+	$(O)/test_asrc
+$(O)/test_asrc: tests/test_asrc.c src/asrc.c src/asrc.h src/audio_src.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_asrc.c src/asrc.c -lm
 
 $(O)/test_audio_sim: tests/test_audio_sim.c src/audio_sim.c src/audio_src.h src/gptp_time.h
 	@mkdir -p $(O)
@@ -310,7 +349,7 @@ install: all
 clean:
 	rm -rf $(O)
 
-.PHONY: all check check-phyreg check-compat check-config check-milan-roundtrip check-xdp install clean
+.PHONY: all check check-phyreg check-cluster-names check-compat check-config check-milan-roundtrip check-xdp install clean
 
 IDENTIFY_TEST_FW = $(addprefix $(O)/fw/,aecp.o aecp_commands.o aecp_maps.o aecp_image.o aecp_state.o)
 $(O)/test_identify: tests/test_identify.c src/identify_button.c $(IDENTIFY_TEST_FW)
@@ -448,6 +487,16 @@ $(O)/test_playout_sampling: tests/test_playout_sampling.c src/playout.c src/medi
 check-playout-sampling: $(O)/test_playout_sampling
 	$(O)/test_playout_sampling
 
+# the playout takes no frame of a PDU the listener's 125 us drain still holds:
+# on-time PDUs at every phase of its wake, and the playout's (playout_drained)
+.PHONY: check-playout-drain
+check: check-playout-drain
+$(O)/test_playout_drain: tests/test_playout_drain.c src/playout.c src/media.c src/media_clock.c src/shmblk.c src/servo.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_playout_drain.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
+check-playout-drain: $(O)/test_playout_drain
+	$(O)/test_playout_drain
+
 .PHONY: check-media-diag
 check: check-media-diag
 check-media-diag: $(O)/test_media_diag $(O)/test_playout_diag
@@ -481,6 +530,16 @@ check-aecp-snapshot: $(O)/test_aecp_snapshot
 
 check: check-aecp-snapshot
 .PHONY: check-aecp-snapshot
+
+# GPTP_GM_CHANGED through the real gPTP status reader (softfab.c poll_gptp)
+$(O)/test_gm_changed: tests/test_gm_changed.c $(filter-out $(O)/milan_ctrld.o,$(CTRLD_OBJS)) $(FW_OBJS) $(LWSRP_OBJS)
+	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ $^ -lpthread -lrt
+
+check-gm-changed: $(O)/test_gm_changed
+	$(O)/test_gm_changed
+
+check: check-gm-changed
+.PHONY: check-gm-changed
 
 # Expiry must revalidate a binding changed during the receive wait.
 check: check-crf-unbind

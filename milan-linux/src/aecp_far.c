@@ -468,12 +468,27 @@ void aecp_far_poll(struct aecp_far *f)
 		raise_counters(f, AVB_INTERFACE, 0);
 		mbx_model_face_event(&sf->model, 0, MBX_MODEL_EV_AVB, 0, 0);
 	}
+	// GPTP_GM_CHANGED counts a change from one grandmaster to another (Milan
+	// v1.2 Table 5.1, "Number of gPTP GM changes, since boot"); the first one
+	// known since boot replaces none, and is not counted. This clock standing
+	// as its own grandmaster before the port has received any Announce since
+	// it last came up is no grandmaster yet either: no BMCA has compared it
+	// with any other time-aware system (IEEE 802.1AS-2011 10.3.9.2 infoIs
+	// Disabled/Aged, 10.3.12.1.4 updtRolesTree), it is what a port that is
+	// down, not asCapable, or still listening reports. So the first foreign
+	// grandmaster after boot or a link flap is not counted, and a return to the
+	// same one is no change; a grandmaster lost while Announces were being
+	// received (this clock then takes over), or a different one, still counts.
 	uint64_t gm = sf->gm_known ? sf->gm_id : 0u;
-	if (gm != f->gm_id || sf->as_capable != f->as_capable) {
-		if (gm != f->gm_id && gm != 0u) {
+	uint64_t chosen = (sf->gm_own && !sf->gm_heard) ? 0u : gm;
+	if (chosen != 0u && chosen != f->gm_counted) {
+		if (f->gm_counted != 0u) {
 			f->gm_changes++;
 			raise_counters(f, AVB_INTERFACE, 0);
 		}
+		f->gm_counted = chosen;
+	}
+	if (gm != f->gm_id || sf->as_capable != f->as_capable) {
 		f->gm_id = gm;
 		f->as_capable = sf->as_capable;
 		mbx_model_face_event(&sf->model, 0, MBX_MODEL_EV_AVB, 0, 0);
@@ -491,15 +506,19 @@ void aecp_far_poll(struct aecp_far *f)
 		f->avb_class_a = class_a;
 		mbx_model_face_event(&sf->model, 0, MBX_MODEL_EV_AVB, 0, 0);
 	}
-	// the CLOCK_DOMAIN: locked to its CLOCK_SOURCE (Milan v1.2 5.4.2.25). On
-	// INTERNAL that is the PHC's lock to the grandmaster, which the media clock
-	// is derived from; on a media clock input, milan-mediad's media clock
-	// following that input (media.h clock, media_clock.h)
-	bool locked = f->clock_source == 0u ? sf->gptp_seen && sf->gptp_last.locked
-					    : f->media_valid && f->media_copy.clock.source == f->clock_source &&
-						      f->media_copy.clock.locked != 0u;
-	if (locked != f->gptp_locked) {
-		f->gptp_locked = locked;
+	// the CLOCK_DOMAIN: locked to its CLOCK_SOURCE. INTERNAL is always locked:
+	// the device generates that media clock itself, and Milan v1.2 5.3.11.2
+	// leaves "locked" to the manufacturer, so flexptpd's lock and status do not
+	// count. On a media clock input, milan-mediad's media clock following it
+	// (media.h clock, media_clock.h). Edges only: LOCKED is UNLOCKED (+1).
+	// Until milan-mediad's block shows the CLOCK_SOURCE set (its next 100 ms
+	// update), it says nothing of the new source: the lock stays as it was,
+	// so SET_CLOCK_SOURCE to a locked source moves neither counter.
+	bool taking = f->clock_source != 0u && f->media_valid && f->media_copy.clock.source != f->clock_source;
+	bool locked = f->clock_source == 0u || (taking ? f->domain_locked
+						       : f->media_valid && f->media_copy.clock.locked != 0u);
+	if (locked != f->domain_locked) {
+		f->domain_locked = locked;
 		if (locked) {
 			f->locks++;
 		} else {

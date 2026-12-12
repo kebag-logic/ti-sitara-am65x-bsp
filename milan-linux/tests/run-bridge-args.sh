@@ -6,7 +6,8 @@
 # The daemons' command lines milan-bridge.sh start builds. milan-ctrld gets the
 # ENTITY's firmware_version, the image's release (the version file
 # tools/version.py stamps from VERSION), and its serial_number, the USB
-# gadget's TDM8_SERIAL (IEEE 1722.1-2021 7.2.1).
+# gadget's TDM8_SERIAL (IEEE 1722.1-2021 7.2.1). It leaves the AUDIO_CLUSTERs'
+# names where the USB gadget reads them (-C, docs/usb-names.md).
 # start-stop-daemon and chrt are stubs that record each daemon's command line;
 # private user and mount namespaces give the script a /run of its own.
 #
@@ -75,6 +76,9 @@ bridge stop
 line=$(grep '^milan-ctrld ' "$TMP/log")
 check "ENTITY firmware_version: the release, $release" " [-F] [$release] " "$line"
 check "ENTITY serial_number: the USB serial, $serial" " [-S] [$serial] " "$line"
+# the file tdm8-uac2.sh names the USB channels from: per model, as the journal
+model=$(sed -n 's/^entity_model_id=0[xX]//p' "$HERE/../config/entity.conf" | tr a-f A-F | sed 's/^0*//')
+check "cluster names for the USB gadget: per model, $model" " [-C] [/var/lib/milan/cluster-names-$model] " "$line"
 
 # without a version file, or a serial, milan-ctrld keeps the generated image's
 : > "$TMP/log"
@@ -84,4 +88,20 @@ bridge stop
 line=$(grep '^milan-ctrld ' "$TMP/log")
 check "no version file: -F empty, the generated firmware_version" " [-F] [] " "$line"
 check "no TDM8_SERIAL: -S empty, the generated serial_number" " [-S] [] " "$line"
+line=$(grep '^milan-mediad ' "$TMP/log")
+case "$line" in
+*"[-j]"*) echo "FAIL no AVB_JACK_PCM: milan-mediad has no jack: $line"; fail=1 ;;
+*) echo "PASS no AVB_JACK_PCM: milan-mediad has no jack" ;;
+esac
+
+# the SK-AM62B-P1's headphone jack: its PCM and queue to milan-mediad, its mixer set once before
+: > "$TMP/log"
+printf '#!/bin/sh\necho set >> "%s"\n' "$TMP/setup.log" > "$TMP/bin/jack-setup"
+chmod +x "$TMP/bin/jack-setup"
+printf 'AVB_JACK_PCM=hw:CARD=AM62xSKEVM,DEV=0\nAVB_JACK_SETUP=%s\n' "$TMP/bin/jack-setup" >> "$TMP/avb.env"
+bridge start
+bridge stop
+line=$(grep '^milan-mediad ' "$TMP/log")
+check "AVB_JACK_PCM: milan-mediad plays the jack on it" " [-j] [hw:CARD=AM62xSKEVM,DEV=0] [-q] [4000000] " "$line"
+check "AVB_JACK_SETUP: run once, before milan-mediad" "set" "$(cat "$TMP/setup.log" 2>/dev/null)"
 exit "$fail"

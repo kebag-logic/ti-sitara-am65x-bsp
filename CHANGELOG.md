@@ -1,5 +1,49 @@
 # Changelog
 
+## 4.0.2-rc3
+
+Release candidate for testing, not qualified. It includes the 4.0.2-rc2 changes, which were not published on their own (the first three lines).
+
+- A boot that the deadline reboots first saves its evidence to `/data/log/failed-boot`: the failed health criterion, `dmesg`, syslog and the failed init steps. The newest three are kept.
+- The kernel has no GPU or display drivers. The board no longer loads the PowerVR driver and its display helpers (about 1.2 MB), whose probe failed at every boot.
+- The M4F's remoteproc driver loads only with diagnostics on, for the observer. A release boot no longer logs a failed firmware load for `am62-mcu-m4f0_0-fw`.
+- CLOCK_DOMAIN 0 stays LOCKED while the media clock holds over for a disconnected AAF clock-source stream (5 s).
+- SET_CLOCK_SOURCE to a locked source no longer counts an UNLOCKED/LOCKED pair.
+- LATE_TIMESTAMP counts only packets that arrived too late to be played.
+- Re-patching an input to another talker resets its counters (MEDIA_LOCKED 1, MEDIA_UNLOCKED 0).
+- milan-mediad no longer loses on-time PDUs at PTO 0.125 ms. They were lost in bursts about every 195 s, rc1 included.
+- The listener's drain and the playout's take, which were free-running, now share one 125 us grid at a fixed half-tick offset.
+- The playout never takes a frame whose drain is still in progress.
+- GPTP_GM_CHANGED no longer counts this clock standing as grandmaster before any Announce since link-up. It reads 0 after boot, link flaps and flexptpd restarts on an unchanged grandmaster.
+- The USB-to-Milan bridge is ported to the TI SK-AM62B-P1 starter kit, Ethernet on RGMII2, built by `build-tdm8-uac2-sk.sh card`. It has not run on an SK board yet.
+- On the SK-AM62B-P1, the 3.5 mm headphone jack is an output: clusters "Jack Out L" and "Jack Out R", which a controller maps from a stream input.
+- Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 and rc1.
+
+## 4.0.2-rc1
+
+Release candidate for testing, not qualified.
+
+- Fixes 4.0.2-rc0, which never appeared on USB and went back to the previous slot after three boots.
+- The cause: the board's shell wrote the USB channel names one line at a time, the kernel kept only the last one, and the USB gadget was not built.
+- The talker again sends a slot that woke late while it can still be presented (125 us before its presentation time).
+- 4.0.2-rc0 dropped such late slots below half the PTO.
+- A forward gPTP step counts as one only past 50 ms, as in 4.0.1; a smaller apparent jump is a late wake.
+
+## 4.0.2-rc0
+
+Release candidate for testing, not qualified.
+
+- Listeners play each sample at its AVTP presentation time; the USB leg follows at a constant 1 ms, the same across starts and relocks.
+- Listeners accept AAF frames up to 2.126 ms early (Milan 4.4.2.1); a frame that arrives after the playout lead counts as LATE_TIMESTAMP.
+- An AAF media clock source that pauses for up to 5 s is held; its return continues on the held timeline without a restart.
+- The talker skips the slots it can no longer deliver in time after a late wake, instead of falling behind; a forward gPTP step is told apart from a stall.
+- CLOCK_DOMAIN 0 stays LOCKED on its INTERNAL source; it no longer flaps between LOCKED and UNLOCKED (Milan v1.2 5.3.11.2).
+- USB audio names follow the AVDECC names: the streams are "AVB In" and "AVB Out", the channels "AVB In 01".."AVB In 32" and "AVB Out 01".."AVB Out 32".
+- Hosts no longer show "Playback Inactive" / "Capture Inactive". A controller's rename of a channel reaches USB at the next boot ([docs/usb-names.md](docs/usb-names.md)).
+- New optional USB profile for iPhone and iPad hosts: `TDM8_USB_PROFILE=ios` in `/data/etc/avb/local.env`.
+- The iOS profile gives the first two computer-to-network channels front left/right. Apart from that and the names above, the default USB descriptors are those of 4.0.1.
+- VERSION accepts a release-candidate suffix `-rcN`. Hosts see USB device revision 40.02 (`0x4002`).
+
 ## 4.0.1
 
 - Boot falls back to slot A only after one retry of the environment read; a pending update into B is kept.

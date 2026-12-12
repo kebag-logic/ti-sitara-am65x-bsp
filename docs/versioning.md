@@ -10,6 +10,8 @@ MINOR or MAJOR changes require an explicit owner decision recorded in [CHANGELOG
 
 VERSION follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html) clause 2: three numbers without leading zeros.
 
+A release candidate for testing appends `-rcN` (clause 9), for example `4.0.2-rc0`. It sorts after 4.0.1 and before 4.0.2, and hosts see the revision of its release (`0x4002`).
+
 Release text may write 4.0.0 as "4.00.00", a display name only.
 
 VERSION, tags, file names and `os-release` always hold `4.0.0`.

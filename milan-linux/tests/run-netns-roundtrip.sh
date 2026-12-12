@@ -40,9 +40,10 @@ fi
 B=$2; SECS=$3; MODE=$4
 # both bridges' talker PTO and playout queue (ns), and the peer's loop delay (ms)
 if [ "$MODE" = milan ]; then
-	PTO=2000000; QUEUE=500000; LOOP_MS=${LOOP_MS:-20}
+	PTO=2000000; QUEUE=500000; LOOP_MS=${LOOP_MS:-20}; EARLY=0
 else
-	PTO=50000000; QUEUE=20000000; LOOP_MS=0
+	# -e 4 x PTO: 50 ms is far above Milan's 2 ms maximum, beyond the default window (2.126 ms)
+	PTO=50000000; QUEUE=20000000; LOOP_MS=0; EARLY=200000000
 fi
 TMP=$(mktemp -d)
 DPA=/milan-dp-4a-$$; MDA=/milan-media-4a-$$
@@ -71,10 +72,10 @@ PIDS="$PIDS $!"
 # the mode's PTO and queues (above); a 2400-frame drop level and a 100 ms
 # interruption threshold absorb the host's stalls, as in run-netns-listener.sh
 "$B/milan-mediad" -i veth0 -c 32 -t 8,8,8,8 -l 8,8,8,8 -S 80 -W "$TMP/a.wav" -P 0 -M 2400 -o "$PTO" \
-	-Q "$QUEUE" -T 100000000 -d "$DPA" -m "$MDA" > "$TMP/mediad-a.log" 2>&1 &
+	-e "$EARLY" -Q "$QUEUE" -T 100000000 -d "$DPA" -m "$MDA" > "$TMP/mediad-a.log" 2>&1 &
 MEDIAD_A=$!
 PIDS="$PIDS $MEDIAD_A"
-"$B/milan-mediad" -i veth1 -K -k "$LOOP_MS" -c 32 -t 8,8,8,8 -l 8,8,8,8 -S -50 -P 0 -M 2400 -o "$PTO" -Q "$QUEUE" \
+"$B/milan-mediad" -i veth1 -K -k "$LOOP_MS" -c 32 -t 8,8,8,8 -l 8,8,8,8 -S -50 -P 0 -M 2400 -o "$PTO" -e "$EARLY" -Q "$QUEUE" \
 	-T 100000000 -d "$DPB" -m "$MDB" > "$TMP/mediad-b.log" 2>&1 &
 MEDIAD_B=$!
 PIDS="$PIDS $MEDIAD_B"

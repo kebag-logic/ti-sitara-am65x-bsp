@@ -60,17 +60,31 @@
 
 struct crf_rx_others;                   // crf_rx.h
 
+// Milan v1.2 4.4.2.1: a Listener buffers received audio for up to 2 ms (the
+// maximum presentation time offset) + 125 us + 1 us, its STREAM_INPUT
+// buffer_length (5.3.3.4): milan-mediad's default -e for the AAF inputs
+#define MILAN_LISTENER_BUFFER_NS 2126000
+
 struct listener_cfg {
 	const char *ifname;             // the AVB interface (eth0)
 	unsigned n_streams;             // AAF inputs, sinks 0..n_streams-1
 	unsigned channels[MILAN_MEDIA_MAX_AAF]; // each input's run of the gadget's channels
-	uint32_t pto_ns;                // for EARLY_TIMESTAMP: more than 4 x PTO ahead
+	uint32_t pto_ns;                // the talker side's PTO (-o); not the listener's window
+	int64_t early_ns;               // EARLY_TIMESTAMP: a PDU stamped more than this ahead (-e)
 	int64_t interrupt_ns;           // no PDU for this long: STREAM_INTERRUPTED
 	int rt_priority;
 	int cpu;
 	bool self_loop;                 // -X: input k takes the board's own output k (MAC loopback)
 	int xsk_queue;                  // AF_XDP on this RX queue (the AVTP flow), -1 for the packet socket
 	struct playout *out;
+	// the SK-AM62B-P1's headphone jack (milan-mediad -j), NULL for none: the
+	// clusters of STREAM_PORT_INPUT jack_port past its input's run of USB
+	// channels, jack_channels of them, play into this second playout's
+	// channels 0..jack_channels-1, by the port's dynamic map only: no row, no
+	// sound (the model's default map leaves them unmapped)
+	struct playout *jack;
+	unsigned jack_port;
+	unsigned jack_channels;
 	struct gptp_time *clk;
 	const struct milan_dp *dp;
 	// each input's media clock, published for the board's timeline

@@ -1,0 +1,247 @@
+builder: whole cluster names and CRF stream names from the configuration
+
+--- a/docs/ENDSTATION_BUILDER.md
++++ b/docs/ENDSTATION_BUILDER.md
+@@ -1047,6 +1047,7 @@ Line numbers are those of the cited file at the time of writing.
+ | 16c | cluster ROLE (derived, D10) | AUDIO_CLUSTER `object_name`: `I2S Out 0` / `TDM16 In 3` / `Virtual Out 5` / `Pilot Tone` / `Loopback S3 ch 1`. **Excluded from the model hash**: 6.2.2.8 lists `object_name` among the fields that do not constitute model structure, so a rename never moves `entity_model_id` | 1722.1 7.2.16, 6.2.2.8 | AEM |
+ | 16d | `audio_interface.cluster_mapping.fabric.loopback_lane` | `--loopback-lane` (line 4069) -> `milan_datapath` `LOOPBACK_P` (`milan_soc.py` line 917), the rx -> talker LOOP bucket; and the overlay `cluster_fabric` word that decides whether a loopback cluster may be the power-on source (`aem_specs.py` line 139). One declaration, so the map cannot name a lane the bitstream lacks (gate 23e) | - | SoC; AEM |
+ | 16e | `audio_interface.channel_names` | AUDIO_CLUSTER `object_name` for channel k of every port (`_ClusterNaming`, line 1507); 6.2.2.8-excluded, so names never move a hash-derived id | 1722.1 7.2.16, 6.2.2.8 | AEM (`aem_specs.py` lines 267 to 272) |
++| 16f | `audio_interface.cluster_names` (optional) | whole AUDIO_CLUSTER `object_name`s for the physical clusters, listed under `input` and `output`, one per routed channel (`physical_channels.render` / `.capture` of them) in channel order, in place of row 16c/16e's `<label> <way> <channel>`; the other roles keep theirs. A list of another length, or a name empty or over 64 octets, is a `ConfigError` (`_load_cluster_names`); 6.2.2.8-excluded like row 16e. Absent, every name is what it was (`test_builder.py` gate 24e) | 1722.1 7.2.16, 6.2.2.8 | AEM |
+ | 17 | `streams.listeners[].channels` | STREAM_INPUT default `current_format` channel count (= wire `channels_per_frame`); the stream count behind `--num-streams` (line 4038) | 1722.1 7.2.6; 1722 7.3.3; Milan 6.4 | AEM (`aem_specs.py` line 236); SoC (`milan_soc.py` line 831) |
+ | 17a | `streams.listeners[].name` / `streams.talkers[].name` | STREAM_INPUT / STREAM_OUTPUT `object_name` (default `Stream In k` / `Stream Out k`, line 1221); the `lwsrp_table.json` row names; 6.2.2.8-excluded | 1722.1 7.2.6, 6.2.2.8 | AEM (`aem_assemble.py` lines 210 and 220) |
+ | 18 | `streams.listeners[].formats` | STREAM_INPUT `formats` list. **Optional, and states the CURRENT format only** (`formats[0]`; defaults to the Base format for row 17's `channels` at `clocking.sampling_rate_hz`). Milan 6.4's family is DERIVED after it by `base_format_complete()` as one ut string per advertised rate, never enumerated per config: a hand-written ut entry is now a `ConfigError`, and so is a ut entry at `formats[0]` (1722 I.2.4 forbids ut in `current_format`) | 1722.1 7.2.6; Milan 5.3.8.1, 6.2, 6.4, 6.5; 1722 I.2.4 | AEM (`aem_specs.py` line 236) |
+@@ -1063,6 +1064,7 @@ Line numbers are those of the cited file at the time of writing.
+ | 25 | stream count (NxN shapes, derived) | per-stream contexts: the protocol processor's ACMP source/sink arrays (`ACMP_SRC_C` / `ACMP_SINKS_C`, `milan_datapath.sv` lines 1354 and 1377) and its SRP attribute rows are sized from row 24's shape header; `--num-streams` sizes this fabric's MAAP and monitor contexts. The lwSRP applicant that took the engine table is deleted (section 1), so the emitted `lwsrp_table.json` `module_params` describe no elaborated engine. Above one AAF stream per direction the count is *planned*: the build plan marks it `planned (item 5 - NxN AAF streams)` whenever a direction declares more streams than `RTL_TODAY` holds (one AAF listener and one talker, line 219; `_marks_streams`, lines 3773 to 3785), and its note names the per-stream ACMP/MAAP/monitor contexts as what rides with item 5; the three NxN configs validate and build under that mark | Q 35.2.7 | shape; SoC; plan (item 5 above 1x1) |
+ | 26 | whole config (stream/cluster/L2 counts, derived) | build-plan `## Resource estimate`: LUT/FF/BRAM36/DSP vs xc7a100t + OK/TIGHT/OVER verdict (cost table calibrated from the real mf48 place report; NxN rows UPPER BOUND; recipe in [sw/builder/README-parameters.md](../sw/builder/README-parameters.md)) | - (engineering budget; area-70 directive) | plan |
+ | 27 | `clocking.crf_output.enabled` / `clocking.crf_output.format` | CRF STREAM_OUTPUT appended after the AAF talkers (mirrors the CRF sink: no STREAM_PORT/cluster/map, it carries no audio); `stream_flags` = CLOCK_SYNC_SOURCE\|CLASS_A (0x0003); domain wiring = the STREAM descriptor's own `clock_domain_index` 0 (7.2.9.2 defines no OUTPUT_STREAM CLOCK_SOURCE type, so the CLOCK_SOURCE/CLOCK_DOMAIN sets are unchanged); ADPDU `talker_stream_sources` +1 and MEDIA_CLOCK_SOURCE in the shape header (`adp_shape`, lines 2302 to 2307); both keys join the model hash. No argv flag carries the key: the overlay's CRF STREAM_OUTPUT becomes `MILAN_CRF_TX_CTRL_BOOT` (`boot_policy.py` line 57), which the firmware writes to `CRFT_CTRL` (`milan_baremetal.c` line 1005): `0x3`, talker enable and class-A declare, when the output is declared, and `0x0` when it is not, so an undeclared output is neither transmitted nor declared (#398). The model half is live and the provisioning half is *planned*: the build plan marks the output `planned (item 5 - NxN AAF streams)` on every config that enables it (`_marks_streams`, lines 3788 to 3795: the CRF STREAM_OUTPUT is advertised and the fabric talker `KL_crf_tx` exists; the stream's provisioning and its ACMP talker context ride with the item-5 NxN integration). **RULE ENFORCED**: >=2 AAF listener streams reject without it, citing Milan 7.2.3 | Milan 7.2.3, 7.3.2 (format 0x041060010000BB80), 7.3.3 (Class A); 1722.1 7.2.6, 7.2.6.1, 7.2.9.2, 7.2.32 | AEM (`aem_specs.py` line 243); shape; fw (`CRFT_CTRL`); plan (item 5, the provisioning half) |
++| 27a | `clocking.crf_sink_name` / `clocking.crf_output.name` (optional) | the CRF STREAM_INPUT / STREAM_OUTPUT `object_name`, default `CRF` both (`_load_clocking`); 6.2.2.8-excluded like row 17a | 1722.1 7.2.6 | AEM |
+ | 28 | `board.features.{media_clock_servo,latency_taps,maap,i2s_playback,rx_mac_filter,render_lpf,datapath_probes}` (the seven tier-1 prune blocks) | ELABORATION-TIME prune of `KL_mmcm_drp_servo` / `KL_aaf_latency_taps` / `KL_maap` / `KL_i2s_playback` / `rx_mac_filter`+`tcam` / `KL_pcm_lpf` / the APRB+PBK probe groups via the `milan_datapath` parameters `MCSERVO_P` `LTAP_P` `MAAP_P` `I2SPB_P` `RXFILT_P` `LPF_P` `DPROBES_P` and the matching `milan_soc.py --no-*` flags (`OPTIONAL_BLOCKS`, line 352; `emit_board_opts`, line 4014). **Every tier-1 prune key defaults to `true` = PRESENT**, so a config that omits those keys keeps those blocks. `validate_features()` (line 2901) REFUSES a config that prunes a block another element still needs (servo vs non-internal `media_clock_sources`, MAAP vs any declared talker, playback vs `i2s_philips`, LPF kept with its only consumer pruned). Worth ~4.5 k LUT as a **yosys estimate**: recipe, per-block terms and re-measurement obligations in [docs/design/AREA_BUDGET.md](design/AREA_BUDGET.md#tier-1---implemented-optional-fabric-blocks) | - (engineering budget; area-70 directive) | SoC (gates 23d and 23f prove flag -> `Instance()` parameter), plan |
+ | 29 | `board.features.fabric_gptp` | Product ownership option, separate from row 28's seven prunes. It defaults `true`, requires `gptp:` (rows 31 to 33), emits `--fabric-gptp` (line 4072) and `gptp_ucode.hex`, and makes the integrated engine the sole product gPTP/publication owner. `false` is refused outright (line 3725); direct option OFF is verification-only hardware and never a configuration or deployable artifact | Milan v1.2 / 802.1AS ownership; #114/#116 | SoC, plan |
+ | 30 | `platform.rx_address_filter` | Only `promiscuous`, also the omitted default. `hardware` is refused with migration guidance. `boot_policy.fabric_constants()` generates `MILAN_TCAM_CTRL_BOOT=1` and `MILAN_MAC_CTRL_SET=8`; firmware writes the TCAM bypass explicitly and retains all-multicast. Reset and boot accept station/foreign unicast, broadcast and unregistered multicast. `board.features.rx_mac_filter` independently owns hardware presence. The AVTP listener tap precedes this filter. | REQ-MAC-02, REQ-CLS-03 | firmware boot; post-filter integration test |
+--- a/sw/builder/README-parameters.md
++++ b/sw/builder/README-parameters.md
+@@ -196,6 +196,10 @@ NUL.
+ | `names.control_identify` | `Identify` | IDENTIFY CONTROL object name. |
+ | `names.clock_sources.internal` | `Internal` | INTERNAL CLOCK_SOURCE name; refused unless the config offers `internal`. |
+ | `names.clock_sources.crf` | `CRF Clock` | CRF sink CLOCK_SOURCE name; refused unless the config offers `crf`. |
++| `audio_interface.cluster_names.input` | derived | One whole AUDIO_CLUSTER name per routed render channel (`physical_channels.render` of them), in channel order, for the physical clusters of the STREAM_PORT_INPUTs; other roles keep theirs. |
++| `audio_interface.cluster_names.output` | derived | The same for the routed capture channels and the STREAM_PORT_OUTPUTs. |
++| `clocking.crf_sink_name` | `CRF` | CRF STREAM_INPUT name. |
++| `clocking.crf_output.name` | `CRF` | CRF STREAM_OUTPUT name. |
+ | `entity.locale` | `en-EN` | LOCALE `locale_identifier`. |
+ | `entity.vendor_oui` | `0x001BC5` | The vendor prefix a hash-derived model ID is folded under: a 24-bit OUI (up to 6 digits; the hash fills 40 bits) or a 36-bit OUI-36 (9 digits; the hash fills 28). |
+ | `entity.entity_capabilities` | derived | Verified only: must equal the ADP engine's `ADP_ENTITY_CAPS_C`. |
+@@ -210,6 +214,9 @@ value: a declaration that differs from
+ `protocol-processor/hdl/adp/pp_adp_pkg.sv` is refused with that file and
+ line. `names.clock_sources.stream` names every per-listener Stream Clock
+ source; with several listeners each name gains ` <k>`, and must still fit.
++`audio_interface.cluster_names` replaces the derived `<label> <way> <channel>`
++of the physical clusters whole, so a board can serve the names its host
++gives the same channels; a list of another length is refused.
+ 
+ Three descriptor fields are generator-owned and have no key: AVB_INTERFACE
+ `interface_flags` (`0x0007`) and `port_number` (the gPTP engine's
+--- a/sw/builder/endstation_builder.py
++++ b/sw/builder/endstation_builder.py
+@@ -1885,6 +1885,8 @@ class _ClusterNaming:
+         #: a cluster on a STREAM_PORT_INPUT is what the entity plays OUT
+         self.way = "Out" if direction == "input" else "In"
+         self._names = cfg["interface"].get("channel_names") or []
++        #: whole object_names for this direction's physical clusters, if any
++        self._full = (cfg["interface"].get("cluster_names") or {}).get(direction) or []
+         #: the received stream channel space, in {stream, channel} order: what
+         #: a loopback cluster actually offers a talker.
+         self.rx = [(si, ch) for si, s in enumerate(cfg["listeners"])
+@@ -1902,6 +1904,8 @@ class _ClusterNaming:
+ 
+ 
+ def _name_physical(ctx, first, n):
++    if first + n < len(ctx._full):
++        return ctx._full[first + n]
+     return f"{ctx.label} {ctx.way} {ctx.chname(first + n, str(first + n))}"
+ 
+ 
+@@ -4229,9 +4233,13 @@ def _load_clocking(cfg, path):
+         media_clock_sources=list(srcs),
+         default_source=dflt,
+         crf_sink=bool(clk.get("crf_sink", True)),
++        crf_sink_name=_aem_string(clk.get("crf_sink_name", "CRF"),
++                                  "clocking.crf_sink_name"),
+         crf_format=_crf_format(clk.get("crf_format", CRF_FORMAT_DEFAULT),
+                           "clocking.crf_format"),
+         crf_output=bool(co.get("enabled", False)),
++        crf_output_name=_aem_string(co.get("name", "CRF"),
++                                    "clocking.crf_output.name"),
+         crf_output_format=_crf_format(co.get("format", CRF_FORMAT_DEFAULT),
+                                  "clocking.crf_output.format"),
+         crf_output_presentation_time_offset_ns=_factory_offset(
+@@ -4571,6 +4579,32 @@ def _load_channel_names(aif, phys):
+     return names
+ 
+ 
++def _load_cluster_names(aif, phys):
++    """The optional whole object_names of the physical clusters, per
++    direction: {"input": [...], "output": [...]}, or None. Entry k names
++    the cluster of interface channel k on that direction's ports, instead
++    of the role-derived "<label> <way> <channel>"."""
++    names = aif.get("cluster_names")
++    if names is None:
++        return None
++    if not isinstance(names, dict) or not names or set(names) - {"input", "output"}:
++        raise ConfigError(
++            "audio_interface.cluster_names must map 'input' and/or 'output' "
++            "to lists of names")
++    for direction, want in (("input", phys["render"]), ("output", phys["capture"])):
++        listed = names.get(direction)
++        if listed is None:
++            continue
++        if (not isinstance(listed, list) or len(listed) != want
++                or not all(isinstance(n, str) and n and
++                           len(n.encode("utf-8")) <= AEM_STRING_BYTES
++                           for n in listed)):
++            raise ConfigError(
++                f"audio_interface.cluster_names.{direction} must list {want} "
++                f"names of 1..{AEM_STRING_BYTES} octets, one per channel")
++    return names
++
++
+ def _host_interface(aif, kind):
+     """A host profile's audio interface family (HOST_INTERFACES, #983), its
+     channel width the declared audio_interface.channels. The FPGA families
+@@ -4629,6 +4663,7 @@ def _load_interface(cfg, path, clocking, host=False):
+         cluster_policy=policy, rtl=iinfo["rtl"],
+         physical_channels=phys, cluster_pools=pools,
+         channel_names=names,
++        cluster_names=_load_cluster_names(aif, phys),
+         cluster_fabric=dict(loopback_lane=lb_lane),
+     )
+     # AES3/S-PDIF: the serial clock is a HARD consequence of the media clock
+@@ -5601,7 +5636,7 @@ def _overlay_streams(cfg):
+                           buffer_length_ns=s["buffer_length_ns"])
+                      for i, s in enumerate(L)]
+     if n_crf:
+-        stream_inputs.append(dict(index=len(L), name="CRF", kind="crf",
++        stream_inputs.append(dict(index=len(L), name=clk["crf_sink_name"], kind="crf",
+                                   channels=0, formats=[clk["crf_format"]],
+                                   buffer_length_ns=BUFLEN_DEFAULT_NS))
+ 
+@@ -5617,7 +5652,7 @@ def _overlay_streams(cfg):
+                            presentation_time_offset_ns=s["presentation_time_offset_ns"])
+                       for i, s in enumerate(T)]
+     if n_crf_out:
+-        stream_outputs.append(dict(index=len(T), name="CRF", kind="crf",
++        stream_outputs.append(dict(index=len(T), name=clk["crf_output_name"], kind="crf",
+                                    channels=0,
+                                    formats=[clk["crf_output_format"]],
+                                    presentation_time_offset_ns=clk[
+--- a/sw/builder/test_builder.py
++++ b/sw/builder/test_builder.py
+@@ -26928,12 +26928,13 @@ def test_d10_cluster_names() -> None:
+           "their current model")
+ 
+ 
+-def cluster_name_census(name: str) -> dict[str, list[list[str]]]:
+-    """Every cluster name the builder produces for config `name`: per
++def cluster_name_census(name: str, path: Path | None = None) -> dict[str, list[list[str]]]:
++    """Every cluster name the builder produces for config `name` (or the
++    config file `path`, a variant of it): per
+     direction, one list per STREAM_PORT in port order, names in offset order.
+     Read off the overlay, which is what gen_aem_store turns into descriptor
+     bytes, so a name is counted where it ships rather than where it is made."""
+-    ovl = eb.build(CONFIGS[name], OUT)["overlay"]
++    ovl = eb.build(path or CONFIGS[name], OUT)["overlay"]
+     census = {}
+     for direction in ("input", "output"):
+         ports = ovl["stream_ports"][direction]
+@@ -27063,6 +27064,83 @@ def test_d10_cluster_namer_paths() -> None:
+           "configs match the tracked golden name for name")
+ 
+ 
++def test_cluster_names_whole() -> None:
++    """gate 24e - `audio_interface.cluster_names` gives the physical clusters
++    whole object_names, one per interface channel and direction, in channel
++    order, in place of "<label> <way> <channel>": a board whose host names
++    its channels (the PocketBeagle 2's USB gadget) serves those names on
++    both sides. Clusters of the other roles keep their derived names.
++    `clocking.crf_sink_name` and `clocking.crf_output.name` name the CRF
++    streams. Absent, every name is what it was (gate 24d's golden holds the
++    rest), and a wrong count, an empty or over-long name, a non-list or an
++    unknown direction is refused by name."""
++    base = CONFIGS["ax7101_1x1_tdm8"]
++    before = cluster_name_census("ax7101_1x1_tdm8")
++    a = eb.load_config(base)
++    phys = a["interface"]["physical_channels"]
++    assert phys["render"] and phys["capture"], phys
++    assert a["interface"]["cluster_names"] is None
++    assert [s["name"] for s in eb._overlay_streams(a)[0] if s["kind"] == "crf"] == ["CRF"]
++    want_in = [f"Desk {k + 1:02d}" for k in range(phys["render"])]
++    want_out = [f"Stage {k + 1:02d}" for k in range(phys["capture"])]
++
++    def named(cfg):
++        cfg["audio_interface"]["cluster_names"] = {"input": want_in, "output": want_out}
++        cfg["clocking"]["crf_sink_name"] = "Word In"
++        cfg["clocking"].setdefault("crf_output", {})["name"] = "Word Out"
++    path = _variant(base, named)
++    try:
++        b = eb.load_config(path)
++        ins, outs = eb._overlay_streams(b)
++        assert [s["name"] for s in ins if s["kind"] == "crf"] == ["Word In"]
++        assert [s["name"] for s in outs if s["kind"] == "crf"] == ["Word Out"]
++        after = cluster_name_census("ax7101_1x1_tdm8", path)
++        changed = 0
++        for direction, want in (("input", want_in), ("output", want_out)):
++            old = [n for p in before[direction] for n in p]
++            new = [n for p in after[direction] for n in p]
++            assert len(new) == len(old), (direction, len(new), len(old))
++            # the physical clusters, in channel order, are the listed names ...
++            listed = [n for n in new if n in want]
++            assert listed == want, (direction, listed)
++            # ... and every other cluster keeps the name it had
++            rest_new = [n for n in new if n not in want]
++            rest_old = [n for n in old if not n.startswith(("TDM8 In ", "TDM8 Out "))]
++            assert rest_new == rest_old, (direction, rest_new[:4], rest_old[:4])
++            changed += len(listed)
++    finally:
++        os.unlink(path)
++
++    refusals = (
++        ("a short list", lambda c: c["audio_interface"].update(
++            cluster_names={"input": want_in[:-1]}), "cluster_names.input"),
++        ("an empty name", lambda c: c["audio_interface"].update(
++            cluster_names={"output": [""] + want_out[1:]}), "cluster_names.output"),
++        ("a name over 64 octets", lambda c: c["audio_interface"].update(
++            cluster_names={"input": ["é" * 33] + want_in[1:]}), "cluster_names.input"),
++        ("not a list", lambda c: c["audio_interface"].update(
++            cluster_names={"input": "Desk"}), "cluster_names.input"),
++        ("an unknown direction", lambda c: c["audio_interface"].update(
++            cluster_names={"inputs": want_in}), "cluster_names"),
++        ("an over-long CRF name", lambda c: c["clocking"].update(
++            crf_sink_name="x" * 65), "crf_sink_name"),
++    )
++    for what, mutate, key in refusals:
++        path = _variant(base, mutate)
++        try:
++            eb.load_config(path)
++        except eb.ConfigError as e:
++            assert key in str(e), (what, str(e))
++        else:
++            assert False, f"{what} in cluster_names must be refused"
++        finally:
++            os.unlink(path)
++    print(f"  [gate 24e] cluster_names names {changed} physical clusters of "
++          "ax7101_1x1_tdm8 whole, in channel order, the other roles keep "
++          "theirs, the CRF streams take crf_sink_name and crf_output.name, "
++          f"and {len(refusals)} malformed declarations are refused by name")
++
++
+ def test_d10_names_reach_the_rom() -> None:
+     """gate 24d - the cluster ROLE NAMES survive the whole path (config ->
+     overlay -> gen_aem_store -> descriptor bytes), and the TRACKED SHAPE
+@@ -31242,6 +31320,7 @@ if __name__ == "__main__":
+                test_d8_role_pools, test_d8_role_pools_reject,
+                test_prune_guard_hop_gate_bites,
+                test_d10_cluster_names, test_d10_cluster_namer_paths,
++               test_cluster_names_whole,
+                test_d10_names_reach_the_rom,
+                test_gptp_domain_is_one_source,
+                test_gptp_dataset_matches_engine_announce,
