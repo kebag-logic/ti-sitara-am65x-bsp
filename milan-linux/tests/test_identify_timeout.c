@@ -43,7 +43,7 @@ int main(void)
     n0 = notices[0]; n1 = notices[1];
     ms = 53000; pump(); assert(core.identify == 0);
     assert(notices[0] == n0 && notices[1] == n1);
-    struct identify_button b = {0};
+    struct identify_button b = {.code = KEY_PROG1};
     event(&b, 1, 53000); assert(tick(&b, 53050));
     n0 = notices[0]; n1 = notices[1];
     event(&b, 0, 53100); assert(!tick(&b, 53150));

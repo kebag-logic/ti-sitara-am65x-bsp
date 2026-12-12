@@ -14,8 +14,21 @@
 
 struct aecp;
 
-// The USER key (KEY_PROG1) through its debounce (identify_button.c)
+// The identify key's evdev device, by its name, and the key it reports
+// (IDENTIFY.md): the board's device tree decides which one exists
+struct identify_source {
+	const char *name;               // EVIOCGNAME
+	uint16_t code;                  // the EV_KEY code a press reports
+};
+
+// The source named `name`: "pb2-identify" (the PocketBeagle 2 USER button,
+// gpio-keys, KEY_PROG1) or "tps65219-pwrbutton" (the TPS65219 PMIC's push
+// button, KEY_POWER: SW5 on the SK-AM62B-P1). NULL for any other name.
+const struct identify_source *identify_source_find(const char *name);
+
+// The identify key through its debounce (identify_button.c)
 struct identify_button {
+	uint16_t code;                  // the key read, the source's code; others are ignored
 	bool raw;                       // the key's last reported state
 	bool stable;                    // its state once held IDENTIFY_DEBOUNCE_MS
 	bool dropping;                  // the device dropped records: ignore them until a resync
@@ -31,9 +44,10 @@ void identify_button_event(struct identify_button *b, const struct input_event *
 bool identify_button_tick(struct identify_button *b, uint64_t now);
 
 // Start the worker on CPU 0 at SCHED_OTHER: `input` is "auto" or an evdev
-// path, `led` "auto" (the device-tree's leds/led-3) or an LED's sysfs
-// directory. 0, or -1 with errno.
-int identify_start(const char *input, const char *led);
+// path, `source` the device and key read there (identify_source_find), `led`
+// "auto" (the device-tree's leds/led-3) or an LED's sysfs directory. 0, or -1
+// with errno.
+int identify_start(const char *input, const struct identify_source *source, const char *led);
 // From the control loop, each turn: toggle IDENTIFY for a press (the AECP
 // core notifies every registered controller), and pass IDENTIFY to the LED
 void identify_service(struct aecp *a, uint16_t index);

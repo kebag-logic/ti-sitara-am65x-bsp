@@ -113,7 +113,7 @@ int main(void)
 	assert(aecp_init(&core, &cfg, &ports)); aecp_open(&core);
 	command(0x24, 0x100, 0); command(0x24, 0x200, 0);
 	command(0x19, 0x100, 0); assert(response_value == 0);
-	struct identify_button b = {0};
+	struct identify_button b = {.code = KEY_PROG1};
 	event(&b, 1, 100); event(&b, 0, 105); event(&b, 1, 110);
 	assert(!tick(&b, 159)); assert(tick(&b, 160));
 	assert(core.identify == 255 && last_value == 255 && changes == 1);
@@ -162,6 +162,22 @@ int main(void)
 	struct input_event dropped = {.type = EV_SYN, .code = SYN_DROPPED};
 	identify_button_event(&b, &dropped, 5000); event(&b, 0, 5001); event(&b, 1, 5100);
 	assert(!tick(&b, 5200));
+	// the board's key by its evdev name: PB2's USER gpio-key, the SK's PMIC push button (SW5)
+	const struct identify_source *pb2 = identify_source_find("pb2-identify");
+	const struct identify_source *pmic = identify_source_find("tps65219-pwrbutton");
+	assert(pb2 != NULL && pb2->code == KEY_PROG1);
+	assert(pmic != NULL && pmic->code == KEY_POWER);
+	assert(identify_source_find("gpio-keys") == NULL && identify_source_find("") == NULL);
+	struct identify_button sw5 = {.code = pmic->code};
+	struct input_event prog1 = {.type = EV_KEY, .code = KEY_PROG1, .value = 1};
+	identify_button_event(&sw5, &prog1, 6000);
+	assert(!identify_button_tick(&sw5, 6100)); // not this board's key
+	struct input_event power = {.type = EV_KEY, .code = KEY_POWER, .value = 1};
+	identify_button_event(&sw5, &power, 6200);
+	assert(!identify_button_tick(&sw5, 6249) && identify_button_tick(&sw5, 6250));
+	power.value = 0; identify_button_event(&sw5, &power, 6300);
+	assert(!identify_button_tick(&sw5, 6400)); // a release is no action
+	puts("PASS: identify sources: pb2-identify KEY_PROG1, tps65219-pwrbutton KEY_POWER, other keys ignored");
 	puts("PASS: debounced presses, hold/repeat, GET/SET, exact fan-out, backpressure, resync suppression, "
 	     "IDENTIFY_NOTIFICATION on a press that starts identification only");
 	return 0;

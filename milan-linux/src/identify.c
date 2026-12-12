@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // identify.c - the USER button's Identify (IDENTIFY.md): a worker thread on
-// CPU 0, SCHED_OTHER, reads the pb2-identify evdev device and drives one LED;
+// CPU 0, SCHED_OTHER, reads the board's identify key (-b: pb2-identify or
+// tps65219-pwrbutton, identify_source_find) and drives one LED;
 // the control loop alone toggles CONTROL_IDENTIFY (identify_service), and the
 // AECP core notifies every registered controller (IEEE 1722.1-2021 7.3.4,
 // 7.5.2; Milan v1.2 5.3.12, 5.4.5.2). The LED blinks at five times the
@@ -40,6 +41,7 @@ static pthread_t worker;
 static struct thread_end worker_end;    // the worker has ended (identify_stop_within)
 static bool started;
 static const char *input_path;          // -B: "auto" or an evdev path (a glob pattern)
+static const struct identify_source *source; // -b: the evdev device's name and its key
 static const char *led_path;            // -I: "auto" or an LED's sysfs directory
 static atomic_bool stopping;
 static atomic_bool desired;             // the control loop's IDENTIFY, for the worker's LED
@@ -201,14 +203,14 @@ static bool key_state(int fd, struct identify_button *b)
 	if (ioctl(fd, EVIOCGKEY(sizeof keys), keys) < 0) {
 		return false;
 	}
-	b->raw = (keys[KEY_PROG1 / 8] & (1u << (KEY_PROG1 % 8))) != 0;
+	b->raw = (keys[b->code / 8] & (1u << (b->code % 8))) != 0;
 	b->stable = b->raw;
 	b->since = now_ms();
 	b->dropping = false;
 	return true;
 }
 
-// The pb2-identify evdev device among input_path's matches, its records
+// The source's evdev device among input_path's matches, its records
 // stamped on CLOCK_MONOTONIC; -1 for none
 static int input_open(struct identify_button *b)
 {
@@ -223,7 +225,7 @@ static int input_open(struct identify_button *b)
 			}
 			char name[128] = {0};
 			int clock_id = CLOCK_MONOTONIC;
-			if (ioctl(fd, EVIOCGNAME(sizeof name), name) >= 0 && strcmp(name, "pb2-identify") == 0 &&
+			if (ioctl(fd, EVIOCGNAME(sizeof name), name) >= 0 && strcmp(name, source->name) == 0 &&
 			    ioctl(fd, EVIOCSCLOCKID, &clock_id) == 0 && key_state(fd, b)) {
 				break;
 			}
@@ -239,7 +241,7 @@ static void *run(void *unused)
 {
 	(void)unused;
 	pthread_setname_np(pthread_self(), "milan-identify");
-	struct identify_button button = {0};
+	struct identify_button button = {.code = source->code};
 	struct led_state led = {0};
 	int fd = -1;
 	uint64_t retry_input = 0;
@@ -261,10 +263,10 @@ static void *run(void *unused)
 			fd = input_open(&button);
 			retry_input = now + RETRY_MS;
 			if (fd < 0 && !missing) {
-				syslog(LOG_WARNING, "identify: waiting for pb2-identify evdev device");
+				syslog(LOG_WARNING, "identify: waiting for %s evdev device", source->name);
 			}
 			if (fd >= 0) {
-				syslog(LOG_INFO, "identify: evdev reader on CPU 0, SCHED_OTHER");
+				syslog(LOG_INFO, "identify: %s evdev reader on CPU 0, SCHED_OTHER", source->name);
 			}
 			missing = fd < 0;
 		}
@@ -339,9 +341,14 @@ static void *run(void *unused)
 	return NULL;
 }
 
-int identify_start(const char *input, const char *led)
+int identify_start(const char *input, const struct identify_source *src, const char *led)
 {
+	if (src == NULL) {
+		errno = EINVAL;
+		return -1;
+	}
 	input_path = input;
+	source = src;
 	led_path = led;
 
 	// CPU 0 and SCHED_OTHER whatever the creating thread runs at: the worker
