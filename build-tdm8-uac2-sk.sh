@@ -488,8 +488,8 @@ ab_bundle_slot() {
 		echo "$1: not a signed $RAUC_COMPATIBLE bundle" >&2
 		exit 1
 	}
-	"$BR_HOST/bin/unsquashfs" -q -n -d "$2/raucb" "$1" rootfs.tar.gz
 	mkdir -p "$2/slot"
+	"$BR_HOST/bin/unsquashfs" -q -n -d "$2/raucb" "$1" rootfs.tar.gz
 	tar -C "$2/slot" -xzf "$2/raucb/rootfs.tar.gz" ./etc ./boot ./usr/share/board \
 		./usr/sbin/board-detect.sh ./usr/sbin/sk-jack-mixer.sh
 }
