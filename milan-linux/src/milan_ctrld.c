@@ -397,12 +397,37 @@ static void sink_bound(void *ctx, unsigned sink, bool bound)
 	milan_dp_end(dp);
 }
 
+// A bound sink re-patched to another talker (BIND_RX with no UNBIND_RX: the
+// BOUND bit never moves) is a new binding too (Milan v1.2 5.3.8.2, 5.5.2.4):
+// counted as one, so its counters start from zero (listener.c follow) and read
+// zero until they do (aecp_far.c), as after a not-bound to bound change. A
+// BIND_RX to the talker it is bound to is not (5.5.3.5.43 step 2). ACMP tells
+// the change once it has answered, before it serves the next command.
 static void env_changed(void *ctx, unsigned sink)
 {
 	(void)ctx;
 	const struct acmp_sink *k = &app.acmp.acmp.sinks[sink];
 	say(LOG_INFO, "sink %u: %s, talker %016llx/%u, acmp status %u", sink, k->bound ? "bound" : "unbound",
 	    (unsigned long long)k->binding.talker_entity_id, k->binding.talker_unique_id, k->acmp_status);
+	static struct {
+		bool bound;
+		uint64_t talker;
+		uint16_t unique_id;
+	} last[MILAN_DP_MAX_SINKS];
+	if (sink >= MILAN_DP_MAX_SINKS) {
+		return;
+	}
+	bool repatched = k->bound && last[sink].bound && (k->binding.talker_entity_id != last[sink].talker ||
+							   k->binding.talker_unique_id != last[sink].unique_id);
+	last[sink].bound = k->bound;
+	last[sink].talker = k->binding.talker_entity_id;
+	last[sink].unique_id = k->binding.talker_unique_id;
+	if (repatched && dp != NULL) {
+		say(LOG_INFO, "sink %u: re-patched to another talker, a new binding", sink);
+		milan_dp_begin(dp);
+		dp->sinks[sink].binds += 1u;
+		milan_dp_end(dp);
+	}
 }
 
 static const struct acmp_env acmp_env = {

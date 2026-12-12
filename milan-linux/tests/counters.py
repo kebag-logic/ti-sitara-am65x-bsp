@@ -50,6 +50,10 @@ controller reads GET_COUNTERS while the streams carry one fault at a time:
                   from zero for the new binding
   rebind at once  BIND_RX of STREAM_INPUT 1 and GET_COUNTERS the moment its
                   response is seen, five times: zero at once
+  re-patch        BIND_RX of STREAM_INPUT 0 to another talker while bound,
+                  and back: each a new binding, its counters from zero,
+                  MEDIA_LOCKED 1 and MEDIA_UNLOCKED 0 once locked; BIND_RX
+                  again to the same talker: the counters go on
   talker          STREAM_OUTPUT 0 (Milan v1.2 Table 5.4): one STREAM_START,
                   FRAMES_TX per AVTPDU (8000 a second), MEDIA_RESET and
                   TIMESTAMP_UNCERTAIN zero, since it never toggles mr nor sets
@@ -377,6 +381,50 @@ def burst(g, a, c, wire, eid: int, ctrld, mediad, talker, aaf: Stream, crf: Stre
     g.check("burst: both inputs listening again", all("listening:1" in x for x in sinks), str(sinks))
 
 
+def repatch(g, a, c, wire, eid: int) -> None:
+    """STREAM_INPUT 0 re-patched while bound, BIND_RX to another talker with no UNBIND_RX in between (the board's
+    USB-RELOCK case H, 12-12): a new binding (Milan v1.2 5.3.8.2, 5.5.2.4), its counters from zero (5.3.8.10), so
+    MEDIA_LOCKED 1 and MEDIA_UNLOCKED 0 once it locks on the new stream, not the old stream's +1/+1 on top of the
+    old binding's. BIND_RX again to the same talker (a controller's retry, 5.5.3.5.43 step 2): the binding goes on,
+    its counters too."""
+    stream_b = aecp.TALKER_STREAM_AAF + 2
+    other = Talker(a.peer, Stream(stream_b, peer.PEER_STREAM_DMAC + 2), Stream(stream_b + 1, peer.PEER_STREAM_DMAC + 3))
+
+    def binds() -> str:
+        sink = peer.milan_dp(a.dp, a.shm).get("sink0", "")
+        return sink.split("binds:")[1].split()[0] if "binds:" in sink else "?"
+
+    try:
+        for tuid, stream in ((2, stream_b), (0, aecp.TALKER_STREAM_AAF)):
+            time.sleep(1.0)
+            was, n = read(c, 0), binds()
+            aecp.bind(g, c, wire, eid, a, 0, tuid, stream)
+            time.sleep(1.5)
+            now = read(c, 0)
+            g.check(f"re-patch STREAM_INPUT 0 while bound to talker unique id {tuid}: a new binding, its counters "
+                    "from zero, MEDIA_LOCKED 1 and MEDIA_UNLOCKED 0 once locked on the new stream (Milan v1.2 "
+                    "5.3.8.10), the datapath's binds + 1",
+                    len(was) == 12 and was[0] == was[1] + 1 and len(now) == 12 and now[:2] == [1, 0]
+                    and now[2:11] == [0] * 9 and now[11] > 0 and binds() == str(int(n) + 1),
+                    f"{was} -> {now}, binds {n} -> {binds()}")
+        # the same talker again: no new binding
+        was, n = read(c, 0), binds()
+        t = time.monotonic()
+        wire.send(peer.ADP_ACMP_MC, peer.acmpdu(peer.BIND_RX_CMD, controller=peer.CONTROLLER, talker=peer.TALKER_PEER,
+                                                listener=eid, tuid=0, luid=0, seq=0x7300))
+        rsp = wire.wait(lambda f: peer.is_sub(peer.SUB_ACMP, peer.BIND_RX_RSP)(f)
+                        and peer.parse_acmp(f[14:])["seq"] == 0x7300, 1.0, t)
+        time.sleep(1.0)
+        now = read(c, 0)
+        g.check("BIND_RX STREAM_INPUT 0 again to the talker it is bound to: SUCCESS, the binding and its counters go "
+                "on (MEDIA_LOCKED 1, MEDIA_UNLOCKED 0, FRAMES_RX counting on), the datapath's binds unchanged",
+                rsp is not None and peer.parse_acmp(rsp[1][14:])["status"] == 0 and len(was) == 12 and len(now) == 12
+                and was[:11] == now[:11] == [1, 0] + [0] * 9 and now[11] > was[11] and binds() == n,
+                f"{was} -> {now}, binds {n} -> {binds()}")
+    finally:
+        other.close()
+
+
 def rebind_at_once(g, a, c, wire, eid: int) -> None:
     """BIND_RX of STREAM_INPUT 1, and GET_COUNTERS the moment its response is seen, five times: the new binding
     reads zero at once, though milan-mediad has not yet zeroed for it and the far side last read its block up to
@@ -637,6 +685,7 @@ def main() -> int:
         # last: holding milan-mediad holds its talker too
         burst(g, a, c, wire, eid, ctrld, mediad, talker, aaf, crf)
         rebind_at_once(g, a, c, wire, eid)
+        repatch(g, a, c, wire, eid)
     finally:
         if talker is not None:
             talker.close()
