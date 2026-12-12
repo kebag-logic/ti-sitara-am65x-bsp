@@ -163,6 +163,19 @@
 };
 
 /*
+ * The TPS6598x USB-PD controller (main_i2c0 0x3f) stays out of Linux. Its
+ * driver (tipd, TYPEC_TPS6598X, a module of the shared kernel) only reports
+ * the port and drives usb0's role switch, and usb0 fixed in device role
+ * registers none (dwc3 makes it only for dr_mode "otg"): the driver would
+ * wait for it forever ("i2c 0-003f: deferred probe pending" on the board,
+ * 12-12). The power contract is the controller's own, settled before the
+ * SoC runs; the gadget never needed the driver.
+ */
+&typec_pd0 {
+	status = "disabled";
+};
+
+/*
  * Strict priority on the packet DMA (docs/traffic-priority.md): each of the
  * CPSW's four TX channels is alone in a scheduling bin, and a bin is served
  * round robin among its channels (AM62x TRM SPRUIV7D Table 14-17634). The
