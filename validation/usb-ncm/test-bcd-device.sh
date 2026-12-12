@@ -24,6 +24,7 @@ check patch-overflow 0x0000 'VERSION_ID=3.1.100'
 check invalid 0x0000 'VERSION_ID="3.96.28-beta1"'
 check invalid-rc 0x0000 'VERSION_ID="4.0.2-rc01"'
 check 4.0.2-rc0 0x4002 'VERSION_ID="4.0.2-rc0"'
+check 4.0.2-rc1 0x4002 'VERSION_ID="4.0.2-rc1"'
 check duplicate 0x0000 'VERSION_ID=3.96.28
 VERSION_ID=3.96.29'
 check 4.0.0 0x4000 'VERSION_ID="4.0.0"'

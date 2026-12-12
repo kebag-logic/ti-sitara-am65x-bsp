@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.0.2-rc1
+
+Release candidate for testing, not qualified.
+
+- Fixes 4.0.2-rc0, which never appeared on USB and went back to the previous slot after three boots: the board's shell wrote the USB channel names one line at a time, the kernel kept only the last one, and the USB gadget was not built.
+- The talker again sends a slot that woke late while it can still be presented (125 us before its presentation time); 4.0.2-rc0 dropped such slots below half the PTO. A forward gPTP step counts as one only past 50 ms, as in 4.0.1; a smaller apparent jump is a late wake.
+
 ## 4.0.2-rc0
 
 Release candidate for testing, not qualified.
