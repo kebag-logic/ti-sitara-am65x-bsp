@@ -372,7 +372,7 @@ FRAMES_RX counts PDUs, following IEEE 1722.1-2021 Table 7-157 and the owner's ru
 
 Most other counters count 125 us class A observation intervals containing their event, approximately one per affected PDU. `src/media.h` defines each counter.
 
-All are zeroed each time the input goes from not bound to bound (`milan-dp`'s `binds`: each binding milan-ctrld publishes, however fast they come).
+All are zeroed each time the input goes from not bound to bound, or is re-patched to another talker while bound (`milan-dp`'s `binds`: each binding milan-ctrld publishes, however fast they come).
 
 A PDU stamped too far ahead is not played, so a run of them interrupts the playback as a gap does.
 
