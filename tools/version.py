@@ -76,10 +76,15 @@ def check(base, root=ROOT, target=None, manifest=None, artifact=None):
         config.read(manifest)
         if config['update']['version'] != build_id(root):
             raise ValueError("Bundle manifest disagrees with VERSION")
-    if artifact and artifact.name not in (f'bosphorus-{current}.raucb', f'sdcard-{current}.img', f'sdcard-{current}.img.xz'):
+    # one bundle for both boards; a factory card per board (the SK-AM62B-P1's: build-tdm8-uac2-sk.sh sdcard)
+    names = [f'bosphorus-{current}.raucb']
+    for board in ('', 'sk-am62b-p1-'):
+        names += [f'sdcard-{board}{current}.img', f'sdcard-{board}{current}.img.xz']
+    if artifact and artifact.name not in names:
         raise ValueError("Artifact filename disagrees with VERSION")
     consumers = {
         'build-tdm8-uac2-pb2.sh': ['tools/version.py" version', 'tools/version.py" build-id'],
+        'build-tdm8-uac2-sk.sh': ['tools/version.py" version', 'tools/version.py" build-id'],
         'br2-external/board/bb-pocketbeagle2/post-build.sh': ['tools/version.py" stamp'],
         'res/sdcard/build-sdcard.py': ['"VERSION").read_text()'],
         # the AEM ENTITY's firmware_version (IEEE 1722.1-2021 7.2.1)
