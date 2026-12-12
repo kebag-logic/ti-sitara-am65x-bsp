@@ -3,6 +3,14 @@
 # PB2 ethcap boot. Keep PID 1 and daemon launchers on their inherited CPU.
 cd /etc/init.d || exit 1
 
+# The image runs on the PocketBeagle 2 and the SK-AM62B-P1: the board's own
+# files, picked from the device tree before anything reads them. A
+# PocketBeagle 2 has none (board-detect.sh).
+if ! /usr/sbin/board-detect.sh; then
+	read -r uptime _ < /proc/uptime
+	echo "$uptime rcS: /usr/sbin/board-detect.sh failed" 2>/dev/null >> /run/rcS.failures
+fi
+
 boot_diag=0
 "${AVB_DIAG_BIN:-/usr/sbin/avb-diag}" enabled && boot_diag=1
 
