@@ -496,8 +496,12 @@ void aecp_far_poll(struct aecp_far *f)
 	// leaves "locked" to the manufacturer, so flexptpd's lock and status do not
 	// count. On a media clock input, milan-mediad's media clock following it
 	// (media.h clock, media_clock.h). Edges only: LOCKED is UNLOCKED (+1).
-	bool locked = f->clock_source == 0u || (f->media_valid && f->media_copy.clock.source == f->clock_source &&
-						f->media_copy.clock.locked != 0u);
+	// Until milan-mediad's block shows the CLOCK_SOURCE set (its next 100 ms
+	// update), it says nothing of the new source: the lock stays as it was,
+	// so SET_CLOCK_SOURCE to a locked source moves neither counter.
+	bool taking = f->clock_source != 0u && f->media_valid && f->media_copy.clock.source != f->clock_source;
+	bool locked = f->clock_source == 0u || (taking ? f->domain_locked
+						       : f->media_valid && f->media_copy.clock.locked != 0u);
 	if (locked != f->domain_locked) {
 		f->domain_locked = locked;
 		if (locked) {

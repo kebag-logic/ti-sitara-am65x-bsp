@@ -132,12 +132,16 @@ static void clock_domain(void)
     cd_fab.model.ctr_pending[0] = cd_fab.model.ctr_seen[0] = 0;
 
     // INTERNAL -> the AAF input 0 (CLOCK_SOURCE 2): follows it as before. The
-    // media clock still on INTERNAL at the switch: one UNLOCKED
+    // media clock still on INTERNAL at the switch says nothing of the AAF
+    // input: the lock is kept until milan-mediad shows the source, then the
+    // input not locked is one UNLOCKED
     cd.clock_source = 2;
     cd_poll();
-    cd_expect(1, 1, true, "INTERNAL -> AAF, not yet following");
+    cd_expect(1, 0, false, "INTERNAL -> AAF, not yet following");
+    cd_media_clock(0, true);
+    cd_expect(1, 0, false, "INTERNAL -> AAF, milan-mediad still on INTERNAL");
     cd_media_clock(2, false);
-    cd_expect(1, 1, false, "AAF, following, not locked");
+    cd_expect(1, 1, true, "AAF, following, not locked");
     cd_media_clock(2, true);
     cd_expect(2, 1, true, "AAF locked");
     cd_fab.gptp_seen = false; // gPTP has no say on an input either
@@ -151,12 +155,27 @@ static void clock_domain(void)
     cd_expect(3, 2, true, "unlocked AAF -> INTERNAL");
     cd_media_clock(0, true);
     cd_expect(3, 2, false, "INTERNAL, the media clock back on it");
-    // INTERNAL -> AAF -> INTERNAL again, the input locking in between
+    // INTERNAL -> an AAF input already locked: SET_CLOCK_SOURCE moves neither
+    // counter, before milan-mediad takes the source nor after (no transient
+    // UNLOCKED then LOCKED while its block still shows INTERNAL)
     cd.clock_source = 2;
     cd_poll();
-    cd_expect(3, 3, true, "INTERNAL -> AAF again");
+    cd_expect(3, 2, false, "INTERNAL -> locked AAF");
+    cd_media_clock(0, true);
+    cd_expect(3, 2, false, "INTERNAL -> locked AAF, milan-mediad still on INTERNAL");
     cd_media_clock(2, true);
-    cd_expect(4, 3, true, "AAF locked again");
+    cd_expect(3, 2, false, "locked AAF followed");
+    // a locked input -> another input not locked: kept until milan-mediad
+    // shows the new source, then one UNLOCKED; it locking, one LOCKED
+    cd.clock_source = 3;
+    cd_poll();
+    cd_expect(3, 2, false, "locked AAF 0 -> AAF 1");
+    cd_media_clock(2, true);
+    cd_expect(3, 2, false, "locked AAF 0 -> AAF 1, milan-mediad still on AAF 0");
+    cd_media_clock(3, false);
+    cd_expect(3, 3, true, "AAF 1 followed, not locked");
+    cd_media_clock(3, true);
+    cd_expect(4, 3, true, "AAF 1 locked");
     // a locked input -> INTERNAL: no transition
     cd.clock_source = 0;
     cd_poll();

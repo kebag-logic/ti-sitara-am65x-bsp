@@ -15,7 +15,7 @@ CLOCK_DOMAIN 0's CLOCK_SOURCE (SET_CLOCK_SOURCE) and reads the DUT's PDUs off th
              jump unlocks the AAF input (MEDIA_UNLOCKED) until it is on the media clock again
   CRF        CLOCK_SOURCE 1: the DUT's AAF stamps step by 125 012.5 ns (six frames of the slow clock) and its CRF
              output's by 2 000 200 ns; mr toggled; the media block's clock is source 1, locked, -100 ppm; the
-             CLOCK_DOMAIN counted its lock; the listener lands on its frames, no jump, the AAF input locked
+             CLOCK_DOMAIN, locked on INTERNAL, stays locked across the switch (no LOCKED, no UNLOCKED); the listener lands on its frames, no jump, the AAF input locked
              throughout; the talker's level servo and
              the playout's servo bring the USB host's two pitches down toward the slow clock
   holdover   1 s without CRF PDUs: the CLOCK_DOMAIN unlocks and the clock holds over, stamps still 125 012.5 ns
@@ -201,8 +201,9 @@ def grade_crf(g, d: Dut, mr_before: set) -> set:
     g.check("CRF: STREAM_OUTPUT 0's MEDIA_RESET counted the restart once (Milan v1.2 Table 5.17)",
             None not in (resets, now_resets) and now_resets == resets + 1, f"{resets} -> {now_resets}")
     now = domain_counts(d.c)
-    g.check("CRF: CLOCK_DOMAIN LOCKED counted, LOCKED = UNLOCKED + 1",
-            None not in now + locks and now[0] > locks[0] and now[0] == now[1] + 1, f"{locks} -> {now}")
+    g.check("CRF: SET_CLOCK_SOURCE from INTERNAL to the CRF input, locked: CLOCK_DOMAIN LOCKED and UNLOCKED "
+            "unchanged, no transient unlock while milan-mediad takes the new source, LOCKED = UNLOCKED + 1",
+            None not in now + locks and now == locks and now[0] == now[1] + 1, f"{locks} -> {now}")
     j0, starts, x0 = d.jumps(), d.view().get("talker_starts"), d.lock0()
     time.sleep(3.0)
     g.check("CRF: the listener lands on the media clock's frames, no jump in 3 s", d.jumps() == j0,
@@ -255,8 +256,12 @@ def grade_holdover(g, d: Dut, crf_stream, mr_before: set) -> set:
 
 def grade_aaf(g, d: Dut) -> set:
     """CLOCK_SOURCE 2, the AAF input 0: followed. Returns the mr it sends."""
+    locks = domain_counts(d.c)
     g.check("SET_CLOCK_SOURCE CLOCK_DOMAIN 0 to 2, the AAF input 0: SUCCESS", set_source(d.c, 2) == aecp.SUCCESS)
     time.sleep(SETTLE_S)
+    now = domain_counts(d.c)
+    g.check("AAF: SET_CLOCK_SOURCE from the CRF input to the AAF input 0, both locked: CLOCK_DOMAIN LOCKED and "
+            "UNLOCKED unchanged, no transient unlock", None not in now + locks and now == locks, f"{locks} -> {now}")
     check_followed(g, d, "AAF", 2)
     aaf, crf = d.pdus(1.5)
     check_steps(g, "AAF: the DUT's streams on the AAF input's clock", aaf, crf, SLOW_SLOT_NS, SLOW_CRF_NS, exact=False)
