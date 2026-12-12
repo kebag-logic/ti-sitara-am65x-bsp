@@ -627,6 +627,17 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 	if (w >= 0 && (size_t)w < frames) {
 		// the playout had already taken them: the input lost those frames
 		rep->underruns += frames - (size_t)w;
+		// Stamped in the future at receipt, but less far ahead than the
+		// playout's own lead (playout_lead_ns: the USB IN requests, the queue,
+		// the guard): its presentation time is already past at the USB host,
+		// the Presentation Time Reference Plane the stamp names (IEEE 1722-2016
+		// 4.3.3). Counted as LATE_TIMESTAMP (Milan v1.2 Table 5.6), so a PTO
+		// below this listener's floor shows to a controller instead of a
+		// locked input playing silence (PTO401). Early PDUs never get here.
+		if (pdu->tv && margin >= 0) {
+			rep->late_timestamp++;
+			milan_obs_note(&in->obs, &rep->milan, MILAN_SI_LATE_TIMESTAMP, at);
+		}
 	}
 }
 

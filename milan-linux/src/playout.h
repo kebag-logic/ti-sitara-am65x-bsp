@@ -46,13 +46,23 @@ struct playout_cfg {
 	unsigned channels;              // the gadget's playback channels
 	int64_t in_flight_ns;           // the USB IN requests already filled
 	int64_t queue_ns;               // frames kept queued in the gadget beyond them
-	int64_t ahead_ns;               // how far ahead of its presentation a frame may arrive (4 x PTO)
+	int64_t ahead_ns;               // how far ahead of its presentation a frame may arrive (milan-mediad -e)
 	int rt_priority;
 	int cpu;
 	struct audio_sink *snk;         // NULL: nothing is written anywhere (the ring still runs)
 	struct gptp_time *clk;
 	const struct media_clock *mc;   // the board's media clock; NULL for INTERNAL's
 };
+
+// The playout's lead: the writer takes frame f in_flight_ns + queue_ns before
+// its presentation time, and no input may write within PLAYOUT_GUARD frames of
+// it. A frame that reaches the listener with less margin than this is not
+// played, whatever the stream's PTO: this listener's PTO floor, less the
+// talker's head start and the network (PTO401).
+static inline int64_t playout_lead_ns(const struct playout_cfg *c)
+{
+	return c->in_flight_ns + c->queue_ns + (int64_t)PLAYOUT_GUARD * 1000000000 / 48000;
+}
 
 struct playout_live {
 	struct shmblk_hdr hdr;

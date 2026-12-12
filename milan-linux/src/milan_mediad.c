@@ -73,7 +73,7 @@ static struct {
 	int64_t interrupt_ns;
 	unsigned channels;
 	uint32_t pto_ns;
-	int64_t early_ns;               // -e: the listeners' window, 0 for max(4 x PTO, 8 ms)
+	int64_t early_ns;               // -e: the listeners' window, 0 for the defaults below
 	uint32_t fixed_delay_ns;        // -F: added to every PDU's presentation time with its PTO
 	unsigned level_target;
 	unsigned level_max;
@@ -265,8 +265,8 @@ static void usage(FILE *to)
 		"              that late still sends them on time (125000: one class A interval)\n"
 		"  -c N        the gadget's channels each way (8)\n"
 		"  -o NS       presentation time offset (2000000)\n"
-		"  -e NS       listeners: the farthest ahead a PDU may be stamped and still play, any talker's\n"
-		"              PTO below it (0: max(4 x -o, 8000000), so -o never narrows it under 8 ms)\n"
+		"  -e NS       listeners: the farthest ahead a PDU may be stamped and still play (0: the AAF\n"
+		"              inputs 2126000, Milan v1.2 4.4.2.1; the CRF input max(4 x -o, 8000000))\n"
 		"  -F NS       the fixed delay every PDU's presentation time adds to its PTO, 0 to 125000,\n"
 		"              for its departure after the time it is sent for (125000; Milan v1.2 5.3.7.6)\n"
 		"  -L FRAMES   buffer level the servo holds (48 = 1 ms)\n"
@@ -705,9 +705,16 @@ int main(int argc, char **argv)
 		    opt.crf_out ? ", CRF output" : "", opt.pto_ns, opt.fixed_delay_ns, (long long)opt.lead_ns,
 		    opt.level_target, opt.level_max, clk.phc_index);
 	}
-	// the listeners' window is the remote talkers', not this talker's -o (PTO401)
-	int64_t early = opt.early_ns > 0 ? opt.early_ns
-		       : 4 * (int64_t)opt.pto_ns > 8000000 ? 4 * (int64_t)opt.pto_ns : 8000000;
+	// The listeners' window is the remote talkers', not this talker's -o (PTO401).
+	// AAF inputs: Milan v1.2 4.4.2.1 has a Listener buffer received audio for up
+	// to 2.126 ms, 2 ms (the maximum presentation time offset) + 125 us (timing
+	// uncertainty) + 1 us (gPTP), the STREAM_INPUT buffer_length it advertises
+	// (Milan v1.2 5.3.3.4, IEEE 1722.1-2021 7.4.77: TTmax <= Tbuf - TUmax - PSTmax).
+	// A PDU stamped farther ahead is EARLY_TIMESTAMP. The CRF input carries no
+	// audio to buffer (4.4.2.1 does not cover it): its window stays as it was.
+	int64_t early = opt.early_ns > 0 ? opt.early_ns : MILAN_LISTENER_BUFFER_NS;
+	int64_t crf_early = opt.early_ns > 0 ? opt.early_ns
+			   : 4 * (int64_t)opt.pto_ns > 8000000 ? 4 * (int64_t)opt.pto_ns : 8000000;
 	static struct playout po;
 	struct playout_cfg pcfg = {
 		.channels = opt.channels,
@@ -747,7 +754,7 @@ int main(int argc, char **argv)
 		.ifname = opt.ifname,
 		// the CRF input follows the AAF inputs
 		.sink = (unsigned)nl,
-		.early_ns = early,
+		.early_ns = crf_early,
 		.interrupt_ns = opt.interrupt_ns,
 		// below the listener: it carries no audio
 		.rt_priority = below > 1 ? below - 1 : below,
@@ -779,6 +786,10 @@ int main(int argc, char **argv)
 		say(LOG_INFO, "listener on %s: %u AAF inputs of %s channels, USB IN pipeline %lld ns, queue %lld ns",
 		    opt.ifname, lcfg.n_streams, opt.listener_runs ? opt.listener_runs : "all",
 		    (long long)pcfg.in_flight_ns, (long long)pcfg.queue_ns);
+		// a stream whose PDUs arrive with less margin than this is not played
+		// (counted LATE_TIMESTAMP): its talker's PTO must cover it plus the path
+		say(LOG_INFO, "listener: plays PDUs that arrive %lld ns or more before their presentation time, "
+		    "and up to %lld ns before it (-e)", (long long)playout_lead_ns(&pcfg), (long long)early);
 	}
 
 	// every ring, umem and thread stack is allocated by now: lock them, and what

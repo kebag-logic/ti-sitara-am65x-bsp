@@ -60,6 +60,11 @@
 
 struct crf_rx_others;                   // crf_rx.h
 
+// Milan v1.2 4.4.2.1: a Listener buffers received audio for up to 2 ms (the
+// maximum presentation time offset) + 125 us + 1 us, its STREAM_INPUT
+// buffer_length (5.3.3.4): milan-mediad's default -e for the AAF inputs
+#define MILAN_LISTENER_BUFFER_NS 2126000
+
 struct listener_cfg {
 	const char *ifname;             // the AVB interface (eth0)
 	unsigned n_streams;             // AAF inputs, sinks 0..n_streams-1
