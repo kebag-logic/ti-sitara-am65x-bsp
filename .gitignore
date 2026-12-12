@@ -3,9 +3,11 @@
 /trusted-firmware-a/
 /ti-linux-firmware/
 /u-boot-official/
-# BeagleBoard's U-Boot fork, cloned by fetch.sh; only PocketBeagle 2 uses it,
-# because mainline has no board support for it yet (README.tdm8-pb2.md 5.1)
+# BeagleBoard's U-Boot fork, cloned by fetch.sh: PocketBeagle 2's U-Boot, which
+# mainline lacks (README.tdm8-pb2.md 5.1), and the SK-AM62B-P1's (./build.sh SK)
 /u-boot-pb/
+# fetch.sh's worktrees at the PocketBeagle 2 loaders' commits (res/uboot/loaders.pin)
+/loaders-src/
 # Tools fetch.sh clones next to this script
 /k3-image-gen/
 /snagboot/

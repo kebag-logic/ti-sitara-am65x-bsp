@@ -1,0 +1,13 @@
+# The sources of the PocketBeagle 2's pinned loaders (res/sdcard/pb2-loaders.sha256),
+# read from the loaders themselves: the U-Boot banner "2025.04-rc4-00001-g7eb3cd6c0c3b",
+# TF-A's "v2.15.0(release):ee2f595", OP-TEE's "40b5e20" (Linux on the board:
+# "optee: revision 4.10 (40b5e2035680207b)"), and the TI firmware files found
+# whole inside tiboot3.bin and tispl.bin. Release notes 2026.10.07-r2 name the same.
+#
+# ./build.sh SK builds the SK-AM62B-P1's loaders from exactly these commits and
+# refuses a tree at another one (check each out: git -C <tree> checkout <rev>).
+# ./build.sh PB2 does not read this file.
+UBOOT_PB_REV=7eb3cd6c0c3bb5eed11663ae5c8338cbae56f049  # u-boot-pb, branch v2025.04-rc4-pocketbeagle2
+TFA_REV=ee2f5959c087bc836cb08c49719be584f17d1116       # trusted-firmware-a, v2.15.0-94
+OPTEE_REV=40b5e2035680207bd81b3bc4f9f0cdd4d14ea62a     # optee_os, 4.10.0-112
+TI_FW_REV=ec029baad8b4b147af8331a5e099ef891e5ae1f4     # ti-linux-firmware, 12.01.00.02

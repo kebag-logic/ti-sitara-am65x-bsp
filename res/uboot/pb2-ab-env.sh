@@ -1,5 +1,5 @@
 #!/bin/sh
-# Idempotent. Usage: pb2-ab-env.sh {on|off} [<u-boot-src>]  (default: on, ../../u-boot-pb)
+# Idempotent. Usage: pb2-ab-env.sh {on|off} [<u-boot-src>] [pb2|sk]  (default: on, ../../u-boot-pb, pb2)
 # Inputs: writable U-Boot source tree. Output: patched build configuration/source.
 # This operates on host files; rebuild the affected bootloader afterward.
 
@@ -54,21 +54,53 @@
 #     Linux came up on CPU0 alone ("CPU1: failed to come online"). Linux
 #     has its own device tree, and still sees all five.
 #
-# Idempotent. Usage: pb2-ab-env.sh {on|off} [<u-boot-src>]  (default: on, ../../u-boot-pb)
+# The TI SK-AM62B-P1 boots the same way from the same tree (./build.sh SK):
+# board "sk" gives its own files, am62x_evm_a53_defconfig and
+# k3-am625-sk-u-boot.dtsi, the same two blocks, byte for byte, so both boards
+# keep the environment where /etc/fw_env.config of the one image looks for it.
+# The SK's environment (board/ti/am62x/am62x.env) also gets bootmeths in the
+# PocketBeagle 2's order (pocketbeagle2.env: the "script" bootmeth, which runs
+# the bootchooser, first); kernel_comp_addr_r / kernel_comp_size come from
+# fix-pb2-kernel-comp.sh, which build.sh SK runs on it as on the PB2's. No "#"
+# comments in this block: U-Boot's env2string.awk appends a line that is not
+# "name=value" to the variable before it; cpp drops C comments.
+#
+# Idempotent. Usage: pb2-ab-env.sh {on|off} [<u-boot-src>] [pb2|sk]
+#                    (default: on, ../../u-boot-pb, pb2)
 set -e
 
 MODE=${1:-on}
 HERE=$(cd "$(dirname "$0")" && pwd)
 UB=${2:-$(cd "$HERE/../.." && pwd)/u-boot-pb}
-D="$UB/configs/am6232_pocketbeagle2_a53_defconfig"
+BOARD=${3:-pb2}
+case "$BOARD" in
+pb2)
+	NAME="PocketBeagle 2"
+	D="$UB/configs/am6232_pocketbeagle2_a53_defconfig"
+	DT="$UB/arch/arm/dts/k3-am6232-pocketbeagle2-u-boot.dtsi"
+	E=""
+	;;
+sk)
+	NAME="SK-AM62B-P1"
+	D="$UB/configs/am62x_evm_a53_defconfig"
+	DT="$UB/arch/arm/dts/k3-am625-sk-u-boot.dtsi"
+	E="$UB/board/ti/am62x/am62x.env"
+	;;
+*)
+	echo "usage: $0 {on|off} [<u-boot-src>] [pb2|sk]" >&2
+	exit 2
+	;;
+esac
 MARK="# --- kebag-logic: A/B environment for RAUC (res/uboot/pb2-ab-env.sh) ---"
-DT="$UB/arch/arm/dts/k3-am6232-pocketbeagle2-u-boot.dtsi"
 DT_MARK="/* --- kebag-logic: U-Boot keeps RTI0 only (res/uboot/pb2-ab-env.sh) --- */"
 DT_END="/* --- kebag-logic: end of RTI0 only --- */"
+ENV_MARK="/* --- kebag-logic: A/B boot flow as the PocketBeagle 2's (res/uboot/pb2-ab-env.sh) --- */"
+ENV_END="/* --- kebag-logic: end of A/B boot flow --- */"
 
 [ -f "$UB/Makefile" ] || { echo "not a U-Boot tree: $UB" >&2; exit 1; }
-[ -f "$D" ] || { echo "no $D - not a PocketBeagle 2 U-Boot tree" >&2; exit 1; }
-[ -f "$DT" ] || { echo "no $DT - not a PocketBeagle 2 U-Boot tree" >&2; exit 1; }
+[ -f "$D" ] || { echo "no $D - not a $NAME U-Boot tree" >&2; exit 1; }
+[ -f "$DT" ] || { echo "no $DT - not a $NAME U-Boot tree" >&2; exit 1; }
+[ -z "$E" ] || [ -f "$E" ] || { echo "no $E - not a $NAME U-Boot tree" >&2; exit 1; }
 
 # a sed address for a line holding exactly <text>
 line_re() {
@@ -111,6 +143,29 @@ dt_off() {
 	echo "ab-env: RTI override removed from $(basename "$DT")"
 }
 
+# the SK's environment additions (board sk only; see the header)
+env_on() {
+	[ -n "$E" ] || return 0
+	grep -qF "$ENV_MARK" "$E" && return 0
+
+	# am62x.env ends without a newline, after an #endif
+	[ -z "$(tail -c 1 "$E")" ] || echo >> "$E"
+	cat >> "$E" <<ENV
+$ENV_MARK
+bootmeths=script extlinux efi pxe
+$ENV_END
+ENV
+	echo "ab-env: bootmeths as the PocketBeagle 2's, added to $(basename "$E")"
+}
+
+env_off() {
+	[ -n "$E" ] || return 0
+	grep -qF "$ENV_MARK" "$E" || return 0
+
+	sed -i "/^$(line_re "$ENV_MARK")\$/,/^$(line_re "$ENV_END")\$/d" "$E"
+	echo "ab-env: removed from $(basename "$E")"
+}
+
 present() {
 	grep -qF "$MARK" "$D"
 }
@@ -118,6 +173,7 @@ present() {
 case "$MODE" in
 on)
 	dt_on
+	env_on
 
 	if present; then
 		echo "ab-env: already in $(basename "$D")"
@@ -147,6 +203,7 @@ CONF
 	;;
 off)
 	dt_off
+	env_off
 
 	if ! present; then
 		echo "ab-env: not in $(basename "$D")"
@@ -158,7 +215,7 @@ off)
 	echo "ab-env: removed from $(basename "$D")"
 	;;
 *)
-	echo "usage: $0 {on|off} [<u-boot-src>]" >&2
+	echo "usage: $0 {on|off} [<u-boot-src>] [pb2|sk]" >&2
 	exit 2
 	;;
 esac
