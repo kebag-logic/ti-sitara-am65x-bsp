@@ -95,6 +95,8 @@
 #include "k3-am62-pocketbeagle2.dts"
 
 &{/reserved-memory} {
+	/* qualification only: boot-time stamp written just before a warm
+	 * reset, read back by validation/pb2-tsn/reset-stamp; 4 KiB */
 	reset-stamp@8e000000 {
 		compatible = "kebag-logic,reset-stamp";
 		reg = <0 0x8e000000 0 0x1000>;
