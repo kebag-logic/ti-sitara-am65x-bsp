@@ -125,7 +125,7 @@ On such a board, delete the old model's journal once: the `journal-*.bin` in `/v
 
 ### What is not validated
 
-- Anything on a board: the codec's card probing with the playback-only tree, the FET lines and the mixer controls taking.
+- Anything on a board: the codec's card probing with the headphone and microphone routes, the FET lines and the mixer controls taking.
 - S32_LE at 48 kHz on McASP1 with the codec the clock master, and the sound itself.
 - The latency past the 4 ms queue (McASP FIFO, the codec's filters) and the converter's CPU load on the A53.
 - A jack mapping kept across a reboot.
@@ -143,7 +143,7 @@ The SK image captures the jack's microphone as one AUDIO_CLUSTER of its STREAM_P
 
 A controller sends it in any channel of STREAM_OUTPUT 3's stream. The jack outputs, "Jack Out L" and "Jack Out R", stay as above.
 
-> **NOT validated on SK-AM62B-P1 hardware.** The data path is tested on a host; the codec's capture path in the device tree and its mixer come with the SK boot flow.
+> **NOT validated on SK-AM62B-P1 hardware.** The data path is tested on a host; nothing has been captured from the codec yet.
 
 ### Connecting it from a controller
 
@@ -172,6 +172,8 @@ The mirror of the jack output, on the talker side:
 | Rate adaptation | the same software converter, in front of the talker; a level servo steers its pitch until 192 frames (`AVB_JACK_QUEUE_NS`, 4 ms) wait for the talker | [`asrc.h`](../../milan-linux/src/asrc.h) `audio_asrc_src_open` |
 | Drift | the pitch settles on the crystal's offset from the media clock, up to ±1000 ppm; no sample dropped or repeated once locked | [`test_jack_in.c`](../../milan-linux/tests/test_jack_in.c) |
 | Latency | the 4 ms queue, the codec's period and the converter's 16 frames, plus the codec's ADC filters (not measured), before the stream's presentation time offset | [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) |
+| Codec path | the headset's mic ring on MIC3R, its bias the codec's "Mic Bias" (2.0 V); the [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts) routes it, line in stays unrouted | [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts), "The headphone jack" |
+| Mixer | set once at start by `sk-jack-mixer.sh`, with the outputs': MIC3R into the left PGA mixer alone, the PGA at +20 dB (`SK_JACK_MIC_PGA`, half-dB steps, default 40), AGC off; never read or written at run time | [`sk-jack-mixer.sh`](../../br2-external/board/ti-sk-am62b/rootfs-overlay/usr/sbin/sk-jack-mixer.sh) |
 | Errors | an xrun of the codec's capture is recovered by the glue and counted (`lost`); the microphone primes again. A converter restart rings for about 32 frames | `grep 'jack in' /var/log/messages` |
 
 The microphone is rate-adapted, so it is not bit-exact against the codec's samples: a ramp comes through within ±1 LSB, with no frame skipped or repeated.

@@ -48,9 +48,9 @@
  * The headphone jack
  * ------------------
  * The SK's TLV320AIC3106 codec (0x1b on main_i2c1) on McASP1, with its 3.5 mm
- * headphone/line-out jack, is the bridge's jack output: milan-mediad -j plays
- * the AEM's "Jack Out L" and "Jack Out R" clusters into it
- * (docs/integrator/bring-up-sk-am62b.md). Mainline's k3-am62x-sk-common.dtsi
+ * headset jack, is the bridge's jack: milan-mediad -j plays the AEM's
+ * "Jack Out L" and "Jack Out R" clusters into it and captures its microphone
+ * as "Jack In" (docs/integrator/bring-up-sk-am62b.md). Mainline's k3-am62x-sk-common.dtsi
  * (Linux 7.1), which k3-am625-sk.dts includes, already describes all of it,
  * and this tree reuses it as it is:
  *
@@ -61,12 +61,13 @@
  *   lines 385-395  tlv320aic3106, the codec
  *   lines 503-517  &mcasp1: 2 TDM slots, serializer 0 TX and 2 RX
  *
- * Only playback is wanted; the microphone and line inputs are not. The card
- * is made playback only (simple-card's playback-only, read by Linux 7.1's
- * simple-card.c) and its DAPM map keeps the headphone path alone, so the
- * codec's ADCs, PGAs and mic bias are never powered. McASP1 keeps mainline's
- * serializers and pins: AXR2 stays an input that nothing reads. The TDM8
- * trees take McASP1 for the FPGA instead; this tree never does.
+ * The headphones and the headset's microphone are wanted; the line input is
+ * not. The card's DAPM map keeps the headphone path and mainline's microphone
+ * path, the jack's mic ring on MIC3R behind the codec's "Mic Bias" (2.0 V,
+ * ai3x-micbias-vg = <1>, line 389), and drops "Line In", so LINE1L/R are never
+ * powered. The capture comes in on AXR2, mainline's serializer 2 RX: channel 0
+ * of the PCM is the left ADC, into which sk-jack-mixer.sh routes MIC3R once at
+ * start. The TDM8 trees take McASP1 for the FPGA instead; this tree never does.
  *
  * NOT VALIDATED ON A BOARD. The FET switch between McASP1 and its three loads
  * (the codec, the HDMI bridge, the M.2 BT PCM pins) is set by TCA6424 exp1
@@ -118,14 +119,16 @@
 	};
 };
 
-/* the headphone jack: playback only (see "The headphone jack" above) */
+/* the headset jack: headphones and microphone, no line in (see "The headphone jack" above) */
 &codec_audio {
 	simple-audio-card,widgets =
-		"Headphone",	"Headphone Jack";
+		"Headphone",	"Headphone Jack",
+		"Microphone",	"Microphone Jack";
 	simple-audio-card,routing =
 		"Headphone Jack",	"HPLOUT",
-		"Headphone Jack",	"HPROUT";
-	playback-only;
+		"Headphone Jack",	"HPROUT",
+		"MIC3R",		"Microphone Jack",
+		"Microphone Jack",	"Mic Bias";
 };
 
 &main_pmx0 {

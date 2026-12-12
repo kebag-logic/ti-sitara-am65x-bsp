@@ -66,7 +66,7 @@ See the [SK build script](../../build-tdm8-uac2-sk.sh#L6).
 | `/leds/led-3` `kl:identify` on LD11, TCA6424 line 23 | the identify LED; LD1 keeps the heartbeat | SPRUJ40F Table 2-26 |
 | Disable the TPS6598x USB-PD controller (`typec_pd0`, `main_i2c0` 0x3f) | its driver only drives `usb0`'s role switch, which a peripheral-only `usb0` never registers: it deferred forever on the board | [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts) |
 
-| Make the codec's card playback only, headphone routes only | the jack output; the mic and line inputs stay unpowered | [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts), "The headphone jack" |
+| Route only the headphones and the headset's microphone (MIC3R, behind Mic Bias) | the jack output and input; the line input stays unpowered | [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts), "The headphone jack" |
 
 The `usb0` override works on the board: the host configured the gadget (12-12). The PD controller negotiates power on its own, before the SoC runs.
 
@@ -149,7 +149,7 @@ The PocketBeagle 2's model and AEM are unchanged. Its USB descriptors change onl
 
 | Piece | What it does | Source |
 |---|---|---|
-| Device tree | Reuses mainline's codec, MCLK, McASP1 and `simple-audio-card` "AM62x-SKEVM" (Linux 7.1 `k3-am62x-sk-common.dtsi` lines 93-126, 243-250, 385-395, 503-517); makes the card playback only, headphone routes only | [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts) |
+| Device tree | Reuses mainline's codec, MCLK, McASP1 and `simple-audio-card` "AM62x-SKEVM" (Linux 7.1 `k3-am62x-sk-common.dtsi` lines 93-126, 243-250, 385-395, 503-517); routes the headphones and the headset's microphone, no line in | [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts) |
 | Entity model | STREAM_PORT_INPUT 3 has 10 AUDIO_CLUSTERs: "AVB In 25" to "AVB In 32", then "Jack Out L" and "Jack Out R" (descriptors 32 and 33); the outputs' clusters follow at 34 to 65 | [`endstation_sk_am62b_bridge.yaml`](../../milan-linux/config/sk-am62b/endstation_sk_am62b_bridge.yaml) |
 | Entity model, input | STREAM_PORT_OUTPUT 3 has 9 AUDIO_CLUSTERs: "AVB Out 25" to "AVB Out 32", then "Jack In" (descriptor 66) | [`endstation_sk_am62b_bridge.yaml`](../../milan-linux/config/sk-am62b/endstation_sk_am62b_bridge.yaml) |
 | Media plane | `milan-mediad -j PCM`: a second playout on the board's media clock, into the codec through a software rate converter the playout's servo steers; the codec's capture through another converter, a talker tap for "Jack In" ([`jack_in.h`](../../milan-linux/src/jack_in.h)); every PCM through the ALSA glue ([`alsa_port.h`](../../milan-linux/src/alsa_port.h)) | [`asrc.h`](../../milan-linux/src/asrc.h), [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) |
