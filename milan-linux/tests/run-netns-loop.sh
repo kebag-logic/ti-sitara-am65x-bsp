@@ -48,8 +48,9 @@ E="$HERE/../config/entity.conf"
 grep -q '^talker_stream_sources=0x5$' "$E" || { echo "loop: the config is not the 4x4 + CRF model"; exit 1; }
 "$B/milan-ctrld" -i veth0 -e "$E" -g none -n -d "$DPB" -N "$TMP/b.bin" > "$TMP/ctrld.log" 2>&1 &
 PIDS="$!"
+# -e 4 x PTO: the test's 50 ms PTO is far above Milan's 2 ms maximum, beyond the default window (2.126 ms)
 "$B/milan-mediad" -i veth0 -X -c 32 -t 8,8,8,8 -l 8,8,8,8 -S 80 -W "$TMP/b.wav" -P 0 -M 2400 -o 50000000 \
-	-Q 20000000 -T 100000000 -d "$DPB" -m "$MDB" > "$TMP/mediad.log" 2>&1 &
+	-e 200000000 -Q 20000000 -T 100000000 -d "$DPB" -m "$MDB" > "$TMP/mediad.log" 2>&1 &
 MEDIAD_B=$!
 PIDS="$PIDS $MEDIAD_B"
 

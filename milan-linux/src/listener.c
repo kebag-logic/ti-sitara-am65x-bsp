@@ -633,8 +633,10 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		// the Presentation Time Reference Plane the stamp names (IEEE 1722-2016
 		// 4.3.3). Counted as LATE_TIMESTAMP (Milan v1.2 Table 5.6), so a PTO
 		// below this listener's floor shows to a controller instead of a
-		// locked input playing silence (PTO401). Early PDUs never get here.
-		if (pdu->tv && margin >= 0) {
+		// locked input playing silence (PTO401). Early PDUs never get here;
+		// frames lost with a stamp far enough ahead (the stream re-placed
+		// after a jump, an interruption) are the listener's, not the stamp's
+		if (pdu->tv && margin >= 0 && margin < playout_lead_ns(&c->out->cfg)) {
 			rep->late_timestamp++;
 			milan_obs_note(&in->obs, &rep->milan, MILAN_SI_LATE_TIMESTAMP, at);
 		}
