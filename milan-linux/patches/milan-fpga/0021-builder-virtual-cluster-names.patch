@@ -1,0 +1,174 @@
+builder: cluster_names may name the virtual clusters after the physical ones
+
+--- a/docs/ENDSTATION_BUILDER.md
++++ b/docs/ENDSTATION_BUILDER.md
+@@ -1047,7 +1047,7 @@
+ | 16c | cluster ROLE (derived, D10) | AUDIO_CLUSTER `object_name`: `I2S Out 0` / `TDM16 In 3` / `Virtual Out 5` / `Pilot Tone` / `Loopback S3 ch 1`. **Excluded from the model hash**: 6.2.2.8 lists `object_name` among the fields that do not constitute model structure, so a rename never moves `entity_model_id` | 1722.1 7.2.16, 6.2.2.8 | AEM |
+ | 16d | `audio_interface.cluster_mapping.fabric.loopback_lane` | `--loopback-lane` (line 4069) -> `milan_datapath` `LOOPBACK_P` (`milan_soc.py` line 917), the rx -> talker LOOP bucket; and the overlay `cluster_fabric` word that decides whether a loopback cluster may be the power-on source (`aem_specs.py` line 139). One declaration, so the map cannot name a lane the bitstream lacks (gate 23e) | - | SoC; AEM |
+ | 16e | `audio_interface.channel_names` | AUDIO_CLUSTER `object_name` for channel k of every port (`_ClusterNaming`, line 1507); 6.2.2.8-excluded, so names never move a hash-derived id | 1722.1 7.2.16, 6.2.2.8 | AEM (`aem_specs.py` lines 267 to 272) |
+-| 16f | `audio_interface.cluster_names` (optional) | whole AUDIO_CLUSTER `object_name`s for the physical clusters, listed under `input` and `output`, one per routed channel (`physical_channels.render` / `.capture` of them) in channel order, in place of row 16c/16e's `<label> <way> <channel>`; the other roles keep theirs. A list of another length, or a name empty or over 64 octets, is a `ConfigError` (`_load_cluster_names`); 6.2.2.8-excluded like row 16e. Absent, every name is what it was (`test_builder.py` gate 24e) | 1722.1 7.2.16, 6.2.2.8 | AEM |
++| 16f | `audio_interface.cluster_names` (optional) | whole AUDIO_CLUSTER `object_name`s for the physical clusters, listed under `input` and `output`, one per routed channel (`physical_channels.render` / `.capture` of them) in channel order, in place of row 16c/16e's `<label> <way> <channel>`; the other roles keep theirs. A list may go on to name every virtual cluster of its direction after them, in cluster order (a host board's clusters its interface does not carry, its own jack, `test_builder.py` gate 24e-c). A list of another length, or a name empty or over 64 octets, is a `ConfigError` (`_load_cluster_names`, `_check_cluster_names`); 6.2.2.8-excluded like row 16e. Absent, every name is what it was (`test_builder.py` gate 24e) | 1722.1 7.2.16, 6.2.2.8 | AEM |
+ | 17 | `streams.listeners[].channels` | STREAM_INPUT default `current_format` channel count (= wire `channels_per_frame`); the stream count behind `--num-streams` (line 4038) | 1722.1 7.2.6; 1722 7.3.3; Milan 6.4 | AEM (`aem_specs.py` line 236); SoC (`milan_soc.py` line 831) |
+ | 17a | `streams.listeners[].name` / `streams.talkers[].name` | STREAM_INPUT / STREAM_OUTPUT `object_name` (default `Stream In k` / `Stream Out k`, line 1221); the `lwsrp_table.json` row names; 6.2.2.8-excluded | 1722.1 7.2.6, 6.2.2.8 | AEM (`aem_assemble.py` lines 210 and 220) |
+ | 18 | `streams.listeners[].formats` | STREAM_INPUT `formats` list. **Optional, and states the CURRENT format only** (`formats[0]`; defaults to the Base format for row 17's `channels` at `clocking.sampling_rate_hz`). Milan 6.4's family is DERIVED after it by `base_format_complete()` as one ut string per advertised rate, never enumerated per config: a hand-written ut entry is now a `ConfigError`, and so is a ut entry at `formats[0]` (1722 I.2.4 forbids ut in `current_format`) | 1722.1 7.2.6; Milan 5.3.8.1, 6.2, 6.4, 6.5; 1722 I.2.4 | AEM (`aem_specs.py` line 236) |
+--- a/sw/builder/README-parameters.md
++++ b/sw/builder/README-parameters.md
+@@ -196,7 +196,7 @@
+ | `names.control_identify` | `Identify` | IDENTIFY CONTROL object name. |
+ | `names.clock_sources.internal` | `Internal` | INTERNAL CLOCK_SOURCE name; refused unless the config offers `internal`. |
+ | `names.clock_sources.crf` | `CRF Clock` | CRF sink CLOCK_SOURCE name; refused unless the config offers `crf`. |
+-| `audio_interface.cluster_names.input` | derived | One whole AUDIO_CLUSTER name per routed render channel (`physical_channels.render` of them), in channel order, for the physical clusters of the STREAM_PORT_INPUTs; other roles keep theirs. |
++| `audio_interface.cluster_names.input` | derived | One whole AUDIO_CLUSTER name per routed render channel (`physical_channels.render` of them), in channel order, for the physical clusters of the STREAM_PORT_INPUTs; then, optionally, one per virtual cluster of those ports, in cluster order; other roles keep theirs. |
+ | `audio_interface.cluster_names.output` | derived | The same for the routed capture channels and the STREAM_PORT_OUTPUTs. |
+ | `clocking.crf_sink_name` | `CRF` | CRF STREAM_INPUT name. |
+ | `clocking.crf_output.name` | `CRF` | CRF STREAM_OUTPUT name. |
+@@ -216,7 +216,9 @@
+ source; with several listeners each name gains ` <k>`, and must still fit.
+ `audio_interface.cluster_names` replaces the derived `<label> <way> <channel>`
+ of the physical clusters whole, so a board can serve the names its host
+-gives the same channels; a list of another length is refused.
++gives the same channels. It may go on to name every virtual cluster of its
++direction, in cluster order, so a host board names the clusters its
++interface does not carry (its own jack); a list of another length is refused.
+ 
+ Three descriptor fields are generator-owned and have no key: AVB_INTERFACE
+ `interface_flags` (`0x0007`) and `port_number` (the gPTP engine's
+--- a/sw/builder/endstation_builder.py
++++ b/sw/builder/endstation_builder.py
+@@ -1910,6 +1910,11 @@
+ 
+ 
+ def _name_virtual(ctx, first, n):
++    # cluster_names may name the virtual clusters too, after the physical
++    # ones: a legacy pool puts the physical clusters at a direction's first
++    # positions, so position first + n is a virtual cluster's own entry
++    if first + n < len(ctx._full):
++        return ctx._full[first + n]
+     return f"Virtual {ctx.way} {first + n}"
+ 
+ 
+@@ -4583,7 +4588,11 @@
+     """The optional whole object_names of the physical clusters, per
+     direction: {"input": [...], "output": [...]}, or None. Entry k names
+     the cluster of interface channel k on that direction's ports, instead
+-    of the role-derived "<label> <way> <channel>"."""
++    of the role-derived "<label> <way> <channel>". A list may go on past
++    the physical clusters and name every virtual cluster of its direction
++    too, in cluster order (a cluster the interface does not carry, such as
++    a board's own jack): _check_cluster_names holds it to their count once
++    the ports are laid out."""
+     names = aif.get("cluster_names")
+     if names is None:
+         return None
+@@ -4595,7 +4604,7 @@
+         listed = names.get(direction)
+         if listed is None:
+             continue
+-        if (not isinstance(listed, list) or len(listed) != want
++        if (not isinstance(listed, list) or len(listed) < want
+                 or not all(isinstance(n, str) and n and
+                            len(n.encode("utf-8")) <= AEM_STRING_BYTES
+                            for n in listed)):
+@@ -4605,6 +4614,28 @@
+     return names
+ 
+ 
++def _check_cluster_names(names, ports_in, ports_out, phys):
++    """A cluster_names list longer than its physical clusters names every
++    virtual cluster of its direction as well, no fewer and no more: a name
++    left over, or a virtual cluster left with its derived name, means the
++    list and the layout disagree."""
++    if not names:
++        return
++    for direction, ports, want in (("input", ports_in, phys["render"]),
++                                   ("output", ports_out, phys["capture"])):
++        listed = names.get(direction)
++        if listed is None or len(listed) == want:
++            continue
++        virtual = sum(g["width"] for p in ports for g in p["pool"]
++                      if g["role"] == "virtual")
++        if len(listed) != want + virtual:
++            raise ConfigError(
++                f"audio_interface.cluster_names.{direction} lists "
++                f"{len(listed)} names: {want} physical clusters take {want}, "
++                f"or {want + virtual} with the {virtual} virtual clusters "
++                f"after them")
++
++
+ def _host_interface(aif, kind):
+     """A host profile's audio interface family (HOST_INTERFACES, #983), its
+     channel width the declared audio_interface.channels. The FPGA families
+@@ -4907,6 +4938,8 @@
+         ClusterRules(
+             policy, interface["channels"], phys=phys, pools=pools,
+             lb_backed=interface["cluster_fabric"]["loopback_lane"]))
++    _check_cluster_names(interface["cluster_names"], out["ports_in"],
++                         out["ports_out"], phys)
+ 
+     # entity_model_id resolution: pin > hash-derived > literal. The vendor OUI
+     # or OUI-36 (schema 1.2) prefixes the hash; a pin or a literal is a whole
+--- a/sw/builder/test_builder.py
++++ b/sw/builder/test_builder.py
+@@ -27141,6 +27141,53 @@
+           f"and {len(refusals)} malformed declarations are refused by name")
+ 
+ 
++def test_cluster_names_virtual() -> None:
++    """gate 24e-c - a cluster_names list may go on past the physical
++    clusters and name the virtual ones after them, in cluster order: a host
++    board's clusters its interface does not carry (the SK-AM62B-P1 bridge's
++    headphone jack) are named as the board names them, not "Virtual Out N".
++    A list of exactly the physical count names them as before, and one that
++    leaves a virtual cluster unnamed, or names one too many, is refused."""
++    want = [f"USB In {k + 1}" for k in range(8)]
++    extra = ["Jack Out L", "Jack Out R"]
++
++    def ten(names):
++        def mutate(cfg):
++            cfg["streams"]["listeners"][0]["clusters"] = 10
++            if names is not None:
++                cfg["audio_interface"]["cluster_names"] = {"input": names}
++        return mutate
++
++    def port_names(path):
++        cfg = eb.load_config(str(path))
++        return eb.cluster_names(cfg, cfg["ports_in"][0], "input")
++
++    cases = ((None, [f"USB Out {k}" for k in range(8)] + ["Virtual Out 8", "Virtual Out 9"]),
++             (want, want + ["Virtual Out 8", "Virtual Out 9"]),
++             (want + extra, want + extra))
++    for names, expect in cases:
++        path = _variant(HOST_EXAMPLE, ten(names))
++        try:
++            got = port_names(path)
++            assert got == expect, (names, got)
++        finally:
++            os.unlink(path)
++    for what, names in (("one virtual cluster unnamed", want + extra[:1]),
++                        ("a name past the clusters", want + extra + ["Spare"])):
++        path = _variant(HOST_EXAMPLE, ten(names))
++        try:
++            eb.load_config(str(path))
++        except eb.ConfigError as e:
++            assert "cluster_names.input" in str(e), (what, str(e))
++        else:
++            assert False, f"{what} must be refused"
++        finally:
++            os.unlink(path)
++    print("  [gate 24e-c] cluster_names names a host port's 2 virtual clusters "
++          "after its 8 physical ones; the physical count alone keeps the "
++          "derived names, and 2 miscounted lists are refused")
++
++
+ def test_d10_names_reach_the_rom() -> None:
+     """gate 24d - the cluster ROLE NAMES survive the whole path (config ->
+     overlay -> gen_aem_store -> descriptor bytes), and the TRACKED SHAPE
+@@ -31320,7 +31367,7 @@
+                test_d8_role_pools, test_d8_role_pools_reject,
+                test_prune_guard_hop_gate_bites,
+                test_d10_cluster_names, test_d10_cluster_namer_paths,
+-               test_cluster_names_whole,
++               test_cluster_names_whole, test_cluster_names_virtual,
+                test_d10_names_reach_the_rom,
+                test_gptp_domain_is_one_source,
+                test_gptp_dataset_matches_engine_announce,

@@ -6,7 +6,9 @@
 //
 // The USB host's channel n is AUDIO_CLUSTER n-1 (input, STREAM_PORT_INPUT) or
 // 31+n (output, STREAM_PORT_OUTPUT): listener.c and talker.c route cluster c
-// of port p to USB channel 8p + c. tdm8-uac2.sh names the USB channels from
+// of port p to USB channel 8p + c. On the SK-AM62B-P1 two input clusters more,
+// the jack's, come after the 32 USB ones (AUDIO_CLUSTER 32 and 33), and the
+// outputs' follow them (TDM8_CHANNEL_NAMES_EXTRA_INPUTS). tdm8-uac2.sh names the USB channels from
 // this file when it builds the gadget at boot, so a host shows the names the
 // entity serves, a controller's SET_NAME included. The gadget is never
 // rebuilt while running, so a rename reaches USB at the next boot
@@ -27,7 +29,15 @@
 
 #include <stdint.h>
 
+// AUDIO_CLUSTERs at most: 8 STREAM_PORTs (4 each way), each with at most the
+// widest port's clusters, the shape header's key domain (srp_entity_gen.h,
+// which the daemons are compiled with): 64 on the PocketBeagle 2, 80 on the
+// SK-AM62B-P1 (whose 66 are its 64 and the jack's two). 64 without a shape.
+#ifdef AECP_ENTITY_KEY_CLUSTERS
+#define CLUSTER_NAMES_MAX (8u * AECP_ENTITY_KEY_CLUSTERS)
+#else
 #define CLUSTER_NAMES_MAX 64u
+#endif
 #define CLUSTER_NAME_BYTES 64u   // IEEE 1722.1-2021 7.3.4 object_name
 
 // Start the writer for PATH; NULL writes nothing. 0, or a negative errno.

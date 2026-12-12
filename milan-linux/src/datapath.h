@@ -23,7 +23,11 @@
 #define MILAN_DP_MAX_SOURCES 8u
 #define MILAN_DP_MAX_SINKS 8u
 #define MILAN_DP_MAX_PORTS 4u           // STREAM_PORT_INPUTs, and STREAM_PORT_OUTPUTs, with a dynamic map
-#define MILAN_DP_MAP_ROWS 8u            // mappings an input port holds at most: one per cluster channel
+// Mappings an input port holds at most: one per cluster channel of the widest
+// STREAM_PORT_INPUT, the shape header's key domain (srp_entity_gen.h, which
+// every unit is compiled with): 8 on the PocketBeagle 2, 10 on the
+// SK-AM62B-P1, whose port 3 has the jack's two clusters too
+#define MILAN_DP_MAP_ROWS (AECP_ENTITY_KEY_CLUSTERS * AECP_ENTITY_KEY_CLUSTER_CHANNELS)
 // Mappings an output port holds at most: one per AAF stream channel of the
 // model (8 + 8 + 4 + 4), since a stream channel has one source across every
 // output port (Milan v1.2 5.4.2.27)
