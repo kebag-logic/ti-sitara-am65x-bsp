@@ -264,7 +264,9 @@ Increases apply before the corresponding licence opens. Decreases wait one secon
   50 us after their time, `_late_max_ns` is the worst delay of the last
   interval, `_late_worst_ns` the worst since the talker started,
   `_late_worst_wake_ns` how late that slot's wake was, and `_late_last_ns`
-  the `CLOCK_MONOTONIC` time the last late slot was sent (0: none); and
+  the `CLOCK_MONOTONIC` time the last late slot was sent (0: none);
+  `_skipped` counts slots never sent because the talker woke too late for
+  them to be played (their sequence numbers are skipped too); and
   `milan_stream_output0`, STREAM_OUTPUT 0's Milan counters (Milan v1.2 Table
   5.4), which GET_COUNTERS serves ([AECP-STATUS.md](AECP-STATUS.md)).
 
