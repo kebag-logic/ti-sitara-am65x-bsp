@@ -40,11 +40,12 @@
 
 #define PLAYOUT_MIN_RING 1024u          // frames: 21 ms, more than 4 x a 2 ms PTO ahead
 #define PLAYOUT_MAX_CHANNELS 64u
-// frames ahead of the writer an input may still write: it must finish its
-// write before the writer takes the first of them. The default; -J sets it
-// (playout_cfg.guard_frames), down to one writer tick (6 frames, 125 us)
-#define PLAYOUT_GUARD 12u
-#define PLAYOUT_GUARD_MIN 6u
+// frames ahead of the writer an input may not write. The writer claims a chunk
+// before reading it and an input checks again after its copy (PTO401 R4), so
+// one frame is enough: a frame that lands before its presentation time is
+// played. -J sets more (playout_cfg.guard_frames)
+#define PLAYOUT_GUARD 1u
+#define PLAYOUT_GUARD_MIN 1u
 
 struct playout_cfg {
 	unsigned channels;              // the gadget's playback channels

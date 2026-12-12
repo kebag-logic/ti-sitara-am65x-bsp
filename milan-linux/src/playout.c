@@ -63,6 +63,13 @@ long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsig
 		       sizeof(int32_t) * n);
 		written++;
 	}
+	atomic_thread_fence(memory_order_seq_cst);
+	int64_t after = atomic_load_explicit(&p->next, memory_order_seq_cst);
+	for (int64_t g = f > next + (int64_t)p->cfg.guard_frames ? f : next + (int64_t)p->cfg.guard_frames;
+	     g < after && g < f + (int64_t)frames; ++g) {
+		memset(&p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch + off], 0, sizeof(int32_t) * n);
+		written--;
+	}
 	return written;
 }
 
@@ -116,6 +123,20 @@ long playout_write_record(struct playout *p, unsigned path, int64_t f, const str
 		}
 		written++;
 	}
+	// PTO401 R4: the writer may have claimed frames while they were copied:
+	// those count late (whether or not it read them in time), and their cells
+	// are cleared so that nothing stale comes round with the ring
+	atomic_thread_fence(memory_order_seq_cst);
+	int64_t after = atomic_load_explicit(&p->next, memory_order_seq_cst);
+	for (int64_t g = f > next + (int64_t)p->cfg.guard_frames ? f : next + (int64_t)p->cfg.guard_frames;
+	     g < after && g < f + (int64_t)frames; ++g) {
+		int32_t *cell = &p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch];
+		for (unsigned r = 0; r < n_routes; ++r)
+			if (routes[r].channel < n && routes[r].out < ch)
+				cell[routes[r].out] = 0;
+		late++;
+		written--;
+	}
 	if (media_diagnostics) {
 		media_diag_note(path, MEDIA_RX_LATE_DROP, late);
 		media_diag_note(path, MEDIA_RX_RING_OVER, over);
@@ -161,7 +182,14 @@ static bool take(struct playout *p, int64_t from, int64_t to, struct milan_media
 	while (from < to) {
 		unsigned missing[MILAN_MEDIA_MAX_AAF] = {0};
 		unsigned n = 0;
-		while (n < CHUNK && from + (int64_t)n < to) {
+		unsigned chunk = to - from < (int64_t)CHUNK ? (unsigned)(to - from) : CHUNK;
+		// PTO401 R4: claim the chunk before reading its cells. An input
+		// that writes a cell and then still sees next at or below it knows
+		// the writer reads that cell after its write (both sides fence):
+		// no guard of a writer tick is needed between them
+		atomic_store_explicit(&p->next, from + (int64_t)chunk, memory_order_seq_cst);
+		atomic_thread_fence(memory_order_seq_cst);
+		while (n < chunk) {
 			int32_t *cell = &p->ring[(size_t)((uint64_t)(from + (int64_t)n) & (p->ring_frames - 1u)) * ch];
 			if (p->diag_tags) {
 				int64_t frame = from + (int64_t)n;
@@ -182,9 +210,6 @@ static bool take(struct playout *p, int64_t from, int64_t to, struct milan_media
 				media_diag_note(path, MEDIA_RX_RING_UNDER, missing[path]);
 		}
 		from += n;
-		// the writer moves on before the PCM write, so an input never writes a
-		// cell it takes
-		atomic_store_explicit(&p->next, from, memory_order_release);
 		if (snk != NULL && ok) {
 			long w = snk->write(snk, buf, n);
 			if (w == -EPIPE || w == -ESTRPIPE) {
