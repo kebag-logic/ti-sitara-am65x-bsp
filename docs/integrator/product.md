@@ -10,7 +10,7 @@ The Bosphorus bridge connects USB hosts to Milan networks.
 
 | Function | How | Source |
 |---|---|---|
-| USB audio | UAC2 gadget, 32 channels each way | [`AVB_USB_CHANNELS=32`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L145) |
+| USB audio | UAC2 gadget, 32 channels each way, plus 2 loopback input channels (34 × 32) | [`AVB_USB_CHANNELS=32`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L145) |
 | USB control | CDC-NCM network `usb0`; only AVDECC is relayed | [USB control bridge](../control-relay.md) |
 | Milan talker | four 8-channel AAF streams and one CRF stream | [`AVB_TALKER_CHANNELS`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L146), [`AVB_CLASS_A_CRF_STREAMS=1`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L53) |
 | Milan listener | four 8-channel AAF inputs and one CRF input | [`AVB_LISTENER_CHANNELS`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L147), [CRF input](../../milan-linux/README.md#the-crf-input-stream_input-4) |

@@ -6,6 +6,10 @@
 - The kernel has no GPU or display drivers. The board no longer loads the PowerVR driver and its display helpers (about 1.2 MB), whose probe failed at every boot.
 - The M4F's remoteproc driver loads only with diagnostics on, for the observer. A release boot no longer logs a failed firmware load for `am62-mcu-m4f0_0-fw`.
 - The SK-AM62B-P1 runs the PocketBeagle 2's kernel, image and RAUC bundle on an A/B card. Its own files are picked at boot from the device tree.
+- USB loopback on every board: the computer's input has 34 channels. Channels 33 and 34, "Loopback 01" and "Loopback 02", carry back what the computer plays on output channels 1 and 2, bit for bit, at a constant latency (about 6 ms by design), with or without Milan streams ([docs/usb-names.md](docs/usb-names.md#the-usb-loopback)).
+- The USB descriptors change only by that: 34 input channels and their 2 names. The output side, the AVDECC model, the streams and the `ios` profile (still 32 × 32) are unchanged. `TDM8_LOOPBACK_CHANNELS=0` in `/data/etc/avb/local.env` turns the loopback off.
+- On the SK-AM62B-P1, the 3.5 mm jack's microphone is an AVDECC audio cluster, "Jack In", after the 32 outputs. A controller maps it into any channel of the last stream output with ADD_AUDIO_MAPPINGS. Unmapped, it carries nothing. It is rate-adapted to the media clock, so it is not bit-exact. The SK model ID changes to `0x024B4C534B000102`: an SK keeps no saved settings of the previous model.
+- milan-mediad reaches ALSA through one module (`alsa_port.c`), with one policy for every PCM: open, buffer sizes, start and stop, xrun and suspend recovery.
 
 ## 4.0.2-rc1
 

@@ -9,11 +9,30 @@ The bridge names its USB audio streams and every USB channel. The channel names 
 | Input stream (terminal and interface) | `AVB In` | network to computer |
 | Output stream (terminal and interface) | `AVB Out` | computer to network |
 | Input channels 1 to 32 | `AVB In 01` to `AVB In 32` | network to computer |
+| Input channels 33 and 34 | `Loopback 01`, `Loopback 02` | computer to computer: the USB loopback |
 | Output channels 1 to 32 | `AVB Out 01` to `AVB Out 32` | computer to network |
 | Network-side terminals | `AVB In Network`, `AVB Out Network` | board side |
 | Clocks | `AVB In Clock`, `AVB Out Clock` | per direction |
 
 No `Inactive` or `Active` string is left in the descriptors. Both settings of each streaming interface carry the stream's name.
+
+## The USB loopback
+
+Every board has 34 input channels and 32 output channels on USB. Input channels 33 and 34 carry back what the computer plays on output channels 1 and 2:
+
+| Input channel | Name | Carries |
+|---|---|---|
+| 33 | `Loopback 01` | output channel 1, `AVB Out 01` |
+| 34 | `Loopback 02` | output channel 2, `AVB Out 02` |
+
+- The samples come back bit for bit: nothing is mixed, converted or resampled.
+- The latency is constant while the bridge runs. It is the talker's queue (`AVB_TALKER_LEVEL`, 3 ms), the presentation time offset (`AVB_PTO_NS`, 2 ms) and the playout's USB delay (1 ms): about 6 ms by design, not yet measured on a board.
+- When the computer plays nothing, the loopback channels are silent.
+- The loopback works with or without Milan streams. It does not change the AVDECC model, the streams or their channels.
+
+The loopback channels have no AVDECC cluster, so a controller cannot rename them. `TDM8_LOOPBACK_CHANNELS=0` in `/data/etc/avb/local.env` turns the loopback off at the next boot: the bridge is then 32 × 32.
+
+The `ios` USB profile keeps 32 × 32 ([tdm8-uac2.md](audio/tdm8-uac2.md#11-iphone-and-ipad-usb-profile)).
 
 ## The AVDECC side
 
@@ -51,7 +70,7 @@ Wait a few seconds after a rename before rebooting. A name saved only by the sto
 | Path | `/var/lib/milan/cluster-names-<model>`, as `milan-bridge.sh cluster-names-path` prints it |
 | Written by | milan-ctrld `-C` (`milan-linux/src/cluster_names.c`), at start and after each saved name |
 | Read by | `tdm8-uac2.sh` with `TDM8_CHANNEL_NAMES=milan` (`uac2-milan.env`) |
-| Format | 64 lines in cluster order: 32 input names, then 32 output names. The SK-AM62B-P1's model has 66: the jack's "Jack Out L" and "Jack Out R" after the inputs', which no USB channel takes (`TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2`, set by the SK post-build) |
+| Format | 64 lines in cluster order: 32 input names, then 32 output names. The SK-AM62B-P1's model has 67: the jack's "Jack Out L" and "Jack Out R" after the inputs', and its microphone, "Jack In", after the outputs'. No USB channel takes these three (`TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2`, `TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS=1`, set by the SK post-build) |
 | Writes | a new file, synced, renamed over the old one |
 
 Rules on reading:
@@ -65,7 +84,7 @@ The file is per entity model, as the journal is. A slot with another model never
 
 ## Computers and cached names
 
-The descriptors keep the vendor, product and device revision (`bcdDevice`). A rename changes strings only.
+The descriptors keep the vendor and product. A rename changes strings only. The device revision (`bcdDevice`) follows the release, so a computer reads the new release's descriptors afresh, the loopback's 34 input channels included.
 
 A computer may keep the names it read for that device and revision. Whether macOS and Windows read them again after a bridge reboot alone is not yet measured.
 

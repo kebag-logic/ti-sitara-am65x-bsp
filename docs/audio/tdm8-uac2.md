@@ -741,6 +741,20 @@ With the profile, host-to-board channels 1 and 2 are named by their location
 "AVB Out 32" ([usb-names.md](../usb-names.md)): f_uac2 takes names only for
 the channels without a location.
 
+The profile has no USB loopback: it stays 32 × 32 (`TDM8_LOOPBACK_CHANNELS`
+defaults to 0 under it, 2 otherwise). The iPhone was validated with 32
+board-to-host channels, and the profile exists to keep the descriptors an
+iPhone accepts. 34 channels have not been run against an iPhone or iPad. To try
+them, set `TDM8_LOOPBACK_CHANNELS=2` beside the profile in `local.env`.
+
+The default profile has the loopback: board-to-host channels 33 and 34,
+"Loopback 01" and "Loopback 02", carry back what the host plays on its channels
+1 and 2 ([usb-names.md](../usb-names.md#the-usb-loopback)). A packet of 7
+frames of 34 channels is 952 bytes, inside the 1024 of one high-speed
+isochronous transaction. The kernel patches already in
+`res/tdm8-pb2/uac2-patches` carry it: explicit channel counts (0004, 0005,
+up to 255 channels), 34 channel names (0008), the bandwidth in 32 bits (0003).
+
 Bisection knobs, valid with or without a profile:
 
 | Variable | Default | Values |

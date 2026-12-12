@@ -43,7 +43,7 @@ Step 9 uses port 2 register addresses by default, the SK bridge's port as the ca
 | # | Invariant or item | Verify with | Expect | Source |
 |---|---|---|---|---|
 | 16 | USB device revision | `lsusb -v -d 1d6b:0104` | `bcdDevice` matches `VERSION` | [Image build](image-build.md#version-to-usb-device-revision) |
-| 17 | 32 x 32 audio | the host's audio settings | 32 channels each way | [`AVB_USB_CHANNELS`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L145) |
+| 17 | 34 x 32 audio | the host's audio settings | 34 input channels (the last two "Loopback 01", "Loopback 02"), 32 output | [`AVB_USB_CHANNELS`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L145) |
 | 18 | Entity under 20 s | stopwatch from power-on to the entity in a controller app | every one of ten boots under 20 s | [release page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/tag/v3.96.39), known issues |
 | 19 | Entity without a link | unplug Ethernet, refresh the controller | the entity stays listed | [USB entity visibility](../usb-entity-visibility.md) |
 
@@ -60,7 +60,7 @@ The SK image plays two AUDIO_CLUSTERs of its STREAM_PORT_INPUT 3, "Jack Out L" a
 
 They go to the on-board TLV320AIC3106 and its 3.5 mm headphone jack.
 
-The jack's input side (microphone, line in) is not used. The PocketBeagle 2 image has neither the clusters nor the jack.
+The jack's microphone is an input of the bridge: [The jack input](#the-jack-input). The PocketBeagle 2 image has neither the clusters nor the jack.
 
 > **NOT validated on SK-AM62B-P1 hardware.** The data path is tested on a host (below); nothing has played through the codec yet.
 
@@ -117,11 +117,11 @@ The tree leaves them as mainline does, and their state at power-on is not known 
 
 ### A board that ran an earlier image of this branch
 
-The jack changes the entity model, so the model ID changes (`0x024B4C4250420202` to `0x024B4C534B000101`). The journal in `/var/lib/milan` is named after the model ID, so the new model starts a new one.
+The jack changes the entity model, so the model ID changes (`0x024B4C4250420202` to `0x024B4C534B000101` for the jack output, then to `0x024B4C534B000102` with "Jack In"). The journal in `/var/lib/milan` is named after the model ID, so the new model starts a new one.
 
 `milan-ctrld` refuses to start when it finds the old model's journal for the same entity, as it would refuse an unknown predecessor.
 
-On such a board, delete the old model's journal once: the `journal-*.bin` in `/var/lib/milan` named after `0x024B4C4250420202`. Its controller settings (names, bindings, maps) are lost.
+On such a board, delete the old model's journal once: the `journal-*.bin` in `/var/lib/milan` named after the previous model ID. Its controller settings (names, bindings, maps) are lost.
 
 ### What is not validated
 
@@ -135,7 +135,54 @@ Tested on a host, with no codec:
 | Target | Checks |
 |---|---|
 | `make check-asrc` | the converter on a fake codec: rate at ±1000 ppm, response, delay, errors |
-| `make check-sk-jack` | [`run-netns-jack.sh`](../../milan-linux/tests/run-netns-jack.sh): two SK-model bridges on a veth pair; the cluster names, the default map, ADD and REMOVE on port 3; silence before and after; R - L constant, no frame skipped or repeated; a simulated codec 150 ppm fast (or `JPPM=-300`) followed to within 5 ppm |
+| `make check-sk-jack` | [`run-netns-jack.sh`](../../milan-linux/tests/run-netns-jack.sh): two SK-model bridges on a veth pair; the cluster names, the default map, ADD and REMOVE on port 3; silence before and after; R - L constant, no frame skipped or repeated; a simulated codec 150 ppm fast (or `JPPM=-300`) followed to within 5 ppm. [`run-netns-jack-in.sh`](../../milan-linux/tests/run-netns-jack-in.sh) at +150 and -150 ppm: the microphone, its checks in [The jack input](#the-jack-input) |
+
+## The jack input
+
+The SK image captures the jack's microphone as one AUDIO_CLUSTER of its STREAM_PORT_OUTPUT 3, "Jack In" (descriptor 66, cluster 8 of the port, after "AVB Out 25" to "AVB Out 32").
+
+A controller sends it in any channel of STREAM_OUTPUT 3's stream. The jack outputs, "Jack Out L" and "Jack Out R", stay as above.
+
+> **NOT validated on SK-AM62B-P1 hardware.** The data path is tested on a host; the codec's capture path in the device tree and its mixer come with the SK boot flow.
+
+### Connecting it from a controller
+
+"Jack In" is unmapped at boot: the default map of STREAM_PORT_OUTPUT 3 maps only its run's eight clusters. Unmapped, it is sent nowhere.
+
+A stream channel has one source, so the channel it takes must first be freed.
+
+| # | Step | AVDECC command | Clause |
+|---|---|---|---|
+| 1 | Free a channel of STREAM_OUTPUT 3, e.g. channel 0: on STREAM_PORT_OUTPUT 3, remove {stream_index = 3, stream_channel = 0, cluster_offset = 0, cluster_channel = 0} | AECP `REMOVE_AUDIO_MAPPINGS` | IEEE 1722.1-2021 7.4.46; Milan v1.2 5.4.2.28 |
+| 2 | Map the microphone into it: add {3, 0, cluster_offset = 8, 0} | AECP `ADD_AUDIO_MAPPINGS` | IEEE 1722.1-2021 7.4.45; Milan v1.2 5.4.2.27 |
+| 3 | Check it | AECP `GET_AUDIO_MAP` of STREAM_PORT_OUTPUT 3 | IEEE 1722.1-2021 7.4.44; Milan v1.2 5.4.2.26 |
+| 4 | Undo | `REMOVE_AUDIO_MAPPINGS` of {3, 0, 8, 0}, then `ADD_AUDIO_MAPPINGS` of {3, 0, 0, 0} | as above |
+
+Milan v1.2 maps a STREAM_PORT_OUTPUT dynamically (5.3.3.9, 5.3.9.1). A channel no mapping names carries silence (5.3.9.1).
+
+The SK answers `BAD_ARGUMENTS` to a cluster_offset past 8 on port 3, and to 8 on ports 0 to 2.
+
+### Clocking, latency and drift
+
+The mirror of the jack output, on the talker side:
+
+| Item | Design | Source |
+|---|---|---|
+| Capture | the codec's PCM through the ALSA glue, 2 channels S32_LE at 48 kHz; channel 0 (the left ADC) is the microphone | [`alsa_port.h`](../../milan-linux/src/alsa_port.h), [`jack_in.h`](../../milan-linux/src/jack_in.h) |
+| Rate adaptation | the same software converter, in front of the talker; a level servo steers its pitch until 192 frames (`AVB_JACK_QUEUE_NS`, 4 ms) wait for the talker | [`asrc.h`](../../milan-linux/src/asrc.h) `audio_asrc_src_open` |
+| Drift | the pitch settles on the crystal's offset from the media clock, up to ±1000 ppm; no sample dropped or repeated once locked | [`test_jack_in.c`](../../milan-linux/tests/test_jack_in.c) |
+| Latency | the 4 ms queue, the codec's period and the converter's 16 frames, plus the codec's ADC filters (not measured), before the stream's presentation time offset | [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) |
+| Errors | an xrun of the codec's capture is recovered by the glue and counted (`lost`); the microphone primes again. A converter restart rings for about 32 frames | `grep 'jack in' /var/log/messages` |
+
+The microphone is rate-adapted, so it is not bit-exact against the codec's samples: a ramp comes through within ±1 LSB, with no frame skipped or repeated.
+
+### What is tested on a host
+
+| Target | Checks |
+|---|---|
+| `make check-jack-in` | [`test_jack_in.c`](../../milan-linux/tests/test_jack_in.c): a fake codec, slot by slot; priming silence, ±150 ppm followed and locked, a codec xrun and a codec that stops |
+| `make check-sk-jack` | [`run-netns-jack-in.sh`](../../milan-linux/tests/run-netns-jack-in.sh): the default map, `BAD_ARGUMENTS`, silence while unmapped, the microphone's ramp in stream 3 channel 0 within 0.5 s, the crystal's ±150 ppm followed to within 5 ppm, the stream's other channels bit for bit, silence after REMOVE |
+| `make check-alsa-port` | [`test_alsa_port.c`](../../milan-linux/tests/test_alsa_port.c): the glue's start, xrun, suspend and stop policy on alsa-lib's null PCM; no ALSA call outside it |
 
 ## References
 
