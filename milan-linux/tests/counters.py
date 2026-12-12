@@ -104,6 +104,10 @@ peer = aecp.peer
 
 PTO_NS = 50_000_000             # the streams' presentation offset, and milan-mediad's -o
 INTERRUPT_NS = 200_000_000      # milan-mediad's -T
+# milan-mediad's -e: 4 x PTO. The test runs its streams at 50 ms, far above Milan's 2 ms maximum
+# (v1.2 4.4.2.1), for scheduling slack on a test host, so it names the window the default
+# (2.126 ms, the Milan listener buffer) would put those PDUs outside of
+EARLY_NS = 4 * PTO_NS
 TICK_NS = 500_000               # an AAF PDU of 24 frames every 500 us
 CRF_TICKS = 4                   # a CRF PDU every 2 ms (Milan v1.2 Table 7.1: 96 events at 48 kHz)
 AAF_FRAMES = 24
@@ -453,7 +457,7 @@ def main() -> int:
         r = wire.wait(lambda f: peer.is_sub(peer.SUB_ADP, peer.ADP_AVAILABLE)(f), 7.0)
         g.check("ADP: ENTITY_AVAILABLE", r is not None)
         mediad = subprocess.Popen([os.path.join(a.build, "milan-mediad"), "-i", a.dut, "-r", "talker,listener,crf",
-                                   "-S", "0", "-P", "0", "-o", str(PTO_NS), "-Q", "20000000", "-T", str(INTERRUPT_NS),
+                                   "-S", "0", "-P", "0", "-o", str(PTO_NS), "-e", str(EARLY_NS), "-Q", "20000000", "-T", str(INTERRUPT_NS),
                                    "-d", a.shm, "-m", media_name, *(["-x", a.xsk] if a.xsk else [])],
                                   stdout=logs[1], stderr=logs[1])
         time.sleep(1.0)

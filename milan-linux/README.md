@@ -78,6 +78,7 @@ Every stream port's map is dynamic, the outputs' too (Milan v1.2 5.3.3.9): no AU
 | `0015-builder-vendor-prefix` | the builder's hash-derived `entity_model_id` takes its vendor prefix as a parameter, a 24-bit OUI or a 36-bit OUI-36 (`entity.vendor_oui`, up to 6 or 9 digits); undeclared it is the OUI it was, and the board's pinned model ID does not move. milan-fpga's `test_builder.py` gate 8b checks it |
 | `0016-loop-mrp-first` | a host build that defines `CTRL_LOOP_MRP_FIRST`, as milan-ctrld's does, takes the board's traffic order in the control loop (`ctrl_loop.h`, MRP FIRST): each pass serves SRP's MSRP and MVRP records first, in the drain slice the tiers give it, then AECP's and the other ATDECC channels'; an owed MRPDU build is given whole after any pass; MRP's polls run first. An FPGA image cannot define it. `tests/test_loop_order.c` and `tests/run-netns-aecp-mrp-storm.sh` check it (docs/traffic-priority.md) |
 | `0019-adp-announce-at-link-up` | tsn-c-stack's ADP: a LINK_UP sends ENTITY_AVAILABLE at the transition (IEEE 1722.1-2021 Figure 6-3, LINK_STATE_CHANGE) rather than after a 0 to 4 s draw. Both that frame and the startup frame (still after its 0 to 2 s draw, Milan v1.2 5.6.3.5.2) start 13 frames 500 ms apart. When S95avb's start opened the port, milan-bridge.sh passes milan-ctrld `-A`: a link already up when ADP is enabled is then that link-up, announced at once, not a startup. The periodic 5 s + 0 to 4 s schedule then resumes unchanged, and available_index counts every frame (6.2.2.15). The local carrier can rise seconds before the far side passes frames (an inline tap, a media converter), so the far side sees an advertisement within 500 ms of its return for returns up to 6 s late. `tests/test_adp_link_return.c` checks it |
+| `0020-builder-cluster-names` | the builder takes whole AUDIO_CLUSTER object_names from `audio_interface.cluster_names` (`input`, `output`: one name per interface channel, 1 to 64 octets) instead of the role-derived "USB Out 0", and the CRF streams' names from `clocking.crf_sink_name` and `clocking.crf_output.name`. Without the keys the names are as before. The PocketBeagle 2 bridge config names clusters and streams "AVB In 01".."AVB Out 32", as its USB channels are named (docs/usb-names.md) |
 
 `tools/gen-config.sh` generates every file milan-ctrld reads about the entity from it, through milan-fpga's own generators: `entity.conf` (the ADP fields, `adp_entity.py`), `aecp_entity_gen.h` (the AEM image, `aecp_entity.py`), `srp_entity_gen.h` (the shape header, `srp_entity.py`) and `nvm_shape_gen.h` (the store's shape).
 
@@ -181,7 +182,7 @@ Each stream toggles mr from that slot onward, incrementing MEDIA_RESET.
 The new anchor preserves timing within half a frame, or three frames when returning to INTERNAL. Streams and playout continue running.
 * **Reported:** in the media block's `clock` (`clock_source`, `clock_locked`, `clock_rate_ppb`, `clock_restarts`).
 
-  CLOCK_DOMAIN 0's LOCKED and UNLOCKED count it on an input, flexptpd's lock on INTERNAL.
+  CLOCK_DOMAIN 0's LOCKED and UNLOCKED count it on an input; on INTERNAL the domain is always locked.
 
   The slot's PDUs leave in one send: an AF_XDP socket on the class A TX queue with `-x` (zero-copy on the Ethernet Cap kernel), else one `sendmmsg`.
 
@@ -264,7 +265,12 @@ Increases apply before the corresponding licence opens. Decreases wait one secon
   50 us after their time, `_late_max_ns` is the worst delay of the last
   interval, `_late_worst_ns` the worst since the talker started,
   `_late_worst_wake_ns` how late that slot's wake was, and `_late_last_ns`
-  the `CLOCK_MONOTONIC` time the last late slot was sent (0: none); and
+  the `CLOCK_MONOTONIC` time the last late slot was sent (0: none);
+  `_skipped` counts slots never sent because the talker woke too late for
+  them to be played (their sequence numbers are skipped too, with no mr
+  and no tu: time did not move, the talker did; a forward step of gPTP
+  time, which moves gPTP time and not `CLOCK_MONOTONIC`, rebases with mr
+  and tu as a step back does); and
   `milan_stream_output0`, STREAM_OUTPUT 0's Milan counters (Milan v1.2 Table
   5.4), which GET_COUNTERS serves ([AECP-STATUS.md](AECP-STATUS.md)).
 
@@ -308,13 +314,39 @@ The rest of this section describes that servo, which the single-stream listener 
 
 The playout plays what the inputs `milan-ctrld` settled on (ACMP, BIND_RX) wrote into the gadget's playback PCM, so the host records them with `arecord`.
 
-A frame with presentation time *T* must reach the host's USB IN packet at *T*.
+The playout presents a frame with presentation time *T* at *T*: the
+playout thread takes it from the ring at *T* (plus at most the guard,
+`-J`, one frame by default), and from then on the frame is in the USB
+gadget's hands.
+
+The gadget holds it for a fixed time before the host sees it: the IN
+requests already filled (`-R`, `TDM8_REQ_NUMBER` × 125 us, normally
+500 us) and the frames queued beyond them (`-Q`, `AVB_PLAYOUT_QUEUE_NS`,
+normally 500 us). So a frame with presentation time *T* reaches the
+host's USB IN packet at *T* + `-R` + `-Q`, normally *T* + 1 ms.
+
+### The fixed USB latency (for integrators)
+
+* The presentation time is met at the playout, not at the USB host.
+  IEEE 1722-2016 4.3.3 puts the media interface's conversion outside the
+  listener's buffer; the USB leg is that conversion.
+* Every frame reaches the host the same time after its presentation
+  time: `-R` + `-Q`, 1000 us with the defaults. `milan-dp` shows it as
+  `playout_usb_latency_ns`.
+* It is the same at every start, relock and media clock restart. The
+  host model measured it constant within half a USB microframe
+  (±62.5 us), the phase of the 125 us IN packets.
+* The USB port is therefore not sample-aligned with other listeners of
+  the same stream: it is 1 ms later. A host that needs alignment
+  subtracts `playout_usb_latency_ns`.
+* This is why the presentation time offset can go down to the protocol's
+  floor of 0 (Milan v1.2 5.3.7.6, 5.4.2.9): the 1 ms of the gadget is
+  no longer taken from it.
+* The talker side and the CRF input are unchanged.
 
 For a PDU queued at gPTP time t, its first frame leaves near t + (queued frames) / 48 000 + `-R`.
 
-The `-R` term covers filled IN requests: `TDM8_REQ_NUMBER` × 125 us, normally 500 us.
-
-The difference from *T* is the presentation error:
+The difference from *T* + `-R` + `-Q` is the presentation error:
 
 * The first PDU of a stream is placed: silence is queued until the error is
   nought.
@@ -382,6 +414,8 @@ Split-platform boot composes the store, runs its boot, tick and step, then opens
 So a binding, a name, a format or a map is restored before any channel opens, and the listener fast-connects at boot without a controller.
 
 `-N none` keeps the journal in memory for the life of the process.
+
+`-C FILE` (milan-bridge.sh: `/var/lib/milan/cluster-names-<model>`) leaves the 64 AUDIO_CLUSTER names, saved names restored, one a line, after the boot and after each saved name. `tdm8-uac2.sh` names the USB channels from it at the next boot (docs/usb-names.md). `tests/test_cluster_names.c` and `tests/run-netns-cluster-names.sh` check it.
 
 * **Model upgrades:** keep separate model journals for A/B rollback. Init
   canonicalizes the model ID in `-N`; a retained `AVB_JOURNAL` that names an
@@ -710,7 +744,7 @@ It also starts milan-ctrld over a KLJ2 journal file and checks the move to KLJ3.
 
 The DUT's MAC is not the generated image's placeholder, so the board's identity in ENTITY, AVB_INTERFACE and ADP is checked as milan-ctrld writes it at run time.
 
-Last, CLOCK_DOMAIN's LOCKED and UNLOCKED are checked against a flexptpd that stops updating its block, leaves it mid-write, or is replaced by a new block.
+Last, a flexptpd that stops updating its block, leaves it mid-write, or is replaced by a new block expires and restores asCapable, while CLOCK_DOMAIN's LOCKED and UNLOCKED stay put on INTERNAL.
 
 `tests/run-netns-counters.sh` runs both daemons with simulated USB, talker, AAF listener and CRF input roles.
 

@@ -290,7 +290,7 @@ def start(a, dut_mac: bytes):
     c = aecp.Controller(wire, dut_mac, eid, (peer.CONTROLLER,))
     wire.wait(lambda f: peer.is_sub(peer.SUB_ADP, peer.ADP_AVAILABLE)(f), 7.0)
     mediad = subprocess.Popen([os.path.join(a.build, "milan-mediad"), "-i", a.dut, "-r", "talker,crfout,listener,crf",
-                               "-S", "0", "-P", "0", "-o", str(counters.PTO_NS), "-Q", "20000000",
+                               "-S", "0", "-P", "0", "-o", str(counters.PTO_NS), "-e", str(counters.EARLY_NS), "-Q", "20000000",
                                "-T", str(counters.INTERRUPT_NS), "-d", a.shm, "-m", a.media],
                               stdout=logs[1], stderr=logs[1])
     return eid, ptp, wire, c, [ctrld, mediad], logs

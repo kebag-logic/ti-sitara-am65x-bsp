@@ -47,10 +47,10 @@ v1.2 section 5.4:
   ACMP             BIND_RX (CONNECT_RX_COMMAND) on STREAM_INPUT 0 and on
                    STREAM_INPUT 4 (CRF), each probing its talker and settling, seen in
                    the datapath block and in GET_STREAM_INFO, then UNBIND_RX
-  gPTP faults      CLOCK_DOMAIN LOCKED/UNLOCKED against a flexptpd that stops
-                   updating its block, one whose seq stays odd, one replaced by
-                   a new block, live or not: one UNLOCKED when the status
-                   expires, no LOCKED until updates are seen again, one then
+  gPTP faults      a flexptpd that stops updating its block, one whose seq
+                   stays odd, one replaced by a new block, live or not: asCapable
+                   cleared when the status expires and back with updates, while
+                   CLOCK_DOMAIN LOCKED/UNLOCKED never move on INTERNAL
 
 It plays flexptpd (a status block with a grandmaster one step away) and
 milan-mediad (a media block with known counters), as peer.py does.
@@ -233,7 +233,8 @@ class Talker(ctypes.Structure):
                 ("late", ctypes.c_uint64), ("send_errors", ctypes.c_uint64), ("level_target", ctypes.c_int32),
                 ("level_min", ctypes.c_int32), ("level_max", ctypes.c_int32), ("level_avg_milli", ctypes.c_int32),
                 ("late_max_ns", ctypes.c_int32), ("pto_ns", ctypes.c_uint32), ("late_worst_ns", ctypes.c_int32),
-                ("late_worst_wake_ns", ctypes.c_int32), ("late_last_ns", ctypes.c_uint64), ("milan", Counters)]
+                ("late_worst_wake_ns", ctypes.c_int32), ("late_last_ns", ctypes.c_uint64), ("skipped", ctypes.c_uint64),
+                ("milan", Counters)]
 
 
 class Listener(ctypes.Structure):
@@ -274,7 +275,7 @@ class Playout(ctypes.Structure):
     _fields_ = [("active", ctypes.c_uint8), ("locked", ctypes.c_uint8), ("pad", ctypes.c_uint8 * 2),
                 ("pitch", ctypes.c_uint32)] + [(k, ctypes.c_uint64) for k in (
                     "frames", "underruns", "placements", "jumps")] + [(k, ctypes.c_int32) for k in (
-                    "err_min_ns", "err_max_ns", "err_avg_ns", "queue_frames")] + [("in_flight_ns", ctypes.c_int64)]
+                    "err_min_ns", "err_max_ns", "err_avg_ns", "queue_frames")] + [("in_flight_ns", ctypes.c_int64), ("post_ns", ctypes.c_int64)]
 
 
 MAX_AAF = 4  # media.h MILAN_MEDIA_MAX_AAF
@@ -305,7 +306,7 @@ SO0_VALUES = {0: 2, 1: 1, 2: 0, 3: 0, 4: 42}
 
 
 class FakeMedia:
-    """milan-mediad's media block (MED1, version 9) with chosen Milan counters: four AAF outputs and inputs, the
+    """milan-mediad's media block (MED1, version 11) with chosen Milan counters: four AAF outputs and inputs, the
     first of each counted, the CRF input after them, every output at the default presentation time offset."""
 
     def __init__(self, name: str):
@@ -322,7 +323,7 @@ class FakeMedia:
         self.f = open(self.path, "r+b")
         self.map = mmap.mmap(self.f.fileno(), size)
         self.m = Media.from_buffer(self.map)
-        self.m.magic, self.m.version, self.m.writer_pid = 0x3144454D, 9, os.getpid()
+        self.m.magic, self.m.version, self.m.writer_pid = 0x3144454D, 11, os.getpid()
         # the 4x4 + CRF model's media plane: four AAF outputs and inputs, the CRF input after them (index 4)
         self.m.n_talkers, self.m.n_listeners = len(AAF_CHANNELS), len(AAF_CHANNELS)
         self.set(listener=dict(frames_rx=8000, seq_mismatch=2, media_locked=3, media_unlocked=2),
@@ -1244,9 +1245,9 @@ def check_gm_changes(g: peer.Grader, c: Controller, ptp: Flexptpd) -> None:
 
 
 def check_gptp_faults(g: peer.Grader, c: Controller, ptp: Flexptpd) -> None:
-    """CLOCK_DOMAIN LOCKED/UNLOCKED count flexptpd's lock while its status is live (softfab.c poll_gptp): only
-    a change of its block's update count makes the status live, 2 s without one expires it. A stopped,
-    stuck or replaced publisher is one UNLOCKED, and never a LOCKED until updates are seen again."""
+    """On INTERNAL, CLOCK_DOMAIN 0 is always locked (Milan v1.2 5.3.11.2): flexptpd's status (softfab.c poll_gptp),
+    live only while its block's update count moves and expired after 2 s without one, moves asCapable but never
+    LOCKED/UNLOCKED. A stopped, stuck or replaced publisher clears AS_CAPABLE, and updates bring it back."""
     def lock_counts() -> tuple[int, int]:
         v, q = counters(c, D_CLOCK_DOMAIN, 0)
         return (q[0], q[1]) if v == 0x3 else (-1, -1)
@@ -1255,50 +1256,49 @@ def check_gptp_faults(g: peer.Grader, c: Controller, ptp: Flexptpd) -> None:
         r, _ = c.command(GET_AVB_INFO, struct.pack(">HH", D_AVB_INTERFACE, 0))
         return r["payload"][17] if r is not None and r["status"] == SUCCESS else -1
 
+    def steady(what: str) -> None:
+        now = lock_counts()
+        g.check(f"{what}: CLOCK_DOMAIN LOCKED/UNLOCKED unchanged on INTERNAL", now == (locks, unlocks),
+                f"{locks}/{unlocks} -> {now[0]}/{now[1]}")
+
     locks, unlocks = lock_counts()
-    g.check("gPTP live: CLOCK_DOMAIN locked once (LOCKED = UNLOCKED + 1)", locks == unlocks + 1 and locks >= 1,
+    g.check("INTERNAL: CLOCK_DOMAIN locked (LOCKED = UNLOCKED + 1)", locks == unlocks + 1 and locks >= 1,
             f"{locks}/{unlocks}")
     # 1. updates stop, the block stays: three stale periods
     ptp.pause()
     time.sleep(6.5)
-    l1, u1 = lock_counts()
-    g.check("flexptpd stopped, its block left (6.5 s): one UNLOCKED, no LOCKED", (l1, u1) == (locks, unlocks + 1),
-            f"{locks}/{unlocks} -> {l1}/{u1}")
+    steady("flexptpd stopped, its block left (6.5 s)")
     g.check("flexptpd stopped: GET_AVB_INFO no longer AS_CAPABLE (gPTP still enabled)", avb_flags() == 0x2,
             f"flags {avb_flags():#x}")
     ptp.resume()
     time.sleep(1.0)
-    l2, u2 = lock_counts()
-    g.check("flexptpd updating again: one LOCKED", (l2, u2) == (l1 + 1, u1), f"{l1}/{u1} -> {l2}/{u2}")
+    steady("flexptpd updating again")
     g.check("flexptpd updating again: AS_CAPABLE|GPTP_ENABLED", avb_flags() == 0x3, f"flags {avb_flags():#x}")
     time.sleep(2.5)
-    g.check("flexptpd live for 2.5 s more: no transition", lock_counts() == (l2, u2), str(lock_counts()))
+    steady("flexptpd live for 2.5 s more")
     # 2. a writer stuck mid-copy: seq odd, every read refused
     ptp.stick_odd()
     time.sleep(4.5)
-    l3, u3 = lock_counts()
-    g.check("status block seq left odd (4.5 s): one UNLOCKED, no LOCKED", (l3, u3) == (l2, u2 + 1),
-            f"{l2}/{u2} -> {l3}/{u3}")
+    steady("status block seq left odd (4.5 s)")
+    g.check("status block seq left odd: no longer AS_CAPABLE", avb_flags() == 0x2, f"flags {avb_flags():#x}")
     ptp.unstick()
     time.sleep(1.0)
-    l4, u4 = lock_counts()
-    g.check("seq even and updating again: one LOCKED", (l4, u4) == (l3 + 1, u3), f"{l3}/{u3} -> {l4}/{u4}")
+    steady("seq even and updating again")
+    g.check("seq even and updating again: AS_CAPABLE|GPTP_ENABLED", avb_flags() == 0x3, f"flags {avb_flags():#x}")
     # 3. a new flexptpd's block replaces the old under its name, and updates
     ptp.replace(live=True)
     time.sleep(4.5)
-    l5, u5 = lock_counts()
-    g.check("a new, updating block under the name (4.5 s): the old one expires, the new one locks, once each",
-            (l5, u5) == (l4 + 1, u4 + 1), f"{l4}/{u4} -> {l5}/{u5}")
+    steady("a new, updating block under the name (4.5 s)")
+    g.check("a new, updating block: AS_CAPABLE|GPTP_ENABLED", avb_flags() == 0x3, f"flags {avb_flags():#x}")
     # 4. a block that replaces it and never updates: not evidence of a live flexptpd
     ptp.replace(live=False)
     time.sleep(6.5)
-    l6, u6 = lock_counts()
-    g.check("a new block that never updates (6.5 s): one UNLOCKED, no LOCKED from reading it",
-            (l6, u6) == (l5, u5 + 1), f"{l5}/{u5} -> {l6}/{u6}")
+    steady("a new block that never updates (6.5 s)")
+    g.check("a new block that never updates: no longer AS_CAPABLE", avb_flags() == 0x2, f"flags {avb_flags():#x}")
     ptp.resume()
     time.sleep(1.0)
-    l7, u7 = lock_counts()
-    g.check("that block updating: one LOCKED", (l7, u7) == (l6 + 1, u6), f"{l6}/{u6} -> {l7}/{u7}")
+    steady("that block updating")
+    g.check("that block updating: AS_CAPABLE|GPTP_ENABLED", avb_flags() == 0x3, f"flags {avb_flags():#x}")
 
 
 def unbind(g: peer.Grader, wire: peer.Wire, eid: int, luid: int, tuid: int) -> None:

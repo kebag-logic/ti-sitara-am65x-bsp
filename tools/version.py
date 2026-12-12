@@ -6,14 +6,21 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\n?\Z")
+# MAJOR.MINOR.PATCH, optionally a release candidate -rcN (4.0.2-rc0 comes before 4.0.2, after 4.0.1)
+SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-rc(0|[1-9][0-9]*))?\n?\Z")
+
+
+def key(value):
+    """Order versions: by MAJOR.MINOR.PATCH, a release candidate before its release."""
+    m = SEMVER.fullmatch(value)
+    return (int(m[1]), int(m[2]), int(m[3]), float('inf') if m[4] is None else int(m[4]))
 
 
 def version(root=ROOT):
     value = (root / "VERSION").read_text()
     if not SEMVER.fullmatch(value):
-        raise ValueError("VERSION must contain MAJOR.MINOR.PATCH without leading zeros")
-    major, minor, patch = map(int, value.split('.'))
+        raise ValueError("VERSION must contain MAJOR.MINOR.PATCH[-rcN] without leading zeros")
+    major, minor, patch = key(value)[:3]
     # From 4.0.0 the USB bcdDevice packs MAJOR, MINOR and PATCH as 0xAMPP (usb-bcd-device, docs/versioning.md)
     if major >= 4 and (major > 9 or minor > 9 or patch > 99):
         raise ValueError("From 4.0.0 VERSION must fit bcdDevice 0xAMPP: MAJOR <= 9, MINOR <= 9, PATCH <= 99")
@@ -50,7 +57,7 @@ def check(base, root=ROOT, target=None, manifest=None, artifact=None):
         if not SEMVER.fullmatch(old):
             raise ValueError("Base VERSION is invalid")
         if any(not name.startswith("docs/") for name in changed):
-            if tuple(map(int, current.split('.'))) <= tuple(map(int, old.split('.'))):
+            if key(current) <= key(old):
                 raise ValueError("Changes outside docs/ require VERSION above the base")
     if target:
         if (target / "etc/bsp-version").read_text().strip() != current:

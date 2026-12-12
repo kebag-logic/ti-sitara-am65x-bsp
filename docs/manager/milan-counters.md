@@ -9,7 +9,7 @@ A controller app reads them with the GET_COUNTERS command.
 | Counters | Controller app | On the board |
 |---|---|---|
 | Network interface: link and grandmaster | yes | no |
-| Clock domain: lock | yes | `milan-dp -g`, field `locked` |
+| Clock domain: lock | yes | `milan-dp`, field `clock_locked` |
 | Stream inputs and outputs | yes | `milan-dp`, `milan_stream_input<k>` and `milan_stream_output<k>` lines |
 
 Sources: [AECP status](../../milan-linux/AECP-STATUS.md), [milan-dp source](../../milan-linux/src/milan_dp.c#L270).
@@ -24,9 +24,9 @@ Sources: [AECP status](../../milan-linux/AECP-STATUS.md), [milan-dp source](../.
 | `LOCKED` | times the media clock became locked | equal to `UNLOCKED`, or one more | | |
 | `UNLOCKED` | times the media clock lost lock | still in service | grows: clock problems | developer |
 
-A grandmaster change gives one `UNLOCKED`, then one `LOCKED`.
+With the internal clock source the domain is always locked, the device making that clock itself: from the start `LOCKED` is `1` and `UNLOCKED` `0`.
 
-That pair is expected.
+Switching to a stream's clock and back can add one `UNLOCKED`, then one `LOCKED`. That pair is expected.
 
 ## Stream inputs
 

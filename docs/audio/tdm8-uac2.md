@@ -709,3 +709,47 @@ There, a UAC2 interface is plugged into a **Type-A host** port and driven by `sn
 They can coexist — nothing here touches `eth1`, the CBS shaper or gPTP.
 
 Once TDM8 works, its eight channels can feed PipeWire/`module-avb` instead of, or alongside, the gadget. This changes only the bridge layer, not kernel or device tree.
+
+---
+
+## 11. iPhone and iPad (USB profile)
+
+`tdm8-uac2.sh` builds the same descriptors for every host unless the owner
+selects a USB profile. On the USB-to-Milan bridge the setting goes in
+`/data/etc/avb/local.env`, which `uac2-milan.env` reads last, and takes effect
+at the next boot (or the next `gadget-up`):
+
+```sh
+TDM8_USB_PROFILE=ios
+```
+
+An iPhone 17 (USB-C) powers the board, accepts the configuration and offers its
+32 board-to-host channels as an input, but offered no output. The `ios` profile
+changes only the host-to-board side:
+
+| Variable | Default | `ios` | Effect |
+|---|---|---|---|
+| `TDM8_OUT_CHMASK` | *(empty)* | `0x3` | the first host-to-board channels get spatial locations (front left/right); channels 3-32 keep none. `bmChannelConfig` of the USB streaming input terminal and the OUT AS header |
+| `TDM8_CLK_SET_CUR` | `no` | `yes` | f_uac2 accepts a host's SET_CUR of the fixed 48 kHz clock instead of stalling it (upstream f_uac2 always accepted it) |
+
+Both need `res/tdm8-pb2/uac2-patches/0009`; on a kernel without it the script
+warns and builds the default descriptors. An owner setting wins over the
+profile (`TDM8_OUT_CHMASK=` in `local.env` turns the mask off again).
+
+With the profile, host-to-board channels 1 and 2 are named by their location
+(front left, front right) and channels 3-32 keep their names, "AVB Out 03" to
+"AVB Out 32" ([usb-names.md](../usb-names.md)): f_uac2 takes names only for
+the channels without a location.
+
+Bisection knobs, valid with or without a profile:
+
+| Variable | Default | Values |
+|---|---|---|
+| `TDM8_OUT_SYNC` | `async` | `adaptive` drops the explicit feedback endpoint: the host's clock leads, so the media plane drifts against Milan; for diagnosis only |
+| `TDM8_OUT_TERMINAL_TYPE` | *(f_uac2: Speaker `0x0301`)* | e.g. `0x0302` Headphones, `0x0603` Line connector |
+| `TDM8_MAX_POWER_MA` | `250` | `bMaxPower` in mA (at most 500) |
+| `TDM8_SELF_POWERED` | `no` | `yes` sets the self-powered bit, for a board with its own supply |
+
+Apart from the stream, terminal and channel names ([usb-names.md](../usb-names.md)),
+the default profile's descriptors are those of v4.0.1. The `ios` profile
+has not yet been run against Windows, Linux or macOS hosts.

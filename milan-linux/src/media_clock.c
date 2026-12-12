@@ -15,11 +15,14 @@
 // to be good to a few ppm even from stamps with tens of nanoseconds of jitter
 #define MIN_RUN_SAMPLES 9600u
 
-void media_ref_point(struct media_ref *r, bool new_run, bool locked, int64_t ts, uint64_t samples)
+// mr: the new run starts at a toggled mr, a media clock restart of the input's
+// talker, which the board's timeline must not hold over (media_clock_follow)
+static void ref_point(struct media_ref *r, bool new_run, bool mr, bool locked, int64_t ts, uint64_t samples)
 {
 	shmblk_begin(r);
 	if (new_run) {
 		r->run++;
+		r->mr += mr;
 		r->first_ts = ts;
 		samples = 0;
 	}
@@ -27,6 +30,11 @@ void media_ref_point(struct media_ref *r, bool new_run, bool locked, int64_t ts,
 	r->last_ts = ts;
 	r->samples = samples;
 	shmblk_end(r);
+}
+
+void media_ref_point(struct media_ref *r, bool new_run, bool locked, int64_t ts, uint64_t samples)
+{
+	ref_point(r, new_run, false, locked, ts, samples);
 }
 
 void media_ref_unlock(struct media_ref *r)
@@ -75,7 +83,7 @@ void media_track_pdu(struct media_track *t, struct media_ref *r, bool restart, u
 	}
 	// the first stamp, a restart, or a stamp off the run's line: a new run from it
 	*t = (struct media_track){.have = true, .seq = seq, .ts = ts};
-	media_ref_point(r, true, false, ts, 0);
+	ref_point(r, true, restart, false, ts, 0);
 }
 
 void media_clock_init(struct media_clock *mc)
@@ -158,6 +166,7 @@ static void anchor_input(struct media_clock *next, const struct media_clock *old
 	next->anchor_ts = v->last_ts + llround((double)(p - (int64_t)v->samples) * period);
 	next->period_ns = period;
 	next->run = v->run;
+	next->ref_mr = v->mr;
 	next->ref_source = (uint16_t)source;
 	next->following = 1;
 }
@@ -169,6 +178,24 @@ static void track(struct media_clock *next, const struct media_ref *v)
 	next->anchor_p = (int64_t)v->samples;
 	next->anchor_ts = v->last_ts;
 	next->period_ns = (double)(v->last_ts - v->first_ts) / (double)v->samples;
+}
+
+// A new run of the AAF clock source, back within its holdover: whether it lies
+// on the held timeline (media_clock.h), next anchored on it by anchor_input.
+// The held timeline put frame anchor_f at time_of(old, anchor_f); the new run's
+// sample nearest it is next->anchor_ts. If they are within MEDIA_TRACK_TOL_NS,
+// at a period within 1 000 ppm of the held one, the input's talker kept its
+// media clock across the gap and the re-anchoring moves the timeline less than
+// a tracking step does: no restart to signal.
+static bool resumes(const struct media_clock *old, const struct media_clock *next, const struct media_ref *v,
+		    int64_t now)
+{
+	if (next->source < MEDIA_CLOCK_AAF0 || !old->following || !old->lost || old->ref_source != next->source ||
+	    v->mr != old->ref_mr || now - old->lost_at >= MEDIA_CLOCK_LOSS_NS + MEDIA_CLOCK_HOLDOVER_NS) {
+		return false;
+	}
+	double phase = (double)(next->anchor_ts - media_clock_time_of(old, next->anchor_f));
+	return fabs(phase) <= MEDIA_TRACK_TOL_NS && fabs(next->period_ns / old->period_ns - 1.0) <= 1e-3;
 }
 
 static void publish(struct media_clock *mc, const struct media_clock *next)
@@ -201,19 +228,23 @@ void media_clock_follow(struct media_clock *mc, unsigned source, const struct me
 		restart = !mc->following || mc->ref_source != source || v.run != mc->run;
 		if (restart) {
 			anchor_input(&next, mc, &v, source, now);
+			restart = !resumes(mc, &next, &v, now);
 		} else {
 			track(&next, &v);
 		}
 		next.locked = 1;
+		next.lost = 0;
 	} else {
 		// holding over at the last period, or still on the grid: not locked to the source set
 		next.locked = 0;
 		// a followed reference lost for longer than a new run takes to be followed: the
-		// holdover is a restart, once (media_clock.h)
+		// holdover is a restart, once (media_clock.h); an AAF clock source is held
+		// over for MEDIA_CLOCK_HOLDOVER_NS first, for it to come back on the timeline
+		int64_t hold = MEDIA_CLOCK_LOSS_NS + (source >= MEDIA_CLOCK_AAF0 ? MEDIA_CLOCK_HOLDOVER_NS : 0);
 		if (mc->following && mc->locked) {
 			next.lost = 1;
 			next.lost_at = now;
-		} else if (mc->following && mc->lost && now - mc->lost_at >= MEDIA_CLOCK_LOSS_NS) {
+		} else if (mc->following && mc->lost && now - mc->lost_at >= hold) {
 			next.lost = 0;
 			restart = true;
 		}
