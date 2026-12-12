@@ -114,6 +114,25 @@ if [ -n "$nosrc" ]; then
 	exit 1
 fi
 
+# OpenSSL 4 removed the ENGINE API, which U-Boot's host tools still call
+# (lib/rsa/rsa-sign.c, up to at least v2026.04): mkimage and dumpimage fail
+# to link with "undefined reference to ENGINE_*". U-Boot takes its OpenSSL
+# flags from pkg-config, so point it at an OpenSSL 3 (Arch: openssl-3).
+if pkg-config --atleast-version=4 libcrypto 2>/dev/null; then
+	ossl3=""
+	for d in /usr/lib/openssl-3/pkgconfig /usr/lib64/openssl-3/pkgconfig; do
+		[ -f "$d/libcrypto.pc" ] && { ossl3=$d; break; }
+	done
+	if [ -z "$ossl3" ]; then
+		set +x
+		echo "build.sh: OpenSSL $(pkg-config --modversion libcrypto) has no ENGINE API;" >&2
+		echo "  U-Boot's tools need OpenSSL 3: install it (Arch: pacman -S openssl-3)" >&2
+		echo "  or set PKG_CONFIG_PATH to its pkgconfig directory" >&2
+		exit 1
+	fi
+	export PKG_CONFIG_PATH="$ossl3${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+fi
+
 cd "$TFA_PATH" || exit 1
 #Prepare the A53 to be woken-up
 make CROSS_COMPILE=$CC64 ARCH=aarch64 PLAT=k3 SPD=opteed TARGET_BOARD=$TFA_BOARD EARLY_CONSOLE=1 LOG_LEVEL=50

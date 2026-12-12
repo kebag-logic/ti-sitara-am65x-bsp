@@ -6,6 +6,9 @@
 # BeagleBoard's U-Boot fork, cloned by fetch.sh; only PocketBeagle 2 uses it,
 # because mainline has no board support for it yet (README.tdm8-pb2.md 5.1)
 /u-boot-pb/
+# Tools fetch.sh clones next to this script
+/k3-image-gen/
+/snagboot/
 
 # Kernel module staging + large generated/backup artifacts
 /.kstage/

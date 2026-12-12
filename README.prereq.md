@@ -45,7 +45,9 @@ sudo pacman -S --needed squashfs-tools
 # bootloaders (build.sh) ;  the 32-bit R5/OP-TEE half
 #   arm-none-linux-gnueabihf- is not in the Arch repos; use the Arm GNU toolchain
 #   tarball from developer.arm.com and put its bin/ on PATH, or AUR arm-linux-gnueabihf-gcc
-sudo pacman -S --needed swig yamllint python-jsonschema gnutls
+sudo pacman -S --needed swig yamllint python-jsonschema gnutls openssl-3
+#   openssl-3: OpenSSL 4 dropped the ENGINE API that U-Boot's mkimage links;
+#   build.sh points pkg-config at /usr/lib/openssl-3 when the default is 4.
 #   yamllint is the Arch package name - there is no python-yamllint. binman's
 #   ti-board-config entry type imports it, and every K3 tiboot3.bin needs that
 #   entry type, so without it the build stops at "BINMAN .binman_stamp" with
