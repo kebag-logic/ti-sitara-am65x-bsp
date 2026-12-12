@@ -17,7 +17,7 @@ SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
 LNX_FW_REPO=https://github.com/TexasInstruments/ti-linux-firmware.git
 OPTEE_REPO=https://github.com/OP-TEE/optee_os/
-UBOOT_REPO=https://source.denx.de/u-boot/u-boot.git
+UBOOT_REPO=https://git.u-boot-project.org/u-boot/u-boot.git
 UBOOT_TAG=v2026.04
 UBOOT_PB_REPO=https://openbeagle.org/beagleboard/u-boot.git
 UBOOT_PB_BRANCH=v2025.04-rc4-pocketbeagle2
@@ -53,14 +53,27 @@ clone() {
 	git clone "$@" "$dir" || { failed="$failed $dir"; return 1; }
 }
 
+# pin DIR TAG: warn when a checkout is not at its pinned tag, as one left as it
+# is may be; nothing is checked out, build.sh builds whatever is there
+pin() {
+	local at
+	[ -e "$1/.git" ] || return 0
+	at=$(git -C "$1" describe --tags 2>/dev/null)
+	if [ "$at" != "$2" ]; then
+		echo "fetch.sh: warning: $1 is at ${at:-an untagged commit}, not the pinned $2" >&2
+	fi
+}
+
 clone "$LNX_FW_PATH" "$LNX_FW_REPO"
 clone "$OPTEE_PATH" "$OPTEE_REPO"
 # Mainline U-Boot: SK-AM62B (am62x_evm_*) builds from it as is; the MYIR board
 # port is a local branch on top of the same tag (README.uboot.md).
 clone "$UBOOT_PATH" --depth 1 -b "$UBOOT_TAG" "$UBOOT_REPO"
+pin "$UBOOT_PATH" "$UBOOT_TAG"
 # PocketBeagle 2's U-Boot: BeagleBoard's fork, not in mainline at this tag.
 clone "$UBOOT_PB_PATH" -b "$UBOOT_PB_BRANCH" "$UBOOT_PB_REPO"
 clone "$TFA_PATH" -b "$TFA_TAG" "$TFA_REPO"
+pin "$TFA_PATH" "$TFA_TAG"
 clone "$K3_IMG_GEN_PATH" "$K3_IMG_GEN_REPO"
 clone "$SNAGBOOT_PATH" "$SNAGBOOT_REPO"
 # Buildroot at the pinned revision (buildroot.pin), not a branch head: the
@@ -68,9 +81,13 @@ clone "$SNAGBOOT_PATH" "$SNAGBOOT_REPO"
 . "$SCRIPT_DIR/buildroot.pin"
 if [ -e "$BUILDROOT_PATH/.git" ]; then
 	echo "fetch.sh: $BUILDROOT_PATH exists, left as it is (pin: $BUILDROOT_REV)"
-else
-	clone "$BUILDROOT_PATH" -b "$BUILDROOT_BRANCH" "$BUILDROOT_REPO" &&
-		git -C "$BUILDROOT_PATH" checkout --detach "$BUILDROOT_REV" ||
+	if [ "$(git -C "$BUILDROOT_PATH" rev-parse HEAD)" != \
+	     "$(git -C "$BUILDROOT_PATH" rev-parse -q --verify "$BUILDROOT_REV^{commit}")" ]; then
+		echo "fetch.sh: warning: $BUILDROOT_PATH is not at the pinned $BUILDROOT_REV" >&2
+	fi
+# clone() names the path in $failed itself when the clone fails
+elif clone "$BUILDROOT_PATH" -b "$BUILDROOT_BRANCH" "$BUILDROOT_REPO"; then
+	git -C "$BUILDROOT_PATH" checkout --detach "$BUILDROOT_REV" ||
 		failed="$failed $BUILDROOT_PATH@$BUILDROOT_REV"
 fi
 
