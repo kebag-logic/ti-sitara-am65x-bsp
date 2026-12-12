@@ -177,7 +177,8 @@ static bool take(struct playout *p, int64_t from, int64_t to, struct milan_media
 {
 	const unsigned ch = p->cfg.channels;
 	struct audio_sink *snk = p->cfg.snk;
-	static int32_t buf[CHUNK * PLAYOUT_MAX_CHANNELS];
+	// one per writer thread: milan-mediad runs a second playout for the jack
+	static _Thread_local int32_t buf[CHUNK * PLAYOUT_MAX_CHANNELS];
 	bool ok = true;
 	while (from < to) {
 		unsigned missing[MILAN_MEDIA_MAX_AAF] = {0};

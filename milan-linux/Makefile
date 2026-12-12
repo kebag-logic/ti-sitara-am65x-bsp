@@ -79,7 +79,7 @@ CTRLD_SRCS := src/identify.c src/identify_button.c src/milan_ctrld.c src/usb_con
 	src/cluster_names.c
 CTRLD_OBJS := $(addprefix $(O)/,$(notdir $(CTRLD_SRCS:.c=.o)))
 MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/servo.c src/talker_fifo.c src/cushion.c \
-	src/gptp_time.c src/audio_alsa.c src/audio_sim.c src/datapath.c src/media.c src/shmblk.c src/media_clock.c
+	src/gptp_time.c src/audio_alsa.c src/audio_sim.c src/asrc.c src/datapath.c src/media.c src/shmblk.c src/media_clock.c
 MEDIAD_OBJS := $(addprefix $(O)/,$(notdir $(MEDIAD_SRCS:.c=.o)))
 DP_OBJS := $(addprefix $(O)/,milan_dp.o datapath.o media.o shmblk.o gptp_shm.o)
 
@@ -244,6 +244,23 @@ $(O)/test_binding_log: config/nvm_shape_gen.h tests/test_binding_log.c src/bindi
 $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c src/servo.h src/talker_fifo.c src/talker_fifo.h
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_cushion.c src/cushion.c src/servo.c src/talker_fifo.c -lm
+
+# the SK-AM62B-P1's headphone jack (config/sk-am62b): its model built into
+# $(O)/sk, its cluster names, maps and drift on two bridges (run-netns-jack.sh)
+.PHONY: check-sk-jack
+check: check-sk-jack
+check-sk-jack:
+	$(MAKE) CFG=config/sk-am62b O=$(O)/sk all
+	tests/run-netns-jack.sh $(O)/sk
+
+# the headphone jack's rate converter (asrc.h) on a fake codec: its rate, response, delay and errors
+.PHONY: check-asrc
+check: check-asrc
+check-asrc: $(O)/test_asrc
+	$(O)/test_asrc
+$(O)/test_asrc: tests/test_asrc.c src/asrc.c src/asrc.h src/audio_src.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_asrc.c src/asrc.c -lm
 
 $(O)/test_audio_sim: tests/test_audio_sim.c src/audio_sim.c src/audio_src.h src/gptp_time.h
 	@mkdir -p $(O)
