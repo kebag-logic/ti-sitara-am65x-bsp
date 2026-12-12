@@ -1,5 +1,25 @@
 # Changelog
 
+## 4.0.2-rc1
+
+Release candidate for testing, not qualified.
+
+- Fixes 4.0.2-rc0, which never appeared on USB and went back to the previous slot after three boots: the board's shell wrote the USB channel names one line at a time, the kernel kept only the last one, and the USB gadget was not built.
+- The talker again sends a slot that woke late while it can still be presented (125 us before its presentation time); 4.0.2-rc0 dropped such slots below half the PTO. A forward gPTP step counts as one only past 50 ms, as in 4.0.1; a smaller apparent jump is a late wake.
+
+## 4.0.2-rc0
+
+Release candidate for testing, not qualified.
+
+- Listeners play each sample at its AVTP presentation time; the USB leg follows at a constant 1 ms, the same across starts and relocks.
+- Listeners accept AAF frames up to 2.126 ms early (Milan 4.4.2.1); a frame that arrives after the playout lead counts as LATE_TIMESTAMP.
+- An AAF media clock source that pauses for up to 5 s is held; its return continues on the held timeline without a restart.
+- The talker skips the slots it can no longer deliver in time after a late wake, instead of falling behind; a forward gPTP step is told apart from a stall.
+- CLOCK_DOMAIN 0 stays LOCKED on its INTERNAL source; it no longer flaps between LOCKED and UNLOCKED (Milan v1.2 5.3.11.2).
+- USB audio names follow the AVDECC names: the streams are "AVB In" and "AVB Out", the channels "AVB In 01".."AVB In 32" and "AVB Out 01".."AVB Out 32", and hosts no longer show "Playback Inactive" / "Capture Inactive". A controller's rename of a channel reaches USB at the next boot ([docs/usb-names.md](docs/usb-names.md)).
+- New optional USB profile for iPhone and iPad hosts: `TDM8_USB_PROFILE=ios` in `/data/etc/avb/local.env`. It gives the first two computer-to-network channels front left/right; apart from that and the names above, the default USB descriptors are those of 4.0.1.
+- VERSION accepts a release-candidate suffix `-rcN`. Hosts see USB device revision 40.02 (`0x4002`).
+
 ## 4.0.1
 
 - Boot falls back to slot A only after one retry of the environment read; a pending update into B is kept.

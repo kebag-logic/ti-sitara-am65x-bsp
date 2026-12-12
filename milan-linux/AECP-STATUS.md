@@ -83,7 +83,7 @@ The face's windows are answered by `src/aecp_far.c` from what the board has:
 | SET_STREAM_INFO | an output's presentation time offset, saved, published to the talker for its next stream (5.4.2.9) |
 | GET_AVB_INFO | flexptpd: grandmaster, mean link delay, asCapable, gPTP enabled; SRP_ENABLED while SRP runs; SR class A on the Domain SRP declares. Notified when any of them changes (Milan v1.2 5.4.5.2, Table 5.22): the grandmaster, asCapable, the link delay (flexptpd moves it by a nanosecond now and then, at most once per Pdelay exchange, 1 s) and the SR class A priority and VLAN ID of an adopted Domain |
 | GET_AS_PATH | flexptpd's path trace (status block layout 3, or an earlier flexptpd's layout 2): the grandmaster first, then each time-aware system on the way, the board last, up to 63 entries; notified when it moves. From a flexptpd of layout 1, or a trace too long to carry, only the board as grandmaster or a grandmaster directly attached. While flexptpd's port has selected no grandmaster (down, not asCapable, or listening), the board alone, its own grandmaster (IEEE 802.1AS-2020 10.3.13.2.1, 10.3.13.2.4 h)) |
-| GET_COUNTERS | AVB_INTERFACE LINK_UP, LINK_DOWN, GPTP_GM_CHANGED (each change of the grandmaster flexptpd reports; a restart of flexptpd with the same one is none), each change notified; CLOCK_DOMAIN LOCKED, UNLOCKED (on INTERNAL flexptpd's lock, while its status is live; on a media clock input milan-mediad's media clock locked to it); every STREAM_INPUT and STREAM_OUTPUT from the counters milan-mediad keeps for it (below) |
+| GET_COUNTERS | AVB_INTERFACE LINK_UP, LINK_DOWN, GPTP_GM_CHANGED (each change of the grandmaster flexptpd reports; a restart of flexptpd with the same one is none), each change notified; CLOCK_DOMAIN LOCKED, UNLOCKED (INTERNAL always locked, the device generating that media clock itself; on a media clock input milan-mediad's media clock locked to it); every STREAM_INPUT and STREAM_OUTPUT from the counters milan-mediad keeps for it (below) |
 | ADD/REMOVE_AUDIO_MAPPINGS | taken on either port type once milan-mediad routes that direction by the maps, also on a streaming output (GET_MILAN_INFO TALKER_DYNAMIC_MAPPINGS_WHILE_RUNNING); NOT_SUPPORTED before |
 | F_COMMIT (settings) | acknowledged at once, its clock source, input formats and output offsets published in the datapath block |
 
@@ -155,11 +155,13 @@ It also queues binding bursts while both daemons are held, then sends GET_COUNTE
 
 `tests/run-netns-rxfail.sh` makes each setup step fail in each input.
 
-CLOCK_DOMAIN LOCKED and UNLOCKED follow flexptpd's lock while its status block is live: its update count must be seen to move.
+On INTERNAL, CLOCK_DOMAIN 0 is always locked (Milan v1.2 5.3.11.2 leaves "locked" to the manufacturer): LOCKED 1 and UNLOCKED 0 from the start, and switching to INTERNAL from an unlocked input is one LOCKED. flexptpd's lock and status do not move them.
+
+flexptpd's status is live only while its update count is seen to move.
 
 Two seconds without updates expires the status, whether flexptpd stopped, became stuck mid-write, or stopped updating.
 
-Expiry records one UNLOCKED and clears asCapable. LOCKED requires resumed updates.
+Expiry clears asCapable, the link delay and the path. They come back when updates resume.
 
 **Milan v1.3.** It is not among the specifications here.
 

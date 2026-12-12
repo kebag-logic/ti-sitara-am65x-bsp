@@ -31,7 +31,7 @@
 # "status" logs both daemons' state to syslog (SIGUSR1) and prints the
 # datapath and media blocks (milan-dp).
 #
-# usage: milan-bridge.sh {start|stop|restart|status|journal-path}
+# usage: milan-bridge.sh {start|stop|restart|status|journal-path|cluster-names-path}
 
 ENV_FILE=${AVB_ENV:-/etc/avb/avb.env}
 if [ -r "$ENV_FILE" ]; then . "$ENV_FILE"; fi
@@ -48,6 +48,8 @@ USBCH=${AVB_USB_CHANNELS:-8}
 TCH=${AVB_TALKER_CHANNELS:-$USBCH}
 LCH=${AVB_LISTENER_CHANNELS:-$USBCH}
 QUEUE=${AVB_PLAYOUT_QUEUE_NS:-500000}
+# no input writes a frame the playout takes within this; 20833 is one frame
+GUARD=${AVB_PLAYOUT_GUARD_NS:-20833}
 XSK=${AVB_XSK-3,2}
 ENTITY=${AVB_ENTITY_CONF:-/etc/milan/entity.conf}
 PTO=${AVB_PTO_NS:-2000000}
@@ -79,6 +81,10 @@ journal-*.bin)
 		esac ;;
 	esac ;;
 esac
+# The AUDIO_CLUSTERs' names, controller renames included, for the USB gadget's
+# channel names at the next boot (tdm8-uac2.sh, docs/usb-names.md): per model,
+# as the journal is. "none" writes no file.
+CLUSTER_NAMES=${AVB_CLUSTER_NAMES:-/var/lib/milan/cluster-names-${MODEL:-unknown}}
 RUN=${AVB_RUN_DIR:-/run/avb}
 # the board's cgroup helper (avb-cgroup.sh on the PocketBeagle 2): the daemons
 # start outside a login's cgroup, wherever start was typed
@@ -188,6 +194,7 @@ start() {
 		-e "$ENTITY" \
 		-V "$VID" \
 		-N "$JOURNAL" \
+		-C "$CLUSTER_NAMES" \
 		-F "$firmware" \
 		-S "$SERIAL" \
 		$nosrp \
@@ -220,6 +227,7 @@ start() {
 		-M "$LEVEL_MAX" \
 		-R "$INFLIGHT" \
 		-Q "$QUEUE" \
+		-J "$GUARD" \
 		-P "$MPRIO" \
 		-a "$CPU" \
 		-b "$RXCPU" \
@@ -264,5 +272,6 @@ stop)    stop ;;
 restart) stop; start ;;
 status)  status ;;
 journal-path) printf '%s\n' "$JOURNAL" ;;
-*) echo "usage: $0 {start|stop|restart|status|journal-path}" >&2; exit 1 ;;
+cluster-names-path) printf '%s\n' "$CLUSTER_NAMES" ;;
+*) echo "usage: $0 {start|stop|restart|status|journal-path|cluster-names-path}" >&2; exit 1 ;;
 esac

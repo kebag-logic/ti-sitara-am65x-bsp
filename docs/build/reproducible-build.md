@@ -101,7 +101,7 @@ N=$(python3 -c "import struct,sys;f=open(sys.argv[1],'rb');f.seek(40);print((str
 
 The squashfs superblock stores `bytes_used` at offset 40 ([squashfs format](https://dr-emann.github.io/squashfs/squashfs.html#_the_superblock)).
 
-`rauc info --keyring=CERT bosphorus-X.Y.Z.raucb` then checks the signature. A different signing key changes only the bytes after `N`.
+`rauc info` with the signing certificate as its keyring checks the signature of `bosphorus-X.Y.Z.raucb`. A different signing key changes only the bytes after `N`.
 
 ## References
 

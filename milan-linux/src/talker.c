@@ -29,8 +29,10 @@
 #define DP_SLOTS 80u                    // the datapath block is read every 10 ms, and at its updates
 #define IDLE_SLOTS 80u                  // 10 ms without a frame: the host stopped
 #define PRIME_WAIT_NS 20000000          // a start waits this long for the first frames
-#define RESTART_LATE_NS 50000000        // this far behind its slots, rebase the active streams
+#define RESTART_LATE_NS 50000000        // no stream active: this far behind its slots, skip to the current one
 #define RESTART_EARLY_NS 50000000       // this far ahead too: the time base jumped back
+#define SKIP_MARGIN_NS 125000          // a late slot is sent if it can arrive this long before its presentation time
+#define STEP_NS RESTART_LATE_NS         // gPTP time ran this far ahead of the monotonic clock between wakes: it stepped forward
 #define MAX_CHANNELS 64u
 #define MAX_FRAMES 64u
 #define MAX_PDUS (MILAN_MEDIA_MAX_AAF + 1u)
@@ -403,7 +405,9 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 	uint64_t late_last = 0;
 	uint64_t overruns = 0, late = 0;
 	long pitch = 1000000;
-	int64_t last_send = 0;          // when the last slot's PDUs were sent, on the monotonic clock
+	int64_t pace_mark = 0;          // when the last slot's PDUs could go, on the monotonic clock
+	uint64_t skipped = 0;           // slots not sent, owed after a wake too late for them
+	int64_t prev_gptp = 0, prev_mono = 0; // the last wake, on gPTP time and on the monotonic clock
 
 	for (uint64_t k = 0; !atomic_load(&tk->stop); ++k, f += MEDIA_CLOCK_SLOT_FRAMES) {
 		// the slot's time on the media clock; a new epoch of it is a media clock
@@ -421,16 +425,31 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		int64_t t = media_clock_time_of(mc, f);
 
 		// the slot's PDUs go lead_ns before its time, so a wake up to that late
-		// still sends them by it. A gPTP step or a long scheduling delay
-		// rebases the next slot, retaining the licensed streams and counters.
+		// still sends them by it. A gPTP step rebases the next slot, retaining
+		// the licensed streams and counters.
 		int64_t ahead = gptp_sleep_until(c->clk, t - c->lead_ns);
 		// the sleep never ends before its time, but when gPTP time went back
 		// past the whole wait: a step, as above
-		int64_t woke = gptp_now(c->clk) - (t - c->lead_ns);
-		if (ahead > RESTART_EARLY_NS || woke < 0 || woke > c->lead_ns + RESTART_LATE_NS) {
+		int64_t now_gptp = gptp_now(c->clk), now_mono = milan_mono_ns();
+		int64_t woke = now_gptp - (t - c->lead_ns);
+		// A late wake is the talker's (stopped or not scheduled: both clocks
+		// moved, the skip below) or a forward step of gPTP time (it moved
+		// further than the monotonic clock, beyond any rate difference). A
+		// step past STEP_NS is a jump of the time base, as a step back is
+		// (v4.0.1 rebased past the same 50 ms); a smaller one is a late wake
+		// like any other. The two clocks are read one after the other, so a
+		// thread preempted between the reads sees them apart by as long as
+		// it was off its core (2.5 ms on the host model): no step either
+		int64_t mono_adv = now_mono - prev_mono;
+		bool stepped = prev_mono != 0 && (now_gptp - prev_gptp) - mono_adv > STEP_NS + mono_adv / 1000;
+		prev_gptp = now_gptp;
+		prev_mono = now_mono;
+		if (ahead > RESTART_EARLY_NS || woke < 0 || stepped) {
 			// An epoch change already marked this slot's restart. Otherwise
 			// mark the discontinuity here; each output counts it only when
 			// its next PDU is successfully sent (including the CRF output).
+			// The time base jumped: its timestamps are uncertain
+			// (IEEE 1722-2016 4.4.4.7) until it holds again.
 			if (!restarted) {
 				mr = !mr;
 				for (unsigned i = 0; i < n; ++i) {
@@ -443,7 +462,60 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			f = media_clock_frame_at(mc, gptp_now(c->clk) + c->lead_ns + 2 * SLOT_NS);
 			f += (MEDIA_CLOCK_SLOT_FRAMES - (f - mc->origin) % MEDIA_CLOCK_SLOT_FRAMES) % MEDIA_CLOCK_SLOT_FRAMES;
 			f -= MEDIA_CLOCK_SLOT_FRAMES; // the loop advances to the rebased slot
+			pace_mark = 0;
 			continue;
+		}
+		// A late wake (the process was stopped, or not scheduled) owes the
+		// slots since. The pace sends them back no faster than a shaper
+		// would (below), which takes SLOT_NS / pace slots per slot owed, so
+		// the lag only shrinks from here. A slot is still sent if it can
+		// reach a listener one class A interval before its presentation
+		// time: a wake that late costs no audio (the stamps are as ever,
+		// 1722-2016 4.4.4.2). The slots older than that are not sent: the
+		// streams skip them and their sequence numbers with them, which a
+		// listener sees as lost PDUs (IEEE 1722-2016 4.4.4.6), on an
+		// unchanged media clock (no mr) and certain time (no tu). Time and
+		// clock did not move, the talker did. With no stream active, all
+		// the slots owed are skipped.
+		bool any = crf.active;
+		int64_t pto_min = INT64_MAX;
+		for (unsigned i = 0; i < n; ++i) {
+			if (outs[i].active) {
+				any = true;
+				if (outs[i].s.pto_ns < pto_min) {
+					pto_min = outs[i].s.pto_ns;
+				}
+			}
+		}
+		if (crf.active && crf.s.pto_ns < pto_min) {
+			pto_min = crf.s.pto_ns;
+		}
+		int64_t keep = any ? (int64_t)c->fixed_delay_ns + pto_min - SKIP_MARGIN_NS : 0;
+		if (keep < 0) {
+			keep = 0;
+		}
+		bool skip = woke > keep && woke >= SLOT_NS && (any || woke > RESTART_LATE_NS);
+		if (skip) {
+			// down to a lag of keep, never past the current slot
+			uint64_t k_skip = (uint64_t)((woke - keep + SLOT_NS - 1) / SLOT_NS);
+			if (k_skip > (uint64_t)(woke / SLOT_NS)) {
+				k_skip = (uint64_t)(woke / SLOT_NS);
+			}
+			for (uint64_t j = 0; j < k_skip; ++j) {
+				if (crf.active && media_clock_crf_event(mc, f + (int64_t)j * MEDIA_CLOCK_SLOT_FRAMES)) {
+					crf.seq++;
+				}
+			}
+			for (unsigned i = 0; i < n; ++i) {
+				if (outs[i].active) {
+					outs[i].seq += (uint8_t)k_skip;
+				}
+			}
+			f += (int64_t)k_skip * MEDIA_CLOCK_SLOT_FRAMES;
+			skipped += k_skip;
+			t = media_clock_time_of(mc, f);
+			woke = gptp_now(c->clk) - (t - c->lead_ns);
+			pace_mark = 0;
 		}
 		// the time the slot's PDUs are sent for, never before it, and their
 		// presentation time less each output's PTO: the fixed delay after it (talker.h)
@@ -468,7 +540,9 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		long lag = woke > 0 ? (long)(woke * 48 / 1000000) : 0;
 		long seen = level > lag ? level - lag : 0;
 		uint64_t diag_over = 0;
-		if (seen > (long)c->level_max) {
+		// the frames of the slots skipped go with them, so what is sent next
+		// is what comes in now, not the backlog the servo would drain for seconds
+		if (seen > (long)c->level_max || (skip && seen > (long)c->level_target)) {
 			long excess = seen - (long)c->level_target;
 			discard(src, excess);
 			taken += (uint64_t)excess;
@@ -574,14 +648,20 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		// The class's shaper paces the class, not a stream. The wait is
 		// under a slot and only after a late wake: a sleep that short
 		// overshoots, so it spins. It is on the local clock, which no gPTP
-		// step moves: the spacing is the wire's
+		// step moves: the spacing is the wire's. The next slot's mark is
+		// when this one could go, not when the spin saw it: what a spin
+		// overshoots its time by does not add up and eat the pace (a
+		// spin's overshoot on a VM was 1.2 us, all of a pace of 10 Gb/s)
 		int64_t pace = atomic_load_explicit(&tk->pace_ns, memory_order_relaxed);
-		if (pace > 0 && last_send != 0) {
-			int64_t earliest = last_send + SLOT_NS - pace;
+		now_mono = milan_mono_ns();
+		if (pace > 0 && pace_mark != 0 && now_mono < pace_mark + SLOT_NS - pace) {
+			int64_t earliest = pace_mark + SLOT_NS - pace;
 			while (milan_mono_ns() < earliest) {
 			}
+			pace_mark = earliest;
+		} else {
+			pace_mark = now_mono;
 		}
-		last_send = milan_mono_ns();
 		int ok = 0;
 		if (xs != NULL && np > 0) {
 			const uint8_t *ptrs[MAX_PDUS];
@@ -681,6 +761,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 				r->late_worst_ns = late_worst;
 				r->late_worst_wake_ns = late_worst_wake;
 				r->late_last_ns = late_last;
+				r->skipped = skipped;
 				if (level_n > 0) {
 					r->level_avg_milli = avg;
 				}

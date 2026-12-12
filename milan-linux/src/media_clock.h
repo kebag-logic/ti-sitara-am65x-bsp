@@ -39,6 +39,21 @@
 // unbound clock source and its return are marked alike). The new anchor keeps
 // the frame numbering and puts the frame LEAD ahead within half a frame of
 // where it was, so the streams run on and the playout stays placed.
+//
+// An AAF input set as CLOCK_SOURCE is held over longer (PTO401 issue 2): an
+// unbind and a re-bind of that stream, or a short loss of it, would otherwise
+// restart the media clock twice, so every listener of the board's talker
+// streams unlocks and relocks over a stream that came back. Its loss is a
+// restart only after MEDIA_CLOCK_HOLDOVER_NS (Milan v1.2 Annex B.1 recommends a
+// holdover of at least 5 s) plus MEDIA_CLOCK_LOSS_NS for the returning stream's
+// run to be followed. A new run of it within that time continues the held
+// timeline, no restart, if it lies on it: within MEDIA_TRACK_TOL_NS of one of
+// its samples at the frame LEAD ahead, its period within 1 000 ppm of the held
+// one (the step criteria an input's run is tracked by, below), and no mr
+// toggled on it since. Otherwise it is a restart, as before. The CRF input
+// keeps the MEDIA_CLOCK_LOSS_NS rule: IEEE 1722-2016 4.4.4.3 has the streams
+// that derive their timestamps from a CRF stream toggle mr at any disruption
+// of it.
 
 #ifndef MILAN_MEDIA_CLOCK_H
 #define MILAN_MEDIA_CLOCK_H
@@ -55,6 +70,7 @@
 #define MEDIA_CLOCK_LEAD_NS 250000      // a new anchor's frame is this far ahead
 #define MEDIA_CLOCK_SLOT_FRAMES 6       // the talker's slot, class A at 48 kHz
 #define MEDIA_CLOCK_LOSS_NS 500000000   // a reference lost this long: the holdover is a restart
+#define MEDIA_CLOCK_HOLDOVER_NS 5000000000ll // an AAF clock source's holdover (Milan v1.2 Annex B.1)
 
 // One input's media clock as its receive path tracks it: written by that path
 // alone, read by the timeline's writer, under shmblk.h's sequence counter.
@@ -65,6 +81,7 @@ struct media_ref {
 	int64_t first_ts;               // the run's first point, gPTP ns
 	int64_t last_ts;                // its latest point, gPTP ns
 	uint64_t samples;               // samples from the first point to the latest
+	uint32_t mr;                    // counts the runs a toggled mr started (media_track_pdu)
 };
 
 // The receive path's side: a point of its clock `samples` after the run's
@@ -114,6 +131,7 @@ struct media_clock {
 	uint8_t pad;
 	uint64_t restarts;              // epochs after the first
 	int64_t lost_at;                // gPTP ns
+	uint32_t ref_mr;                // following: the reference's mr count at the anchor
 };
 
 // The writer's side: INTERNAL, origin 0, epoch 0.

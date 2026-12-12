@@ -491,15 +491,15 @@ void aecp_far_poll(struct aecp_far *f)
 		f->avb_class_a = class_a;
 		mbx_model_face_event(&sf->model, 0, MBX_MODEL_EV_AVB, 0, 0);
 	}
-	// the CLOCK_DOMAIN: locked to its CLOCK_SOURCE (Milan v1.2 5.4.2.25). On
-	// INTERNAL that is the PHC's lock to the grandmaster, which the media clock
-	// is derived from; on a media clock input, milan-mediad's media clock
-	// following that input (media.h clock, media_clock.h)
-	bool locked = f->clock_source == 0u ? sf->gptp_seen && sf->gptp_last.locked
-					    : f->media_valid && f->media_copy.clock.source == f->clock_source &&
-						      f->media_copy.clock.locked != 0u;
-	if (locked != f->gptp_locked) {
-		f->gptp_locked = locked;
+	// the CLOCK_DOMAIN: locked to its CLOCK_SOURCE. INTERNAL is always locked:
+	// the device generates that media clock itself, and Milan v1.2 5.3.11.2
+	// leaves "locked" to the manufacturer, so flexptpd's lock and status do not
+	// count. On a media clock input, milan-mediad's media clock following it
+	// (media.h clock, media_clock.h). Edges only: LOCKED is UNLOCKED (+1).
+	bool locked = f->clock_source == 0u || (f->media_valid && f->media_copy.clock.source == f->clock_source &&
+						f->media_copy.clock.locked != 0u);
+	if (locked != f->domain_locked) {
+		f->domain_locked = locked;
 		if (locked) {
 			f->locks++;
 		} else {

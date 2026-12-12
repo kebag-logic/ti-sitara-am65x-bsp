@@ -188,7 +188,8 @@ int main(int argc, char **argv)
 		       "%s_frames_tx=%llu\n%s_underruns=%llu\n%s_overruns=%llu\n%s_late=%llu\n"
 		       "%s_send_errors=%llu\n%s_starts=%llu\n%s_stops=%llu\n%s_level_target=%d\n"
 		       "%s_level_min=%d\n%s_level_max=%d\n%s_level_avg=%.3f\n%s_late_max_ns=%d\n%s_pto_ns=%u\n"
-		       "%s_transport=%u\n%s_huge=%u\n%s_late_worst_ns=%d\n%s_late_worst_wake_ns=%d\n%s_late_last_ns=%llu\n",
+		       "%s_transport=%u\n%s_huge=%u\n%s_late_worst_ns=%d\n%s_late_worst_wake_ns=%d\n%s_late_last_ns=%llu\n"
+		       "%s_skipped=%llu\n",
 		       p, t->active, p, t->locked, p, t->pitch, p, (unsigned long long)t->stream_id, p,
 		       (unsigned long long)t->dest_mac, p, (unsigned long long)t->frames_tx, p,
 		       (unsigned long long)t->underruns, p, (unsigned long long)t->overruns, p,
@@ -196,7 +197,7 @@ int main(int argc, char **argv)
 		       (unsigned long long)t->stream_starts, p, (unsigned long long)t->stream_stops, p, t->level_target,
 		       p, t->level_min, p, t->level_max, p, t->level_avg_milli / 1000.0, p, t->late_max_ns, p, t->pto_ns,
 		       p, t->transport, p, t->huge, p, t->late_worst_ns, p, t->late_worst_wake_ns, p,
-		       (unsigned long long)t->late_last_ns);
+		       (unsigned long long)t->late_last_ns, p, (unsigned long long)t->skipped);
 	}
 	for (unsigned i = 0; i < m.n_listeners && i < MILAN_MEDIA_MAX_AAF; ++i) {
 		char p[16];
@@ -223,10 +224,10 @@ int main(int argc, char **argv)
 	const struct milan_media_playout *po = &m.playout;
 	printf("playout_active=%u\nplayout_locked=%u\nplayout_pitch=%u\nplayout_frames=%llu\nplayout_underruns=%llu\n"
 	       "playout_placements=%llu\nplayout_jumps=%llu\nplayout_err_min_ns=%d\nplayout_err_max_ns=%d\n"
-	       "playout_err_avg_ns=%d\nplayout_queue_frames=%d\n",
+	       "playout_err_avg_ns=%d\nplayout_queue_frames=%d\nplayout_usb_latency_ns=%lld\n",
 	       po->active, po->locked, po->pitch, (unsigned long long)po->frames, (unsigned long long)po->underruns,
 	       (unsigned long long)po->placements, (unsigned long long)po->jumps, po->err_min_ns, po->err_max_ns,
-	       po->err_avg_ns, po->queue_frames);
+	       po->err_avg_ns, po->queue_frames, (long long)po->post_ns);
 	const struct milan_media_crf *x = &m.crf;
 	printf("crf_active=%u\ncrf_locked=%u\ncrf_stream_id=%016llx\ncrf_pdus=%llu\ncrf_seq_mismatch=%llu\n"
 	       "crf_late_timestamp=%llu\ncrf_early_timestamp=%llu\ncrf_unsupported_format=%llu\n"

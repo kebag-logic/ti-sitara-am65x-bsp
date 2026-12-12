@@ -68,7 +68,8 @@ LWSRP_CFLAGS := -std=c11 -O2 -Wall -Wextra -Wpedantic $(FW_INC) $(SHAPE)
 OWN_CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc $(FW_INC) $(SHAPE) $(CFLAGS)
 
 CTRLD_SRCS := src/identify.c src/identify_button.c src/milan_ctrld.c src/usb_control.c src/softfab.c src/gptp_shm.c src/datapath.c src/shmblk.c src/entity_conf.c \
-	src/nvm_file.c src/aecp_far.c src/media.c src/cbs_qdisc.c src/binding_log.c src/crc32.c src/model_update.c src/maap_store.c
+	src/nvm_file.c src/aecp_far.c src/media.c src/cbs_qdisc.c src/binding_log.c src/crc32.c src/model_update.c src/maap_store.c \
+	src/cluster_names.c
 CTRLD_OBJS := $(addprefix $(O)/,$(notdir $(CTRLD_SRCS:.c=.o)))
 MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/servo.c src/talker_fifo.c src/cushion.c \
 	src/gptp_time.c src/audio_alsa.c src/audio_sim.c src/datapath.c src/media.c src/shmblk.c src/media_clock.c
@@ -118,6 +119,15 @@ $(O)/test_phy_reg: tests/test_phy_reg.c src/phy_reg.c
 
 check-phyreg: $(O)/test_phy_reg
 	$(O)/test_phy_reg
+
+# the cluster names milan-ctrld leaves for the USB gadget (docs/usb-names.md)
+$(O)/test_cluster_names: tests/test_cluster_names.c src/cluster_names.c src/cluster_names.h
+	@mkdir -p $(O)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc -o $@ tests/test_cluster_names.c src/cluster_names.c -lpthread
+
+check-cluster-names: $(O)/test_cluster_names
+	$(O)/test_cluster_names
+check: check-cluster-names
 
 # the gPTP judge stands alone: it needs neither the firmware nor the daemons
 $(O)/milan-gptp-watch: src/gptp_watch.c
@@ -185,6 +195,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	tests/run-netns-nvm.sh $(O)
 	tests/run-netns-nvm-slow.sh $(O)
 	tests/run-netns-nvm-board.sh $(O)
+	tests/run-netns-cluster-names.sh $(O)
 	tests/run-netns-acmp-stall.sh $(O)
 	tests/run-netns-maap-stall.sh $(O)
 	tests/run-netns-4x4.sh $(O)
@@ -310,7 +321,7 @@ install: all
 clean:
 	rm -rf $(O)
 
-.PHONY: all check check-phyreg check-compat check-config check-milan-roundtrip check-xdp install clean
+.PHONY: all check check-phyreg check-cluster-names check-compat check-config check-milan-roundtrip check-xdp install clean
 
 IDENTIFY_TEST_FW = $(addprefix $(O)/fw/,aecp.o aecp_commands.o aecp_maps.o aecp_image.o aecp_state.o)
 $(O)/test_identify: tests/test_identify.c src/identify_button.c $(IDENTIFY_TEST_FW)

@@ -489,7 +489,7 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		milan_obs_note(&in->obs, &rep->milan, MILAN_SI_TIMESTAMP_UNCERTAIN, at);
 	}
 	int64_t margin = t_pres - now;
-	bool early = pdu->tv && margin > 4 * (int64_t)c->pto_ns;
+	bool early = pdu->tv && margin > (c->early_ns > 0 ? c->early_ns : 4 * (int64_t)c->pto_ns);
 	if (pdu->tv && margin < 0) {
 		rep->late_timestamp++;
 		milan_obs_note(&in->obs, &rep->milan, MILAN_SI_LATE_TIMESTAMP, at);
@@ -627,6 +627,19 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 	if (w >= 0 && (size_t)w < frames) {
 		// the playout had already taken them: the input lost those frames
 		rep->underruns += frames - (size_t)w;
+		// Stamped in the future at receipt, but less far ahead than the
+		// playout's own lead (playout_lead_ns: the USB IN requests, the queue,
+		// the guard): its presentation time is already past at the USB host,
+		// the Presentation Time Reference Plane the stamp names (IEEE 1722-2016
+		// 4.3.3). Counted as LATE_TIMESTAMP (Milan v1.2 Table 5.6), so a PTO
+		// below this listener's floor shows to a controller instead of a
+		// locked input playing silence (PTO401). Early PDUs never get here;
+		// frames lost with a stamp far enough ahead (the stream re-placed
+		// after a jump, an interruption) are the listener's, not the stamp's
+		if (pdu->tv && margin >= 0 && margin < playout_lead_ns(&c->out->cfg)) {
+			rep->late_timestamp++;
+			milan_obs_note(&in->obs, &rep->milan, MILAN_SI_LATE_TIMESTAMP, at);
+		}
 	}
 }
 
