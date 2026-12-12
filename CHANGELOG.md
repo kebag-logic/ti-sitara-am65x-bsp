@@ -3,6 +3,7 @@
 ## Unreleased
 
 - A boot that the deadline reboots first saves its evidence to `/data/log/failed-boot`: the failed health criterion, `dmesg`, syslog and the failed init steps. The newest three are kept.
+- The kernel has no GPU or display drivers. The board no longer loads the PowerVR driver and its display helpers (about 1.2 MB), whose probe failed at every boot.
 
 ## 4.0.2-rc1
 
