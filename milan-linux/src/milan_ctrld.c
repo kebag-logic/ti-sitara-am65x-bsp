@@ -77,6 +77,7 @@
 
 #include "acmp_nvm.h"
 #include "binding_log.h"
+#include "cluster_names.h"
 #include "maap_store.h"
 #include "crc32.h"
 #include "aecp_entity_gen.h"
@@ -124,6 +125,7 @@ static struct {
 	const char *dp_name;
 	const char *media_name;         // milan-mediad's block, for AECP's counters
 	const char *journal;            // the saved-state journal file, NULL for one in memory
+	const char *cluster_names;      // the AUDIO_CLUSTERs' names for the USB gadget, NULL for none
 	uint16_t vlan;
 	unsigned link_mbps;             // -L: the link rate SRP admits against, 0 for sysfs' speed
 	unsigned gptp_poll_ms;
@@ -1221,6 +1223,35 @@ static enum nvm_apply restore_apply(void *ctx, unsigned group, unsigned index, c
 	return binding.port.apply(ctx, group, index, p, len);
 }
 
+// The AUDIO_CLUSTERs' object_names as AECP serves them, saved names restored,
+// to the file the USB gadget names its channels from (cluster_names.h).
+static void post_cluster_names(void)
+{
+	static uint8_t now[CLUSTER_NAMES_MAX][CLUSTER_NAME_BYTES];
+	unsigned n = 0;
+	for (size_t k = 0; k < AECP_ENTITY_DESCRIPTORS && n < CLUSTER_NAMES_MAX; ++k) {
+		const struct aecp_descriptor *d = &descriptors[k];
+		if (d->configuration == 0u && d->type == 20u && d->index == n && d->length >= 4u + CLUSTER_NAME_BYTES) {
+			memcpy(now[n++], d->value + 4u, CLUSTER_NAME_BYTES);   // object_name (7.2.16)
+		}
+	}
+	cluster_names_post((const uint8_t (*)[CLUSTER_NAME_BYTES])now, n);
+}
+
+// A name record saved: the next tick posts the clusters' names again.
+static atomic_bool names_saved;
+
+static int latch_names(void *ctx, unsigned group, unsigned index, uint8_t *p, unsigned len)
+{
+	if (group == NVM_G_NAME) atomic_store(&names_saved, true);
+	return binding.port.latch(ctx, group, index, p, len);
+}
+
+static void cluster_names_tick(void)
+{
+	if (atomic_exchange(&names_saved, false)) post_cluster_names();
+}
+
 static bool boot(void)
 {
 	if (!load_image() || !compose()) {
@@ -1266,7 +1297,12 @@ static bool boot(void)
 	}
 	restore_port = binding.port;
 	restore_port.apply = restore_apply;
+	restore_port.latch = latch_names;
 	nvm_store_boot(&journal_port, &restore_port);
+	// a naming aid for the gadget's next build: without it the bridge still runs
+	rc = cluster_names_start(opt.cluster_names, say);
+	if (rc != 0) say(LOG_WARNING, "cluster names %s: %s; not written", opt.cluster_names, strerror(-rc));
+	post_cluster_names();
 	if (former_name) {
 		// saved again under this model, as a controller's SET_NAME is
 		say(LOG_INFO, "saved state: the entity_name saved was a former default; the model's own stands");
@@ -1287,7 +1323,7 @@ static bool boot(void)
 		say(LOG_ERR, "binding log: no writer: %s", strerror(-rc));
 		return false;
 	}
-	if (!ctrl_loop_add_tick(&app.loop, nvm_store_tick) ||
+	if (!ctrl_loop_add_tick(&app.loop, nvm_store_tick) || !ctrl_loop_add_tick(&app.loop, cluster_names_tick) ||
 	    !ctrl_loop_set_step(&app.loop, nvm_store_step, NULL, nvm_store_clock, NULL)) {
 		say(LOG_ERR, "no room for the store's tick and step");
 		return false;
@@ -1349,6 +1385,8 @@ static void usage(FILE *to)
 		"  -d NAME    datapath block, a shm_open() name (" MILAN_DP_NAME ")\n"
 		"  -m NAME    milan-mediad's media block, for AECP's stream counters (" MILAN_MEDIA_NAME ")\n"
 		"  -N FILE    saved-state journal (/var/lib/milan/journal.bin), \"none\" for one in memory\n"
+		"  -C FILE    the AUDIO_CLUSTERs' names, one a line, for the USB gadget's channel names at its\n"
+		"             next build (milan-bridge.sh: /var/lib/milan/cluster-names-MODEL); none without it\n"
 		"  -V VID     VLAN of the talker's streams (2)\n"
 		"  -R B,MS    the AECP ingress bucket: B tokens (1..255), one more every MS ms (255,1: 1000\n"
 		"             commands/s after a burst of 255; 16,5 is the FPGA's, sized to its service budget)\n"
@@ -1373,7 +1411,7 @@ static void usage(FILE *to)
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:e:g:d:m:N:V:R:L:Q:B:I:F:S:Ansvh")) != -1) {
+	while ((c = getopt(argc, argv, "i:e:g:d:m:N:C:V:R:L:Q:B:I:F:S:Ansvh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'B': opt.identify_input = optarg; break;
@@ -1386,6 +1424,7 @@ static int parse(int argc, char **argv)
 		case 'd': opt.dp_name = optarg; break;
 		case 'm': opt.media_name = optarg; break;
 		case 'N': opt.journal = strcmp(optarg, "none") == 0 ? NULL : optarg; break;
+		case 'C': opt.cluster_names = strcmp(optarg, "none") == 0 ? NULL : optarg; break;
 		case 'V': opt.vlan = (uint16_t)strtoul(optarg, NULL, 0); break;
 		case 'R':
 			if (sscanf(optarg, "%u,%u", &opt.aecp_burst, &opt.aecp_refill_ms) != 2 || opt.aecp_burst == 0u ||
@@ -1544,13 +1583,17 @@ int main(int argc, char **argv)
 	exit_mark(EXIT_SAVE);
 	exit_deadline_us = (atomic_load(&stop_at_us) != 0 ? atomic_load(&stop_at_us) : exit_at_us[EXIT_LOOP]) +
 			   (int64_t)EXIT_DEADLINE_MS * 1000;
-	const char *left[4];
+	const char *left[5];
 	unsigned n_left = 0;
 	if (binding_log_close_within(&blog, exit_left_ms()) != 0) {
 		left[n_left++] = "binding log";
 	}
 	if (maap_store_close_within(&maap_saved, exit_left_ms()) != 0) {
 		left[n_left++] = "MAAP log";
+	}
+	cluster_names_tick();   // a name saved since the loop's last pass
+	if (cluster_names_close_within(exit_left_ms()) != 0) {
+		left[n_left++] = "cluster names";
 	}
 	exit_mark(EXIT_LOGS);
 	unsigned budget_ms = exit_left_ms() < NVM_DRAIN_MS ? exit_left_ms() : NVM_DRAIN_MS;

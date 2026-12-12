@@ -82,6 +82,27 @@ TDM8_CONFIG_NAME=${TDM8_CONFIG_NAME:-"TDM8 ${TDM8_CHANNELS}ch @ ${TDM8_RATE} Hz"
 # Microphone (0x0201) and Speaker (0x0301).
 TDM8_IN_TERMINAL_TYPE=${TDM8_IN_TERMINAL_TYPE:-}
 TDM8_OUT_TERMINAL_TYPE=${TDM8_OUT_TERMINAL_TYPE:-}
+# The names a host shows for each direction, from the host's side: IN is what
+# it records (board -> host), OUT what it plays (host -> board). *_NAME names
+# the USB streaming terminal and its interface, the stream a host lists;
+# the clock and the volume unit are named after it. *_SOURCE/_SINK name the
+# board-side terminal. Both empty (the default) keep f_uac2's own names, so a
+# profile that names nothing enumerates as before. With
+# TDM8_NON_PREDEFINED_CHANNELS=yes every channel has
+# a name (f_uac2 p_ch_names/c_ch_names, res/tdm8-pb2/uac2-patches): channel n
+# is "<prefix> nn" (01, 02, ...), unless TDM8_CHANNEL_NAMES=milan names it
+# after its AVDECC AUDIO_CLUSTER: the line of the file milan-ctrld leaves
+# (milan-bridge.sh -C), TDM8_CHANNEL_NAMES_FILE or, empty,
+# TDM8_STATE_DIR/cluster-names-<entity model>, holding TDM8_CHANNELS input
+# names then TDM8_CHANNELS output names. An empty line keeps the default.
+TDM8_IN_NAME=${TDM8_IN_NAME:-}
+TDM8_OUT_NAME=${TDM8_OUT_NAME:-}
+TDM8_IN_SOURCE_NAME=${TDM8_IN_SOURCE_NAME:-"$TDM8_IN_NAME Source"}
+TDM8_OUT_SINK_NAME=${TDM8_OUT_SINK_NAME:-"$TDM8_OUT_NAME Sink"}
+TDM8_IN_CHANNEL_PREFIX=${TDM8_IN_CHANNEL_PREFIX:-Input}
+TDM8_OUT_CHANNEL_PREFIX=${TDM8_OUT_CHANNEL_PREFIX:-Output}
+TDM8_CHANNEL_NAMES=${TDM8_CHANNEL_NAMES:-}
+TDM8_CHANNEL_NAMES_FILE=${TDM8_CHANNEL_NAMES_FILE:-}
 # TDM8_ECM and its address variables remain the provisioned network policy.
 # Only the USB-to-Milan profile selects NCM; other board profiles keep ECM.
 TDM8_NET_FUNCTION=${TDM8_NET_FUNCTION:-ecm}
@@ -215,6 +236,87 @@ card_rename() {
 	die "the gadget's ALSA card never appeared"
 }
 
+# channel_names PREFIX COUNT [FILE FIRST]: COUNT names, one a line: FILE's
+# lines FIRST.. where they hold a name, "PREFIX nn" where they do not. A name
+# longer than an AVDECC object_name (64 octets) is not one milan-ctrld wrote.
+channel_names() {
+	awk -v prefix="$1" -v n="$2" -v file="${3:-}" -v first="${4:-1}" 'BEGIN {
+		if (file != "") while ((getline s < file) > 0) line[++k] = s
+		for (c = 1; c <= n; c++) {
+			s = line[first + c - 1]
+			if (s ~ /^[ \t]*$/ || length(s) > 64) s = sprintf("%s %02d", prefix, c)
+			print s
+		}
+	}'
+}
+
+# cluster_names_file: the AUDIO_CLUSTERs' names milan-ctrld left at its last
+# run, when TDM8_CHANNEL_NAMES=milan and the file has one per channel. Per
+# entity model, as milan-bridge.sh names it: another model's are not these.
+cluster_names_file() {
+	[ "$TDM8_CHANNEL_NAMES" = milan ] || return 0
+	cf=$TDM8_CHANNEL_NAMES_FILE
+	if [ -z "$cf" ]; then
+		model=$(sed -n 's/^entity_model_id=0[xX]//p' "${TDM8_ENTITY_CONF:-/etc/milan/entity.conf}" 2>/dev/null |
+			tr a-f A-F | sed 's/^0*//')
+		cf=$TDM8_STATE_DIR/cluster-names-${model:-unknown}
+	fi
+	[ -r "$cf" ] || return 0
+	lines=$(($(wc -l < "$cf")))
+	if [ "$lines" != $((2 * TDM8_CHANNELS)) ]; then
+		echo "tdm8-uac2: $cf names $lines clusters, not $((2 * TDM8_CHANNELS)): default channel names" >&2
+		return 0
+	fi
+	echo "$cf"
+}
+
+# set_channel_names ATTR NAMES: one write (configfs replaces the list at
+# every write), read back
+set_channel_names() {
+	printf '%s\n' "$2" > "$1" 2>/dev/null && [ "$(cat "$1")" = "$2" ]
+}
+
+# uac2_names FUNCTION_DIR: name every entity of the audio function after the
+# direction it carries, so a host never shows f_uac2's generic names
+# ("USBD Out", "Capture Channels") or numbers that hide which side is which.
+uac2_names() {
+	if [ -n "$TDM8_IN_NAME" ] || [ -n "$TDM8_OUT_NAME" ]; then
+		[ -e "$1/p_ot_name" ] || die "this f_uac2 has no terminal names (TDM8_IN_NAME, TDM8_OUT_NAME)"
+		[ -n "$TDM8_IN_NAME" ] && [ -n "$TDM8_OUT_NAME" ] || die "name both directions: TDM8_IN_NAME and TDM8_OUT_NAME"
+		echo "$TDM8_FUNCTION_NAME"          > "$1/if_ctrl_name"
+		# f_uac2 p_* is the host's input, c_* its output (see the header)
+		echo "$TDM8_IN_NAME"                > "$1/p_ot_name"
+		echo "$TDM8_IN_SOURCE_NAME"         > "$1/p_it_name"
+		echo "$TDM8_IN_NAME Clock"          > "$1/clksrc_in_name"
+		echo "$TDM8_IN_NAME Volume"         > "$1/p_fu_vol_name"
+		echo "$TDM8_OUT_NAME"               > "$1/c_it_name"
+		echo "$TDM8_OUT_SINK_NAME"          > "$1/c_ot_name"
+		echo "$TDM8_OUT_NAME Clock"         > "$1/clksrc_out_name"
+		echo "$TDM8_OUT_NAME Volume"        > "$1/c_fu_vol_name"
+	fi
+	# Channels with a predefined location take their names from it.
+	[ "$count" != 0 ] || return 0
+	# Fail closed: without the list, a host numbers the channels or, worse,
+	# reads unrelated strings as their names.
+	[ -e "$1/p_ch_names" ] || die "this f_uac2 has no p_ch_names/c_ch_names channel names"
+	names_file=$(cluster_names_file)
+	for dir in p c; do
+		eval "n=\$${dir}_count"
+		[ "$n" != 0 ] || continue
+		# the file's input names first, then its output names
+		if [ "$dir" = p ]; then prefix=$TDM8_IN_CHANNEL_PREFIX; first=1
+		else prefix=$TDM8_OUT_CHANNEL_PREFIX; first=$((TDM8_CHANNELS + 1)); fi
+		names=$(channel_names "$prefix" "$n" "$names_file" "$first")
+		if set_channel_names "$1/${dir}_ch_names" "$names"; then continue; fi
+		# a name f_uac2 refuses must not cost the host its audio
+		[ -n "$names_file" ] || die "${dir}_ch_names: f_uac2 refused the names"
+		echo "tdm8-uac2: ${dir}_ch_names: f_uac2 refused names from $names_file: default channel names" >&2
+		set_channel_names "$1/${dir}_ch_names" "$(channel_names "$prefix" "$n")" ||
+			die "${dir}_ch_names: f_uac2 refused the names"
+	done
+	if [ -n "$names_file" ]; then echo "tdm8-uac2: channel names from $names_file"; fi
+}
+
 gadget_up() {
 	fresh_identity
 	# validate the format first: a typo here is cheaper to report before we
@@ -310,6 +412,7 @@ gadget_up() {
 	if [ -e "$f/function_name" ]; then
 		echo "$TDM8_FUNCTION_NAME" > "$f/function_name"
 	fi
+	uac2_names "$f"
 	# f_uac2 names these from the host's side: c_terminal_type is the source
 	# of the host's capture (USB IN), p_terminal_type the sink of its playback
 	if [ -n "$TDM8_IN_TERMINAL_TYPE" ]; then
@@ -485,6 +588,11 @@ status() {
 		         c_req_number p_hs_bint c_hs_bint; do
 			if [ -e "$G/functions/uac2.0/$a" ]; then
 				echo "uac2.$a = $(cat "$G/functions/uac2.0/$a")"
+			fi
+		done
+		for a in p_ch_names c_ch_names; do
+			if [ -e "$G/functions/uac2.0/$a" ]; then
+				echo "uac2.$a = $(grep -c . "$G/functions/uac2.0/$a") names"
 			fi
 		done
 	else

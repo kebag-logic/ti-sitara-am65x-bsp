@@ -31,7 +31,7 @@
 # "status" logs both daemons' state to syslog (SIGUSR1) and prints the
 # datapath and media blocks (milan-dp).
 #
-# usage: milan-bridge.sh {start|stop|restart|status|journal-path}
+# usage: milan-bridge.sh {start|stop|restart|status|journal-path|cluster-names-path}
 
 ENV_FILE=${AVB_ENV:-/etc/avb/avb.env}
 if [ -r "$ENV_FILE" ]; then . "$ENV_FILE"; fi
@@ -81,6 +81,10 @@ journal-*.bin)
 		esac ;;
 	esac ;;
 esac
+# The AUDIO_CLUSTERs' names, controller renames included, for the USB gadget's
+# channel names at the next boot (tdm8-uac2.sh, docs/usb-names.md): per model,
+# as the journal is. "none" writes no file.
+CLUSTER_NAMES=${AVB_CLUSTER_NAMES:-/var/lib/milan/cluster-names-${MODEL:-unknown}}
 RUN=${AVB_RUN_DIR:-/run/avb}
 # the board's cgroup helper (avb-cgroup.sh on the PocketBeagle 2): the daemons
 # start outside a login's cgroup, wherever start was typed
@@ -190,6 +194,7 @@ start() {
 		-e "$ENTITY" \
 		-V "$VID" \
 		-N "$JOURNAL" \
+		-C "$CLUSTER_NAMES" \
 		-F "$firmware" \
 		-S "$SERIAL" \
 		$nosrp \
@@ -267,5 +272,6 @@ stop)    stop ;;
 restart) stop; start ;;
 status)  status ;;
 journal-path) printf '%s\n' "$JOURNAL" ;;
-*) echo "usage: $0 {start|stop|restart|status|journal-path}" >&2; exit 1 ;;
+cluster-names-path) printf '%s\n' "$CLUSTER_NAMES" ;;
+*) echo "usage: $0 {start|stop|restart|status|journal-path|cluster-names-path}" >&2; exit 1 ;;
 esac
