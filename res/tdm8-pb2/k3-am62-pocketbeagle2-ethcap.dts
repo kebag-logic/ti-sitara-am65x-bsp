@@ -269,7 +269,7 @@
 		enet-phy-lane-swap;
 
 		/*
-		 * Never advertise Energy Efficient Ethernet (the owner's link
+		 * Never advertise Energy Efficient Ethernet (the link
 		 * policy, docs/link-policy.md): an LPI wake-up delays a class A
 		 * frame or a Sync past what gPTP and AVTP budget for. The
 		 * DP83867 driver already calls phy_disable_eee() in
