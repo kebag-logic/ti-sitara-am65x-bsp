@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 // SPDX-License-Identifier: Apache-2.0
 //
-// asrc.h - an audio sink whose pitch is applied in software: a sink with a
-// sample clock of its own, which takes no pitch (a codec's PCM, clocked by the
-// codec's crystal), behind an asynchronous sample-rate converter.
+// asrc.h - an audio sink, and an audio source, whose pitch is applied in
+// software: a codec's PCM, clocked by the codec's crystal, which takes no
+// pitch, behind an asynchronous sample-rate converter.
 //
 // The UAC2 gadget takes its pitch from the playout's servo and moves its USB IN
 // rate (audio_src.h). A codec cannot: its frames leave at its crystal's rate,
@@ -23,6 +23,14 @@
 // stays below -100 dB (tests/test_asrc.c measures it). It holds ASRC_TAPS / 2
 // input frames, 333 us, which delay() counts with the sink's own.
 // No sample is skipped or repeated: a pitch off nominal stretches the stream.
+//
+// The source is the same converter the other way round, for a codec's capture
+// (the SK-AM62B-P1's microphone): the codec's frames go in, and each becomes
+// pitch / 1e6 frames for the talker, as the gadget's capture PCM delivers
+// 48 000 x pitch / 1e6 frames per second of the host's time. A level servo
+// steering the pitch (jack_in.h) settles it on the media clock against the
+// codec's crystal. The converted frames wait in a FIFO of
+// ASRC_SRC_FIFO_FRAMES; avail() pulls whatever the codec holds through it.
 
 #ifndef MILAN_ASRC_H
 #define MILAN_ASRC_H
@@ -32,11 +40,18 @@
 #define ASRC_TAPS 32u
 #define ASRC_PHASES 256u
 #define ASRC_MAX_CHANNELS 8u
+#define ASRC_SRC_FIFO_FRAMES 2048u
 
 // `raw`, a sink that takes no pitch (its pitch_min and pitch_max are 1000000),
 // behind the converter: a sink of raw's channels that takes a pitch within
 // range_ppm of 1000000, owning raw (close() closes it). NULL with raw closed if
 // raw has no fixed pitch or more than ASRC_MAX_CHANNELS channels, or on ENOMEM.
 struct audio_sink *audio_asrc_open(struct audio_sink *raw, long range_ppm);
+
+// `raw`, a source that takes no pitch, behind the converter: a source of raw's
+// channels that takes a pitch within range_ppm of 1000000, owning raw. Its
+// avail() is -1 once after raw lost frames (the converter starts over from
+// silence; overruns counts it). NULL with raw closed, as above.
+struct audio_src *audio_asrc_src_open(struct audio_src *raw, long range_ppm);
 
 #endif // MILAN_ASRC_H

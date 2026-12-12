@@ -30,6 +30,11 @@
 // only the channels whose source changed change. Until milan-ctrld publishes a
 // map, each output carries its own run.
 //
+// A port's map may also name clusters past its run (talker_tap below): the
+// SK-AM62B-P1's microphone. A row {s, j, c, 0} of port tap_port with c past
+// the port's run sends tap channel c - channels[tap_port] instead, the taps'
+// channels counted one after the other. The default map names none of them.
+//
 // Each output's PTO is the one a controller set (SET_STREAM_INFO, the datapath
 // block's pto_ns), else pto_ns here (Milan v1.2 5.3.7.6: 2 ms on the board). A
 // new PTO starts its stream over; it only comes while the output is stopped,
@@ -105,6 +110,20 @@
 #include "media_clock.h"
 #include "shmblk.h"
 
+// Clusters past a STREAM_PORT_OUTPUT's run: sources of the talker's slots
+// besides the USB channels. Read once a slot while the talker runs, on the
+// talker's thread, so read() never waits.
+struct talker_tap {
+	unsigned channels;
+	// Frames of media clock frames f .. f + frames - 1, `channels` wide,
+	// interleaved; silence where it has none.
+	void (*read)(struct talker_tap *t, int64_t f, int32_t *buf, unsigned frames);
+	// The talker starts its slots again (after none of its outputs streamed).
+	void (*restart)(struct talker_tap *t);
+};
+#define TALKER_MAX_TAPS 2u
+#define TALKER_MAX_TAP_CHANNELS 4u
+
 struct talker_cfg {
 	const char *ifname;             // where the PDUs go: the AVB interface, eth0
 	int priority;                   // SO_PRIORITY, the class A traffic class, and the PCP (3)
@@ -129,6 +148,11 @@ struct talker_cfg {
 	struct gptp_time *clk;
 	const struct milan_dp *dp;
 	const struct media_clock *mc;   // the board's media clock (media_clock.h); NULL for INTERNAL's
+	// the clusters past STREAM_PORT_OUTPUT tap_port's run, at most
+	// TALKER_MAX_TAP_CHANNELS channels in all; none when n_taps is 0
+	struct talker_tap *taps[TALKER_MAX_TAPS];
+	unsigned n_taps;
+	unsigned tap_port;
 };
 
 // What the talker thread reports, under a sequence counter of its own.

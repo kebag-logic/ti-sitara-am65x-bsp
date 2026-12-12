@@ -360,7 +360,7 @@ ab_check_board() {
 		{ echo "$b: no SK identify button" >&2; bad=1; }
 	grep -qx 'AVB_JACK_PCM=hw:CARD=AM62xSKEVM,DEV=0' "$b/etc/avb/avb.env" 2>/dev/null ||
 		{ echo "$b: no SK jack PCM" >&2; bad=1; }
-	grep -qx 'entity_model_id=0x024B4C534B000101' "$b/etc/milan/entity.conf" 2>/dev/null ||
+	grep -qx 'entity_model_id=0x024B4C534B000102' "$b/etc/milan/entity.conf" 2>/dev/null ||
 		{ echo "$b: no SK entity model" >&2; bad=1; }
 	grep -q '^ttyS2::respawn:.*/sbin/getty .* ttyS2 ' "$b/etc/inittab" 2>/dev/null ||
 		{ echo "$b: no ttyS2 getty" >&2; bad=1; }
