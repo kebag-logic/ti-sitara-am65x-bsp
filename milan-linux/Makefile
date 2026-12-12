@@ -216,6 +216,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	tests/run-netns-aecp-storm.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-aecp-mrp-storm.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-inventory.sh $(O)
+	$(MAKE) check-sk-jack
 
 $(O)/test_gptp: tests/test_gptp.c src/gptp_time.c src/gptp_shm.c src/gptp_time.h src/gptp_shm.h
 	@mkdir -p $(O)
@@ -246,9 +247,10 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_cushion.c src/cushion.c src/servo.c src/talker_fifo.c -lm
 
 # the SK-AM62B-P1's headphone jack (config/sk-am62b): its model built into
-# $(O)/sk, its cluster names, maps and drift on two bridges (run-netns-jack.sh)
+# $(O)/sk, its cluster names, maps and drift on two bridges (run-netns-jack.sh).
+# Its drift is timed against the host clock, so check runs it last, from the
+# end of its recipe, with no other test beside it.
 .PHONY: check-sk-jack
-check: check-sk-jack
 check-sk-jack:
 	$(MAKE) CFG=config/sk-am62b O=$(O)/sk all
 	tests/run-netns-jack.sh $(O)/sk
