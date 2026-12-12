@@ -15,7 +15,7 @@
 
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
-LNX_FW_REPO=https://git.ti.com/git/processor-firmware/ti-linux-firmware.git
+LNX_FW_REPO=https://github.com/TexasInstruments/ti-linux-firmware.git
 OPTEE_REPO=https://github.com/OP-TEE/optee_os/
 UBOOT_REPO=https://source.denx.de/u-boot/u-boot.git
 UBOOT_TAG=v2026.04
