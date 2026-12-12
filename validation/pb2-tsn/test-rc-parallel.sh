@@ -136,4 +136,36 @@ before 'avb-shaper.sh admit' 'milan-bridge.sh start'
 reject boot 'S51cgroups start'
 no_stack
 ! grep -Fxq 'S40network start' "$TRACE" || exit 1
-echo 'PASS parallel workers, no-carrier USB, layout before admission, dependency refusals and management recovery'
+# The M4F's remoteproc: udev never loads it (modprobe.d blacklist); rcS loads
+# it by name with DIAG on, after coldplug and before milan-obs (S97).
+blacklist="$overlay/etc/modprobe.d/milan-m4f.conf"
+grep -Fxq 'blacklist ti_k3_m4_remoteproc' "$blacklist"
+for cmd in bin/modprobe etc/init.d/S97milan-obs; do
+	cp "$t/etc/init.d/S00hostname" "$t/$cmd"   # the tracing stub
+done
+m4f='modprobe ti_k3_m4_remoteproc'
+boot
+grep -Fxq 'S97milan-obs start' "$TRACE"
+! grep -Fxq "$m4f" "$TRACE" || { echo "M4F loaded with DIAG off" >&2; exit 1; }
+printf '#!/bin/sh\n[ "$1" = enabled ]\n' > "$t/bin/diag-on"
+chmod +x "$t/bin/diag-on"
+export AVB_DIAG_BIN="$t/bin/diag-on"
+boot
+[ "$(grep -cFx "$m4f" "$TRACE")" = 1 ]
+before 'S11modules start' "$m4f"
+before "$m4f" 'S97milan-obs start'
+# the serial path (a device tree without the Ethernet Cap) does the same
+rm "$dt/ti,tx-dma-strict-priority"
+reset_boot
+rm -f "$t/keys" "$t/usb" "$t/run/usb_gadgets.early" "$t/run/rcS.failures"
+"$t/rcS" || :
+[ "$(grep -cFx "$m4f" "$TRACE")" = 1 ]
+before 'S11modules start' "$m4f"
+before "$m4f" 'S97milan-obs start'
+unset AVB_DIAG_BIN
+reset_boot
+"$t/rcS" || :
+grep -Fxq 'S97milan-obs start' "$TRACE"
+! grep -Fxq "$m4f" "$TRACE" || { echo "M4F loaded with DIAG off (serial)" >&2; exit 1; }
+touch "$dt/ti,tx-dma-strict-priority"
+echo 'PASS parallel workers, no-carrier USB, layout before admission, dependency refusals, management recovery and the DIAG-only M4F load'

@@ -28,6 +28,13 @@ step() {
 	return "$rc"
 }
 
+# DIAG only: the M4F's remoteproc, for milan-obs (S97). udev does not load it
+# (/etc/modprobe.d/milan-m4f.conf). Loaded where coldplug used to load it, so
+# its failed firmware auto-boot is long over when milan-obs starts the core.
+diag_m4f() {
+	[ "$boot_diag" != 1 ] || step modprobe ti_k3_m4_remoteproc || :
+}
+
 # Preserve BusyBox's extension convention, including sourced .sh scripts.
 ordinary() {
 	case "$1" in
@@ -91,6 +98,7 @@ serial() {
 			esac
 		fi
 		step ordinary "$script" || failed=1
+		[ "$script" != S11modules ] || diag_m4f
 	done
 	exit "$failed"
 }
@@ -170,6 +178,7 @@ fi
 if ! step ./S10udevd settle || ! step ./S11modules start; then
 	inhibit
 fi
+diag_m4f
 if [ "$fast" != 1 ]; then
 	step ./S05growrootfs start || failed=1
 	port_gate
