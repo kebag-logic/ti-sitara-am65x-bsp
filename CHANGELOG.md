@@ -1,10 +1,23 @@
 # Changelog
 
-## Unreleased
+## 4.0.2-rc3
+
+Release candidate for testing, not qualified. It includes the 4.0.2-rc2 changes, which were not published on their own (the first three lines).
 
 - A boot that the deadline reboots first saves its evidence to `/data/log/failed-boot`: the failed health criterion, `dmesg`, syslog and the failed init steps. The newest three are kept.
 - The kernel has no GPU or display drivers. The board no longer loads the PowerVR driver and its display helpers (about 1.2 MB), whose probe failed at every boot.
 - The M4F's remoteproc driver loads only with diagnostics on, for the observer. A release boot no longer logs a failed firmware load for `am62-mcu-m4f0_0-fw`.
+- CLOCK_DOMAIN 0 stays LOCKED while the media clock holds over for a disconnected AAF clock-source stream (5 s).
+- SET_CLOCK_SOURCE to a locked source no longer counts an UNLOCKED/LOCKED pair.
+- LATE_TIMESTAMP counts only packets that arrived too late to be played.
+- Re-patching an input to another talker resets its counters (MEDIA_LOCKED 1, MEDIA_UNLOCKED 0).
+- milan-mediad no longer loses on-time PDUs at PTO 0.125 ms. They were lost in bursts about every 195 s, rc1 included.
+- The listener's drain and the playout's take, which were free-running, now share one 125 us grid at a fixed half-tick offset.
+- The playout never takes a frame whose drain is still in progress.
+- GPTP_GM_CHANGED no longer counts this clock standing as grandmaster before any Announce since link-up. It reads 0 after boot, link flaps and flexptpd restarts on an unchanged grandmaster.
+- The USB-to-Milan bridge is ported to the TI SK-AM62B-P1 starter kit, Ethernet on RGMII2, built by `build-tdm8-uac2-sk.sh card`. It has not run on an SK board yet.
+- On the SK-AM62B-P1, the 3.5 mm headphone jack is an output: clusters "Jack Out L" and "Jack Out R", which a controller maps from a stream input.
+- Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 and rc1.
 
 ## 4.0.2-rc1
 
