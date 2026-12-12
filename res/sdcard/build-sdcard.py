@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a factory PB2 SD card with genimage; never accesses a block device."""
+"""Build a factory PB2 (or SK-AM62B-P1) SD card with genimage; never accesses a block device."""
 import argparse
 import hashlib
 import json
@@ -82,7 +82,11 @@ def main():
     parser.add_argument("--layout", type=Path, default=HERE / "layout.json")
     parser.add_argument("--env", type=Path, default=HERE / "factory-env.txt")
     parser.add_argument("--genimage", default="genimage")
+    # the device tree each slot must carry: the PocketBeagle 2's Ethernet Cap
+    # tree; the SK-AM62B-P1 card (build-tdm8-uac2-sk.sh sdcard) names its own
+    parser.add_argument("--dtb", default="k3-am62-pocketbeagle2-ethcap.dtb")
     args = parser.parse_args()
+    assert Path(args.dtb).name == args.dtb and args.dtb.endswith(".dtb")
     assert Path(args.name).name == args.name and args.name.endswith(".img")
     # fakeroot spans extraction and mke2fs -d, preserving numeric target owners.
     if os.geteuid() != 0:
@@ -107,7 +111,7 @@ def main():
                   "*/random-seed"]
     run("tar", "--numeric-owner", *[f"--exclude={p}" for p in exclusions],
         "-xzf", args.rootfs_tar.resolve(), "-C", slot)
-    for required in ["boot/Image.gz", "boot/k3-am62-pocketbeagle2-ethcap.dtb",
+    for required in ["boot/Image.gz", f"boot/{args.dtb}",
                      "etc/rauc/system.conf", "usr/sbin/milan-ctrld"]:
         assert (slot / required).is_file(), required
     # The release bundle is already generic. Keep both slots byte-identical.

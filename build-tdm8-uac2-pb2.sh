@@ -79,6 +79,12 @@ DTB_ASYNC_NAME="k3-am62-pocketbeagle2-tdm8-async" # same + separate RX clocks
 DTB_STOCK="k3-am62-pocketbeagle2"                 # untouched mainline tree, the fallback
 DTB_ETHCAP_NAME="k3-am62-pocketbeagle2-ethcap"    # Kebag-Logic Ethernet Cap rev B, eth0
 OUTDIR="$HERE/res/tdm8-pb2"
+# The TI SK-AM62B-P1 runs this image too, with its own device trees: built here
+# from the same kernel tree and put into every slot next to these, so one
+# bundle boots both boards (build-tdm8-uac2-sk.sh, docs/integrator/porting-sk-am62b.md).
+# The SK's TDM8 trees and its USB-to-Milan bridge tree, then its stock tree.
+SK_OUTDIR="$HERE/res/tdm8-sk"
+SK_DTBS="k3-am625-sk-tdm8 k3-am625-sk-tdm8-ospi k3-am625-sk-tdm8-split k3-am625-sk-tdm8-j3 k3-am625-sk-tdm8-j3-mcasp1 k3-am625-sk-usb k3-am625-sk"
 STAGE="$HERE/.kstage-tdm8-pb2"
 BOOTDIR="$HERE/res/spare-sd-pb2/boot"
 # Where ./build.sh PB2 leaves the bootloaders, and the security variant this
@@ -181,8 +187,12 @@ shim() {
 	"$HERE/res/tdm8-pb2/apply-uac2-kernel.sh" "$KSRC"
 }
 
-# Copy the two PocketBeagle 2 device trees in and register them in ti/Makefile.
-dts() { "$HERE/res/tdm8-pb2/apply-tdm8-pb2-dts.sh" "$KSRC"; }
+# Copy the PocketBeagle 2 device trees in and register them in ti/Makefile, and
+# the SK-AM62B-P1's.
+dts() {
+	"$HERE/res/tdm8-pb2/apply-tdm8-pb2-dts.sh" "$KSRC"
+	"$HERE/res/tdm8-sk/apply-tdm8-sk-dts.sh" "$KSRC"
+}
 
 # PB2_CMDLINE_SLOT: the slot's command line, forced into the kernel, or the
 # bootloader's arguments as usual.
@@ -260,6 +270,14 @@ dtb() {
 	done
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$OUTDIR/$DTB_ETHCAP_NAME.dtb"
 	ls -l "$OUTDIR"/*.dtb
+	# the SK-AM62B-P1's, for the same slots; its bridge PHY is at MDIO address 1
+	M $(for d in $SK_DTBS; do echo "ti/$d.dtb"; done)
+	mkdir -p "$SK_OUTDIR"
+	for d in $SK_DTBS; do
+		cp "$KSRC/arch/arm64/boot/dts/ti/$d.dtb" "$SK_OUTDIR/$d.dtb"
+	done
+	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$SK_OUTDIR/k3-am625-sk-usb.dtb" 1
+	ls -l "$SK_OUTDIR"/*.dtb
 }
 
 build() {
@@ -544,14 +562,17 @@ REMOTE
 #                                          new boot partition here, then
 #                                          moves p1 onto it
 #                       p2  ext4 rootfs.A  a complete slot: the rootfs, /boot
-#                       p3  ext4 rootfs.B  (Image.gz and the four device
-#                                          trees), /lib/modules
+#                       p3  ext4 rootfs.B  (Image.gz, the four device trees
+#                                          and the SK-AM62B-P1's), /lib/modules
 #                       p4  ext4 data      /data, which survives slot switches
 #                     Every update after that goes through RAUC. The
 #                     bootloaders must have the A/B environment
 #                     (res/uboot/pb2-ab-env.sh, on by default in ./build.sh PB2).
 # bundle [out.raucb]  a signed RAUC bundle of one complete slot, compatible
 #                     pocketbeagle2-am62x: rauc install <bundle> on the board.
+#                     The SK-AM62B-P1 installs the same bundle: same
+#                     compatible, its trees in the slot, its board data in
+#                     the rootfs (board-detect.sh).
 # bootbundle [out.raucb]
 #                     a signed RAUC bundle of the boot partition: the
 #                     bootloaders of ./build.sh PB2 and the bootchooser.
@@ -686,6 +707,9 @@ ab_inputs() {
 	for d in "$DTB_NAME" "$DTB_ASYNC_NAME" "$DTB_STOCK" "$DTB_ETHCAP_NAME"; do
 		[ -s "$OUTDIR/$d.dtb" ] || { echo "missing: $OUTDIR/$d.dtb" >&2; miss=1; }
 	done
+	for d in $SK_DTBS; do
+		[ -s "$SK_OUTDIR/$d.dtb" ] || { echo "missing: $SK_OUTDIR/$d.dtb" >&2; miss=1; }
+	done
 
 	[ -d "$STAGE/lib/modules/$rel" ] || { echo "missing: $STAGE/lib/modules/$rel" >&2; miss=1; }
 
@@ -710,6 +734,10 @@ ab_slot_tree() {
 
 	for d in "$DTB_NAME" "$DTB_ASYNC_NAME" "$DTB_STOCK" "$DTB_ETHCAP_NAME"; do
 		cp "$OUTDIR/$d.dtb" "$dir/boot/$d.dtb"
+	done
+	# the SK-AM62B-P1 boots the same slot with its own tree
+	for d in $SK_DTBS; do
+		cp "$SK_OUTDIR/$d.dtb" "$dir/boot/$d.dtb"
 	done
 
 	rm -rf "$dir/lib/modules/$rel"
@@ -743,7 +771,7 @@ abcard() {
 	# p2, p3: the same slot twice; p4: an empty data file system
 	mkdir "$w/slot"
 	export -f ab_slot_tree
-	export HERE KSRC OUTDIR STAGE CROSS DTB_NAME DTB_ASYNC_NAME DTB_STOCK DTB_ETHCAP_NAME
+	export HERE KSRC OUTDIR STAGE CROSS DTB_NAME DTB_ASYNC_NAME DTB_STOCK DTB_ETHCAP_NAME SK_OUTDIR SK_DTBS
 	# ROOT_OVERLAY, as for a bundle: a board's own identity over both slots
 	fakeroot -- bash -c '
 		set -e
@@ -869,7 +897,7 @@ bundle() {
 	# stays out of this tree.
 	mkdir "$w/slot" "$w/content"
 	export -f ab_slot_tree
-	export HERE KSRC OUTDIR STAGE CROSS DTB_NAME DTB_ASYNC_NAME DTB_STOCK DTB_ETHCAP_NAME
+	export HERE KSRC OUTDIR STAGE CROSS DTB_NAME DTB_ASYNC_NAME DTB_STOCK DTB_ETHCAP_NAME SK_OUTDIR SK_DTBS
 	fakeroot -- bash -c '
 		set -e -o pipefail
 		ab_slot_tree "$1/slot" "$2" "$3"
