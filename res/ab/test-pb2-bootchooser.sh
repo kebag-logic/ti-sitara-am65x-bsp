@@ -115,7 +115,8 @@ trap 'rm -rf "$W"' EXIT
 
 # the board's script: the PocketBeagle 2's, or the SK's render of it
 if [ "${BOOT_BOARD:-pb2}" = sk ]; then
-	sed -f "$HERE/sk-boot.sed" "$HERE/pb2-boot.cmd.in" > "$W/board.cmd.in"
+	# as build-tdm8-uac2-sk.sh renders it: the dropped comments leave no blank runs
+	sed -f "$HERE/sk-boot.sed" "$HERE/pb2-boot.cmd.in" | cat -s > "$W/board.cmd.in"
 else
 	cp "$HERE/pb2-boot.cmd.in" "$W/board.cmd.in"
 fi
