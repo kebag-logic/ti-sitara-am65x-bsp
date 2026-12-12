@@ -258,15 +258,16 @@ card_rename() {
 	die "the gadget's ALSA card never appeared"
 }
 
-# channel_names PREFIX COUNT [FILE FIRST]: COUNT names, one a line: FILE's
-# lines FIRST.. where they hold a name, "PREFIX nn" where they do not. A name
-# longer than an AVDECC object_name (64 octets) is not one milan-ctrld wrote.
+# channel_names PREFIX COUNT [FILE FIRST [NUMBER]]: COUNT names, one a line:
+# FILE's lines FIRST.. where they hold a name, "PREFIX nn" where they do not,
+# nn counting from NUMBER (default 1). A name longer than an AVDECC
+# object_name (64 octets) is not one milan-ctrld wrote.
 channel_names() {
-	awk -v prefix="$1" -v n="$2" -v file="${3:-}" -v first="${4:-1}" 'BEGIN {
+	awk -v prefix="$1" -v n="$2" -v file="${3:-}" -v first="${4:-1}" -v number="${5:-1}" 'BEGIN {
 		if (file != "") while ((getline s < file) > 0) line[++k] = s
 		for (c = 1; c <= n; c++) {
 			s = line[first + c - 1]
-			if (s ~ /^[ \t]*$/ || length(s) > 64) s = sprintf("%s %02d", prefix, c)
+			if (s ~ /^[ \t]*$/ || length(s) > 64) s = sprintf("%s %02d", prefix, number + c - 1)
 			print s
 		}
 	}'
@@ -290,6 +291,13 @@ cluster_names_file() {
 		return 0
 	fi
 	echo "$cf"
+}
+
+# popcount MASK: the bits set in MASK (0x3 -> 2), the channels it locates
+popcount() {
+	m=$(($1)); k=0
+	while [ "$m" -ne 0 ]; do k=$((k + (m & 1))); m=$((m >> 1)); done
+	echo "$k"
 }
 
 # set_channel_names ATTR NAMES: one write (configfs replaces the list at
@@ -323,17 +331,24 @@ uac2_names() {
 	[ -e "$1/p_ch_names" ] || die "this f_uac2 has no p_ch_names/c_ch_names channel names"
 	names_file=$(cluster_names_file)
 	for dir in p c; do
-		eval "n=\$${dir}_count"
+		eval "n=\$${dir}_count; mask=\$${dir}_chmask"
 		[ "$n" != 0 ] || continue
+		# f_uac2 names only the channels without a location (uac2-patches/0009):
+		# a mask (the ios profile's TDM8_OUT_CHMASK) locates the first ones, and
+		# the names start after them
+		located=$(popcount "$mask")
+		n=$((n - located))
+		[ "$n" -gt 0 ] || continue
 		# the file's input names first, then its output names
 		if [ "$dir" = p ]; then prefix=$TDM8_IN_CHANNEL_PREFIX; first=1
 		else prefix=$TDM8_OUT_CHANNEL_PREFIX; first=$((TDM8_CHANNELS + 1)); fi
-		names=$(channel_names "$prefix" "$n" "$names_file" "$first")
+		first=$((first + located))
+		names=$(channel_names "$prefix" "$n" "$names_file" "$first" $((located + 1)))
 		if set_channel_names "$1/${dir}_ch_names" "$names"; then continue; fi
 		# a name f_uac2 refuses must not cost the host its audio
 		[ -n "$names_file" ] || die "${dir}_ch_names: f_uac2 refused the names"
 		echo "tdm8-uac2: ${dir}_ch_names: f_uac2 refused names from $names_file: default channel names" >&2
-		set_channel_names "$1/${dir}_ch_names" "$(channel_names "$prefix" "$n")" ||
+		set_channel_names "$1/${dir}_ch_names" "$(channel_names "$prefix" "$n" "" 1 $((located + 1)))" ||
 			die "${dir}_ch_names: f_uac2 refused the names"
 	done
 	if [ -n "$names_file" ]; then echo "tdm8-uac2: channel names from $names_file"; fi

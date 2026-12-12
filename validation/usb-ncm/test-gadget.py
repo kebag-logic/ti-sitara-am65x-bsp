@@ -57,6 +57,10 @@ def run_builder(bsp_root, out, identity, stderr=None, profile=None):
                             c_terminal_type p_terminal_type; do
                     : > "$arg/$attr"
                 done
+                # the names patch (uac2-patches/0008) and the ios profile's knob (0009)
+                for attr in p_ot_name p_ch_names c_ch_names clk_set_cur; do
+                    : > "$arg/$attr"
+                done
                 # a kernel without the capture request count patch lacks c_req_number
                 [ -n "${FAKE_NO_C_REQ_NUMBER:-}" ] || : > "$arg/c_req_number" ;;
             esac
@@ -148,6 +152,26 @@ def check_out_requests_kernel(bsp_root, out):
     raise AssertionError("the gadget was bound with the OUT endpoint's requests at req_number")
 
 
+def names(prefix, first, last):
+    return "\n".join(f"{prefix} {c:02}" for c in range(first, last + 1))
+
+
+def check_ios_profile(bsp_root, out):
+    """TDM8_USB_PROFILE=ios: front left/right on the first host -> board channels, SET_CUR accepted, and
+    f_uac2's channel names only for the 30 channels without a location (it refuses any other count)."""
+    profile = out / "ios.env"
+    profile.write_text((bsp_root / PROFILE).read_text() + "TDM8_USB_PROFILE=ios\n")
+    _, files, _, _ = run_builder(bsp_root, out / "ios", PROVISIONED, profile=profile)
+    uac2 = "functions/uac2.0/"
+    assert files[uac2 + "c_chmask"] == "0x3", files[uac2 + "c_chmask"]
+    assert files[uac2 + "c_channels"] == "32", files[uac2 + "c_channels"]
+    assert files[uac2 + "clk_set_cur"] == "1", files[uac2 + "clk_set_cur"]
+    assert files[uac2 + "c_ch_names"] == names("AVB Out", 3, 32), files[uac2 + "c_ch_names"]
+    assert files[uac2 + "p_chmask"] == "0" and files[uac2 + "p_ch_names"] == names("AVB In", 1, 32)
+    assert files["UDC"] == "fixture-udc"
+    print("PASS: the ios profile locates host -> board channels 1-2, accepts SET_CUR, names channels 3-32")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
@@ -223,8 +247,14 @@ def main():
     # microphone; host -> board keeps f_uac2's default Speaker
     assert int(files["functions/uac2.0/c_terminal_type"] or "0", 0) == 0x0603, files["functions/uac2.0/c_terminal_type"]
     assert files["functions/uac2.0/p_terminal_type"] == "", files["functions/uac2.0/p_terminal_type"]
+    # the default profile: every channel named after its AVDECC cluster's default name, SET_CUR still stalled
+    assert files["functions/uac2.0/p_ch_names"] == names("AVB In", 1, 32), files["functions/uac2.0/p_ch_names"]
+    assert files["functions/uac2.0/c_ch_names"] == names("AVB Out", 1, 32), files["functions/uac2.0/c_ch_names"]
+    assert files["functions/uac2.0/p_ot_name"] == "AVB In" and files["functions/uac2.0/c_it_name"] == "AVB Out"
+    assert files["functions/uac2.0/clk_set_cur"] == "", files["functions/uac2.0/clk_set_cur"]
     print("PASS: configfs NCM + MS OS 2.0 opt-in, usb0, its interface named, qmult 1, UAC2 first and unchanged,"
-          " its capture terminal a line input")
+          " its capture terminal a line input, its channels named AVB In/Out 01-32")
+    check_ios_profile(bsp_root, args.out)
     check_fresh(bsp_root, args.out)
     check_unnamed_kernel(bsp_root, args.out)
     check_out_requests_kernel(bsp_root, args.out)
