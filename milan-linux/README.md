@@ -181,7 +181,7 @@ Each stream toggles mr from that slot onward, incrementing MEDIA_RESET.
 The new anchor preserves timing within half a frame, or three frames when returning to INTERNAL. Streams and playout continue running.
 * **Reported:** in the media block's `clock` (`clock_source`, `clock_locked`, `clock_rate_ppb`, `clock_restarts`).
 
-  CLOCK_DOMAIN 0's LOCKED and UNLOCKED count it on an input, flexptpd's lock on INTERNAL.
+  CLOCK_DOMAIN 0's LOCKED and UNLOCKED count it on an input; on INTERNAL the domain is always locked.
 
   The slot's PDUs leave in one send: an AF_XDP socket on the class A TX queue with `-x` (zero-copy on the Ethernet Cap kernel), else one `sendmmsg`.
 
@@ -710,7 +710,7 @@ It also starts milan-ctrld over a KLJ2 journal file and checks the move to KLJ3.
 
 The DUT's MAC is not the generated image's placeholder, so the board's identity in ENTITY, AVB_INTERFACE and ADP is checked as milan-ctrld writes it at run time.
 
-Last, CLOCK_DOMAIN's LOCKED and UNLOCKED are checked against a flexptpd that stops updating its block, leaves it mid-write, or is replaced by a new block.
+Last, a flexptpd that stops updating its block, leaves it mid-write, or is replaced by a new block expires and restores asCapable, while CLOCK_DOMAIN's LOCKED and UNLOCKED stay put on INTERNAL.
 
 `tests/run-netns-counters.sh` runs both daemons with simulated USB, talker, AAF listener and CRF input roles.
 

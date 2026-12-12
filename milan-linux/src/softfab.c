@@ -251,8 +251,8 @@ static void rx_netlink(struct softfab *sf)
 // publisher, since a gone flexptpd leaves its last block behind. Only a change
 // of `updates` against the last value read makes the status live, and only
 // that keeps it live. Expiry clears what the far side reports from the status
-// (CLOCK_DOMAIN's lock, asCapable, the link delay, the path): one UNLOCKED,
-// and no LOCKED until flexptpd is seen to run again. The grandmaster the
+// (asCapable, the link delay, the path) until flexptpd is seen to run again;
+// CLOCK_DOMAIN's lock does not follow it (aecp_far_poll). The grandmaster the
 // control plane announces is left as it was, so a publisher's stall or
 // restart is not a grandmaster change.
 static void poll_gptp(struct softfab *sf)
