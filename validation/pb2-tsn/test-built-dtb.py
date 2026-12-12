@@ -16,6 +16,7 @@ work = Path(sys.argv[1]).resolve()
 work.mkdir(parents=True, exist_ok=True)
 source = (root / 'build-tdm8-uac2-pb2.sh').read_text()
 definitions = source.split('case "${1:-all}" in')[0]
+sk_dtbs = source.split('\nSK_DTBS="', 1)[1].split('"', 1)[0].split()
 node = '/bus@f0000/ethernet@8000000/mdio@f00/ethernet-phy@0'
 name = 'k3-am62-pocketbeagle2-ethcap.dtb'
 good = root / 'res/tdm8-pb2' / name
@@ -49,9 +50,14 @@ for missing in variants:
     (case / 'kernel/arch/arm64/boot/Image.gz').write_bytes(b'fixture')
     (case / 'modules/lib/modules/test').mkdir(parents=True)
     (case / 'rootfs.tar.gz').write_bytes(b'fixture')
+    # the SK-AM62B-P1's trees, which ab_inputs also requires: stand-ins here
+    (case / 'sk').mkdir()
+    for sk in sk_dtbs:
+        (case / 'sk' / f'{sk}.dtb').write_bytes(b'fixture')
     q = shlex.quote
     script = definitions + f'''
 HERE={q(str(root))}
+SK_OUTDIR={q(str(case / 'sk'))}
 KSRC={q(str(case / 'kernel'))}
 STAGE={q(str(case / 'modules'))}
 OUTDIR={q(str(case))}
