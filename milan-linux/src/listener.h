@@ -64,7 +64,8 @@ struct listener_cfg {
 	const char *ifname;             // the AVB interface (eth0)
 	unsigned n_streams;             // AAF inputs, sinks 0..n_streams-1
 	unsigned channels[MILAN_MEDIA_MAX_AAF]; // each input's run of the gadget's channels
-	uint32_t pto_ns;                // for EARLY_TIMESTAMP: more than 4 x PTO ahead
+	uint32_t pto_ns;                // the talker side's PTO (-o); not the listener's window
+	int64_t early_ns;               // EARLY_TIMESTAMP: a PDU stamped more than this ahead (-e)
 	int64_t interrupt_ns;           // no PDU for this long: STREAM_INTERRUPTED
 	int rt_priority;
 	int cpu;

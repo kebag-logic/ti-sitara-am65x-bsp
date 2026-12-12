@@ -489,7 +489,7 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		milan_obs_note(&in->obs, &rep->milan, MILAN_SI_TIMESTAMP_UNCERTAIN, at);
 	}
 	int64_t margin = t_pres - now;
-	bool early = pdu->tv && margin > 4 * (int64_t)c->pto_ns;
+	bool early = pdu->tv && margin > c->early_ns;
 	if (pdu->tv && margin < 0) {
 		rep->late_timestamp++;
 		milan_obs_note(&in->obs, &rep->milan, MILAN_SI_LATE_TIMESTAMP, at);

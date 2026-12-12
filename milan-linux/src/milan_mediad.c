@@ -73,6 +73,7 @@ static struct {
 	int64_t interrupt_ns;
 	unsigned channels;
 	uint32_t pto_ns;
+	int64_t early_ns;               // -e: the listeners' window, 0 for max(4 x PTO, 8 ms)
 	uint32_t fixed_delay_ns;        // -F: added to every PDU's presentation time with its PTO
 	unsigned level_target;
 	unsigned level_max;
@@ -264,6 +265,8 @@ static void usage(FILE *to)
 		"              that late still sends them on time (125000: one class A interval)\n"
 		"  -c N        the gadget's channels each way (8)\n"
 		"  -o NS       presentation time offset (2000000)\n"
+		"  -e NS       listeners: the farthest ahead a PDU may be stamped and still play, any talker's\n"
+		"              PTO below it (0: max(4 x -o, 8000000), so -o never narrows it under 8 ms)\n"
 		"  -F NS       the fixed delay every PDU's presentation time adds to its PTO, 0 to 125000,\n"
 		"              for its departure after the time it is sent for (125000; Milan v1.2 5.3.7.6)\n"
 		"  -L FRAMES   buffer level the servo holds (48 = 1 ms)\n"
@@ -336,7 +339,7 @@ static int runs(const char *arg, unsigned out[MILAN_MEDIA_MAX_AAF])
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:T:S:W:Kk:G:B:w:c:o:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
+	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:T:S:W:Kk:G:B:w:c:o:e:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'I': opt.vlan_ifname = optarg; break;
@@ -369,6 +372,7 @@ static int parse(int argc, char **argv)
 		case 'w': opt.lead_ns = strtoll(optarg, NULL, 0); break;
 		case 'c': opt.channels = (unsigned)strtoul(optarg, NULL, 0); break;
 		case 'o': opt.pto_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
+		case 'e': opt.early_ns = strtoll(optarg, NULL, 0); break;
 		case 'F': opt.fixed_delay_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
 		case 'L': opt.level_target = (unsigned)strtoul(optarg, NULL, 0); break;
 		case 'M': opt.level_max = (unsigned)strtoul(optarg, NULL, 0); break;
@@ -701,12 +705,15 @@ int main(int argc, char **argv)
 		    opt.crf_out ? ", CRF output" : "", opt.pto_ns, opt.fixed_delay_ns, (long long)opt.lead_ns,
 		    opt.level_target, opt.level_max, clk.phc_index);
 	}
+	// the listeners' window is the remote talkers', not this talker's -o (PTO401)
+	int64_t early = opt.early_ns > 0 ? opt.early_ns
+		       : 4 * (int64_t)opt.pto_ns > 8000000 ? 4 * (int64_t)opt.pto_ns : 8000000;
 	static struct playout po;
 	struct playout_cfg pcfg = {
 		.channels = opt.channels,
 		.in_flight_ns = opt.sim != NULL ? 0 : opt.in_flight_ns,
 		.queue_ns = opt.queue_ns,
-		.ahead_ns = 4 * (int64_t)opt.pto_ns,
+		.ahead_ns = early,
 		.rt_priority = below,
 		.cpu = opt.playout_cpu,
 		.snk = snk,
@@ -720,6 +727,7 @@ int main(int argc, char **argv)
 		.ifname = opt.ifname,
 		.n_streams = (unsigned)nl,
 		.pto_ns = opt.pto_ns,
+		.early_ns = early,
 		.interrupt_ns = opt.interrupt_ns,
 		.rt_priority = below,
 		.cpu = opt.rx_cpu,
@@ -739,7 +747,7 @@ int main(int argc, char **argv)
 		.ifname = opt.ifname,
 		// the CRF input follows the AAF inputs
 		.sink = (unsigned)nl,
-		.early_ns = 4 * (int64_t)opt.pto_ns,
+		.early_ns = early,
 		.interrupt_ns = opt.interrupt_ns,
 		// below the listener: it carries no audio
 		.rt_priority = below > 1 ? below - 1 : below,
