@@ -13,6 +13,7 @@ Stop at the first step that fails.
 | 1 | Apply the changes of the [porting page](porting-sk-am62b.md#what-must-change) | `git diff --stat` | defconfig, overlay, tree, RAUC files changed | [porting page](porting-sk-am62b.md) |
 | 2 | Build the tree and check it | `res/tdm8-pb2/check-ethcap-dtb.sh` adapted to the SK tree | exit 0 | [check script](../../res/tdm8-pb2/check-ethcap-dtb.sh) |
 | 3 | Set the boot switches for microSD | the board's DIP switches | SD boot selected | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.16.2 |
+| 3a | Boot the bridge tree | `SK_DEFAULT_LABEL=usb ./build-tdm8-uac2-sk.sh image`, or pick `usb` at the extlinux menu | `cat /proc/device-tree/model` names the USB-to-Milan bridge | [SK build script](../../build-tdm8-uac2-sk.sh) |
 
 ## On the board
 
@@ -32,10 +33,10 @@ Log in on `ttyS2`, the XDS110 USB port.
 | 13 | Diagnostics off | `avb-diag enabled; echo $?` | `1` | [`avb-diag`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-diag) |
 | 14 | gPTP running | `milan-dp -g` | `port_state=SLAVE`, then `locked=1` | [`milan_dp.c`](../../milan-linux/src/milan_dp.c#L52) |
 | 15 | Bridge daemons | `/etc/init.d/S95avb status` | interrupts, shaper, gPTP and stack sections, no errors | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L188) |
+| 15a | Identify key | `cat /proc/bus/input/devices`, then a short SW5 press | a `tps65219-pwrbutton` device; the press blinks LD11 and toggles Identify. Never hold SW5 for 7 s: the PMIC powers the board off | [Identify](../../milan-linux/IDENTIFY.md#sk-am62b-p1-sw5-and-ld11) |
+| 15b | Only if 15a sees the device but no press | `i2cget -f -y 0 0x30 0x25`, from i2c-tools (not in the image) | bit 7, `MASK_INT_FOR_PB`, clear; set in the PMIC's NVM, it never interrupts for SW5 | TPS65219 datasheet SLVSGA0D, `MASK_CONFIG` |
 
-Step 9 uses port 2 register addresses by default.
-
-On port 1, pass `-v port=1` to `check-q8-regs.awk`.
+Step 9 uses port 2 register addresses by default, the SK bridge's port as the cap's.
 
 ## From the USB host
 

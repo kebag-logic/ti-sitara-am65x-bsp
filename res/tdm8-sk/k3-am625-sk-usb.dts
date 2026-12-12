@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * TI SK-AM62B-P1 (AM6254) as the USB-to-Milan bridge: the PocketBeagle 2
+ * Ethernet Cap tree (res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts) ported to
+ * the starter kit's own Ethernet. See docs/integrator/porting-sk-am62b.md.
+ *
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+ *
+ * Board facts this tree depends on
+ * --------------------------------
+ * From the SK-AM62B-P1 design files (SPRM860, PROC142B schematic and its
+ * IPC-D-356 netlist) and the SK user's guide (SPRUJ40F):
+ *
+ *   AVB port      CPSW3G port 2, RGMII2, the DP83867 at MDIO address 1
+ *                 (mainline's cpsw3g_phy1, its ethernet1), as eth0: the same
+ *                 CPSW port as the PocketBeagle 2 Ethernet Cap's, so the port
+ *                 2 register offsets, IRQs and tooling of the PB2 bridge apply
+ *                 unchanged. Port 1 and its PHY at address 0 are disabled:
+ *                 the strict-priority admission gate (ethcap patch 0037)
+ *                 takes exactly one enabled port. As on the cap, port 2 takes
+ *                 the eFuse MAC that k3-am62-main.dtsi gives port 1 only.
+ *   Identify LED  LD11, "User Test LED 2", TCA6424 exp1 (0x22 on main_i2c1)
+ *                 line 23, IO_EXP_TEST_LED (SPRUJ40F Table 2-26). The SoC-GPIO
+ *                 user LED, LD1 on GPIO1_49, keeps mainline's heartbeat, as
+ *                 the PocketBeagle 2's LED1 does.
+ *   Identify key  SW5, wired only to the TPS6521904 PMIC's EN/PB/VSENSE pin
+ *                 (U14 pin 25, net PMIC_PBN, "configured as PB (active
+ *                 low)"). It reaches Linux as the PMIC's power-button events,
+ *                 through its nINT on the SoC's EXTINTn (ball D16, through
+ *                 R678); the evdev device is "tps65219-pwrbutton", key
+ *                 KEY_POWER. milan-ctrld reads it with -b tps65219-pwrbutton
+ *                 (AVB_IDENTIFY_BUTTON in /etc/avb/avb.env).
+ *
+ *                 HOLDING SW5 FOR 7.2 s TO 8.8 s POWERS THE BOARD OFF. That
+ *                 is the PMIC's own long press (TPS65219 datasheet SLVSGA0D,
+ *                 tPB_OFF, "not configurable"), not something Linux can veto.
+ *                 Identify needs a short press only.
+ *
+ * The PMIC
+ * --------
+ * Mainline's k3-am625-sk.dts describes the original SK-AM62's discrete power
+ * and no PMIC, so the TPS6521904 (0x30 on main_i2c0) is added here, with its
+ * interrupt and the power button and nothing else. It has no regulators
+ * subnode on purpose: the rails stay as the PMIC's NVM and the bootloader set
+ * them, and Linux registers them with no constraints, so it never changes or
+ * switches one off.
+ *
+ * EXTINTn is shared: the SK ties both DP83867 INT/PWDN_N outputs to it as well
+ * (SPRUJ40F 2.1.6.12). Neither PHY is given an interrupt here, so phylib polls
+ * them and never enables a PHY interrupt source (MICR stays 0 from reset); the
+ * line is then the PMIC's alone. Give a PHY an interrupt and the PMIC's
+ * handler sees its events too.
+ */
+
+#include <dt-bindings/net/ti-dp83867.h>
+#include "k3-am625-sk.dts"
+
+&{/reserved-memory} {
+	reset-stamp@8e000000 {
+		compatible = "kebag-logic,reset-stamp";
+		reg = <0 0x8e000000 0 0x1000>;
+		no-map;
+	};
+};
+
+/ {
+	model = "Texas Instruments SK-AM62B-P1, USB-to-Milan bridge (DP83867 on CPSW3G port 2)";
+
+	aliases {
+		ethernet0 = &cpsw_port2;
+		/delete-property/ ethernet1;
+	};
+
+	/*
+	 * led-0 is mainline's: LD1, GPIO1_49, heartbeat. milan-ctrld finds the
+	 * identify LED by its label, or else by the node path /leds/led-3, so
+	 * both are kept from the PocketBeagle 2 tree.
+	 */
+	leds {
+		led-3 {
+			label = "kl:identify";
+			function = LED_FUNCTION_INDICATOR;
+			gpios = <&exp1 23 GPIO_ACTIVE_HIGH>;
+			default-state = "off";
+		};
+	};
+};
+
+&main_pmx0 {
+	pmic_irq_pins_default: pmic-irq-default-pins {
+		pinctrl-single,pins = <
+			AM62X_IOPAD(0x01f4, PIN_INPUT, 0) /* (D16) EXTINTn */
+		>;
+	};
+};
+
+&main_i2c0 {
+	tps65219: pmic@30 {
+		compatible = "ti,tps65219";
+		reg = <0x30>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&pmic_irq_pins_default>;
+		interrupt-parent = <&gic500>;
+		interrupts = <GIC_SPI 224 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-controller;
+		#interrupt-cells = <1>;
+
+		/* SW5: the PB_FALLING/PB_RISING_EDGE_DETECT interrupts as KEY_POWER */
+		ti,power-button;
+	};
+};
+
+/*
+ * The UAC2 and NCM gadget wants the Type-C port in device role at every boot,
+ * as on the PocketBeagle 2. Power delivery is the TPS6598x's own business and
+ * does not change with this (the SK TDM8 trees do the same).
+ */
+&usb0 {
+	dr_mode = "peripheral";
+};
+
+/*
+ * Strict priority on the packet DMA (docs/traffic-priority.md): each of the
+ * CPSW's four TX channels is alone in a scheduling bin, and a bin is served
+ * round robin among its channels (AM62x TRM SPRUIV7D Table 14-17634). The
+ * security accelerator (SA3UL, driver sa2ul) would take a packet DMA TX
+ * channel left in the reset bin 0, class A's. Disabled here, it is never
+ * probed, whatever loads modules; the kernel's crypto API uses the ARMv8
+ * Crypto Extensions instead.
+ */
+&crypto {
+	status = "disabled";
+};
+
+&cpsw3g {
+	/* RGMII2 only: port 1's RGMII1 pins are left unmuxed */
+	pinctrl-names = "default";
+	pinctrl-0 = <&main_rgmii2_pins_default>;
+	/*
+	 * Strict priority from probe, no ethtool down/up at boot: four TX DMA
+	 * channels, each in a DMA scheduling bin of its own (channel 3, class A,
+	 * in bin 0), and the host port serving the highest channel first.
+	 * Every DMA channel on a bus priority level of its own (0 the highest),
+	 * so that the DMA's bus interface never serves two of them round robin:
+	 * TX channel 3 (class A) 0, the RX channel 1, TX channel 2 (gPTP) 2,
+	 * TX channel 1 (MRP) 3, TX channel 0 (shared) 4.
+	 */
+	ti,tx-dma-channels = <4>;
+	ti,tx-dma-strict-priority;
+	ti,host-port-fixed-priority;
+	ti,dma-bus-priority-levels;
+	ti,rx-dma-bus-priority = <1>;
+	status = "okay";
+};
+
+&cpsw_port1 {
+	status = "disabled";
+};
+
+&cpsw3g_phy0 {
+	status = "disabled";
+};
+
+/* mainline's RGMII2 port: phy-mode "rgmii-id", phy-handle cpsw3g_phy1 */
+&cpsw_port2 {
+	/*
+	 * k3-am62-main.dtsi gives only port 1 the eFuse MAC. Port 1 is off,
+	 * so port 2 takes that one address: a stable, board-unique MAC instead
+	 * of a random one on every boot (as in the Ethernet Cap tree).
+	 */
+	ti,syscon-efuse = <&cpsw_mac_syscon 0x0>;
+};
+
+&cpsw3g_phy1 {
+	/* the same DP83867IR as the cap's; check-ethcap-dtb.sh checks this ID */
+	compatible = "ethernet-phy-id2000.a231", "ethernet-phy-ieee802.3-c22";
+
+	/*
+	 * Never advertise Energy Efficient Ethernet (docs/link-policy.md): an
+	 * LPI wake-up delays a class A frame or a Sync past what gPTP and AVTP
+	 * budget for. kebag-logic,boot-training starts copper training at probe
+	 * (ethcap patch 0038), with EEE off, while the MAC is still held for
+	 * admission.
+	 */
+	kebag-logic,boot-training;
+	eee-broken-100tx;
+	eee-broken-1000t;
+};

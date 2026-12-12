@@ -3,43 +3,33 @@
 # Usage: post-build.sh TARGET_DIR (called by Buildroot).
 # Inputs: merged overlays and optional KL_MODDIR. Output: updated target files.
 
-# Buildroot post-build for the TI SK-AM62B-P1: make the init scripts + gadget
-# helpers executable, lock down /root/.ssh, and bake the cross-built kernel
-# modules into the rootfs so the produced image needs no post-flash scp.
+# Buildroot post-build for the TI SK-AM62B-P1. The SK runs the PocketBeagle 2's
+# bridge image (ti_sk_am62b_avb_defconfig): this runs the PocketBeagle 2's
+# post-build, which does everything the image needs, then changes the few
+# settings in which the SK differs, each checked:
 #
-# The executables come from two overlays - board/common/rootfs-overlay (the
-# board-independent TDM8/gadget scripts) and this board's own - but Buildroot
-# has already merged both into TARGET_DIR by the time this runs.
+#   /etc/avb/avb.env       AVB_IDENTIFY_BUTTON: SW5, the PMIC's push button
+#                          (tps65219-pwrbutton), for the PB2's USER gpio-key
+#   /etc/rauc/system.conf  compatible: an SK bundle never installs on a PB2,
+#                          nor a PB2 bundle on an SK
+#
+# The kernel modules default to the SK kernel's staging directory,
+# .kstage-tdm8-sk (build-tdm8-uac2-sk.sh build). KL_MODDIR=none skips them.
 set -e
 TARGET_DIR="$1"
 HERE=$(cd "$(dirname "$0")" && pwd)
 BSP=$(cd "$HERE/../../.." && pwd)          # .../ti-sitara-am65x-bsp
 
-for f in etc/init.d/S99usb_gadgets \
-	root/setup_gadgets.sh root/remove_usb.sh usr/sbin/tdm8-uac2.sh; do
-	chmod 0755 "$TARGET_DIR/$f" 2>/dev/null || true
-done
-chmod 0644 "$TARGET_DIR/etc/tdm8/tdm8.env" 2>/dev/null || true
+KL_MODDIR="${KL_MODDIR:-$BSP/.kstage-tdm8-sk/lib/modules}" \
+	"$HERE/../bb-pocketbeagle2/post-build.sh" "$@"
 
-# sshd StrictModes: key-based root login needs 0700 dir + 0600 authorized_keys
-chmod 0700 "$TARGET_DIR/root/.ssh" 2>/dev/null || true
-chmod 0600 "$TARGET_DIR/root/.ssh/authorized_keys" 2>/dev/null || true
+# <file> <key> <value>: set key=value in place, and fail if it did not take
+set_key() {
+	[ -f "$TARGET_DIR/$1" ] || { echo "post-build: no /$1" >&2; exit 1; }
+	sed -i "s|^$2=.*|$2=$3|" "$TARGET_DIR/$1"
+	grep -qx "$2=$3" "$TARGET_DIR/$1" || { echo "post-build: could not set $2=$3 in /$1" >&2; exit 1; }
+	echo "post-build: /$1 $2=$3"
+}
 
-# Kernel modules. KL_MODDIR is a <...>/lib/modules directory holding one or more
-# <kernelrelease> trees produced by `make modules_install INSTALL_MOD_PATH=...`.
-# Default: the SK TDM8 kernel's staging dir, so `build-tdm8-uac2-sk.sh build`
-# followed by a Buildroot `make` yields an image with the TDM8 stack already in
-# it. Set KL_MODDIR=none to skip. Nothing fails if the directory is absent.
-KL_MODDIR="${KL_MODDIR:-$BSP/.kstage-tdm8-sk/lib/modules}"
-if [ "$KL_MODDIR" != none ] && [ -d "$KL_MODDIR" ]; then
-	for rel in "$KL_MODDIR"/*; do
-		[ -d "$rel" ] || continue
-		name=$(basename "$rel")
-		mkdir -p "$TARGET_DIR/lib/modules/$name"
-		cp -a "$rel"/. "$TARGET_DIR/lib/modules/$name/"
-		# these point into the build host's kernel tree; dangling on target
-		rm -f "$TARGET_DIR/lib/modules/$name/build" \
-		      "$TARGET_DIR/lib/modules/$name/source"
-		echo "post-build: installed kernel modules for $name"
-	done
-fi
+set_key etc/avb/avb.env AVB_IDENTIFY_BUTTON tps65219-pwrbutton
+set_key etc/rauc/system.conf compatible sk-am62b-p1-am62x

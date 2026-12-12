@@ -11,8 +11,9 @@ set -x
 
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
-CC32=arm-none-linux-gnueabihf-
-CC64=aarch64-linux-gnu-
+# override for a differently named 32-bit Arm toolchain, e.g. CC32=arm-linux-gnueabihf-
+CC32=${CC32:-arm-none-linux-gnueabihf-}
+CC64=${CC64:-aarch64-linux-gnu-}
 
 LNX_FW_PATH=${SCRIPT_DIR}/ti-linux-firmware/
 OPTEE_PATH=${SCRIPT_DIR}/optee_os
