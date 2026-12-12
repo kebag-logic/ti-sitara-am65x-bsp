@@ -27,5 +27,15 @@ config BR2_PACKAGE_MILAN_BRIDGE_PROFILE
 	  headphone jack's two output clusters on STREAM_PORT_INPUT 3
 	  (docs/integrator/bring-up-sk-am62b.md).
 
+config BR2_PACKAGE_MILAN_BRIDGE_BOARD_PROFILES
+	string "other boards' entity models"
+	depends on BR2_PACKAGE_MILAN_BRIDGE
+	help
+	  Entity models of the other boards this image runs on, as
+	  "<board>=<milan-linux directory> ...". Each is built from the
+	  same sources and installed under /usr/share/board/<board>/,
+	  which /usr/sbin/board-detect.sh mounts over the image's files
+	  on that board. "sk-am62b=config/sk-am62b" is the SK-AM62B-P1's.
+
 comment "milan-bridge needs a toolchain with threads"
 	depends on !BR2_TOOLCHAIN_HAS_THREADS

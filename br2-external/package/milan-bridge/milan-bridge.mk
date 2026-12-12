@@ -22,8 +22,20 @@ MILAN_BRIDGE_MAKE_OPTS = \
 	CFG=$(MILAN_BRIDGE_PROFILE) \
 	O=$(@D)/out
 
+# Other boards' entity models, "<board>=<profile> ...": each built from the
+# same sources into its own output and installed under /usr/share/board/<board>/,
+# whose files /usr/sbin/board-detect.sh mounts over the image's on that board
+# (milan-ctrld, milan-mediad and entity.conf carry the model). The image's own
+# build above is unchanged. The command line's later CFG= and O= win.
+MILAN_BRIDGE_BOARD_PROFILES = $(call qstrip,$(BR2_PACKAGE_MILAN_BRIDGE_BOARD_PROFILES))
+MILAN_BRIDGE_BOARD = $(firstword $(subst =, ,$(1)))
+MILAN_BRIDGE_BOARD_CFG = $(lastword $(subst =, ,$(1)))
+
 define MILAN_BRIDGE_BUILD_CMDS
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) $(MILAN_BRIDGE_MAKE_OPTS) all
+	$(foreach bp,$(MILAN_BRIDGE_BOARD_PROFILES),\
+		$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) $(MILAN_BRIDGE_MAKE_OPTS) \
+			CFG=$(call MILAN_BRIDGE_BOARD_CFG,$(bp)) O=$(@D)/out-$(call MILAN_BRIDGE_BOARD,$(bp)) all$(sep))
 endef
 
 define MILAN_BRIDGE_INSTALL_TARGET_CMDS
@@ -31,6 +43,12 @@ define MILAN_BRIDGE_INSTALL_TARGET_CMDS
 		DESTDIR=$(TARGET_DIR) PREFIX=/usr install
 	$(INSTALL) -D -m 0755 $(@D)/scripts/milan-bridge.sh $(TARGET_DIR)/usr/sbin/milan-bridge.sh
 	$(INSTALL) -D -m 0644 $(@D)/$(MILAN_BRIDGE_PROFILE)/entity.conf $(TARGET_DIR)/etc/milan/entity.conf
+	$(foreach bp,$(MILAN_BRIDGE_BOARD_PROFILES),\
+		$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) $(MILAN_BRIDGE_MAKE_OPTS) \
+			CFG=$(call MILAN_BRIDGE_BOARD_CFG,$(bp)) O=$(@D)/out-$(call MILAN_BRIDGE_BOARD,$(bp)) \
+			DESTDIR=$(TARGET_DIR)/usr/share/board/$(call MILAN_BRIDGE_BOARD,$(bp)) PREFIX=/usr install$(sep)
+		$(INSTALL) -D -m 0644 $(@D)/$(call MILAN_BRIDGE_BOARD_CFG,$(bp))/entity.conf \
+			$(TARGET_DIR)/usr/share/board/$(call MILAN_BRIDGE_BOARD,$(bp))/etc/milan/entity.conf$(sep))
 endef
 
 $(eval $(generic-package))

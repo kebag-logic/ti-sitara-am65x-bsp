@@ -33,9 +33,13 @@ BR2_TARGET_GENERIC_GETTY_PORT="ttyS3"
 # left at. Everything else in this chain is 115200: U-Boot's CONFIG_BAUDRATE,
 # the kernel's console= and earlycon. Pin the getty to match.
 BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
-# two overlays: the board-independent TDM8/gadget scripts, then this board's own
-BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_KL_AM62X_PATH)/board/common/rootfs-overlay $(BR2_EXTERNAL_KL_AM62X_PATH)/board/bb-pocketbeagle2/rootfs-overlay"
-BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_KL_AM62X_PATH)/board/bb-pocketbeagle2/post-build.sh"
+# three overlays: the board-independent TDM8/gadget scripts, this board's own,
+# and the SK-AM62B-P1's one script (sk-jack-mixer.sh). The image also runs on
+# the SK: board/ti-sk-am62b/post-build.sh makes the SK's board data, which
+# /usr/sbin/board-detect.sh mounts over the image's files on an SK only
+# (docs/integrator/porting-sk-am62b.md).
+BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_KL_AM62X_PATH)/board/common/rootfs-overlay $(BR2_EXTERNAL_KL_AM62X_PATH)/board/bb-pocketbeagle2/rootfs-overlay $(BR2_EXTERNAL_KL_AM62X_PATH)/board/ti-sk-am62b/rootfs-overlay"
+BR2_ROOTFS_POST_BUILD_SCRIPT="$(BR2_EXTERNAL_KL_AM62X_PATH)/board/bb-pocketbeagle2/post-build.sh $(BR2_EXTERNAL_KL_AM62X_PATH)/board/ti-sk-am62b/post-build.sh"
 BR2_PACKAGE_PIPEWIRE_UPSTREAM=y
 # gPTP: flexptpd, the IEEE 802.1AS end station of our flexPTP fork (#19), in
 # place of linuxptp
@@ -92,7 +96,10 @@ BR2_PACKAGE_HTOP=y
 # The USB-to-Milan bridge (README.pb2-tsn.md, path A): milan-ctrld, the Milan
 # control plane, built from milan-linux/ and milan-fpga at milan-fpga.pin
 BR2_PACKAGE_MILAN_BRIDGE=y
-# 512 MB of DDR, so the rootfs is sized well under the SK's 2G.
+# and the SK-AM62B-P1's entity model (the headphone jack's clusters), for the
+# SK's board data
+BR2_PACKAGE_MILAN_BRIDGE_BOARD_PROFILES="sk-am62b=config/sk-am62b"
+# 512 MB of DDR (the SK has 2 GB), so the rootfs is sized well under it.
 BR2_TARGET_ROOTFS_EXT2=y
 BR2_TARGET_ROOTFS_EXT2_4=y
 BR2_TARGET_ROOTFS_EXT2_SIZE="1G"
