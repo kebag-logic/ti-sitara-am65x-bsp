@@ -114,6 +114,28 @@ TDM8_ECM=${TDM8_ECM:-yes}
 TDM8_USB0_IP=${TDM8_USB0_IP:-}
 TDM8_ECM_DEV_ADDR=${TDM8_ECM_DEV_ADDR:-}
 TDM8_ECM_HOST_ADDR=${TDM8_ECM_HOST_ADDR:-}
+# USB profile (docs/audio/tdm8-uac2.md, "iPhone and iPad"). Empty keeps the
+# descriptors every other host was validated with. "ios" gives the host ->
+# board channels a front left/right location (TDM8_OUT_CHMASK=0x3) and accepts
+# a host's SET_CUR of the fixed sampling frequency (TDM8_CLK_SET_CUR=yes); an
+# owner setting of either wins. Both need the f_uac2 clk_set_cur patch
+# (uac2-patches/0009); without it they are left out with a warning.
+TDM8_USB_PROFILE=${TDM8_USB_PROFILE:-}
+if [ "$TDM8_USB_PROFILE" = ios ]; then
+	TDM8_OUT_CHMASK=${TDM8_OUT_CHMASK-0x3}
+	TDM8_CLK_SET_CUR=${TDM8_CLK_SET_CUR:-yes}
+fi
+# Spatial locations of the first host -> board channels; empty keeps none
+# (with TDM8_NON_PREDEFINED_CHANNELS=yes) or one per channel.
+TDM8_OUT_CHMASK=${TDM8_OUT_CHMASK:-}
+TDM8_CLK_SET_CUR=${TDM8_CLK_SET_CUR:-no}
+# host -> board (OUT) synchronisation: async (explicit feedback, the board's
+# clock leads) or adaptive (no feedback endpoint, the host's clock leads)
+TDM8_OUT_SYNC=${TDM8_OUT_SYNC:-async}
+# configuration power: bMaxPower in mA, and whether bmAttributes says
+# self-powered (a board with its own supply)
+TDM8_MAX_POWER_MA=${TDM8_MAX_POWER_MA:-250}
+TDM8_SELF_POWERED=${TDM8_SELF_POWERED:-no}
 
 CFG=/sys/kernel/config
 G=$CFG/usb_gadget/g
@@ -325,6 +347,22 @@ gadget_up() {
 	ecm|ncm) ;;
 	*) die "unsupported TDM8_NET_FUNCTION=$TDM8_NET_FUNCTION" ;;
 	esac
+	case "$TDM8_USB_PROFILE" in
+	''|ios) ;;
+	*) die "unsupported TDM8_USB_PROFILE=$TDM8_USB_PROFILE (use ios or leave it empty)" ;;
+	esac
+	case "$TDM8_OUT_SYNC" in
+	async|adaptive) ;;
+	*) die "unsupported TDM8_OUT_SYNC=$TDM8_OUT_SYNC (use async or adaptive)" ;;
+	esac
+	case "$TDM8_CLK_SET_CUR:$TDM8_SELF_POWERED" in
+	yes:yes|yes:no|no:yes|no:no) ;;
+	*) die "TDM8_CLK_SET_CUR and TDM8_SELF_POWERED take yes or no" ;;
+	esac
+	case "$TDM8_MAX_POWER_MA" in
+	''|*[!0-9]*) die "TDM8_MAX_POWER_MA=$TDM8_MAX_POWER_MA is not a number of mA" ;;
+	esac
+	[ "$TDM8_MAX_POWER_MA" -le 500 ] || die "TDM8_MAX_POWER_MA=$TDM8_MAX_POWER_MA: USB 2.0 allows 500 mA at most"
 	ssize=$(ssize_for "$TDM8_FORMAT")
 	# A zero location mask with an explicit count selects non-predefined channels.
 	if [ "${TDM8_NON_PREDEFINED_CHANNELS:-no}" = yes ]; then
@@ -340,6 +378,18 @@ gadget_up() {
 	playback) p_chmask=0;       c_chmask=$chmask; p_count=0;      c_count=$count ;;
 	*) die "unsupported TDM8_DIRECTION=$TDM8_DIRECTION (use duplex, capture or playback)" ;;
 	esac
+	# UAC2 4.1: located channels first, the rest of the count without one
+	if [ -n "$TDM8_OUT_CHMASK" ] && [ "$c_count" != 0 ]; then
+		case "$TDM8_OUT_CHMASK" in
+		0x[0-9a-fA-F]*) ;;
+		*) die "TDM8_OUT_CHMASK=$TDM8_OUT_CHMASK is not a hex mask (0x...)" ;;
+		esac
+		[ $((TDM8_OUT_CHMASK & ~0x07ffffff)) = 0 ] && [ $((TDM8_OUT_CHMASK)) != 0 ] ||
+			die "TDM8_OUT_CHMASK=$TDM8_OUT_CHMASK: UAC2 has 27 locations (0x1 to 0x7ffffff)"
+		bits=0 m=$((TDM8_OUT_CHMASK))
+		while [ "$m" != 0 ]; do bits=$((bits + (m & 1))); m=$((m >> 1)); done
+		[ "$bits" -le "$c_count" ] || die "TDM8_OUT_CHMASK=$TDM8_OUT_CHMASK locates more than $c_count channels"
+	fi
 
 	modprobe libcomposite 2>/dev/null || true
 	grep -q " $CFG configfs" /proc/mounts || mount -t configfs none "$CFG"
@@ -380,6 +430,25 @@ gadget_up() {
 		[ ! -x /usr/sbin/avb-diag ] || ! /usr/sbin/avb-diag enabled || enabled=Y
 		echo "$enabled" > /sys/module/u_audio/parameters/diagnostics || exit 1
 	fi
+	# The profile's kernel knobs: a kernel without uac2-patches/0009 would
+	# refuse to bind a partial mask, so both stay off there.
+	if [ -n "$TDM8_OUT_CHMASK" ] || [ "$TDM8_CLK_SET_CUR" = yes ]; then
+		if [ ! -e "$f/clk_set_cur" ]; then
+			echo "tdm8-uac2: this f_uac2 has no clk_set_cur (uac2-patches/0009):" \
+			     "TDM8_OUT_CHMASK and TDM8_CLK_SET_CUR left out" >&2
+		else
+			case "$TDM8_OUT_CHMASK:$c_count" in
+			:*) ;;
+			*:0)
+				echo "tdm8-uac2: TDM8_OUT_CHMASK needs an explicit channel count" \
+				     "(TDM8_NON_PREDEFINED_CHANNELS=yes, duplex or playback): left out" >&2 ;;
+			*) c_chmask=$TDM8_OUT_CHMASK ;;
+			esac
+			if [ "$TDM8_CLK_SET_CUR" = yes ]; then
+				echo 1 > "$f/clk_set_cur"
+			fi
+		fi
+	fi
 	if [ "$count" != 0 ]; then
 		echo "$p_count" > "$f/p_channels"
 		echo "$c_count" > "$f/c_channels"
@@ -397,7 +466,7 @@ gadget_up() {
 		done
 	fi
 	# explicit feedback on the OUT endpoint: the host rate-adapts to the FPGA
-	if [ -e "$f/c_sync" ];     then echo async              > "$f/c_sync";     fi
+	if [ -e "$f/c_sync" ];     then echo "$TDM8_OUT_SYNC"   > "$f/c_sync";     fi
 	if [ -e "$f/fb_max" ];     then echo "$TDM8_FB_MAX"     > "$f/fb_max";     fi
 	if [ -e "$f/req_number" ]; then echo "$TDM8_REQ_NUMBER" > "$f/req_number"; fi
 	if [ -n "$TDM8_OUT_REQ_NUMBER" ]; then
@@ -461,7 +530,10 @@ gadget_up() {
 
 	mkdir -p "$G/configs/c.1/strings/0x409"
 	echo "$TDM8_CONFIG_NAME" > "$G/configs/c.1/strings/0x409/configuration"
-	echo 250 > "$G/configs/c.1/MaxPower"
+	if [ "$TDM8_SELF_POWERED" = yes ]; then
+		echo 0xc0 > "$G/configs/c.1/bmAttributes"	# one, self-powered
+	fi
+	echo "$TDM8_MAX_POWER_MA" > "$G/configs/c.1/MaxPower"
 	ln -sf "$f" "$G/configs/c.1/"
 	# Link order allocates interface numbers: audio remains first (0..2 in
 	# duplex), NCM control/data follow (3/4). Do not sort these symlinks.
@@ -491,7 +563,7 @@ gadget_up() {
 
 	echo "tdm8-uac2: gadget bound to $udc" \
 	     "(p_chmask=$p_chmask c_chmask=$c_chmask, dir=$TDM8_DIRECTION," \
-	     "${TDM8_RATE} Hz, ${ssize}-byte samples, OUT sync=async)"
+	     "${TDM8_RATE} Hz, ${ssize}-byte samples, OUT sync=$TDM8_OUT_SYNC)"
 	# what the queued IN requests hold, the USB share of the board -> host
 	# latency; queued OUT requests only bound how late their completions may run
 	if [ -n "$TDM8_HS_BINT" ]; then
