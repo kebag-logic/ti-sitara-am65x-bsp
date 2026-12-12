@@ -15,7 +15,7 @@
 #include "servo.h"
 
 #define FS 48000
-#define TICK_NS 125000                  // the writer wakes every 125 us
+#define TICK_NS MEDIA_TICK_NS           // the writer wakes every 125 us, at PLAYOUT_TICK_PHASE_NS (playout.h)
 #define SERVO_NS 50000000               // a servo update every 50 ms
 #define RESET_NS 1000000                // a presentation error past 1 ms is placed again
 // after a jump or an underrun, the next placement waits this long: a host that
@@ -42,6 +42,25 @@ void playout_report(const struct playout *p, struct milan_media_playout *out)
 void playout_want(struct playout *p, int delta)
 {
 	atomic_fetch_add(&p->want, delta);
+}
+
+void playout_drained(struct playout *p, int64_t t)
+{
+	atomic_store_explicit(&p->drained, t, memory_order_release);
+}
+
+// The presentation time up to which the writer takes frames at now: now, but
+// not past the listener's last drain (playout_drained), and that held back at
+// most PLAYOUT_HOLD_MAX_NS, or half the queue if that is less, so the queue
+// always keeps the other half
+static int64_t take_until(struct playout *p, int64_t now)
+{
+	int64_t d = atomic_load_explicit(&p->drained, memory_order_acquire);
+	if (d == 0 || d >= now) {
+		return now;
+	}
+	int64_t hold = p->cfg.queue_ns / 2 < PLAYOUT_HOLD_MAX_NS ? p->cfg.queue_ns / 2 : PLAYOUT_HOLD_MAX_NS;
+	return d > now - hold ? d : now - hold;
 }
 
 long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsigned stride, const int32_t *samples,
@@ -253,7 +272,7 @@ static void *playout_main(void *arg)
 	int64_t hold_until = 0;         // no placement before this gPTP time
 
 	struct timespec tick;
-	clock_gettime(CLOCK_MONOTONIC, &tick);
+	media_tick_align(&tick, PLAYOUT_TICK_PHASE_NS);
 	struct media_clock clock;       // this thread's view of the board's media clock
 	media_clock_init(&clock);
 	while (!atomic_load(&p->stop)) {
@@ -269,7 +288,8 @@ static void *playout_main(void *arg)
 		struct timespec m;
 		clock_gettime(CLOCK_MONOTONIC, &m);
 		if (ts_ns(&m) - ts_ns(&tick) > 10 * (int64_t)TICK_NS) {
-			tick = m;               // held off its core: do not catch up tick by tick
+			// held off its core: do not catch up tick by tick
+			media_tick_align(&tick, PLAYOUT_TICK_PHASE_NS);
 		}
 
 		int64_t now = gptp_now(c->clk);
@@ -361,7 +381,7 @@ static void *playout_main(void *arg)
 		}
 		rep.queue_frames = (int32_t)d;
 
-		int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns - c->post_ns);
+		int64_t end = media_clock_frame_at(&clock, take_until(p, now) + c->in_flight_ns + c->queue_ns - c->post_ns);
 		if (end > w) {
 			if (!take(p, w, end, &rep)) {
 				rep.underruns++;

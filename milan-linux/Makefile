@@ -485,6 +485,16 @@ $(O)/test_playout_sampling: tests/test_playout_sampling.c src/playout.c src/medi
 check-playout-sampling: $(O)/test_playout_sampling
 	$(O)/test_playout_sampling
 
+# the playout takes no frame of a PDU the listener's 125 us drain still holds:
+# on-time PDUs at every phase of its wake, and the playout's (playout_drained)
+.PHONY: check-playout-drain
+check: check-playout-drain
+$(O)/test_playout_drain: tests/test_playout_drain.c src/playout.c src/media.c src/media_clock.c src/shmblk.c src/servo.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_playout_drain.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
+check-playout-drain: $(O)/test_playout_drain
+	$(O)/test_playout_drain
+
 .PHONY: check-media-diag
 check: check-media-diag
 check-media-diag: $(O)/test_media_diag $(O)/test_playout_diag

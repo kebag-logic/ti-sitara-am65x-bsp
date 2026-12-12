@@ -77,6 +77,39 @@ static inline int64_t playout_lead_ns(const struct playout_cfg *c)
 	return (int64_t)playout_guard(c) * 1000000000 / 48000;
 }
 
+// A PDU's frames are lost only if it came too late for them. The listener
+// drains its AF_XDP ring every 125 us, so a PDU may wait up to a tick there
+// after it came; the playout takes the frames whose presentation time has
+// passed every 125 us. Each loop once kept its own grid, from where its thread
+// started: with the playout's wake a little before the listener's, a PDU that
+// came just after a drain still waited in the ring when the playout took its
+// frames. At a 125 us PTO that lost on-time PDUs whenever the two clocks' beat
+// brought the arrivals there, every few minutes, and the inputs whose PDUs come
+// last in each slot most. So (playout_drained) the playout takes no frame
+// presented after the listener's last drain began, the PDUs that were in the
+// ring then all written: only a PDU that comes less than the guard before its
+// presentation time loses frames. And both wake on one CLOCK_MONOTONIC grid,
+// the listener at phase 0 and the playout half a tick later, so that a frame
+// waits a constant half tick, less the listener's wake and drain, beyond its
+// presentation time for the take, never more than PLAYOUT_HOLD_MAX_NS.
+#define MEDIA_TICK_NS 125000
+#define PLAYOUT_TICK_PHASE_NS 62500
+// two ticks: the listener's wake may be late by more than one under load
+#define PLAYOUT_HOLD_MAX_NS (2 * MEDIA_TICK_NS)
+
+// *t = the wake of the grid at `phase` at or before now: adding MEDIA_TICK_NS
+// gives the next one, and after a thread was held off its core, it takes up
+// the grid again from there
+static inline void media_tick_align(struct timespec *t, int64_t phase)
+{
+	struct timespec now;
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	int64_t n = ts_ns(&now) - phase;
+	int64_t g = n - n % MEDIA_TICK_NS + phase;
+	t->tv_sec = (time_t)(g / 1000000000);
+	t->tv_nsec = (long)(g % 1000000000);
+}
+
 struct playout_live {
 	struct shmblk_hdr hdr;
 	struct milan_media_playout p;
@@ -89,6 +122,7 @@ struct playout {
 	atomic_int want;                // inputs that listen: the writer runs while any does
 	atomic_bool running;            // the writer is placed on the media clock
 	atomic_llong next;              // the next frame the writer takes
+	atomic_llong drained;           // gPTP time the listener's last drain began, 0 for none (playout_drained)
 	atomic_int err_ns;              // its presentation error at the last servo update
 	int32_t *ring;                  // ring frames x channels
 	unsigned ring_frames;           // a power of two: ahead_ns and the queue, and room
@@ -104,6 +138,12 @@ void playout_report(const struct playout *p, struct milan_media_playout *out);
 
 // An input listens (+1) or no longer does (-1).
 void playout_want(struct playout *p, int delta);
+
+// The listener has written every PDU that was in its ring at gPTP time t (its
+// drain began then): the writer takes no frame presented after t, for at most
+// PLAYOUT_HOLD_MAX_NS (a listener held off its core). 0: no drain to wait for,
+// as for a receive that is not held a tick (a packet socket's).
+void playout_drained(struct playout *p, int64_t t);
 
 // Write `frames` frames from frame f on: of each frame of `stride` samples,
 // the first n into channels off..off+n-1. Returns the frames written: those the writer has taken, or

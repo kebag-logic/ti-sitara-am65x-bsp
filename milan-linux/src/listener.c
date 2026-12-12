@@ -33,7 +33,7 @@
 #define BATCH 16u                       // PDUs taken from the socket at once
 #define FRAME_BYTES 2048u
 #define LOCK_RUNS 8u                    // PDUs in a row on the media clock to lock
-#define TICK_NS 125000                  // AF_XDP: the ring is drained every 125 us
+#define TICK_NS MEDIA_TICK_NS           // AF_XDP: the ring is drained every 125 us, at phase 0 (playout.h)
 #define HOLDOVER_NS 5000000000ll        // the clock source's lock held over at least this long (Milan v1.2 Annex B.1)
 
 enum lstate { L_NONE, L_WAITING, L_RUNNING };
@@ -355,6 +355,16 @@ static void want(const struct listener_cfg *c, int delta)
 	playout_want(c->out, delta);
 	if (c->jack != NULL) {
 		playout_want(c->jack, delta);
+	}
+}
+
+// The ring's PDUs up to gPTP time t are written, into the jack's playout too
+// (playout_drained); 0: the receive no longer drains a ring
+static void drained(const struct listener_cfg *c, int64_t t)
+{
+	playout_drained(c->out, t);
+	if (c->jack != NULL) {
+		playout_drained(c->jack, t);
 	}
 }
 
@@ -865,7 +875,7 @@ static void *listener_main(void *arg)
 		live_update(ls, &st);
 	}
 	struct timespec tick;
-	clock_gettime(CLOCK_MONOTONIC, &tick);
+	media_tick_align(&tick, 0);
 
 	static uint8_t frame[BATCH][FRAME_BYTES];
 	struct mmsghdr msgs[BATCH];
@@ -915,8 +925,11 @@ static void *listener_main(void *arg)
 			struct timespec m;
 			clock_gettime(CLOCK_MONOTONIC, &m);
 			if (ts_ns(&m) - ts_ns(&tick) > 10 * (int64_t)TICK_NS) {
-				tick = m;
+				media_tick_align(&tick, 0);
 			}
+			// every PDU in the ring now is written below: the playout waits
+			// for them (playout_drained)
+			int64_t drain = gptp_now(c->clk);
 			// what the steering program passed (a PDU of an input's stream in
 			// another subtype), before the ring: it came before the ring's next
 			// PDUs of that stream, and the sequence is judged in that order
@@ -935,6 +948,7 @@ static void *listener_main(void *arg)
 				}
 				xsk_rx_release(xs, n);
 			} while (n == 64);
+			drained(c, drain);
 			interruptions(ls, &st, now);
 			continue;
 		}
@@ -971,6 +985,7 @@ static void *listener_main(void *arg)
 			want(c, -1);
 		}
 	}
+	drained(c, 0);
 	xsk_close(xs);
 	return NULL;
 }
