@@ -48,6 +48,8 @@ struct input {
 	unsigned ch_now;                // channels of its current format (datapath.h sinks[].format)
 	struct playout_route routes[PLAYOUT_MAX_CHANNELS]; // where its channels play (the input maps' rows)
 	unsigned n_routes;
+	struct playout_route jack_routes[MILAN_DP_MAP_ROWS]; // and into the jack (listener_cfg jack)
+	unsigned n_jack;
 	uint8_t last_seq;
 	bool have_seq;
 	bool last_mr, have_mr;
@@ -346,6 +348,16 @@ static void filter_post(struct listener *ls, const struct state *st)
 	(void)eventfd_write(f->wake, 1);
 }
 
+// An input listens (+1) or no longer does (-1): the playout runs while any
+// does, and the jack's with it, so that a row mapped to the jack plays at once
+static void want(const struct listener_cfg *c, int delta)
+{
+	playout_want(c->out, delta);
+	if (c->jack != NULL) {
+		playout_want(c->jack, delta);
+	}
+}
+
 // One more route of input i: its channel `channel` plays into USB channel `out`
 static void add_route(struct input *in, unsigned channel, unsigned out)
 {
@@ -361,8 +373,11 @@ static void add_route(struct input *in, unsigned channel, unsigned out)
 // p's run of USB channels (Milan v1.2 5.3.10.1). Any port's row may name any
 // input, and a stream channel may play into several USB channels; a USB channel
 // no row names stays silent. Until milan-ctrld publishes a map, each input
-// plays into its own run, as the model's default map does. A row outside the
-// run's layout is dropped: AECP checked each one against the model.
+// plays into its own run, as the model's default map does. With the jack
+// (listener_cfg jack), a row of its port naming cluster c past the run plays
+// into the jack's channel c - channels[port] instead; the default map has no
+// such row. A row outside these layouts is dropped: AECP checked each one
+// against the model.
 static void routes(struct listener *ls, struct state *st, const struct milan_dp *dp)
 {
 	const struct listener_cfg *c = &ls->cfg;
@@ -374,6 +389,7 @@ static void routes(struct listener *ls, struct state *st, const struct milan_dp 
 		unsigned ch = (unsigned)(fmt >> 22) & 0x3FFu;
 		in->ch_now = (fmt >> 56) == 0x02u && ch >= 1u && ch <= 8u ? ch : c->channels[i];
 		in->n_routes = 0;
+		in->n_jack = 0;
 		for (unsigned j = 0; dp->n_ports == 0u && j < in->ch_now && j < c->channels[i]; ++j) {
 			add_route(in, j, in->offset + j);
 		}
@@ -382,9 +398,17 @@ static void routes(struct listener *ls, struct state *st, const struct milan_dp 
 		const struct milan_dp_map *m = &dp->input_maps[p];
 		for (unsigned r = 0; r < m->count && r < MILAN_DP_MAP_ROWS; ++r) {
 			const struct milan_dp_mapping *x = &m->rows[r];
-			if (x->stream < n && x->channel < MAX_STREAM_CHANNELS && x->cluster < c->channels[p] &&
-			    x->cluster_channel == 0u) {
+			if (x->stream >= n || x->channel >= MAX_STREAM_CHANNELS || x->cluster_channel != 0u) {
+				continue;
+			}
+			if (x->cluster < c->channels[p]) {
 				add_route(&st->in[x->stream], x->channel, st->in[p].offset + x->cluster);
+			} else if (c->jack != NULL && p == c->jack_port && x->cluster - c->channels[p] < c->jack_channels) {
+				struct input *to = &st->in[x->stream];
+				if (to->n_jack < MILAN_DP_MAP_ROWS) {
+					to->jack_routes[to->n_jack++] = (struct playout_route){
+						(uint8_t)x->channel, (uint8_t)(x->cluster - c->channels[p])};
+				}
 			}
 		}
 	}
@@ -419,7 +443,7 @@ static unsigned follow(struct listener *ls, struct state *st)
 		if (in->state != L_NONE) {
 			set_locked(&in->rep, false);
 			in->rep.active = 0;
-			playout_want(c->out, -1);
+			want(c, -1);
 			media_track_end(&in->track, in->ref);
 		}
 		if (rebound) {
@@ -441,7 +465,7 @@ static unsigned follow(struct listener *ls, struct state *st)
 			in->skipped = 0;
 			in->held = false;
 			in->holding = false;
-			playout_want(c->out, +1);
+			want(c, +1);
 		}
 		changed |= 1u << i;
 	}
@@ -624,6 +648,10 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 	int32_t samples[MAX_FRAMES * MAX_CHANNELS];
 	aaf_samples_to_host(samples, pdu->data, frames * ch);
 	long w = playout_write_record(c->out, in->diag_path, f, in->routes, in->n_routes, ch, samples, (unsigned)frames, media_diagnostics ? &trace : NULL);
+	if (c->jack != NULL && in->n_jack > 0) {
+		// the jack keeps its own counts (milan-mediad logs them): the input's are the USB host's
+		(void)playout_write_routed(c->jack, f, in->jack_routes, in->n_jack, ch, samples, (unsigned)frames);
+	}
 	if (w >= 0 && (size_t)w < frames) {
 		// the playout had already taken them: the input lost those frames
 		rep->underruns += frames - (size_t)w;
@@ -939,7 +967,7 @@ static void *listener_main(void *arg)
 	}
 	for (unsigned i = 0; i < c->n_streams; ++i) {
 		if (st.in[i].state != L_NONE) {
-			playout_want(c->out, -1);
+			want(c, -1);
 		}
 	}
 	xsk_close(xs);

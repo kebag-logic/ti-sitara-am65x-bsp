@@ -108,6 +108,8 @@ The CRF output and input follow them (STREAM_OUTPUT and STREAM_INPUT *n*, after 
 
 Without `-t` and `-l`, one stream each way carries all `-c` channels.
 
+On the SK-AM62B-P1, `-j PCM` adds the headphone jack: the clusters of the last input's STREAM_PORT_INPUT (`-p`) past its run play into the codec's PCM, through a rate converter on the media clock ([bring-up checklist, the jack output](../docs/integrator/bring-up-sk-am62b.md#the-jack-output)).
+
 `milan-bridge.sh` takes the layout from `avb.env`.
 
 ## Dynamic maps

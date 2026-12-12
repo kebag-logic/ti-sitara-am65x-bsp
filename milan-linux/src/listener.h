@@ -77,6 +77,14 @@ struct listener_cfg {
 	bool self_loop;                 // -X: input k takes the board's own output k (MAC loopback)
 	int xsk_queue;                  // AF_XDP on this RX queue (the AVTP flow), -1 for the packet socket
 	struct playout *out;
+	// the SK-AM62B-P1's headphone jack (milan-mediad -j), NULL for none: the
+	// clusters of STREAM_PORT_INPUT jack_port past its input's run of USB
+	// channels, jack_channels of them, play into this second playout's
+	// channels 0..jack_channels-1, by the port's dynamic map only: no row, no
+	// sound (the model's default map leaves them unmapped)
+	struct playout *jack;
+	unsigned jack_port;
+	unsigned jack_channels;
 	struct gptp_time *clk;
 	const struct milan_dp *dp;
 	// each input's media clock, published for the board's timeline
