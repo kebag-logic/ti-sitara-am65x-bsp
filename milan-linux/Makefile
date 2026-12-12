@@ -32,8 +32,15 @@
 # netlink headers. tools/fetch-milan-fpga.sh fetches the pinned tree
 # (milan-fpga.pin); tools/gen-config.sh writes config/ from the board's
 # end-station config.
+#
+# CFG names the entity the daemons are built for: the directory of its
+# generated headers and entity.conf. config/ is the PocketBeagle 2 bridge's;
+# config/sk-am62b the SK-AM62B-P1's, the same plus its headphone jack's two
+# clusters (make CFG=config/sk-am62b O=build/sk). The tests below run on
+# config/ unless they say otherwise.
 
 MILAN_FPGA ?= .milan-fpga
+CFG ?= config
 CC ?= cc
 O ?= build
 PREFIX ?= /usr
@@ -44,10 +51,10 @@ NVM := $(MILAN_FPGA)/sw/firmware/ctrl_nvm
 STACK := $(MILAN_FPGA)/third_party/tsn-c-stack
 LWSRP := $(MILAN_FPGA)/third_party/lwSRP
 FW_DIRS := mbx host port loop adp maap acmp app aecp srp
-# config/ holds the generated headers: the AEM image, the shape, the store's shape
+# $(CFG) holds the generated headers: the AEM image, the shape, the store's shape
 FW_INC := $(addprefix -I$(CTRL)/,$(FW_DIRS)) -I$(STACK)/include -I$(LWSRP)/src/include -I$(LWSRP)/src \
-	-I$(NVM) -Iconfig -DLWSRP_MILAN=1
-SHAPE := -include config/srp_entity_gen.h -DCTRL_HOST_PLATFORM -DCTRL_LOOP_MRP_FIRST
+	-I$(NVM) -I$(CFG) -DLWSRP_MILAN=1
+SHAPE := -include $(CFG)/srp_entity_gen.h -DCTRL_HOST_PLATFORM -DCTRL_LOOP_MRP_FIRST
 FW_SRCS := $(addprefix $(CTRL)/,mbx/mbx.c loop/ctrl_loop.c port/ctrl_pool.c port/ctrl_debug.c port/shlan_port.c) \
 	$(STACK)/src/adp.c $(CTRL)/adp/adp_mbx.c $(STACK)/src/maap.c $(CTRL)/maap/maap_mbx.c \
 	$(CTRL)/maap/maap_csr.c $(STACK)/src/acmp.c $(addprefix $(CTRL)/,acmp/acmp_mbx.c acmp/acmp_nvm.c \
@@ -61,7 +68,7 @@ FW_OBJS := $(addprefix $(O)/fw/,$(notdir $(FW_SRCS:.c=.o)))
 # (milan-fpga srp_arms.py LWSRP_SOURCES, twin_fw.py LWSRP_FLAGS)
 LWSRP_SRCS := $(addprefix $(LWSRP)/src/,core/mrp_mad.c core/mrp_pdu.c ports/timer.c modules/msrp.c modules/mvrp.c)
 LWSRP_OBJS := $(addprefix $(O)/lwsrp/,$(notdir $(LWSRP_SRCS:.c=.o)))
-GEN := config/srp_entity_gen.h config/aecp_entity_gen.h config/nvm_shape_gen.h
+GEN := $(CFG)/srp_entity_gen.h $(CFG)/aecp_entity_gen.h $(CFG)/nvm_shape_gen.h
 
 FW_CFLAGS := -std=c11 -O2 -DNDEBUG -Wall -Wextra -Werror -pedantic $(FW_INC) $(SHAPE)
 LWSRP_CFLAGS := -std=c11 -O2 -Wall -Wextra -Wpedantic $(FW_INC) $(SHAPE)
@@ -134,11 +141,13 @@ $(O)/milan-gptp-watch: src/gptp_watch.c
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ $<
 
-# config/ is what the board's end-station config generates at the pinned
-# milan-fpga (tools/gen-config.sh); the generators need the tree's
-# protocol-processor and gptp-processor (tools/fetch-milan-fpga.sh --with-submodules)
+# config/ and config/sk-am62b are what each board's end-station config
+# generates at the pinned milan-fpga (tools/gen-config.sh); the generators need
+# the tree's protocol-processor and gptp-processor (tools/fetch-milan-fpga.sh
+# --with-submodules)
 check-config:
 	tools/gen-config.sh --check $(MILAN_FPGA)
+	tools/gen-config.sh --check $(MILAN_FPGA) config/sk-am62b/endstation_sk_am62b_bridge.yaml
 
 # the entity as a la_avdecc 4.3.x controller sees it: a source tree and its
 # CMake build of la_avdecc_controller_static (tests/milan-compat/build.sh)
