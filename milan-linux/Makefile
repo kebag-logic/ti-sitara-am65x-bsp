@@ -529,6 +529,16 @@ check-aecp-snapshot: $(O)/test_aecp_snapshot
 check: check-aecp-snapshot
 .PHONY: check-aecp-snapshot
 
+# GPTP_GM_CHANGED through the real gPTP status reader (softfab.c poll_gptp)
+$(O)/test_gm_changed: tests/test_gm_changed.c $(filter-out $(O)/milan_ctrld.o,$(CTRLD_OBJS)) $(FW_OBJS) $(LWSRP_OBJS)
+	$(CC) $(OWN_CFLAGS) $(LDFLAGS) -o $@ $^ -lpthread -lrt
+
+check-gm-changed: $(O)/test_gm_changed
+	$(O)/test_gm_changed
+
+check: check-gm-changed
+.PHONY: check-gm-changed
+
 # Expiry must revalidate a binding changed during the receive wait.
 check: check-crf-unbind
 .PHONY: check-crf-unbind

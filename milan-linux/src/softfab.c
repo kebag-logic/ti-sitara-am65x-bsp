@@ -274,6 +274,11 @@ static void poll_gptp(struct softfab *sf)
 	if (read) {
 		sf->stats.gptp_reads++;
 		moved = sf->gptp_counted && st.updates != sf->gptp_updates;
+		if (!sf->gptp_counted) {
+			// a (re)mapped block: its Announce count is a baseline, and nothing is heard yet
+			sf->gm_announce_rx = st.announce_rx;
+			sf->gm_heard = false;
+		}
 		if (!sf->gptp_counted || moved) {
 			sf->gptp_counted = true;
 			sf->gptp_updates = st.updates;
@@ -303,6 +308,18 @@ static void poll_gptp(struct softfab *sf)
 	sf->as_capable = st.as_capable;
 
 	uint64_t gm = gptp_status_grandmaster(&st);
+
+	// flexptpd counts an Announce only while the port is up and asCapable, and
+	// runs the BMCA on it before it publishes the count (gptp_bmca.c), so the
+	// read that shows the count moved shows the grandmaster it chose too. A
+	// count gone back is a new flexptpd writing the same block: nothing heard
+	if (!st.link_up || !st.as_capable || st.announce_rx < sf->gm_announce_rx) {
+		sf->gm_heard = false;
+	} else if (st.announce_rx != sf->gm_announce_rx) {
+		sf->gm_heard = true;
+	}
+	sf->gm_announce_rx = st.announce_rx;
+	sf->gm_own = gm == st.own_identity;
 
 	if (!sf->gm_known || gm != sf->gm_id || st.domain != sf->gm_domain) {
 		sf->gm_known = true;

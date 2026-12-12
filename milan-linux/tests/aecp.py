@@ -1233,6 +1233,20 @@ def check_gm_changes(g: peer.Grader, c: Controller, ptp: Flexptpd) -> None:
                        and u16(parse_aecp(f[14:])["payload"], 0) == D_AVB_INTERFACE, 0.1, t)
     g.check("flexptpd restarted with the same grandmaster: GPTP_GM_CHANGED unchanged, no unsolicited GET_COUNTERS "
             "of the AVB_INTERFACE", n >= 0 and gm_changed() == n and late is None, f"{n} -> {gm_changed()}")
+    # the port down or listening, no Announce heard: flexptpd names this board its own grandmaster until the same
+    # grandmaster is selected again, as across a link flap or at boot. No grandmaster was selected in between
+    # (IEEE 802.1AS-2011 10.3.9.2 infoIs Disabled, 10.3.12.1.4): no change, no notification
+    t = time.monotonic()
+    ptp.listening = True
+    time.sleep(1.1)
+    ptp.listening = False
+    time.sleep(1.1)
+    late = c.wire.wait(lambda f: is_aecp(f) and parse_aecp(f[14:])["unsolicited"]
+                       and parse_aecp(f[14:])["cmd"] == GET_COUNTERS
+                       and u16(parse_aecp(f[14:])["payload"], 0) == D_AVB_INTERFACE
+                       and u32(parse_aecp(f[14:])["payload"], 8 + 4 * 5) != n, 0.1, t)
+    g.check("flexptpd's port listening as its own grandmaster, then the same grandmaster again (a link flap): "
+            "GPTP_GM_CHANGED unchanged, not notified", gm_changed() == n and late is None, f"{n} -> {gm_changed()}")
     for k, gm in ((1, peer.GM_B), (2, GM)):
         t = time.monotonic()
         ptp.gm = gm

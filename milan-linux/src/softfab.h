@@ -93,6 +93,13 @@ struct softfab {
 	uint64_t gm_id;
 	uint8_t gm_domain;
 	bool as_capable;
+	// whether the grandmaster is this clock before any Announce was heard
+	// (aecp_far_poll's GPTP_GM_CHANGED): gm_heard is set once announce_rx
+	// moves while the port is up and asCapable, and cleared while it is not,
+	// and at each (re)mapped block's baseline
+	bool gm_own;                    // gm_id is the block's own_identity
+	bool gm_heard;                  // an Announce was received since the port last came up
+	uint32_t gm_announce_rx;        // announce_rx, as last read
 	struct gptp_shm gptp;
 	bool gptp_open;
 	uint64_t gptp_next_ms;          // the next poll
