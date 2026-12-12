@@ -14,9 +14,11 @@
 #                            AVB_JACK_PCM, the codec's playback PCM, and
 #                            AVB_JACK_SETUP, its mixer set once (sk-jack-mixer.sh),
 #                            for the headphone jack the PB2 does not have
-#   /etc/avb/uac2-milan.env  TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2: the SK model's
-#                            cluster names have the jack's two after the 32
-#                            inputs', which no USB channel takes
+#   /etc/avb/uac2-milan.env  TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2 and
+#                            TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS=1: the SK model's
+#                            cluster names have the jack's two outputs after the
+#                            32 inputs' and its microphone after the 32 outputs',
+#                            which no USB channel takes
 #   /etc/tdm8/tdm8.env       the SK's TDM8 trees (board-data/etc/tdm8/tdm8.env)
 #   /etc/inittab             the console's getty on ttyS2, the SK's main_uart0
 #                            (the PB2's is ttyS3)
@@ -61,6 +63,7 @@ add_key etc/avb/avb.env AVB_JACK_SETUP /usr/sbin/sk-jack-mixer.sh
 
 board_copy etc/avb/uac2-milan.env
 add_key etc/avb/uac2-milan.env TDM8_CHANNEL_NAMES_EXTRA_INPUTS 2
+add_key etc/avb/uac2-milan.env TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS 1
 
 install -D -m 0644 "$HERE/board-data/etc/tdm8/tdm8.env" "$D/etc/tdm8/tdm8.env"
 

@@ -35,6 +35,10 @@
 // the port's run sends tap channel c - channels[tap_port] instead, the taps'
 // channels counted one after the other. The default map names none of them.
 //
+// With a loopback (talker_loopback below), the host's frames also go back to
+// the host: the slots run while the host sends, whether or not an output
+// streams, and each slot's frames are handed to the loopback as they are taken.
+//
 // Each output's PTO is the one a controller set (SET_STREAM_INFO, the datapath
 // block's pto_ns), else pto_ns here (Milan v1.2 5.3.7.6: 2 ms on the board). A
 // new PTO starts its stream over; it only comes while the output is stopped,
@@ -124,6 +128,14 @@ struct talker_tap {
 #define TALKER_MAX_TAPS 2u
 #define TALKER_MAX_TAP_CHANNELS 4u
 
+// Where the host's frames go besides the outputs, on the talker's thread, so
+// write() never waits. usb holds frames f .. f + frames - 1 of the media
+// clock, usb_channels wide, interleaved; NULL for a slot that took none (the
+// host sends nothing, or the talker primes).
+struct talker_loopback {
+	void (*write)(struct talker_loopback *l, int64_t f, const int32_t *usb, unsigned frames, unsigned usb_channels);
+};
+
 struct talker_cfg {
 	const char *ifname;             // where the PDUs go: the AVB interface, eth0
 	int priority;                   // SO_PRIORITY, the class A traffic class, and the PCP (3)
@@ -153,6 +165,7 @@ struct talker_cfg {
 	struct talker_tap *taps[TALKER_MAX_TAPS];
 	unsigned n_taps;
 	unsigned tap_port;
+	struct talker_loopback *loopback; // NULL for none
 };
 
 // What the talker thread reports, under a sequence counter of its own.
