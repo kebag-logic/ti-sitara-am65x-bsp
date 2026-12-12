@@ -45,6 +45,38 @@
  * them, and Linux registers them with no constraints, so it never changes or
  * switches one off.
  *
+ * The headphone jack
+ * ------------------
+ * The SK's TLV320AIC3106 codec (0x1b on main_i2c1) on McASP1, with its 3.5 mm
+ * headphone/line-out jack, is the bridge's jack output: milan-mediad -j plays
+ * the AEM's "Jack Out L" and "Jack Out R" clusters into it
+ * (docs/integrator/bring-up-sk-am62b.md). Mainline's k3-am62x-sk-common.dtsi
+ * (Linux 7.1), which k3-am625-sk.dts includes, already describes all of it,
+ * and this tree reuses it as it is:
+ *
+ *   lines  93-97   tlv320_mclk, the codec's 12.288 MHz MCLK oscillator
+ *   lines  99-126  codec_audio, the simple-audio-card "AM62x-SKEVM" (ALSA card
+ *                  AM62xSKEVM): DSP_B, the codec the bit and frame clock master
+ *   lines 243-250  main_mcasp1_pins_default: ACLKX, AFSX, AXR0 out, AXR2 in
+ *   lines 385-395  tlv320aic3106, the codec
+ *   lines 503-517  &mcasp1: 2 TDM slots, serializer 0 TX and 2 RX
+ *
+ * Only playback is wanted; the microphone and line inputs are not. The card
+ * is made playback only (simple-card's playback-only, read by Linux 7.1's
+ * simple-card.c) and its DAPM map keeps the headphone path alone, so the
+ * codec's ADCs, PGAs and mic bias are never powered. McASP1 keeps mainline's
+ * serializers and pins: AXR2 stays an input that nothing reads. The TDM8
+ * trees take McASP1 for the FPGA instead; this tree never does.
+ *
+ * NOT VALIDATED ON A BOARD. The FET switch between McASP1 and its three loads
+ * (the codec, the HDMI bridge, the M.2 BT PCM pins) is set by TCA6424 exp1
+ * lines 18-20, MCASP1_FET_EN, MCASP1_BUF_BT_EN and MCASP1_FET_SEL
+ * (docs/audio/tdm8-sk-am62b.md, whose polarity is still undetermined). This
+ * tree, as mainline's, hogs none of them. If the jack stays silent while
+ * milan-mediad reports it playing, these lines are the first thing to check
+ * (gpioget/gpioset on them), then a gpio-hog here for the state that routes
+ * McASP1 to the codec.
+ *
  * EXTINTn is shared: the SK ties both DP83867 INT/PWDN_N outputs to it as well
  * (SPRUJ40F 2.1.6.12). Neither PHY is given an interrupt here, so phylib polls
  * them and never enables a PHY interrupt source (MICR stays 0 from reset); the
@@ -84,6 +116,16 @@
 			default-state = "off";
 		};
 	};
+};
+
+/* the headphone jack: playback only (see "The headphone jack" above) */
+&codec_audio {
+	simple-audio-card,widgets =
+		"Headphone",	"Headphone Jack";
+	simple-audio-card,routing =
+		"Headphone Jack",	"HPLOUT",
+		"Headphone Jack",	"HPROUT";
+	playback-only;
 };
 
 &main_pmx0 {
