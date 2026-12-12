@@ -158,6 +158,12 @@ ${SCRIPT_DIR}/res/uboot/fix-pylibfdt-swig.sh "$UBOOT_SRC"
 # See res/uboot/fix-binman-pkg-resources.sh.
 ${SCRIPT_DIR}/res/uboot/fix-binman-pkg-resources.sh "$UBOOT_SRC"
 
+# SK-AM62B: mainline am62x_evm sets no kernel_comp_addr_r/kernel_comp_size,
+# so booti refuses the gzipped Image of every extlinux label (err=-14).
+if [ "$DEFAULT_OUT_FOLDER" = sk ]; then
+	${SCRIPT_DIR}/res/uboot/fix-pb2-kernel-comp.sh "$UBOOT_SRC" "$UBOOT_SRC/board/ti/am62x/am62x.env"
+fi
+
 # PocketBeagle 2 only. All three are no-ops on any other tree, but run them
 # just for PB2 so a MYIR/SK build cannot be surprised by them.
 if [ "$1" = "PB2" ]; then
