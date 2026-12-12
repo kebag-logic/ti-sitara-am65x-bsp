@@ -81,8 +81,9 @@ struct milan_dp_sink {
 	uint16_t vlan_id;
 	uint8_t listening;      // ACMP settled: receive this stream
 	uint8_t bound;          // ACMP's bound state (Milan v1.2 5.3.8.2), settled or not
-	uint32_t binds;         // times it went from not bound to bound, which zeroes the
-				// input's Milan counters (Milan v1.2 5.3.8.10, media.h);
+	uint32_t binds;         // times it went from not bound to bound, or was re-patched
+				// to another talker while bound (milan_ctrld.c), which zeroes
+				// the input's Milan counters (Milan v1.2 5.3.8.10, media.h);
 				// counted on from the block a restarted writer takes over
 	uint64_t format;        // the STREAM_INPUT's current stream_format (Milan v1.2 5.4.2.7): the
 				// one a controller set, else the model's; the listener's channel count

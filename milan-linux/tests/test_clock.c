@@ -15,6 +15,8 @@
 //   - every anchor keeps the frame LEAD ahead within half a frame (an input)
 //     or three frames (INTERNAL) of its time, and INTERNAL again puts the
 //     slots back on the 125 us grid;
+//   - an AAF clock source unbound and back on the held timeline within the
+//     holdover is no restart; off it, its mr toggled, or after 5.5 s, it is;
 //   - a reader that finds the writer mid-update keeps its last view, at once,
 //     and takes the new timeline once the writer is done.
 
@@ -192,6 +194,87 @@ static void test_follow(void)
 	      v.epoch == 5 && !v.following && !v.locked, "");
 }
 
+// AAF input 0 as CLOCK_SOURCE, its talker's media clock running on throughout
+// (PTO401 issue 2): its PDU k, six samples, stamped T0 + k x 6 samples 100 ppm
+// slow, plus off_ns; restart marks the first PDU's mr toggled
+#define PDU_NS (6 * SLOW_FRAME_NS)
+static int64_t aaf_feed(struct media_track *t, struct media_ref *r, int64_t k0, unsigned n, int64_t off_ns,
+			bool restart)
+{
+	int64_t ts = 0;
+	for (unsigned i = 0; i < n; ++i) {
+		int64_t k = k0 + i;
+		ts = T0 + llround((double)k * PDU_NS) + off_ns;
+		media_track_pdu(t, r, restart && i == 0u, (uint8_t)k, ts, 6);
+	}
+	return ts;
+}
+
+// The stream unbound at PDU k (its run ends), the timeline ticking every
+// 100 ms over `gap_ns`, the stream back on PDU k + gap and followed 2 500
+// PDUs (312 ms) on: returns the epochs the gap and the return took
+static unsigned aaf_gap(struct media_clock *mc, struct media_track *t, struct media_ref *r, int64_t *k,
+			int64_t gap_ns, int64_t off_ns, bool restart, int64_t *moved)
+{
+	struct media_clock before;
+	media_clock_read(mc, &before);
+	media_track_end(t, r);
+	int64_t lost = T0 + llround((double)*k * PDU_NS);
+	for (int64_t now = lost + 100000000; now < lost + gap_ns; now += 100000000) {
+		media_clock_follow(mc, MEDIA_CLOCK_AAF0, r, now);
+	}
+	*k += llround((double)gap_ns / PDU_NS);
+	int64_t now = aaf_feed(t, r, *k, 2500, off_ns, restart);
+	*k += 2500;
+	struct media_clock held;
+	media_clock_read(mc, &held);
+	media_clock_follow(mc, MEDIA_CLOCK_AAF0, r, now);
+	struct media_clock v;
+	media_clock_read(mc, &v);
+	int64_t fa = media_clock_frame_at(&held, now + MEDIA_CLOCK_LEAD_NS);
+	*moved = media_clock_time_of(&v, fa) - media_clock_time_of(&held, fa);
+	return v.epoch - before.epoch;
+}
+
+static void test_aaf_holdover(void)
+{
+	char d[160];
+	struct media_clock mc, v;
+	media_clock_init(&mc);
+	struct media_ref ref = {0};
+	struct media_track t = {0};
+	int64_t k = 0;
+	int64_t now = aaf_feed(&t, &ref, k, 4000, 0, false);
+	k += 4000;
+	media_clock_follow(&mc, MEDIA_CLOCK_AAF0, &ref, now);
+	media_clock_read(&mc, &v);
+	check("AAF 0 followed: one epoch, locked", v.following && v.locked && v.epoch == 1, "");
+
+	static const int64_t gaps[] = {600000000, 2000000000, 4500000000};
+	int64_t moved;
+	for (unsigned i = 0; i < 3; ++i) {
+		unsigned e = aaf_gap(&mc, &t, &ref, &k, gaps[i], 0, false, &moved);
+		media_clock_read(&mc, &v);
+		snprintf(d, sizeof d, "gap %lld ms: %u epochs, moved %lld ns, locked %u", (long long)(gaps[i] / 1000000), e,
+			 (long long)moved, v.locked);
+		check("AAF clock source unbound and back on the timeline within the holdover: no restart, locked again",
+		      e == 0u && v.locked && v.run == ref.run && llabs(moved) <= MEDIA_TRACK_TOL_NS, d);
+	}
+
+	unsigned e = aaf_gap(&mc, &t, &ref, &k, 1000000000, 5000, false, &moved);
+	snprintf(d, sizeof d, "%u epochs", e);
+	check("back 5 us off the held timeline: one restart", e == 1u, d);
+
+	e = aaf_gap(&mc, &t, &ref, &k, 1000000000, 0, true, &moved);
+	snprintf(d, sizeof d, "%u epochs", e);
+	check("back on the timeline, its mr toggled (its talker restarted its media clock): one restart", e == 1u, d);
+
+	// longer than MEDIA_CLOCK_HOLDOVER_NS + MEDIA_CLOCK_LOSS_NS: as before, the holdover a restart, the return another
+	e = aaf_gap(&mc, &t, &ref, &k, 6000000000, 0, false, &moved);
+	snprintf(d, sizeof d, "%u epochs", e);
+	check("a 6 s loss: two restarts (the holdover's end, the return), as before the holdover", e == 2u, d);
+}
+
 // A reader that finds the writer mid-update keeps its last view, at once: not
 // a half-written timeline, not INTERNAL's; once the writer is done, the next
 // read takes the new one
@@ -226,6 +309,7 @@ int main(void)
 {
 	test_internal();
 	test_follow();
+	test_aaf_holdover();
 	test_reader_keeps_its_view();
 	printf("test_clock: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
 	return failures == 0 ? 0 : 1;

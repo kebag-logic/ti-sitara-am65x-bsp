@@ -71,23 +71,43 @@ clocking:
   media_clock_sources: [internal, crf, input_stream]  # INTERNAL 0, CRF 1, AAF k at 2 + k
   default_source: internal
   crf_sink: true                     # STREAM_INPUT 4
+  crf_sink_name: "CRF In"
   crf_output:                        # STREAM_OUTPUT 4 (Milan v1.2 7.2.3)
     enabled: true
+    name: "CRF Out"
     format: "0x041060010000BB80"     # Milan v1.2 Table 7.1: 48 kHz, interval 96, 1 ts/PDU
 
 audio_interface:
   kind: usb_audio                    # the UAC2 gadget (uac2-milan.env)
   channels: 32
   word_length_bits: 32
+  # AUDIO_CLUSTER object_names, named from the network's side so that the
+  # entity's view (STREAM_PORT_INPUT: audio in from AVB) and the USB host's
+  # (its input channels) read the same. The USB gadget names its channels
+  # from these (tdm8-uac2.sh); a controller's SET_NAME wins on both, on USB
+  # from the next boot (/var/lib/milan/cluster-names-<model>, docs/usb-names.md).
+  # input: cluster k of STREAM_PORT_INPUT k/8 = USB host input channel k+1;
+  # output: the same for STREAM_PORT_OUTPUT and USB host output channels.
+  cluster_names:
+    input:
+      ["AVB In 01", "AVB In 02", "AVB In 03", "AVB In 04", "AVB In 05", "AVB In 06", "AVB In 07", "AVB In 08",
+      "AVB In 09", "AVB In 10", "AVB In 11", "AVB In 12", "AVB In 13", "AVB In 14", "AVB In 15", "AVB In 16",
+      "AVB In 17", "AVB In 18", "AVB In 19", "AVB In 20", "AVB In 21", "AVB In 22", "AVB In 23", "AVB In 24",
+      "AVB In 25", "AVB In 26", "AVB In 27", "AVB In 28", "AVB In 29", "AVB In 30", "AVB In 31", "AVB In 32"]
+    output:
+      ["AVB Out 01", "AVB Out 02", "AVB Out 03", "AVB Out 04", "AVB Out 05", "AVB Out 06", "AVB Out 07", "AVB Out 08",
+      "AVB Out 09", "AVB Out 10", "AVB Out 11", "AVB Out 12", "AVB Out 13", "AVB Out 14", "AVB Out 15", "AVB Out 16",
+      "AVB Out 17", "AVB Out 18", "AVB Out 19", "AVB Out 20", "AVB Out 21", "AVB Out 22", "AVB Out 23", "AVB Out 24",
+      "AVB Out 25", "AVB Out 26", "AVB Out 27", "AVB Out 28", "AVB Out 29", "AVB Out 30", "AVB Out 31", "AVB Out 32"]
 
 streams:
   listeners:
-    - { name: "Stream In 0", channels: 8, map_mode: dynamic }
-    - { name: "Stream In 1", channels: 8, map_mode: dynamic }
-    - { name: "Stream In 2", channels: 8, map_mode: dynamic }
-    - { name: "Stream In 3", channels: 8, map_mode: dynamic }
+    - { name: "AVB In 01-08", channels: 8, map_mode: dynamic }
+    - { name: "AVB In 09-16", channels: 8, map_mode: dynamic }
+    - { name: "AVB In 17-24", channels: 8, map_mode: dynamic }
+    - { name: "AVB In 25-32", channels: 8, map_mode: dynamic }
   talkers:
-    - { name: "Stream Out 0", channels: 8, map_mode: dynamic }
-    - { name: "Stream Out 1", channels: 8, map_mode: dynamic }
-    - { name: "Stream Out 2", channels: 8, map_mode: dynamic }
-    - { name: "Stream Out 3", channels: 8, map_mode: dynamic }
+    - { name: "AVB Out 01-08", channels: 8, map_mode: dynamic }
+    - { name: "AVB Out 09-16", channels: 8, map_mode: dynamic }
+    - { name: "AVB Out 17-24", channels: 8, map_mode: dynamic }
+    - { name: "AVB Out 25-32", channels: 8, map_mode: dynamic }

@@ -1,0 +1,432 @@
+From c84956607b96f513c3a865b9cd359e5166fe4866 Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Sat, 12 Dec 2026 09:56:35 +0100
+Subject: [PATCH] usb: gadget: f_uac2: name every channel and the streaming
+ interfaces
+
+f_uac2 has one string for a terminal's channel names (p_it_ch_name,
+c_it_ch_name), but iChannelNames is the index of the first of
+consecutive strings, one per channel without a predefined location
+(UAC2 4.1). With more than one such channel one string cannot name
+them, so iChannelNames is 0 then and a host numbers the channels.
+
+The streaming interfaces' alternate settings carry fixed strings:
+"Playback Inactive", "Playback Active", "Capture Inactive" and
+"Capture Active". A host that names a stream after its interface shows
+"... Inactive" for a stream it has not opened, whatever the terminals
+are called.
+
+Add p_ch_names and c_ch_names, one name per line, one for each channel
+without a location. Their strings follow the function's other strings,
+so their IDs are consecutive, and iChannelNames of the terminal and of
+its AS_GENERAL descriptor indexes the first. Without a list nothing
+changes: the single *_it_ch_name is the terminal's iChannelNames when
+at most one channel has no location, 0 otherwise, and the AS_GENERAL
+descriptors keep 0.
+
+Name both alternate settings of each streaming interface after its USB
+streaming terminal (c_it_name for OUT, p_ot_name for IN) instead of the
+fixed strings, so the stream name follows the configured direction name.
+
+The string table is now built per bind; the strings of the configured
+lists stay owned by the instance, which configfs keeps unchanged while
+the function is bound. No other descriptor byte changes.
+---
+ .../ABI/testing/configfs-usb-gadget-uac2      |  12 +-
+ Documentation/usb/gadget-testing.rst          |  10 +-
+ drivers/usb/gadget/function/f_uac2.c          | 220 ++++++++++++++----
+ drivers/usb/gadget/function/u_uac2.h          |   6 +
+ 4 files changed, 198 insertions(+), 50 deletions(-)
+
+diff --git a/Documentation/ABI/testing/configfs-usb-gadget-uac2 b/Documentation/ABI/testing/configfs-usb-gadget-uac2
+index b384cb299..c8b1fe9e1 100644
+--- a/Documentation/ABI/testing/configfs-usb-gadget-uac2
++++ b/Documentation/ABI/testing/configfs-usb-gadget-uac2
+@@ -55,13 +55,21 @@ Description:
+ 		clksrc_in_name		input clock name
+ 		clksrc_out_name		output clock name
+ 		p_it_name		playback input terminal name
+-		p_it_ch_name		playback input first channel name
++		p_it_ch_name		playback input channel name, used when
++					at most one channel has no location
+ 		p_ot_name		playback output terminal name
+ 		p_fu_vol_name		playback mute/volume function unit name
++		p_ch_names		playback channel names, one per line, one
++					for each channel without a location in
++					p_chmask; empty: no channel names
+ 		c_it_name		capture input terminal name
+-		c_it_ch_name		capture input first channel name
++		c_it_ch_name		capture input channel name, used when
++					at most one channel has no location
+ 		c_ot_name		capture output terminal name
+ 		c_fu_vol_name		capture mute/volume functional unit name
++		c_ch_names		capture channel names, one per line, one
++					for each channel without a location in
++					c_chmask; empty: no channel names
+ 		c_terminal_type		code of the capture terminal type
+ 		p_terminal_type		code of the playback terminal type
+ 		=====================	=======================================
+diff --git a/Documentation/usb/gadget-testing.rst b/Documentation/usb/gadget-testing.rst
+index b2090bb16..04bd5aaae 100644
+--- a/Documentation/usb/gadget-testing.rst
++++ b/Documentation/usb/gadget-testing.rst
+@@ -791,13 +791,19 @@ The uac2 function provides these attributes in its function directory:
+ 	clksrc_in_name   input clock name
+ 	clksrc_out_name  output clock name
+ 	p_it_name        playback input terminal name
+-	p_it_ch_name     playback input first channel name
++	p_it_ch_name     playback input channel name, used when at most
++			 one channel has no location
+ 	p_ot_name        playback output terminal name
+ 	p_fu_vol_name    playback function unit name
++	p_ch_names       playback channel names, one per line, one for
++			 each channel without a location in p_chmask
+ 	c_it_name        capture input terminal name
+-	c_it_ch_name     capture input first channel name
++	c_it_ch_name     capture input channel name, used when at most
++			 one channel has no location
+ 	c_ot_name        capture output terminal name
+ 	c_fu_vol_name    capture functional unit name
++	c_ch_names       capture channel names, one per line, one for
++			 each channel without a location in c_chmask
+ 	c_terminal_type  code of the capture terminal type
+ 	p_terminal_type  code of the playback terminal type
+ 	================ ====================================================
+diff --git a/drivers/usb/gadget/function/f_uac2.c b/drivers/usb/gadget/function/f_uac2.c
+index 51d246947..cc3ea6420 100644
+--- a/drivers/usb/gadget/function/f_uac2.c
++++ b/drivers/usb/gadget/function/f_uac2.c
+@@ -58,6 +58,38 @@ static unsigned int uac2_num_channels(bool is_playback,
+ 	return channels ? channels : num_channels(chmask);
+ }
+ 
++/* Channels without a predefined spatial location in bmChannelConfig. */
++static unsigned int uac2_unlocated_channels(bool is_playback,
++					    const struct f_uac2_opts *opts)
++{
++	u32 chmask = is_playback ? opts->p_chmask : opts->c_chmask;
++
++	return uac2_num_channels(is_playback, opts) - num_channels(chmask);
++}
++
++/*
++ * iChannelNames is the index of the first of consecutive strings naming
++ * the channels without a predefined location, in channel order (UAC2 4.1).
++ * A host reads one string per such channel, so a nonzero index is only
++ * correct when every one of them has its own name.  @names is the first
++ * of the configured channel names, @legacy the single *_it_ch_name, which
++ * names at most one such channel.
++ */
++static u8 uac2_channel_names_id(bool is_playback,
++				const struct f_uac2_opts *opts,
++				const struct usb_string *names,
++				const struct usb_string *legacy)
++{
++	unsigned int count = is_playback ? opts->p_num_ch_names :
++					   opts->c_num_ch_names;
++
++	if (count)
++		return names->id;
++	if (uac2_unlocated_channels(is_playback, opts) <= 1)
++		return legacy->id;
++	return 0;
++}
++
+ #define EPIN_EN(_opts) (uac2_num_channels(true, (_opts)) != 0)
+ #define EPOUT_EN(_opts) (uac2_num_channels(false, (_opts)) != 0)
+ #define FUIN_EN(_opts) (EPIN_EN(_opts) \
+@@ -110,15 +142,9 @@ enum {
+ 	STR_IO_OT,
+ 	STR_FU_IN,
+ 	STR_FU_OUT,
+-	STR_AS_OUT_ALT0,
+-	STR_AS_OUT_ALT1,
+-	STR_AS_IN_ALT0,
+-	STR_AS_IN_ALT1,
+ 	NUM_STR_DESCRIPTORS,
+ };
+ 
+-static struct usb_string strings_fn[NUM_STR_DESCRIPTORS + 1] = {};
+-
+ static const char *const speed_names[] = {
+ 	[USB_SPEED_UNKNOWN] = "UNKNOWN",
+ 	[USB_SPEED_LOW] = "LS",
+@@ -129,16 +155,6 @@ static const char *const speed_names[] = {
+ 	[USB_SPEED_SUPER_PLUS] = "SS+",
+ };
+ 
+-static struct usb_gadget_strings str_fn = {
+-	.language = 0x0409,	/* en-us */
+-	.strings = strings_fn,
+-};
+-
+-static struct usb_gadget_strings *fn_strings[] = {
+-	&str_fn,
+-	NULL,
+-};
+-
+ static struct usb_interface_assoc_descriptor iad_desc = {
+ 	.bLength = sizeof iad_desc,
+ 	.bDescriptorType = USB_DT_INTERFACE_ASSOCIATION,
+@@ -1006,6 +1022,12 @@ static int afunc_validate_opts(struct g_audio *agdev, struct device *dev)
+ 	else if (FUOUT_EN(opts) &&
+ 		 UAC2_DT_FEATURE_UNIT_SIZE(c_channels) > U8_MAX)
+ 		msg = "too many capture channels for feature unit descriptor";
++	else if (opts->p_num_ch_names &&
++		 opts->p_num_ch_names != uac2_unlocated_channels(true, opts))
++		msg = "playback channel names do not match the channels without a location";
++	else if (opts->c_num_ch_names &&
++		 opts->c_num_ch_names != uac2_unlocated_channels(false, opts))
++		msg = "capture channel names do not match the channels without a location";
+ 	else if ((opts->p_ssize < 1) || (opts->p_ssize > 4))
+ 		msg = "incorrect playback sample size";
+ 	else if ((opts->c_ssize < 1) || (opts->c_ssize > 4))
+@@ -1058,33 +1080,51 @@ afunc_bind(struct usb_configuration *cfg, struct usb_function *fn)
+ 	struct usb_gadget *gadget = cdev->gadget;
+ 	struct device *dev = &gadget->dev;
+ 	struct f_uac2_opts *uac2_opts = g_audio_to_uac2_opts(agdev);
+-	struct usb_string *us;
++	struct usb_gadget_strings gstrings = { .language = 0x0409 };	/* en-us */
++	struct usb_gadget_strings *gstrings_tab[] = { &gstrings, NULL };
++	unsigned int p_names, c_names, i;
++	struct usb_string *strings, *us;
++	const char *name;
+ 	int ret;
+ 
+ 	ret = afunc_validate_opts(agdev, dev);
+ 	if (ret)
+ 		return ret;
+ 
+-	strings_fn[STR_ASSOC].s = uac2_opts->function_name;
+-	strings_fn[STR_IF_CTRL].s = uac2_opts->if_ctrl_name;
+-	strings_fn[STR_CLKSRC_IN].s = uac2_opts->clksrc_in_name;
+-	strings_fn[STR_CLKSRC_OUT].s = uac2_opts->clksrc_out_name;
+-
+-	strings_fn[STR_USB_IT].s = uac2_opts->c_it_name;
+-	strings_fn[STR_USB_IT_CH].s = uac2_opts->c_it_ch_name;
+-	strings_fn[STR_IO_OT].s = uac2_opts->c_ot_name;
+-	strings_fn[STR_FU_OUT].s = uac2_opts->c_fu_vol_name;
+-	strings_fn[STR_AS_OUT_ALT0].s = "Playback Inactive";
+-	strings_fn[STR_AS_OUT_ALT1].s = "Playback Active";
+-
+-	strings_fn[STR_IO_IT].s = uac2_opts->p_it_name;
+-	strings_fn[STR_IO_IT_CH].s = uac2_opts->p_it_ch_name;
+-	strings_fn[STR_USB_OT].s = uac2_opts->p_ot_name;
+-	strings_fn[STR_FU_IN].s = uac2_opts->p_fu_vol_name;
+-	strings_fn[STR_AS_IN_ALT0].s = "Capture Inactive";
+-	strings_fn[STR_AS_IN_ALT1].s = "Capture Active";
+-
+-	us = usb_gstrings_attach(cdev, fn_strings, ARRAY_SIZE(strings_fn));
++	p_names = uac2_opts->p_num_ch_names;
++	c_names = uac2_opts->c_num_ch_names;
++	strings = kcalloc(NUM_STR_DESCRIPTORS + p_names + c_names + 1,
++			  sizeof(*strings), GFP_KERNEL);
++	if (!strings)
++		return -ENOMEM;
++
++	strings[STR_ASSOC].s = uac2_opts->function_name;
++	strings[STR_IF_CTRL].s = uac2_opts->if_ctrl_name;
++	strings[STR_CLKSRC_IN].s = uac2_opts->clksrc_in_name;
++	strings[STR_CLKSRC_OUT].s = uac2_opts->clksrc_out_name;
++
++	strings[STR_USB_IT].s = uac2_opts->c_it_name;
++	strings[STR_USB_IT_CH].s = uac2_opts->c_it_ch_name;
++	strings[STR_IO_OT].s = uac2_opts->c_ot_name;
++	strings[STR_FU_OUT].s = uac2_opts->c_fu_vol_name;
++
++	strings[STR_IO_IT].s = uac2_opts->p_it_name;
++	strings[STR_IO_IT_CH].s = uac2_opts->p_it_ch_name;
++	strings[STR_USB_OT].s = uac2_opts->p_ot_name;
++	strings[STR_FU_IN].s = uac2_opts->p_fu_vol_name;
++
++	/* String IDs are consecutive in table order, as iChannelNames needs. */
++	name = uac2_opts->p_ch_names;
++	for (i = 0; i < p_names; i++, name += strlen(name) + 1)
++		strings[NUM_STR_DESCRIPTORS + i].s = name;
++	name = uac2_opts->c_ch_names;
++	for (i = 0; i < c_names; i++, name += strlen(name) + 1)
++		strings[NUM_STR_DESCRIPTORS + p_names + i].s = name;
++
++	gstrings.strings = strings;
++	us = usb_gstrings_attach(cdev, gstrings_tab,
++				 NUM_STR_DESCRIPTORS + p_names + c_names);
++	kfree(strings);
+ 	if (IS_ERR(us))
+ 		return PTR_ERR(us);
+ 
+@@ -1112,20 +1152,25 @@ afunc_bind(struct usb_configuration *cfg, struct usb_function *fn)
+ 	in_clk_src_desc.iClockSource = us[STR_CLKSRC_IN].id;
+ 	out_clk_src_desc.iClockSource = us[STR_CLKSRC_OUT].id;
+ 	usb_out_it_desc.iTerminal = us[STR_USB_IT].id;
+-	/* A nonzero index promises consecutive names for every unnamed position. */
+ 	usb_out_it_desc.iChannelNames =
+-		uac2_num_channels(false, uac2_opts) > hweight32(uac2_opts->c_chmask) + 1 ?
+-		0 : us[STR_USB_IT_CH].id;
++		uac2_channel_names_id(false, uac2_opts, &us[NUM_STR_DESCRIPTORS + p_names],
++				      &us[STR_USB_IT_CH]);
++	/* The AS_GENERAL cluster names the channels only with a name list. */
++	as_out_hdr_desc.iChannelNames =
++		uac2_opts->c_num_ch_names ? usb_out_it_desc.iChannelNames : 0;
+ 	io_in_it_desc.iTerminal = us[STR_IO_IT].id;
+ 	io_in_it_desc.iChannelNames =
+-		uac2_num_channels(true, uac2_opts) > hweight32(uac2_opts->p_chmask) + 1 ?
+-		0 : us[STR_IO_IT_CH].id;
++		uac2_channel_names_id(true, uac2_opts, &us[NUM_STR_DESCRIPTORS],
++				      &us[STR_IO_IT_CH]);
++	as_in_hdr_desc.iChannelNames =
++		uac2_opts->p_num_ch_names ? io_in_it_desc.iChannelNames : 0;
+ 	usb_in_ot_desc.iTerminal = us[STR_USB_OT].id;
+ 	io_out_ot_desc.iTerminal = us[STR_IO_OT].id;
+-	std_as_out_if0_desc.iInterface = us[STR_AS_OUT_ALT0].id;
+-	std_as_out_if1_desc.iInterface = us[STR_AS_OUT_ALT1].id;
+-	std_as_in_if0_desc.iInterface = us[STR_AS_IN_ALT0].id;
+-	std_as_in_if1_desc.iInterface = us[STR_AS_IN_ALT1].id;
++	/* Name each streaming interface after its USB streaming terminal. */
++	std_as_out_if0_desc.iInterface = us[STR_USB_IT].id;
++	std_as_out_if1_desc.iInterface = us[STR_USB_IT].id;
++	std_as_in_if0_desc.iInterface = us[STR_USB_OT].id;
++	std_as_in_if1_desc.iInterface = us[STR_USB_OT].id;
+ 
+ 	if (FUOUT_EN(uac2_opts)) {
+ 		u8 *i_feature = (u8 *)out_feature_unit_desc +
+@@ -2127,6 +2172,83 @@ end:									\
+ 									\
+ CONFIGFS_ATTR(f_uac2_opts_, name)
+ 
++static ssize_t uac2_ch_names_show(struct f_uac2_opts *opts, const char *names,
++				  unsigned int count, char *page)
++{
++	int result = 0;
++
++	mutex_lock(&opts->lock);
++	for (; count; count--, names += strlen(names) + 1)
++		result += sysfs_emit_at(page, result, "%s\n", names);
++	mutex_unlock(&opts->lock);
++
++	return result;
++}
++
++/* One name per line; an empty write removes the names. */
++static ssize_t uac2_ch_names_store(struct f_uac2_opts *opts, char **names,
++				   unsigned int *count, const char *page,
++				   size_t len)
++{
++	unsigned int n = 0;
++	char *buf = NULL;
++	char *p, *line;
++	int ret = len;
++
++	mutex_lock(&opts->lock);
++	if (opts->refcnt) {
++		ret = -EBUSY;
++		goto end;
++	}
++
++	if (len && page[len - 1] == '\n')
++		len--;
++	if (len) {
++		buf = kmemdup_nul(page, len, GFP_KERNEL);
++		if (!buf) {
++			ret = -ENOMEM;
++			goto end;
++		}
++		p = buf;
++		while ((line = strsep(&p, "\n")) != NULL) {
++			/* strsep() left the NUL separators the list needs */
++			if (!*line || strlen(line) >= USB_MAX_STRING_LEN ||
++			    ++n > U8_MAX) {
++				kfree(buf);
++				ret = -EINVAL;
++				goto end;
++			}
++		}
++	}
++
++	kfree(*names);
++	*names = buf;
++	*count = n;
++end:
++	mutex_unlock(&opts->lock);
++	return ret;
++}
++
++#define UAC2_ATTRIBUTE_CH_NAMES(name, count)				\
++static ssize_t f_uac2_opts_##name##_show(struct config_item *item,	\
++					 char *page)			\
++{									\
++	struct f_uac2_opts *opts = to_f_uac2_opts(item);		\
++									\
++	return uac2_ch_names_show(opts, opts->name, opts->count, page);\
++}									\
++									\
++static ssize_t f_uac2_opts_##name##_store(struct config_item *item,	\
++					  const char *page, size_t len)	\
++{									\
++	struct f_uac2_opts *opts = to_f_uac2_opts(item);		\
++									\
++	return uac2_ch_names_store(opts, &opts->name, &opts->count,	\
++				   page, len);			\
++}									\
++									\
++CONFIGFS_ATTR(f_uac2_opts_, name)
++
+ UAC2_ATTRIBUTE(u32, p_chmask);
+ UAC2_ATTRIBUTE(u8, p_channels);
+ UAC2_RATE_ATTRIBUTE(p_srate);
+@@ -2162,11 +2284,13 @@ UAC2_ATTRIBUTE_STRING(p_it_name);
+ UAC2_ATTRIBUTE_STRING(p_it_ch_name);
+ UAC2_ATTRIBUTE_STRING(p_ot_name);
+ UAC2_ATTRIBUTE_STRING(p_fu_vol_name);
++UAC2_ATTRIBUTE_CH_NAMES(p_ch_names, p_num_ch_names);
+ 
+ UAC2_ATTRIBUTE_STRING(c_it_name);
+ UAC2_ATTRIBUTE_STRING(c_it_ch_name);
+ UAC2_ATTRIBUTE_STRING(c_ot_name);
+ UAC2_ATTRIBUTE_STRING(c_fu_vol_name);
++UAC2_ATTRIBUTE_CH_NAMES(c_ch_names, c_num_ch_names);
+ 
+ UAC2_ATTRIBUTE(s16, p_terminal_type);
+ UAC2_ATTRIBUTE(s16, c_terminal_type);
+@@ -2209,11 +2333,13 @@ static struct configfs_attribute *f_uac2_attrs[] = {
+ 	&f_uac2_opts_attr_p_it_ch_name,
+ 	&f_uac2_opts_attr_p_ot_name,
+ 	&f_uac2_opts_attr_p_fu_vol_name,
++	&f_uac2_opts_attr_p_ch_names,
+ 
+ 	&f_uac2_opts_attr_c_it_name,
+ 	&f_uac2_opts_attr_c_it_ch_name,
+ 	&f_uac2_opts_attr_c_ot_name,
+ 	&f_uac2_opts_attr_c_fu_vol_name,
++	&f_uac2_opts_attr_c_ch_names,
+ 
+ 	&f_uac2_opts_attr_p_terminal_type,
+ 	&f_uac2_opts_attr_c_terminal_type,
+@@ -2232,6 +2358,8 @@ static void afunc_free_inst(struct usb_function_instance *f)
+ 	struct f_uac2_opts *opts;
+ 
+ 	opts = container_of(f, struct f_uac2_opts, func_inst);
++	kfree(opts->p_ch_names);
++	kfree(opts->c_ch_names);
+ 	kfree(opts);
+ }
+ 
+diff --git a/drivers/usb/gadget/function/u_uac2.h b/drivers/usb/gadget/function/u_uac2.h
+index cd0fd8d29..75c709144 100644
+--- a/drivers/usb/gadget/function/u_uac2.h
++++ b/drivers/usb/gadget/function/u_uac2.h
+@@ -88,6 +88,12 @@ struct f_uac2_opts {
+ 	char			c_ot_name[USB_MAX_STRING_LEN];
+ 	char			c_fu_vol_name[USB_MAX_STRING_LEN];
+ 
++	/* names of the channels without a location, each NUL-terminated */
++	char			*p_ch_names;
++	unsigned int		p_num_ch_names;
++	char			*c_ch_names;
++	unsigned int		c_num_ch_names;
++
+ 	s16				p_terminal_type;
+ 	s16				c_terminal_type;
+ 
+-- 
+2.56.1
+

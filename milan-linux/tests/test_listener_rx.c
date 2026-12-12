@@ -35,6 +35,10 @@
 //   5. The input's stream ID also sent by a second talker to another
 //      destination (the bench at 12-03 00:11): the input takes its binding's
 //      destination's PDUs only, each once, bit-exact.
+//   6. LATE_TIMESTAMP only for a PDU whose frames are lost: one drained after
+//      its presentation time but still ahead of the playout is played and not
+//      counted (the board at PTO 125 us, 12-12); one the playout already
+//      passed is counted once.
 
 #include "../src/listener.c"
 
@@ -203,7 +207,30 @@ static int64_t arrival_of(struct talker *t)
 	return a > t->last_arrival ? a : t->last_arrival + 1;
 }
 
-// the talker's PDUs that reach the board by now, through dispatch()
+// the talker's next PDU, drained by the receive at `now`, through dispatch()
+static void talker_pdu(struct talker *t, int64_t now)
+{
+	int32_t samples[6 * 8];
+	for (unsigned i = 0; i < 6; ++i) {
+		for (unsigned j = 0; j < t->ch; ++j) {
+			samples[i * t->ch + j] = sample_of(t->tag, j, t->s + i);
+		}
+	}
+	struct aaf_params p = {.stream_id = t->sid, .vlan_tci = (3u << 13) | 2u, .mr = t->mr,
+			       .tu = t->sent >= t->tu_from && t->sent < t->tu_to, .channels = t->ch, .frames = 6};
+	for (int b = 5; b >= 0; --b) {
+		p.dst[5 - b] = (uint8_t)(t->dmac >> (8 * b));
+	}
+	p.src[0] = 0x3c;
+	uint8_t frame[1600];
+	size_t len = aaf_build(frame, sizeof frame, &p, t->seq, true, (uint32_t)pres_of(t, t->s), samples);
+	dispatch(&ls, &st, frame, len, now, true);
+	t->seq++;
+	t->s += 6;
+	t->sent++;
+}
+
+// the talker's PDUs that reach the board by now
 static void talker_send(struct talker *t, int64_t now)
 {
 	while (t->on) {
@@ -214,24 +241,7 @@ static void talker_send(struct talker *t, int64_t now)
 			return;
 		}
 		t->last_arrival = a;
-		int32_t samples[6 * 8];
-		for (unsigned i = 0; i < 6; ++i) {
-			for (unsigned j = 0; j < t->ch; ++j) {
-				samples[i * t->ch + j] = sample_of(t->tag, j, t->s + i);
-			}
-		}
-		struct aaf_params p = {.stream_id = t->sid, .vlan_tci = (3u << 13) | 2u, .mr = t->mr,
-				       .tu = t->sent >= t->tu_from && t->sent < t->tu_to, .channels = t->ch, .frames = 6};
-		for (int b = 5; b >= 0; --b) {
-			p.dst[5 - b] = (uint8_t)(t->dmac >> (8 * b));
-		}
-		p.src[0] = 0x3c;
-		uint8_t frame[1600];
-		size_t len = aaf_build(frame, sizeof frame, &p, t->seq, true, (uint32_t)pres_of(t, t->s), samples);
-		dispatch(&ls, &st, frame, len, now, true);
-		t->seq++;
-		t->s += 6;
-		t->sent++;
+		talker_pdu(t, now);
 	}
 }
 
@@ -618,6 +628,61 @@ static void test_destination(void)
 	ls.cfg.crf_others = NULL;
 }
 
+// ---- 6. LATE_TIMESTAMP: a PDU that cannot be presented (Milan v1.2 Table 5.6;
+// IEEE 1722.1-2021 Table 7-157, "timestamp in the past"; IEEE 1722-2016 E.2.10:
+// a PDU that cannot be utilized). The receive drains its ring each tick, so a
+// PDU can be drained after its presentation time though its frames are not yet
+// taken: it is played, and not late. One whose frames the playout already took
+// is lost, and counted.
+
+static void test_late(void)
+{
+	const unsigned runs[4] = {8, 8, 8, 8};
+	setup(1, runs);
+	reset_talkers();
+	sink_set(0, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);
+	expect_usb(0, 4, 1);
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, 0.0);
+	run_ms(500);
+	tk[0].on = false;               // its next PDUs by hand
+	struct input *in = &st.in[0];
+	milan_obs_close(&in->obs, &in->rep.milan, -1);
+	uint32_t late0 = q(0, MILAN_SI_LATE_TIMESTAMP);
+	uint64_t raw0 = in->rep.late_timestamp, under0 = in->rep.underruns;
+
+	// a. drained 30 us after its presentation time, its frames not yet taken
+	uint64_t s = tk[0].s;
+	int64_t pres = pres_of(&tk[0], s), f = media_clock_frame_at(&ls.clock, pres);
+	bool ahead = f >= atomic_load(&pob.next) + (int64_t)playout_guard(&pob.cfg);
+	talker_pdu(&tk[0], pres + 30000);
+	milan_obs_close(&in->obs, &in->rep.milan, -1);
+	int32_t cell = pob.ring[(size_t)((uint64_t)f & (RING_FRAMES - 1u)) * USB_CH];
+	char d[256];
+	snprintf(d, sizeof d, "frames ahead of the writer %d, played %d, LATE_TIMESTAMP %u -> %u (raw %llu -> %llu), "
+		 "underruns %llu -> %llu", ahead, cell == sample_of(1, 0, s), late0, q(0, MILAN_SI_LATE_TIMESTAMP),
+		 (unsigned long long)raw0, (unsigned long long)in->rep.late_timestamp, (unsigned long long)under0,
+		 (unsigned long long)in->rep.underruns);
+	check("a PDU drained after its presentation time, its frames still ahead of the playout: played, "
+	      "no LATE_TIMESTAMP",
+	      ahead && cell == sample_of(1, 0, s) && q(0, MILAN_SI_LATE_TIMESTAMP) == late0 &&
+		      in->rep.late_timestamp == raw0 && in->rep.underruns == under0,
+	      d);
+
+	// b. the next one, drained as late, its frames already taken by the playout: lost, counted
+	pres = pres_of(&tk[0], tk[0].s);
+	f = media_clock_frame_at(&ls.clock, pres);
+	atomic_store(&pob.next, f + 6);
+	talker_pdu(&tk[0], pres + 30000);
+	milan_obs_close(&in->obs, &in->rep.milan, -1);
+	snprintf(d, sizeof d, "LATE_TIMESTAMP %u -> %u (raw %llu -> %llu), underruns %llu -> %llu", late0,
+		 q(0, MILAN_SI_LATE_TIMESTAMP), (unsigned long long)raw0, (unsigned long long)in->rep.late_timestamp,
+		 (unsigned long long)under0, (unsigned long long)in->rep.underruns);
+	check("a PDU whose frames the playout already took: lost (6 underruns), one LATE_TIMESTAMP",
+	      q(0, MILAN_SI_LATE_TIMESTAMP) == late0 + 1u && in->rep.late_timestamp == raw0 + 1u &&
+		      in->rep.underruns == under0 + 6u,
+	      d);
+}
+
 int main(void)
 {
 	test_fanout();
@@ -633,6 +698,7 @@ int main(void)
 		  false);
 	test_narrowed();
 	test_destination();
+	test_late();
 	free(pob.ring);
 	printf("test_listener_rx: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
 	return failures == 0 ? 0 : 1;

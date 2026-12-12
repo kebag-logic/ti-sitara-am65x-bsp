@@ -4,6 +4,8 @@ The Bosphorus bridge connects USB audio and AVDECC control to Milan Ethernet usi
 
 Read [VERSION](../VERSION) for the current release and [CHANGELOG.md](../CHANGELOG.md) for changes. USB provides 24 audio channels in each direction at 48 kHz.
 
+USB channel names follow the AVDECC channel names; a rename reaches USB at the next boot ([USB audio names](usb-names.md)).
+
 The USB network bridge carries AVDECC control only. Ethernet carries gPTP and Milan streams; USB audio uses UAC2.
 
 Traffic order is class A audio and clock reference, gPTP, MRP, AVDECC/MAAP, interactive traffic, then bulk.

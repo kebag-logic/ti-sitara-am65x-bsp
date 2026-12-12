@@ -32,7 +32,7 @@ It survives updates; turn it off before shipping.
 |---|---|---|---|
 | Boot scripts | start and end times in the boot event log | a few log lines | [Runtime diagnostics](../runtime-diagnostics.md) |
 | `avb-trace.sh` | the persistent trace record | nice 19, idle I/O; two files of at most 4096 KiB | [`avb-trace.sh`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-trace.sh#L6) |
-| `milan-obs` | PRU and M4F observer, per-core task publisher | PRU and M4F cores; a publisher on CPU 0 | [milan-obs README](../../milan-obs/README.md) |
+| `milan-obs` | PRU and M4F observer (rcS loads the M4F's remoteproc driver), per-core task publisher | PRU and M4F cores; a publisher on CPU 0 | [milan-obs README](../../milan-obs/README.md) |
 | `milan-mediad` | AAF and CRF receive histories, `MEDIA_DIAG` rows | 32 KiB of ring tags | [Media diagnostics](../media-diagnostics.md) |
 | UAC2 gadget | completion-error tables in debugfs | about 192 KiB | [Media diagnostics](../media-diagnostics.md) |
 | `milan-ctrld` | saved-state and binding timings | log lines | [Runtime diagnostics](../runtime-diagnostics.md) |

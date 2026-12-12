@@ -14,7 +14,13 @@
 # bootchooser goes back to the other slot.
 #
 # The verdict goes to /run/bootgood for that deadline: "good", "unhealthy",
-# or "uncommitted" (healthy, but nothing could mark it).
+# or "uncommitted" (healthy, but nothing could mark it). With "unhealthy",
+# /run/bootgood.why names the criterion that failed last (for instance
+# "usb0's control relay not placed (relay: none)"); the deadline logs it and
+# saves it with the failed boot's evidence in /data/log/failed-boot.
+#
+# A good boot logs the failed-boot entries present on /data, if any, and
+# leaves them there to be read.
 #
 # Healthy means:
 #
@@ -51,9 +57,25 @@ booted_slot() {
 	sed -n 's/.*rauc\.slot=\([AB]\).*/\1/p' /proc/cmdline
 }
 
-# Leave the verdict for S04watchdog's boot deadline.
+# Leave the verdict for S04watchdog's boot deadline: <verdict> [<why>]. The
+# reason goes first, so that the deadline never sees a verdict without it.
 verdict() {
+	if [ -n "${2:-}" ]; then
+		echo "$2" > /run/bootgood.why
+	else
+		rm -f /run/bootgood.why
+	fi
 	echo "$1" > /run/bootgood
+}
+
+# The failed-boot evidence S04watchdog's deadline saved on earlier boots:
+# named in this boot's log, and left in place.
+failed_boot_note() {
+	dirs=
+	for d in "${FAILED_BOOT_DATA:-/data}"/log/failed-boot/[AB]-*; do
+		[ -d "$d" ] && dirs="$dirs $d"
+	done
+	[ -z "$dirs" ] || log "failed-boot evidence present:$dirs"
 }
 
 running() {
@@ -66,29 +88,32 @@ avb_port_expected() {
 		[ -d "/sys/class/net/${AVB_INTERFACE:-eth0}" ]
 }
 
+# Each failed criterion sets "why" to its name before returning 1.
 healthy() {
-	[ "$(cat /sys/devices/system/cpu/online)" = "$(cat /sys/devices/system/cpu/possible)" ] || return 1
+	[ "$(cat /sys/devices/system/cpu/online)" = "$(cat /sys/devices/system/cpu/possible)" ] ||
+		{ why="CPUs online $(cat /sys/devices/system/cpu/online), possible $(cat /sys/devices/system/cpu/possible)"; return 1; }
 
-	[ -s /run/watchdog.pid ] && kill -0 "$(cat /run/watchdog.pid)" 2>/dev/null || return 1
+	[ -s /run/watchdog.pid ] && kill -0 "$(cat /run/watchdog.pid)" 2>/dev/null ||
+		{ why="watchdog daemon not running"; return 1; }
 
-	touch /.bootgood-probe 2>/dev/null || return 1
+	touch /.bootgood-probe 2>/dev/null || { why="root file system not writable"; return 1; }
 	rm -f /.bootgood-probe
 
 	# a TDM8 boot of this card has no AVB port: nothing more to ask
 	avb_port_expected || return 0
-	[ -d "/sys/class/net/${AVB_INTERFACE:-eth0}" ] || return 1
+	[ -d "/sys/class/net/${AVB_INTERFACE:-eth0}" ] || { why="no ${AVB_INTERFACE:-eth0} (AVB port)"; return 1; }
 
 	# S95 consumes the boot receipt only on a verified service start.
 	# A partly stopped daemon must not reverse a failed boot verdict.
-	[ ! -e /run/avb.boot ] || return 1
+	[ ! -e /run/avb.boot ] || { why="AVB stack not started (avb.boot: $(cat /run/avb.boot 2>/dev/null))"; return 1; }
 	if [ -e /proc/device-tree/bus@f0000/ethernet@8000000/ti,tx-dma-strict-priority ]; then
-		/usr/sbin/avb-shaper.sh admitted || return 1
+		/usr/sbin/avb-shaper.sh admitted || { why="AVB port not admitted (avb-shaper.sh admitted)"; return 1; }
 	fi
-	running flexptpd || return 1
+	running flexptpd || { why="flexptpd not running"; return 1; }
 
 	if [ "${AVB_STACK:-native}" = native ]; then
-		running milan-ctrld || return 1
-		running milan-mediad || return 1
+		running milan-ctrld || { why="milan-ctrld not running"; return 1; }
+		running milan-mediad || { why="milan-mediad not running"; return 1; }
 	fi
 
 	return 0
@@ -101,18 +126,20 @@ healthy() {
 relay_placed() {
 	[ -d "/sys/class/net/${AVB_INTERFACE:-eth0}" ] || return 0
 	[ "${AVB_CONTROL_RELAY:-yes}" = yes ] || return 0
-	[ "$(cat "${AVB_RUN_DIR:-/run/avb}/relay" 2>/dev/null)" = placed ]
+	relay=$(cat "${AVB_RUN_DIR:-/run/avb}/relay" 2>/dev/null)
+	[ "$relay" = placed ] || { why="usb0's control relay not placed (relay: ${relay:-none})"; return 1; }
 }
 
 commit() {
 	slot=$(booted_slot)
 
 	i=0
+	why=
 	while ! healthy || ! relay_placed; do
 		i=$((i + 5))
 		if [ "$i" -gt "$WAIT_S" ]; then
-			log "slot $slot not healthy after ${WAIT_S} s: left unmarked, the bootchooser falls back after its attempts"
-			verdict unhealthy
+			log "slot $slot not healthy after ${WAIT_S} s ($why): left unmarked, the bootchooser falls back after its attempts"
+			verdict unhealthy "$why"
 			return 1
 		fi
 		sleep 5
@@ -121,6 +148,7 @@ commit() {
 	if rauc status mark-good >/dev/null 2>&1; then
 		log "slot $slot healthy: marked good"
 		verdict good
+		failed_boot_note
 		return 0
 	fi
 
@@ -128,6 +156,7 @@ commit() {
 	if fw_setenv "BOOT_${slot}_LEFT" 3 2>/dev/null; then
 		log "slot $slot healthy: rauc unavailable, BOOT_${slot}_LEFT=3 set directly"
 		verdict good
+		failed_boot_note
 		return 0
 	fi
 

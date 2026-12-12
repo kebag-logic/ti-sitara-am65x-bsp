@@ -219,7 +219,7 @@ def main() -> int:
         r = wire.wait(lambda f: peer.is_sub(peer.SUB_ADP, peer.ADP_AVAILABLE)(f), 7.0)
         g.check("ADP: ENTITY_AVAILABLE", r is not None)
         mediad = subprocess.Popen([os.path.join(a.build, "milan-mediad"), "-i", a.dut, "-r", "talker,listener,crf",
-                                   "-S", str(HOST_PPM), "-P", "0", "-o", str(counters.PTO_NS), "-Q", "20000000",
+                                   "-S", str(HOST_PPM), "-P", "0", "-o", str(counters.PTO_NS), "-e", str(counters.EARLY_NS), "-Q", "20000000",
                                    "-T", str(counters.INTERRUPT_NS), "-d", a.shm, "-m", a.media],
                                   stdout=logs[1], stderr=logs[1])
         r, _ = c.command(aecp.REGISTER_UNSOL, b"\0" * 4, controller=aecp.CONTROLLER_B)

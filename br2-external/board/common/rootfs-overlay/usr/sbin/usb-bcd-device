@@ -1,7 +1,8 @@
 #!/bin/sh
 # Print the packed USB device revision for an image's os-release file.
 # Rule (docs/versioning.md): MAJOR < 4 packs MINOR.PATCH as 0xMMPP; MAJOR 4-9 packs 0xAMPP
-# (MAJOR, one-digit MINOR, two-digit PATCH). Anything else is unrepresentable and gives 0x0000.
+# (MAJOR, one-digit MINOR, two-digit PATCH). A release candidate -rcN packs as its release
+# (4.0.2-rc0 -> 0x4002). Anything else is unrepresentable and gives 0x0000.
 release=${1:-/etc/os-release}
 if [ -r "$release" ]; then
     revision=$(LC_ALL=C awk '
@@ -11,6 +12,7 @@ if [ -r "$release" ]; then
             q = substr(v, 1, 1)
             if ((q == "\"" || q == "\047") && substr(v, length(v)) == q)
                 v = substr(v, 2, length(v) - 2)
+            sub(/-rc(0|[1-9][0-9]*)$/, "", v)
             if (v ~ /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$/) {
                 split(v, part, /\./)
                 major = part[1] + 0; minor = part[2] + 0

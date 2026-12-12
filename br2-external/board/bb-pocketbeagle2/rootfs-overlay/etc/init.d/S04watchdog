@@ -35,6 +35,31 @@
 # RTI0 before booti, nothing pets it until here. /dev is devtmpfs, so the
 # node needs no udev.
 #
+# Evidence of a failed boot (12-12: 4.0.2-rc0 was rebooted three times by
+# this deadline and left nothing to read, as /var/log is /tmp). Before the
+# deadline reboots a slot, it copies what explains the failure to /data,
+# which survives reboots and slot switches:
+#
+#   /data/log/failed-boot/<slot>-<n>/   (n counts up across boots and slots)
+#     verdict       S99bootgood's verdict, the criterion that failed, version
+#     dmesg         the kernel log
+#     messages      syslog (/var/log/messages.0 and messages)
+#     rcS.events    rcS's step timings (only with diagnostics on)
+#     rcS.failures  the init steps that failed (always)
+#     ps, avb-run   the processes, and the state files in /run/avb
+#     gadget        tdm8-uac2.sh status
+#
+#   - only the newest FAILED_BOOT_KEEP (3) entries are kept: the oldest go
+#     before the new one is written, so there are never more than 3;
+#   - every file is cut to its last bytes, and an entry stays under 2 MiB;
+#   - nothing is written unless /data is a read-write mount with at least
+#     FAILED_BOOT_MIN_FREE_KB (32 MiB) free: the evidence never fills /data;
+#   - the copy runs in the background, and the reboot waits for it at most
+#     FAILED_BOOT_SAVE_S (20 s): a hung SD card cannot keep a bad slot up;
+#   - "sync" (BusyBox's, without -f: every file system) before the reboot;
+#   - a good boot never gets here (the deadline returns first). It leaves the
+#     entries in place: S99bootgood logs the ones present.
+#
 # On shutdown only the deadline is cancelled. The daemon keeps petting through
 # the other stop scripts until init's final kill, so a shutdown that hangs
 # still ends in a reset.
@@ -52,6 +77,14 @@ DEADLINE_S=${BOOT_DEADLINE_S:-$((${BOOTGOOD_WAIT_S:-90} + 60))}
 
 PIDFILE=/run/watchdog.pid
 DEADLINE_PIDFILE=/run/bootdeadline.pid
+
+# failed-boot evidence (see above)
+FB_DATA=${FAILED_BOOT_DATA:-/data}
+FB_DIR=$FB_DATA/log/failed-boot
+FB_KEEP=${FAILED_BOOT_KEEP:-3}
+FB_MIN_FREE_KB=${FAILED_BOOT_MIN_FREE_KB:-32768}
+FB_SAVE_S=${FAILED_BOOT_SAVE_S:-20}
+FB_DONE=/run/failed-boot.done
 
 log() {
 	logger -t watchdog "$*"
@@ -102,6 +135,75 @@ start_watchdog() {
 	log "petting $dev ($RTI) every $PERIOD_S s; without it, a reset within about 90 s"
 }
 
+# /data is a read-write mount of its own, not the root file system's directory
+data_writable() {
+	awk -v m="$FB_DATA" '$2 == m && $4 ~ /(^|,)rw(,|$)/ { ok = 1 } END { exit !ok }' /proc/mounts
+}
+
+# the failed-boot entries, oldest first: "<n> <slot>-<n>" per line
+entries() {
+	for d in "$FB_DIR"/[AB]-*; do
+		[ -d "$d" ] || continue
+		n=${d##*-}
+		case "$n" in
+		'' | *[!0-9]*) continue ;;
+		esac
+		echo "$n ${d##*/}"
+	done | sort -n
+}
+
+# <slot> <verdict>: copy this boot's evidence to $FB_DIR/<slot>-<n>. Every
+# file is the last bytes of its source; the caps add up to 1.9 MiB.
+save_evidence() {
+	if ! data_writable; then
+		log "failed-boot evidence not saved: $FB_DATA is not mounted read-write"
+		return 1
+	fi
+	free=$(df -Pk "$FB_DATA" 2>/dev/null | awk 'NR == 2 { print $4 }')
+	if ! [ "${free:-0}" -ge "$FB_MIN_FREE_KB" ] 2>/dev/null; then
+		log "failed-boot evidence not saved: ${free:-unknown} KiB free on $FB_DATA, below $FB_MIN_FREE_KB"
+		return 1
+	fi
+	mkdir -p "$FB_DIR" || return 1
+
+	# a copy cut short by the reboot left a .new-* directory: drop it, then
+	# the oldest entries, so that with the new one there are FB_KEEP
+	rm -rf "$FB_DIR"/.new-*
+	entries | awk -v keep=$((FB_KEEP - 1)) '{ d[NR] = $2 } END { for (i = 1; i <= NR - keep; i++) print d[i] }' |
+		while read -r old; do
+			rm -rf "${FB_DIR:?}/$old"
+		done
+	last=$(entries | tail -n 1 | cut -d ' ' -f 1)
+	n=$((${last:-0} + 1))
+
+	# written under a hidden name, renamed when complete
+	new=$FB_DIR/.new-$n
+	mkdir "$new" || return 1
+	{
+		echo "slot $1, not healthy $DEADLINE_S s into the boot, uptime $(cut -d ' ' -f 1 /proc/uptime) s, $(date)"
+		echo "verdict: $2"
+		echo "version: $(cat /etc/bsp-version 2>/dev/null)"
+	} > "$new/verdict"
+	dmesg 2>/dev/null | tail -c 524288 > "$new/dmesg"
+	cat /var/log/messages.0 /var/log/messages 2>/dev/null | tail -c 1048576 > "$new/messages"
+	[ ! -f /run/rcS.events ] || tail -c 131072 /run/rcS.events > "$new/rcS.events"
+	[ ! -f /run/rcS.failures ] || tail -c 65536 /run/rcS.failures > "$new/rcS.failures"
+	ps 2>/dev/null | tail -c 65536 > "$new/ps"
+	for f in "${AVB_RUN_DIR:-/run/avb}"/*; do
+		[ -f "$f" ] || continue
+		echo "== $f"
+		tail -c 4096 "$f"
+		echo
+	done | tail -c 65536 > "$new/avb-run"
+	if [ -x /usr/sbin/tdm8-uac2.sh ]; then
+		/usr/sbin/tdm8-uac2.sh status 2>&1 | tail -c 65536 > "$new/gadget"
+	fi
+
+	mv "$new" "$FB_DIR/$1-$n" || return 1
+	sync
+	log "failed-boot evidence saved in $FB_DIR/$1-$n ($(du -sk "$FB_DIR/$1-$n" | cut -f 1) KiB)"
+}
+
 deadline() {
 	slot=$1
 
@@ -113,15 +215,33 @@ deadline() {
 		return 0
 		;;
 	esac
+	# S99bootgood names the criterion that failed; no verdict at all means
+	# the boot never got as far as S99bootgood's decision
+	why=$(cat /run/bootgood.why 2>/dev/null)
+	verdict="${verdict:-no verdict}${why:+: $why}"
 
 	other=$(other_slot "$slot")
 	left=$(fw_printenv -n "BOOT_${other}_LEFT" 2>/dev/null)
 
 	if [ "${left:-0}" -gt 0 ] 2>/dev/null; then
-		log "slot $slot not healthy $DEADLINE_S s into the boot (${verdict:-no verdict}): rebooting, slot $other has $left attempts left"
+		log "slot $slot not healthy $DEADLINE_S s into the boot ($verdict): rebooting, slot $other has $left attempts left"
+		# the evidence first, for at most FB_SAVE_S: the copy marks its end
+		# in FB_DONE whatever its outcome (a marker, not "kill -0", which
+		# also sees a child that ended but was not reaped yet)
+		rm -f "$FB_DONE"
+		{
+			save_evidence "$slot" "$verdict"
+			: > "$FB_DONE"
+		} &
+		i=0
+		while [ ! -e "$FB_DONE" ] && [ "$i" -lt "$FB_SAVE_S" ]; do
+			sleep 1
+			i=$((i + 1))
+		done
+		[ -e "$FB_DONE" ] || log "failed-boot evidence: copy not done after $FB_SAVE_S s, rebooting without it"
 		reboot
 	else
-		log "slot $slot not healthy $DEADLINE_S s into the boot (${verdict:-no verdict}), and slot $other has no attempts left: staying up"
+		log "slot $slot not healthy $DEADLINE_S s into the boot ($verdict), and slot $other has no attempts left: staying up"
 	fi
 }
 

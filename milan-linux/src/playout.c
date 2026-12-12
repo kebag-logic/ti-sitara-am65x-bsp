@@ -56,12 +56,19 @@ long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsig
 	for (unsigned j = 0; j < frames; ++j) {
 		int64_t g = f + (int64_t)j;
 		// taken, or about to be; or too far ahead for the ring
-		if (g < next + (int64_t)PLAYOUT_GUARD || g >= next + (int64_t)p->ring_frames) {
+		if (g < next + (int64_t)playout_guard(&p->cfg) || g >= next + (int64_t)p->ring_frames) {
 			continue;
 		}
 		memcpy(&p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch + off], &samples[(size_t)j * stride],
 		       sizeof(int32_t) * n);
 		written++;
+	}
+	atomic_thread_fence(memory_order_seq_cst);
+	int64_t after = atomic_load_explicit(&p->next, memory_order_seq_cst);
+	for (int64_t g = f > next + (int64_t)playout_guard(&p->cfg) ? f : next + (int64_t)playout_guard(&p->cfg);
+	     g < after && g < f + (int64_t)frames; ++g) {
+		memset(&p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch + off], 0, sizeof(int32_t) * n);
+		written--;
 	}
 	return written;
 }
@@ -89,7 +96,7 @@ long playout_write_record(struct playout *p, unsigned path, int64_t f, const str
 
 	for (unsigned j = 0; j < frames; ++j) {
 		int64_t g = f + (int64_t)j;
-		if (g < next + (int64_t)PLAYOUT_GUARD) {
+		if (g < next + (int64_t)playout_guard(&p->cfg)) {
 			late++;
 			continue;
 		}
@@ -115,6 +122,20 @@ long playout_write_record(struct playout *p, unsigned path, int64_t f, const str
 				atomic_store_explicit(&p->diag_first[path], g, memory_order_release);
 		}
 		written++;
+	}
+	// PTO401 R4: the writer may have claimed frames while they were copied:
+	// those count late (whether or not it read them in time), and their cells
+	// are cleared so that nothing stale comes round with the ring
+	atomic_thread_fence(memory_order_seq_cst);
+	int64_t after = atomic_load_explicit(&p->next, memory_order_seq_cst);
+	for (int64_t g = f > next + (int64_t)playout_guard(&p->cfg) ? f : next + (int64_t)playout_guard(&p->cfg);
+	     g < after && g < f + (int64_t)frames; ++g) {
+		int32_t *cell = &p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch];
+		for (unsigned r = 0; r < n_routes; ++r)
+			if (routes[r].channel < n && routes[r].out < ch)
+				cell[routes[r].out] = 0;
+		late++;
+		written--;
 	}
 	if (media_diagnostics) {
 		media_diag_note(path, MEDIA_RX_LATE_DROP, late);
@@ -161,7 +182,14 @@ static bool take(struct playout *p, int64_t from, int64_t to, struct milan_media
 	while (from < to) {
 		unsigned missing[MILAN_MEDIA_MAX_AAF] = {0};
 		unsigned n = 0;
-		while (n < CHUNK && from + (int64_t)n < to) {
+		unsigned chunk = to - from < (int64_t)CHUNK ? (unsigned)(to - from) : CHUNK;
+		// PTO401 R4: claim the chunk before reading its cells. An input
+		// that writes a cell and then still sees next at or below it knows
+		// the writer reads that cell after its write (both sides fence):
+		// no guard of a writer tick is needed between them
+		atomic_store_explicit(&p->next, from + (int64_t)chunk, memory_order_seq_cst);
+		atomic_thread_fence(memory_order_seq_cst);
+		while (n < chunk) {
 			int32_t *cell = &p->ring[(size_t)((uint64_t)(from + (int64_t)n) & (p->ring_frames - 1u)) * ch];
 			if (p->diag_tags) {
 				int64_t frame = from + (int64_t)n;
@@ -182,9 +210,6 @@ static bool take(struct playout *p, int64_t from, int64_t to, struct milan_media
 				media_diag_note(path, MEDIA_RX_RING_UNDER, missing[path]);
 		}
 		from += n;
-		// the writer moves on before the PCM write, so an input never writes a
-		// cell it takes
-		atomic_store_explicit(&p->next, from, memory_order_release);
 		if (snk != NULL && ok) {
 			long w = snk->write(snk, buf, n);
 			if (w == -EPIPE || w == -ESTRPIPE) {
@@ -209,6 +234,7 @@ static void *playout_main(void *arg)
 	memset(&rep, 0, sizeof rep);
 	rep.pitch = 1000000;
 	rep.in_flight_ns = c->in_flight_ns;
+	rep.post_ns = c->post_ns;
 	rep.err_min_ns = INT32_MAX;
 	rep.err_max_ns = INT32_MIN;
 	live_update(p, &rep);
@@ -275,9 +301,12 @@ static void *playout_main(void *arg)
 			servo_init(&servo, 0.0, lo, hi);
 			rep.pitch = 1000000;
 			memset(p->ring, 0, sizeof(int32_t) * p->ring_frames * c->channels);
-			w = media_clock_frame_at(&clock, now + c->in_flight_ns) + 1;
+			// PTO401 R4 (option B): frame f is taken at its presentation
+			// time; the USB IN requests and the queue lie after it, a
+			// constant post_ns (= in_flight_ns + queue_ns) the servo holds
+			w = media_clock_frame_at(&clock, now + c->in_flight_ns - c->post_ns) + 1;
 			atomic_store_explicit(&p->next, w, memory_order_release);
-			int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns);
+			int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns - c->post_ns);
 			(void)take(p, w, end, &rep);
 			w = end > w ? end : w;
 			if (snk != NULL) {
@@ -300,7 +329,7 @@ static void *playout_main(void *arg)
 		int64_t sample_start = gptp_now(c->clk);
 		long d = snk != NULL ? snk->delay(snk) : 0;
 		now = gptp_now(c->clk);
-		int64_t offset = (int64_t)d * 1000000000 / FS + c->in_flight_ns - media_clock_time_of(&clock, w);
+		int64_t offset = (int64_t)d * 1000000000 / FS + c->in_flight_ns - media_clock_time_of(&clock, w) - c->post_ns;
 		int64_t err_lo = snk != NULL ? sample_start + offset : 0;
 		int64_t err_hi = snk != NULL ? now + offset : 0;
 		int64_t err = err_lo + (err_hi - err_lo) / 2;
@@ -331,7 +360,7 @@ static void *playout_main(void *arg)
 		}
 		rep.queue_frames = (int32_t)d;
 
-		int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns);
+		int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns - c->post_ns);
 		if (end > w) {
 			if (!take(p, w, end, &rep)) {
 				rep.underruns++;
@@ -386,9 +415,17 @@ int playout_start(struct playout *p, const struct playout_cfg *cfg)
 	if (cfg->channels == 0 || cfg->channels > PLAYOUT_MAX_CHANNELS) {
 		return EINVAL;
 	}
+	p->cfg.guard_frames = playout_guard(cfg);
+	// PTO401 R4 (option B): the playout hands frame f to the media interface
+	// at its presentation time; what the gadget holds (its IN requests and the
+	// queue) is a constant latency after it, the same at every placement
+	p->cfg.post_ns = cfg->in_flight_ns + cfg->queue_ns;
+	if (playout_guard(&p->cfg) < PLAYOUT_GUARD_MIN) {
+		return EINVAL;
+	}
 	// the frames that may be written ahead of the writer: what may arrive
 	// ahead_ns early, what it keeps queued, the guard, and room
-	int64_t need = (cfg->ahead_ns + cfg->queue_ns + cfg->in_flight_ns) * 48 / 1000000 + 2 * PLAYOUT_GUARD + 64;
+	int64_t need = (cfg->ahead_ns + cfg->queue_ns + cfg->in_flight_ns) * 48 / 1000000 + 2 * (int64_t)playout_guard(&p->cfg) + 64;
 	p->ring_frames = PLAYOUT_MIN_RING;
 	while ((int64_t)p->ring_frames < need && p->ring_frames < (1u << 20)) {
 		p->ring_frames <<= 1;

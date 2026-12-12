@@ -6,7 +6,7 @@ The A53 cores are watched from outside, by other cores on the SoC:
 - PRU1 samples the USB path (the DWC3 event backlog and its interrupt) and McASP0.
 - The M4F puts both PRUs' records on Linux's clock (GTC = CNTVCT_EL0). It keeps a 32768-record flight recorder that freezes on a trigger and keeps running through a Linux stall.
 
-Everything is loaded through remoteproc. There is no kernel driver and no boot change. `start` leaves out a PRU1 channel whose device is runtime-suspended, or could suspend (`control=auto`) unless `--allow-auto` is given, and the timer channels unless the arch timer is PPI 30.
+Everything is loaded through remoteproc. There is no kernel driver and no boot change. With DIAG on, rcS loads the M4F's remoteproc driver; udev leaves it out (`/etc/modprobe.d/milan-m4f.conf`), so a release boot does not try to load an M4F firmware. `start` leaves out a PRU1 channel whose device is runtime-suspended, or could suspend (`control=auto`) unless `--allow-auto` is given, and the timer channels unless the arch timer is PPI 30.
 
 The observer and its per-core task publisher start in qualification mode. The publisher runs on CPU 0 by default. [Runtime diagnostics](../docs/runtime-diagnostics.md)
 

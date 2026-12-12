@@ -82,6 +82,27 @@ TDM8_CONFIG_NAME=${TDM8_CONFIG_NAME:-"TDM8 ${TDM8_CHANNELS}ch @ ${TDM8_RATE} Hz"
 # Microphone (0x0201) and Speaker (0x0301).
 TDM8_IN_TERMINAL_TYPE=${TDM8_IN_TERMINAL_TYPE:-}
 TDM8_OUT_TERMINAL_TYPE=${TDM8_OUT_TERMINAL_TYPE:-}
+# The names a host shows for each direction, from the host's side: IN is what
+# it records (board -> host), OUT what it plays (host -> board). *_NAME names
+# the USB streaming terminal and its interface, the stream a host lists;
+# the clock and the volume unit are named after it. *_SOURCE/_SINK name the
+# board-side terminal. Both empty (the default) keep f_uac2's own names, so a
+# profile that names nothing enumerates as before. With
+# TDM8_NON_PREDEFINED_CHANNELS=yes every channel has
+# a name (f_uac2 p_ch_names/c_ch_names, res/tdm8-pb2/uac2-patches): channel n
+# is "<prefix> nn" (01, 02, ...), unless TDM8_CHANNEL_NAMES=milan names it
+# after its AVDECC AUDIO_CLUSTER: the line of the file milan-ctrld leaves
+# (milan-bridge.sh -C), TDM8_CHANNEL_NAMES_FILE or, empty,
+# TDM8_STATE_DIR/cluster-names-<entity model>, holding TDM8_CHANNELS input
+# names then TDM8_CHANNELS output names. An empty line keeps the default.
+TDM8_IN_NAME=${TDM8_IN_NAME:-}
+TDM8_OUT_NAME=${TDM8_OUT_NAME:-}
+TDM8_IN_SOURCE_NAME=${TDM8_IN_SOURCE_NAME:-"$TDM8_IN_NAME Source"}
+TDM8_OUT_SINK_NAME=${TDM8_OUT_SINK_NAME:-"$TDM8_OUT_NAME Sink"}
+TDM8_IN_CHANNEL_PREFIX=${TDM8_IN_CHANNEL_PREFIX:-Input}
+TDM8_OUT_CHANNEL_PREFIX=${TDM8_OUT_CHANNEL_PREFIX:-Output}
+TDM8_CHANNEL_NAMES=${TDM8_CHANNEL_NAMES:-}
+TDM8_CHANNEL_NAMES_FILE=${TDM8_CHANNEL_NAMES_FILE:-}
 # TDM8_ECM and its address variables remain the provisioned network policy.
 # Only the USB-to-Milan profile selects NCM; other board profiles keep ECM.
 TDM8_NET_FUNCTION=${TDM8_NET_FUNCTION:-ecm}
@@ -93,6 +114,28 @@ TDM8_ECM=${TDM8_ECM:-yes}
 TDM8_USB0_IP=${TDM8_USB0_IP:-}
 TDM8_ECM_DEV_ADDR=${TDM8_ECM_DEV_ADDR:-}
 TDM8_ECM_HOST_ADDR=${TDM8_ECM_HOST_ADDR:-}
+# USB profile (docs/audio/tdm8-uac2.md, "iPhone and iPad"). Empty keeps the
+# descriptors every other host was validated with. "ios" gives the host ->
+# board channels a front left/right location (TDM8_OUT_CHMASK=0x3) and accepts
+# a host's SET_CUR of the fixed sampling frequency (TDM8_CLK_SET_CUR=yes); an
+# owner setting of either wins. Both need the f_uac2 clk_set_cur patch
+# (uac2-patches/0009); without it they are left out with a warning.
+TDM8_USB_PROFILE=${TDM8_USB_PROFILE:-}
+if [ "$TDM8_USB_PROFILE" = ios ]; then
+	TDM8_OUT_CHMASK=${TDM8_OUT_CHMASK-0x3}
+	TDM8_CLK_SET_CUR=${TDM8_CLK_SET_CUR:-yes}
+fi
+# Spatial locations of the first host -> board channels; empty keeps none
+# (with TDM8_NON_PREDEFINED_CHANNELS=yes) or one per channel.
+TDM8_OUT_CHMASK=${TDM8_OUT_CHMASK:-}
+TDM8_CLK_SET_CUR=${TDM8_CLK_SET_CUR:-no}
+# host -> board (OUT) synchronisation: async (explicit feedback, the board's
+# clock leads) or adaptive (no feedback endpoint, the host's clock leads)
+TDM8_OUT_SYNC=${TDM8_OUT_SYNC:-async}
+# configuration power: bMaxPower in mA, and whether bmAttributes says
+# self-powered (a board with its own supply)
+TDM8_MAX_POWER_MA=${TDM8_MAX_POWER_MA:-250}
+TDM8_SELF_POWERED=${TDM8_SELF_POWERED:-no}
 
 CFG=/sys/kernel/config
 G=$CFG/usb_gadget/g
@@ -215,6 +258,112 @@ card_rename() {
 	die "the gadget's ALSA card never appeared"
 }
 
+# channel_names PREFIX COUNT [FILE FIRST [NUMBER]]: COUNT names, one a line:
+# FILE's lines FIRST.. where they hold a name, "PREFIX nn" where they do not,
+# nn counting from NUMBER (default 1). A name longer than an AVDECC
+# object_name (64 octets) is not one milan-ctrld wrote.
+channel_names() {
+	awk -v prefix="$1" -v n="$2" -v file="${3:-}" -v first="${4:-1}" -v number="${5:-1}" 'BEGIN {
+		if (file != "") while ((getline s < file) > 0) line[++k] = s
+		for (c = 1; c <= n; c++) {
+			s = line[first + c - 1]
+			if (s ~ /^[ \t]*$/ || length(s) > 64) s = sprintf("%s %02d", prefix, number + c - 1)
+			print s
+		}
+	}'
+}
+
+# cluster_names_file: the AUDIO_CLUSTERs' names milan-ctrld left at its last
+# run, when TDM8_CHANNEL_NAMES=milan and the file has one per channel. Per
+# entity model, as milan-bridge.sh names it: another model's are not these.
+cluster_names_file() {
+	[ "$TDM8_CHANNEL_NAMES" = milan ] || return 0
+	cf=$TDM8_CHANNEL_NAMES_FILE
+	if [ -z "$cf" ]; then
+		model=$(sed -n 's/^entity_model_id=0[xX]//p' "${TDM8_ENTITY_CONF:-/etc/milan/entity.conf}" 2>/dev/null |
+			tr a-f A-F | sed 's/^0*//')
+		cf=$TDM8_STATE_DIR/cluster-names-${model:-unknown}
+	fi
+	[ -r "$cf" ] || return 0
+	lines=$(($(wc -l < "$cf")))
+	if [ "$lines" != $((2 * TDM8_CHANNELS)) ]; then
+		echo "tdm8-uac2: $cf names $lines clusters, not $((2 * TDM8_CHANNELS)): default channel names" >&2
+		return 0
+	fi
+	echo "$cf"
+}
+
+# popcount MASK: the bits set in MASK (0x3 -> 2), the channels it locates
+popcount() {
+	m=$(($1)); k=0
+	while [ "$m" -ne 0 ]; do k=$((k + (m & 1))); m=$((m >> 1)); done
+	echo "$k"
+}
+
+# set_channel_names ATTR NAMES: the whole list in one write(2), read back.
+# configfs replaces the list at every write, and the board's /bin/sh is bash,
+# whose builtins line-buffer stdout: printf/echo redirected to ATTR write one
+# line at a time and leave only the last name (4.0.2-rc0 never bound). The
+# list goes through a file and a single dd block (configfs takes one page).
+set_channel_names() {
+	t=$(mktemp) || return 1
+	rc=1
+	if printf '%s\n' "$2" > "$t" && [ $(($(wc -c < "$t"))) -le 4096 ] &&
+	   dd if="$t" of="$1" bs=4096 count=1 2>/dev/null && [ "$(cat "$1")" = "$2" ]; then
+		rc=0
+	fi
+	rm -f "$t"
+	return "$rc"
+}
+
+# uac2_names FUNCTION_DIR: name every entity of the audio function after the
+# direction it carries, so a host never shows f_uac2's generic names
+# ("USBD Out", "Capture Channels") or numbers that hide which side is which.
+uac2_names() {
+	if [ -n "$TDM8_IN_NAME" ] || [ -n "$TDM8_OUT_NAME" ]; then
+		[ -e "$1/p_ot_name" ] || die "this f_uac2 has no terminal names (TDM8_IN_NAME, TDM8_OUT_NAME)"
+		[ -n "$TDM8_IN_NAME" ] && [ -n "$TDM8_OUT_NAME" ] || die "name both directions: TDM8_IN_NAME and TDM8_OUT_NAME"
+		echo "$TDM8_FUNCTION_NAME"          > "$1/if_ctrl_name"
+		# f_uac2 p_* is the host's input, c_* its output (see the header)
+		echo "$TDM8_IN_NAME"                > "$1/p_ot_name"
+		echo "$TDM8_IN_SOURCE_NAME"         > "$1/p_it_name"
+		echo "$TDM8_IN_NAME Clock"          > "$1/clksrc_in_name"
+		echo "$TDM8_IN_NAME Volume"         > "$1/p_fu_vol_name"
+		echo "$TDM8_OUT_NAME"               > "$1/c_it_name"
+		echo "$TDM8_OUT_SINK_NAME"          > "$1/c_ot_name"
+		echo "$TDM8_OUT_NAME Clock"         > "$1/clksrc_out_name"
+		echo "$TDM8_OUT_NAME Volume"        > "$1/c_fu_vol_name"
+	fi
+	# Channels with a predefined location take their names from it.
+	[ "$count" != 0 ] || return 0
+	# Fail closed: without the list, a host numbers the channels or, worse,
+	# reads unrelated strings as their names.
+	[ -e "$1/p_ch_names" ] || die "this f_uac2 has no p_ch_names/c_ch_names channel names"
+	names_file=$(cluster_names_file)
+	for dir in p c; do
+		eval "n=\$${dir}_count; mask=\$${dir}_chmask"
+		[ "$n" != 0 ] || continue
+		# f_uac2 names only the channels without a location (uac2-patches/0009):
+		# a mask (the ios profile's TDM8_OUT_CHMASK) locates the first ones, and
+		# the names start after them
+		located=$(popcount "$mask")
+		n=$((n - located))
+		[ "$n" -gt 0 ] || continue
+		# the file's input names first, then its output names
+		if [ "$dir" = p ]; then prefix=$TDM8_IN_CHANNEL_PREFIX; first=1
+		else prefix=$TDM8_OUT_CHANNEL_PREFIX; first=$((TDM8_CHANNELS + 1)); fi
+		first=$((first + located))
+		names=$(channel_names "$prefix" "$n" "$names_file" "$first" $((located + 1)))
+		if set_channel_names "$1/${dir}_ch_names" "$names"; then continue; fi
+		# a name f_uac2 refuses must not cost the host its audio
+		[ -n "$names_file" ] || die "${dir}_ch_names: f_uac2 refused the names"
+		echo "tdm8-uac2: ${dir}_ch_names: f_uac2 refused names from $names_file: default channel names" >&2
+		set_channel_names "$1/${dir}_ch_names" "$(channel_names "$prefix" "$n" "" 1 $((located + 1)))" ||
+			die "${dir}_ch_names: f_uac2 refused the names"
+	done
+	if [ -n "$names_file" ]; then echo "tdm8-uac2: channel names from $names_file"; fi
+}
+
 gadget_up() {
 	fresh_identity
 	# validate the format first: a typo here is cheaper to report before we
@@ -223,6 +372,22 @@ gadget_up() {
 	ecm|ncm) ;;
 	*) die "unsupported TDM8_NET_FUNCTION=$TDM8_NET_FUNCTION" ;;
 	esac
+	case "$TDM8_USB_PROFILE" in
+	''|ios) ;;
+	*) die "unsupported TDM8_USB_PROFILE=$TDM8_USB_PROFILE (use ios or leave it empty)" ;;
+	esac
+	case "$TDM8_OUT_SYNC" in
+	async|adaptive) ;;
+	*) die "unsupported TDM8_OUT_SYNC=$TDM8_OUT_SYNC (use async or adaptive)" ;;
+	esac
+	case "$TDM8_CLK_SET_CUR:$TDM8_SELF_POWERED" in
+	yes:yes|yes:no|no:yes|no:no) ;;
+	*) die "TDM8_CLK_SET_CUR and TDM8_SELF_POWERED take yes or no" ;;
+	esac
+	case "$TDM8_MAX_POWER_MA" in
+	''|*[!0-9]*) die "TDM8_MAX_POWER_MA=$TDM8_MAX_POWER_MA is not a number of mA" ;;
+	esac
+	[ "$TDM8_MAX_POWER_MA" -le 500 ] || die "TDM8_MAX_POWER_MA=$TDM8_MAX_POWER_MA: USB 2.0 allows 500 mA at most"
 	ssize=$(ssize_for "$TDM8_FORMAT")
 	# A zero location mask with an explicit count selects non-predefined channels.
 	if [ "${TDM8_NON_PREDEFINED_CHANNELS:-no}" = yes ]; then
@@ -238,6 +403,18 @@ gadget_up() {
 	playback) p_chmask=0;       c_chmask=$chmask; p_count=0;      c_count=$count ;;
 	*) die "unsupported TDM8_DIRECTION=$TDM8_DIRECTION (use duplex, capture or playback)" ;;
 	esac
+	# UAC2 4.1: located channels first, the rest of the count without one
+	if [ -n "$TDM8_OUT_CHMASK" ] && [ "$c_count" != 0 ]; then
+		case "$TDM8_OUT_CHMASK" in
+		0x[0-9a-fA-F]*) ;;
+		*) die "TDM8_OUT_CHMASK=$TDM8_OUT_CHMASK is not a hex mask (0x...)" ;;
+		esac
+		[ $((TDM8_OUT_CHMASK & ~0x07ffffff)) = 0 ] && [ $((TDM8_OUT_CHMASK)) != 0 ] ||
+			die "TDM8_OUT_CHMASK=$TDM8_OUT_CHMASK: UAC2 has 27 locations (0x1 to 0x7ffffff)"
+		bits=0 m=$((TDM8_OUT_CHMASK))
+		while [ "$m" != 0 ]; do bits=$((bits + (m & 1))); m=$((m >> 1)); done
+		[ "$bits" -le "$c_count" ] || die "TDM8_OUT_CHMASK=$TDM8_OUT_CHMASK locates more than $c_count channels"
+	fi
 
 	modprobe libcomposite 2>/dev/null || true
 	grep -q " $CFG configfs" /proc/mounts || mount -t configfs none "$CFG"
@@ -278,6 +455,25 @@ gadget_up() {
 		[ ! -x /usr/sbin/avb-diag ] || ! /usr/sbin/avb-diag enabled || enabled=Y
 		echo "$enabled" > /sys/module/u_audio/parameters/diagnostics || exit 1
 	fi
+	# The profile's kernel knobs: a kernel without uac2-patches/0009 would
+	# refuse to bind a partial mask, so both stay off there.
+	if [ -n "$TDM8_OUT_CHMASK" ] || [ "$TDM8_CLK_SET_CUR" = yes ]; then
+		if [ ! -e "$f/clk_set_cur" ]; then
+			echo "tdm8-uac2: this f_uac2 has no clk_set_cur (uac2-patches/0009):" \
+			     "TDM8_OUT_CHMASK and TDM8_CLK_SET_CUR left out" >&2
+		else
+			case "$TDM8_OUT_CHMASK:$c_count" in
+			:*) ;;
+			*:0)
+				echo "tdm8-uac2: TDM8_OUT_CHMASK needs an explicit channel count" \
+				     "(TDM8_NON_PREDEFINED_CHANNELS=yes, duplex or playback): left out" >&2 ;;
+			*) c_chmask=$TDM8_OUT_CHMASK ;;
+			esac
+			if [ "$TDM8_CLK_SET_CUR" = yes ]; then
+				echo 1 > "$f/clk_set_cur"
+			fi
+		fi
+	fi
 	if [ "$count" != 0 ]; then
 		echo "$p_count" > "$f/p_channels"
 		echo "$c_count" > "$f/c_channels"
@@ -295,7 +491,7 @@ gadget_up() {
 		done
 	fi
 	# explicit feedback on the OUT endpoint: the host rate-adapts to the FPGA
-	if [ -e "$f/c_sync" ];     then echo async              > "$f/c_sync";     fi
+	if [ -e "$f/c_sync" ];     then echo "$TDM8_OUT_SYNC"   > "$f/c_sync";     fi
 	if [ -e "$f/fb_max" ];     then echo "$TDM8_FB_MAX"     > "$f/fb_max";     fi
 	if [ -e "$f/req_number" ]; then echo "$TDM8_REQ_NUMBER" > "$f/req_number"; fi
 	if [ -n "$TDM8_OUT_REQ_NUMBER" ]; then
@@ -310,6 +506,7 @@ gadget_up() {
 	if [ -e "$f/function_name" ]; then
 		echo "$TDM8_FUNCTION_NAME" > "$f/function_name"
 	fi
+	uac2_names "$f"
 	# f_uac2 names these from the host's side: c_terminal_type is the source
 	# of the host's capture (USB IN), p_terminal_type the sink of its playback
 	if [ -n "$TDM8_IN_TERMINAL_TYPE" ]; then
@@ -358,7 +555,10 @@ gadget_up() {
 
 	mkdir -p "$G/configs/c.1/strings/0x409"
 	echo "$TDM8_CONFIG_NAME" > "$G/configs/c.1/strings/0x409/configuration"
-	echo 250 > "$G/configs/c.1/MaxPower"
+	if [ "$TDM8_SELF_POWERED" = yes ]; then
+		echo 0xc0 > "$G/configs/c.1/bmAttributes"	# one, self-powered
+	fi
+	echo "$TDM8_MAX_POWER_MA" > "$G/configs/c.1/MaxPower"
 	ln -sf "$f" "$G/configs/c.1/"
 	# Link order allocates interface numbers: audio remains first (0..2 in
 	# duplex), NCM control/data follow (3/4). Do not sort these symlinks.
@@ -388,7 +588,7 @@ gadget_up() {
 
 	echo "tdm8-uac2: gadget bound to $udc" \
 	     "(p_chmask=$p_chmask c_chmask=$c_chmask, dir=$TDM8_DIRECTION," \
-	     "${TDM8_RATE} Hz, ${ssize}-byte samples, OUT sync=async)"
+	     "${TDM8_RATE} Hz, ${ssize}-byte samples, OUT sync=$TDM8_OUT_SYNC)"
 	# what the queued IN requests hold, the USB share of the board -> host
 	# latency; queued OUT requests only bound how late their completions may run
 	if [ -n "$TDM8_HS_BINT" ]; then
@@ -485,6 +685,11 @@ status() {
 		         c_req_number p_hs_bint c_hs_bint; do
 			if [ -e "$G/functions/uac2.0/$a" ]; then
 				echo "uac2.$a = $(cat "$G/functions/uac2.0/$a")"
+			fi
+		done
+		for a in p_ch_names c_ch_names; do
+			if [ -e "$G/functions/uac2.0/$a" ]; then
+				echo "uac2.$a = $(grep -c . "$G/functions/uac2.0/$a") names"
 			fi
 		done
 	else

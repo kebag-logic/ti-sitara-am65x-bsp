@@ -9,7 +9,7 @@ A controller app reads them with the GET_COUNTERS command.
 | Counters | Controller app | On the board |
 |---|---|---|
 | Network interface: link and grandmaster | yes | no |
-| Clock domain: lock | yes | `milan-dp -g`, field `locked` |
+| Clock domain: lock | yes | `milan-dp`, field `clock_locked` |
 | Stream inputs and outputs | yes | `milan-dp`, `milan_stream_input<k>` and `milan_stream_output<k>` lines |
 
 Sources: [AECP status](../../milan-linux/AECP-STATUS.md), [milan-dp source](../../milan-linux/src/milan_dp.c#L270).
@@ -20,13 +20,15 @@ Sources: [AECP status](../../milan-linux/AECP-STATUS.md), [milan-dp source](../.
 |---|---|---|---|---|
 | `LINK_UP` | times the Ethernet link came up | equal to `LINK_DOWN`, or one more | grows often: cable or switch port flapping | network administrator |
 | `LINK_DOWN` | times the link went down | stays still in service | grows: as above | network administrator |
-| `GPTP_GM_CHANGED` | times the network changed grandmaster | small, still in service | grows: the clock master is unstable | network administrator |
+| `GPTP_GM_CHANGED` | times the network changed grandmaster; the first one after boot is not counted | small, still in service | grows: the clock master is unstable | network administrator |
 | `LOCKED` | times the media clock became locked | equal to `UNLOCKED`, or one more | | |
 | `UNLOCKED` | times the media clock lost lock | still in service | grows: clock problems | developer |
 
-A grandmaster change gives one `UNLOCKED`, then one `LOCKED`.
+With the internal clock source the domain is always locked, the device making that clock itself: from the start `LOCKED` is `1` and `UNLOCKED` `0`.
 
-That pair is expected.
+Switching to a stream's clock that is already locked adds nothing. Switching to one not yet locked adds one `UNLOCKED`, then one `LOCKED` when it locks.
+
+A clock-source stream that is disconnected for less than 5 s adds nothing: the clock holds over. Longer, it adds one `UNLOCKED`, and one `LOCKED` when it is back.
 
 ## Stream inputs
 
@@ -34,14 +36,14 @@ On the board, values print in this fixed order.
 
 | Position | Counter | One-line meaning | Normal while streaming |
 |---|---|---|---|
-| 0 | `MEDIA_LOCKED` | the stream's clock became locked | one per connection |
+| 0 | `MEDIA_LOCKED` | the stream's clock became locked | one per connection, also after a re-patch to another talker |
 | 1 | `MEDIA_UNLOCKED` | the stream's clock lost lock | still |
 | 2 | `STREAM_INTERRUPTED` | the stream paused | still |
 | 3 | `SEQ_NUM_MISMATCH` | packets missing or out of order | still |
 | 4 | `MEDIA_RESET` | the sender restarted its media | still |
 | 5 | `TIMESTAMP_UNCERTAIN` | the sender's time was unsure | still |
 | 8 | `UNSUPPORTED_FORMAT` | packets in a format not accepted | `0` |
-| 9 | `LATE_TIMESTAMP` | packets arrived after their play time | still |
+| 9 | `LATE_TIMESTAMP` | packets lost, arrived too late to be played | still |
 | 10 | `EARLY_TIMESTAMP` | packets arrived far too early | still |
 | 11 | `FRAMES_RX` | packets received | grows steadily |
 

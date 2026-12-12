@@ -60,11 +60,17 @@
 
 struct crf_rx_others;                   // crf_rx.h
 
+// Milan v1.2 4.4.2.1: a Listener buffers received audio for up to 2 ms (the
+// maximum presentation time offset) + 125 us + 1 us, its STREAM_INPUT
+// buffer_length (5.3.3.4): milan-mediad's default -e for the AAF inputs
+#define MILAN_LISTENER_BUFFER_NS 2126000
+
 struct listener_cfg {
 	const char *ifname;             // the AVB interface (eth0)
 	unsigned n_streams;             // AAF inputs, sinks 0..n_streams-1
 	unsigned channels[MILAN_MEDIA_MAX_AAF]; // each input's run of the gadget's channels
-	uint32_t pto_ns;                // for EARLY_TIMESTAMP: more than 4 x PTO ahead
+	uint32_t pto_ns;                // the talker side's PTO (-o); not the listener's window
+	int64_t early_ns;               // EARLY_TIMESTAMP: a PDU stamped more than this ahead (-e)
 	int64_t interrupt_ns;           // no PDU for this long: STREAM_INTERRUPTED
 	int rt_priority;
 	int cpu;

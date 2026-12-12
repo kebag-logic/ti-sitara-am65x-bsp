@@ -20,7 +20,19 @@ step() {
 	event "end=$rc" "$@"
 	[ "$rc" = 0 ] && return 0
 	echo "rcS: $* exited $rc" >&2
+	# Kept with diagnostics off too: S04watchdog's deadline saves it to /data
+	# when the boot fails. Only failures are written: a boot whose steps all
+	# pass writes nothing.
+	read -r uptime _ < /proc/uptime
+	echo "$uptime rcS: $* exited $rc" 2>/dev/null >> /run/rcS.failures
 	return "$rc"
+}
+
+# DIAG only: the M4F's remoteproc, for milan-obs (S97). udev does not load it
+# (/etc/modprobe.d/milan-m4f.conf). Loaded where coldplug used to load it, so
+# its failed firmware auto-boot is long over when milan-obs starts the core.
+diag_m4f() {
+	[ "$boot_diag" != 1 ] || step modprobe ti_k3_m4_remoteproc || :
 }
 
 # Preserve BusyBox's extension convention, including sourced .sh scripts.
@@ -86,6 +98,7 @@ serial() {
 			esac
 		fi
 		step ordinary "$script" || failed=1
+		[ "$script" != S11modules ] || diag_m4f
 	done
 	exit "$failed"
 }
@@ -165,6 +178,7 @@ fi
 if ! step ./S10udevd settle || ! step ./S11modules start; then
 	inhibit
 fi
+diag_m4f
 if [ "$fast" != 1 ]; then
 	step ./S05growrootfs start || failed=1
 	port_gate

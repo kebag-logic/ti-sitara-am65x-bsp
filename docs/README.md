@@ -19,6 +19,7 @@ Each guide links back to the pages below. Diagram sources sit in [diagrams](diag
 ## Current release
 
 - [Bosphorus bridge](bosphorus-bridge.md)
+- [USB audio names](usb-names.md)
 - [Flashing the SD image](FLASH.md)
 - [Owner provisioning](owner-provisioning.md)
 - [Windows hosts](windows-hosts.md)
