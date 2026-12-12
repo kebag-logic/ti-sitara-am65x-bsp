@@ -70,6 +70,7 @@ static struct {
 	const char *listener_runs;      // -l: channels per AAF input
 	int64_t in_flight_ns;
 	int64_t queue_ns;
+	int64_t guard_ns;
 	int64_t interrupt_ns;
 	unsigned channels;
 	uint32_t pto_ns;
@@ -251,6 +252,8 @@ static void usage(FILE *to)
 		"  -l LIST     channels of each AAF input, in order (-c: one input)\n"
 		"  -R NS       the USB IN requests already filled, for the playout (500000: 4 x 125 us)\n"
 		"  -Q NS       frames the playout keeps queued beyond them (500000)\n"
+		"  -J NS       no input writes a frame the playout takes within this (250000: 12 frames;\n"
+		"              at least 125000, one playout tick)\n"
 		"  -T NS       no PDU for this long is STREAM_INTERRUPTED (10000000)\n"
 		"  -S PPM      instead of the gadget, a simulated USB host PPM off gPTP (tests)\n"
 		"  -W FILE     with -S, the WAV the simulated host records the listener's stream into\n"
@@ -339,7 +342,7 @@ static int runs(const char *arg, unsigned out[MILAN_MEDIA_MAX_AAF])
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:T:S:W:Kk:G:B:w:c:o:e:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
+	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:J:T:S:W:Kk:G:B:w:c:o:e:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'I': opt.vlan_ifname = optarg; break;
@@ -356,6 +359,7 @@ static int parse(int argc, char **argv)
 		case 'l': opt.listener_runs = optarg; break;
 		case 'R': opt.in_flight_ns = strtoll(optarg, NULL, 0); break;
 		case 'Q': opt.queue_ns = strtoll(optarg, NULL, 0); break;
+		case 'J': opt.guard_ns = strtoll(optarg, NULL, 0); break;
 		case 'T': opt.interrupt_ns = strtoll(optarg, NULL, 0); break;
 		case 'S': opt.sim = optarg; break;
 		case 'W': opt.sim_wav = optarg; break;
@@ -720,6 +724,8 @@ int main(int argc, char **argv)
 		.channels = opt.channels,
 		.in_flight_ns = opt.sim != NULL ? 0 : opt.in_flight_ns,
 		.queue_ns = opt.queue_ns,
+		// whole frames, rounded up: no input writes closer to the writer than asked
+		.guard_frames = opt.guard_ns > 0 ? (unsigned)((opt.guard_ns * 48 + 999999) / 1000000) : 0,
 		.ahead_ns = early,
 		.rt_priority = below,
 		.cpu = opt.playout_cpu,
@@ -783,9 +789,11 @@ int main(int argc, char **argv)
 			say(LOG_ERR, "listener threads: %s", strerror(rc));
 			return 1;
 		}
-		say(LOG_INFO, "listener on %s: %u AAF inputs of %s channels, USB IN pipeline %lld ns, queue %lld ns",
-		    opt.ifname, lcfg.n_streams, opt.listener_runs ? opt.listener_runs : "all",
-		    (long long)pcfg.in_flight_ns, (long long)pcfg.queue_ns);
+		say(LOG_INFO, "listener on %s: %u AAF inputs of %s channels, USB IN pipeline %lld ns, queue %lld ns, "
+		    "guard %u frames; audio is presented at the presentation time and reaches the USB host a constant "
+		    "%lld ns after it", opt.ifname, lcfg.n_streams, opt.listener_runs ? opt.listener_runs : "all",
+		    (long long)pcfg.in_flight_ns, (long long)pcfg.queue_ns, playout_guard(&pcfg),
+		    (long long)(pcfg.in_flight_ns + pcfg.queue_ns));
 		// a stream whose PDUs arrive with less margin than this is not played
 		// (counted LATE_TIMESTAMP): its talker's PTO must cover it plus the path
 		say(LOG_INFO, "listener: plays PDUs that arrive %lld ns or more before their presentation time, "

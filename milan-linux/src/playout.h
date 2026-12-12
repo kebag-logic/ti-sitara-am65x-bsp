@@ -14,11 +14,13 @@
 // PDU; one that lands within a frame of it is held there, so jitter of its
 // timestamps cannot move a sample. Farther off, it is placed afresh (a jump).
 //
-// The writer keeps queue_ns of frames queued in the gadget beyond its USB IN
-// requests (in_flight_ns), and writes frame f when f's presentation time is
-// that far ahead. The gadget sends at 48 000 x pitch / 1e6 frames/s of USB
-// time; the servo moves the pitch until each frame reaches the host at its
-// presentation time. An error past 1 ms is not steered: the playout is placed
+// The writer takes frame f at f's presentation time (PTO401 R4, option B,
+// 1722-2016 4.3.3: the media interface's own delay is outside Tbuf) and keeps
+// queue_ns of frames queued in the gadget beyond its USB IN requests
+// (in_flight_ns). The gadget sends at 48 000 x pitch / 1e6 frames/s of USB
+// time; the servo moves the pitch until each frame reaches the host
+// post_ns = in_flight_ns + queue_ns after its presentation time: a constant,
+// the same at every placement, not aligned with other listeners' outputs. An error past 1 ms is not steered: the playout is placed
 // again. A frame no input wrote is silence. A frame that arrives after the
 // writer took it is not played (the input counts it late).
 
@@ -39,13 +41,18 @@
 #define PLAYOUT_MIN_RING 1024u          // frames: 21 ms, more than 4 x a 2 ms PTO ahead
 #define PLAYOUT_MAX_CHANNELS 64u
 // frames ahead of the writer an input may still write: it must finish its
-// write before the writer takes the first of them
+// write before the writer takes the first of them. The default; -J sets it
+// (playout_cfg.guard_frames), down to one writer tick (6 frames, 125 us)
 #define PLAYOUT_GUARD 12u
+#define PLAYOUT_GUARD_MIN 6u
 
 struct playout_cfg {
 	unsigned channels;              // the gadget's playback channels
 	int64_t in_flight_ns;           // the USB IN requests already filled
 	int64_t queue_ns;               // frames kept queued in the gadget beyond them
+	unsigned guard_frames;          // PLAYOUT_GUARD when 0
+	int64_t post_ns;                // set by playout_start: in_flight_ns + queue_ns, the
+					// constant latency from the presentation time to the host
 	int64_t ahead_ns;               // how far ahead of its presentation a frame may arrive (milan-mediad -e)
 	int rt_priority;
 	int cpu;
@@ -54,14 +61,19 @@ struct playout_cfg {
 	const struct media_clock *mc;   // the board's media clock; NULL for INTERNAL's
 };
 
-// The playout's lead: the writer takes frame f in_flight_ns + queue_ns before
-// its presentation time, and no input may write within PLAYOUT_GUARD frames of
-// it. A frame that reaches the listener with less margin than this is not
-// played, whatever the stream's PTO: this listener's PTO floor, less the
-// talker's head start and the network (PTO401).
+static inline unsigned playout_guard(const struct playout_cfg *c)
+{
+	return c->guard_frames ? c->guard_frames : PLAYOUT_GUARD;
+}
+
+// The playout's lead: the writer takes frame f at its presentation time (PTO401
+// R4, option B: the USB IN requests and the queue lie after it, post_ns), and
+// no input may write within the guard's frames of it. A frame that reaches the
+// listener with less margin than this is not played, whatever the stream's
+// PTO: this listener's PTO floor, less the talker's head start and the network.
 static inline int64_t playout_lead_ns(const struct playout_cfg *c)
 {
-	return c->in_flight_ns + c->queue_ns + (int64_t)PLAYOUT_GUARD * 1000000000 / 48000;
+	return (int64_t)playout_guard(c) * 1000000000 / 48000;
 }
 
 struct playout_live {

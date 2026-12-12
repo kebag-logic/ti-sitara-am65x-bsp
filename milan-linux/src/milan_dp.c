@@ -224,10 +224,10 @@ int main(int argc, char **argv)
 	const struct milan_media_playout *po = &m.playout;
 	printf("playout_active=%u\nplayout_locked=%u\nplayout_pitch=%u\nplayout_frames=%llu\nplayout_underruns=%llu\n"
 	       "playout_placements=%llu\nplayout_jumps=%llu\nplayout_err_min_ns=%d\nplayout_err_max_ns=%d\n"
-	       "playout_err_avg_ns=%d\nplayout_queue_frames=%d\n",
+	       "playout_err_avg_ns=%d\nplayout_queue_frames=%d\nplayout_usb_latency_ns=%lld\n",
 	       po->active, po->locked, po->pitch, (unsigned long long)po->frames, (unsigned long long)po->underruns,
 	       (unsigned long long)po->placements, (unsigned long long)po->jumps, po->err_min_ns, po->err_max_ns,
-	       po->err_avg_ns, po->queue_frames);
+	       po->err_avg_ns, po->queue_frames, (long long)po->post_ns);
 	const struct milan_media_crf *x = &m.crf;
 	printf("crf_active=%u\ncrf_locked=%u\ncrf_stream_id=%016llx\ncrf_pdus=%llu\ncrf_seq_mismatch=%llu\n"
 	       "crf_late_timestamp=%llu\ncrf_early_timestamp=%llu\ncrf_unsupported_format=%llu\n"

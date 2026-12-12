@@ -56,7 +56,7 @@ long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsig
 	for (unsigned j = 0; j < frames; ++j) {
 		int64_t g = f + (int64_t)j;
 		// taken, or about to be; or too far ahead for the ring
-		if (g < next + (int64_t)PLAYOUT_GUARD || g >= next + (int64_t)p->ring_frames) {
+		if (g < next + (int64_t)p->cfg.guard_frames || g >= next + (int64_t)p->ring_frames) {
 			continue;
 		}
 		memcpy(&p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch + off], &samples[(size_t)j * stride],
@@ -89,7 +89,7 @@ long playout_write_record(struct playout *p, unsigned path, int64_t f, const str
 
 	for (unsigned j = 0; j < frames; ++j) {
 		int64_t g = f + (int64_t)j;
-		if (g < next + (int64_t)PLAYOUT_GUARD) {
+		if (g < next + (int64_t)p->cfg.guard_frames) {
 			late++;
 			continue;
 		}
@@ -209,6 +209,7 @@ static void *playout_main(void *arg)
 	memset(&rep, 0, sizeof rep);
 	rep.pitch = 1000000;
 	rep.in_flight_ns = c->in_flight_ns;
+	rep.post_ns = c->post_ns;
 	rep.err_min_ns = INT32_MAX;
 	rep.err_max_ns = INT32_MIN;
 	live_update(p, &rep);
@@ -275,9 +276,12 @@ static void *playout_main(void *arg)
 			servo_init(&servo, 0.0, lo, hi);
 			rep.pitch = 1000000;
 			memset(p->ring, 0, sizeof(int32_t) * p->ring_frames * c->channels);
-			w = media_clock_frame_at(&clock, now + c->in_flight_ns) + 1;
+			// PTO401 R4 (option B): frame f is taken at its presentation
+			// time; the USB IN requests and the queue lie after it, a
+			// constant post_ns (= in_flight_ns + queue_ns) the servo holds
+			w = media_clock_frame_at(&clock, now + c->in_flight_ns - c->post_ns) + 1;
 			atomic_store_explicit(&p->next, w, memory_order_release);
-			int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns);
+			int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns - c->post_ns);
 			(void)take(p, w, end, &rep);
 			w = end > w ? end : w;
 			if (snk != NULL) {
@@ -300,7 +304,7 @@ static void *playout_main(void *arg)
 		int64_t sample_start = gptp_now(c->clk);
 		long d = snk != NULL ? snk->delay(snk) : 0;
 		now = gptp_now(c->clk);
-		int64_t offset = (int64_t)d * 1000000000 / FS + c->in_flight_ns - media_clock_time_of(&clock, w);
+		int64_t offset = (int64_t)d * 1000000000 / FS + c->in_flight_ns - media_clock_time_of(&clock, w) - c->post_ns;
 		int64_t err_lo = snk != NULL ? sample_start + offset : 0;
 		int64_t err_hi = snk != NULL ? now + offset : 0;
 		int64_t err = err_lo + (err_hi - err_lo) / 2;
@@ -331,7 +335,7 @@ static void *playout_main(void *arg)
 		}
 		rep.queue_frames = (int32_t)d;
 
-		int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns);
+		int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns - c->post_ns);
 		if (end > w) {
 			if (!take(p, w, end, &rep)) {
 				rep.underruns++;
@@ -386,9 +390,17 @@ int playout_start(struct playout *p, const struct playout_cfg *cfg)
 	if (cfg->channels == 0 || cfg->channels > PLAYOUT_MAX_CHANNELS) {
 		return EINVAL;
 	}
+	p->cfg.guard_frames = playout_guard(cfg);
+	// PTO401 R4 (option B): the playout hands frame f to the media interface
+	// at its presentation time; what the gadget holds (its IN requests and the
+	// queue) is a constant latency after it, the same at every placement
+	p->cfg.post_ns = cfg->in_flight_ns + cfg->queue_ns;
+	if (p->cfg.guard_frames < PLAYOUT_GUARD_MIN) {
+		return EINVAL;
+	}
 	// the frames that may be written ahead of the writer: what may arrive
 	// ahead_ns early, what it keeps queued, the guard, and room
-	int64_t need = (cfg->ahead_ns + cfg->queue_ns + cfg->in_flight_ns) * 48 / 1000000 + 2 * PLAYOUT_GUARD + 64;
+	int64_t need = (cfg->ahead_ns + cfg->queue_ns + cfg->in_flight_ns) * 48 / 1000000 + 2 * (int64_t)p->cfg.guard_frames + 64;
 	p->ring_frames = PLAYOUT_MIN_RING;
 	while ((int64_t)p->ring_frames < need && p->ring_frames < (1u << 20)) {
 		p->ring_frames <<= 1;
