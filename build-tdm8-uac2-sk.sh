@@ -482,7 +482,9 @@ ab_bundle_slot() {
 	for f in rauc unsquashfs; do
 		[ -x "$BR_HOST/bin/$f" ] || { echo "missing: $BR_HOST/bin/$f (make -C $BR_SRC O=$BR_OUT host-$f)" >&2; exit 1; }
 	done
-	"$BR_HOST/bin/rauc" info --keyring="$RAUC_CERT" "$1" | grep -qx "Compatible: *'$RAUC_COMPATIBLE'" || {
+	# rauc runs unsquashfs from PATH: Buildroot's
+	PATH="$BR_HOST/bin:$PATH" "$BR_HOST/bin/rauc" info --keyring="$RAUC_CERT" "$1" |
+		grep -qx "Compatible: *'$RAUC_COMPATIBLE'" || {
 		echo "$1: not a signed $RAUC_COMPATIBLE bundle" >&2
 		exit 1
 	}
