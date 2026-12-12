@@ -54,11 +54,95 @@ Step 9 uses port 2 register addresses by default, the SK bridge's port as the ca
 | 20 | Slots known | `rauc status` | two rootfs slots, one booted | [`system.conf`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/rauc/system.conf) |
 | 21 | Update and commit | `rauc install <bundle> && reboot`, then `rauc status` | the other slot booted and marked good | [`S99bootgood`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S99bootgood) |
 
+## The jack output
+
+The SK image plays two AUDIO_CLUSTERs of its STREAM_PORT_INPUT 3, "Jack Out L" and "Jack Out R".
+
+They go to the on-board TLV320AIC3106 and its 3.5 mm headphone jack.
+
+The jack's input side (microphone, line in) is not used. The PocketBeagle 2 image has neither the clusters nor the jack.
+
+> **NOT validated on SK-AM62B-P1 hardware.** The data path is tested on a host (below); nothing has played through the codec yet.
+
+### Connecting it from a controller
+
+The jack is unmapped at boot. The default map of STREAM_PORT_INPUT 3 maps only its run's eight clusters, so the jack is silent until a controller maps it.
+
+Dynamic mapping is the only way; there is no fixed default.
+
+| # | Step | AVDECC command | Clause |
+|---|---|---|---|
+| 1 | Bind one of the SK's STREAM_INPUTs 0 to 3 to a talker's STREAM_OUTPUT | ACMP `CONNECT_RX` (the controller's "connect") | IEEE 1722.1-2021 clause 8 (ACMP) |
+| 2 | Map a channel of that stream to the jack: on the SK's STREAM_PORT_INPUT 3, the mapping {stream_index = the STREAM_INPUT, stream_channel = the channel, cluster_offset = 8 for Jack Out L or 9 for Jack Out R, cluster_channel = 0} | AECP `ADD_AUDIO_MAPPINGS` | IEEE 1722.1-2021 7.4.45; Milan v1.2 5.4.2.27 |
+| 3 | Check it | AECP `GET_AUDIO_MAP` of STREAM_PORT_INPUT 3, **map index 1**: the port's map is paged eight cluster channels a page, and the jack's two are on the second | IEEE 1722.1-2021 7.4.44; Milan v1.2 5.4.2.26 |
+| 4 | Disconnect the jack | AECP `REMOVE_AUDIO_MAPPINGS` of the same mappings | IEEE 1722.1-2021 7.4.46; Milan v1.2 5.4.2.28 |
+
+Any STREAM_INPUT's stream may feed the jack, not only STREAM_INPUT 3's: a mapping names its stream (IEEE 1722.1-2021 7.2.19).
+
+Milan v1.2 maps a STREAM_PORT_INPUT dynamically, with no AUDIO_MAP descriptor (5.3.3.9).
+
+A stream channel may feed the jack and a USB channel at once (5.3.10.1).
+
+The SK answers `BAD_ARGUMENTS` to a cluster_offset past 9 on port 3, and to 8 or 9 on ports 0 to 2.
+
+The journal has room for port 3's ten clusters' mappings (`MILAN_NVM3_MAPIN_ENTRIES_3` in [`nvm_shape_gen.h`](../../milan-linux/config/sk-am62b/nvm_shape_gen.h)); a jack mapping kept across a reboot is not tested here.
+
+### Clocking, latency and drift
+
+The codec's sample clock is its own 12.288 MHz crystal, not the AVB media clock: Linux 7.1 `k3-am62x-sk-common.dtsi` `tlv320_mclk`, with the codec the I2S clock master.
+
+`milan-mediad -j` handles it as it handles the USB host:
+
+| Item | Design | Source |
+|---|---|---|
+| Path | a second playout on the board's media clock, two channels; the listener writes the jack's mapped stream channels into it from the same PDUs it plays to USB | [`listener.c`](../../milan-linux/src/listener.c) `routes`, [`playout.h`](../../milan-linux/src/playout.h) |
+| Rate adaptation | the playout's servo, the one that steers the UAC2 gadget's pitch, steers a software rate converter in front of the codec's PCM (32-tap Kaiser-windowed sinc, 256 phases; flat to 0.01 dB up to 18 kHz, -0.24 dB at 20 kHz, residue below -100 dB) | [`asrc.h`](../../milan-linux/src/asrc.h), [`test_asrc.c`](../../milan-linux/tests/test_asrc.c) |
+| Drift | the converter's pitch settles on the crystal's offset from the media clock, up to ±1000 ppm; the servo locks in about 10 s; no sample is dropped or repeated; a presentation error past 1 ms places the playout again (an audible glitch, counted) | [`playout.c`](../../milan-linux/src/playout.c) |
+| Latency | a constant 4 ms (`AVB_JACK_QUEUE_NS`, `-q`) after the presentation time, the converter's 16-frame hold included, plus the McASP FIFO and the codec's DAC filters (not measured). The jack is therefore about 3 ms behind the USB host's capture and is not sample-aligned with other listeners | [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) |
+| Mixer | set once at start by `sk-jack-mixer.sh` (`AVB_JACK_SETUP`), 0 dB from the PCM to the jack; nothing reads or writes an ALSA control at run time; no controller volume | [`sk-jack-mixer.sh`](../../br2-external/board/ti-sk-am62b/rootfs-overlay/usr/sbin/sk-jack-mixer.sh) |
+| Optional | only with `AVB_JACK_PCM` set (the SK post-build sets it); without it, or when the PCM does not open within 10 s, `milan-mediad` runs as on the PocketBeagle 2 and logs why | [SK post-build](../../br2-external/board/ti-sk-am62b/post-build.sh) |
+
+### On the board
+
+| # | Item | Verify with | Expect |
+|---|---|---|---|
+| 22 | The card | `aplay -l` | card `AM62xSKEVM`, one playback device; `arecord -l` lists no capture device on it |
+| 23 | The mixer | `amixer -c AM62xSKEVM cget name='Left HP Mixer DACL1 Switch'` | `values=on` |
+| 24 | The jack's playout | `grep 'jack ' /var/log/messages` | `jack on hw:CARD=AM62xSKEVM,DEV=0: ...`, then, once an input listens, `jack active, locked` with a pitch near 1000000 |
+| 25 | Sound | steps 1 and 2 above with a talker playing a tone | the tone in headphones on the jack |
+
+If step 24 shows the jack locked but step 25 is silent, check the McASP1 FET switch lines (`MCASP1_FET_EN`, `MCASP1_BUF_BT_EN`, `MCASP1_FET_SEL` on the TCA6424).
+
+The tree leaves them as mainline does, and their state at power-on is not known ([SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts), "The headphone jack").
+
+### A board that ran an earlier image of this branch
+
+The jack changes the entity model, so the model ID changes (`0x024B4C4250420202` to `0x024B4C534B000101`). The journal in `/var/lib/milan` is named after the model ID, so the new model starts a new one.
+
+`milan-ctrld` refuses to start when it finds the old model's journal for the same entity, as it would refuse an unknown predecessor.
+
+On such a board, delete the old model's journal once: the `journal-*.bin` in `/var/lib/milan` named after `0x024B4C4250420202`. Its controller settings (names, bindings, maps) are lost.
+
+### What is not validated
+
+- Anything on a board: the codec's card probing with the playback-only tree, the FET lines and the mixer controls taking.
+- S32_LE at 48 kHz on McASP1 with the codec the clock master, and the sound itself.
+- The latency past the 4 ms queue (McASP FIFO, the codec's filters) and the converter's CPU load on the A53.
+- A jack mapping kept across a reboot.
+
+Tested on a host, with no codec:
+
+| Target | Checks |
+|---|---|
+| `make check-asrc` | the converter on a fake codec: rate at ±1000 ppm, response, delay, errors |
+| `make check-sk-jack` | [`run-netns-jack.sh`](../../milan-linux/tests/run-netns-jack.sh): two SK-model bridges on a veth pair; the cluster names, the default map, ADD and REMOVE on port 3; silence before and after; R - L constant, no frame skipped or repeated; a simulated codec 150 ppm fast (or `JPPM=-300`) followed to within 5 ppm |
+
 ## References
 
 | Source |
 |---|
 | [Porting to SK-AM62B-P1](porting-sk-am62b.md) |
+| IEEE 1722.1-2021 (AVDECC) 7.2.19, 7.4.44 to 7.4.46; Avnu Milan Specification v1.2 5.3.3.9, 5.3.10.1, 5.4.2.26 to 5.4.2.28 |
 | [Invariants](invariants.md) |
 | [Developer guide: classic issues](../developer/classic-issues.md) |
 | TI SPRUJ40F, *AM62x SK EVM User's Guide*: [PDF](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) |
