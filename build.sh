@@ -79,6 +79,12 @@ case $1 in
 		DEFAULT_A53_CONFIG=$PB2_A53_CONFIG
 		DEFAULT_R5_DFU_CONFIG=$PB2_R5_DFU_CONFIG
 		DEFAULT_R5_CONFIG=$PB2_R5_CONFIG
+		# The PB2 release cards carry the loaders res/sdcard/pb2-loaders.sha256
+		# pins, built before TF-A was pinned at v2.16.0 without EARLY_CONSOLE.
+		# What this builds differs from them, and build-tdm8-uac2-pb2.sh bootdir
+		# refuses it: a PB2 loader rebuild needs a new pin list, and a PB2 boot
+		# test of the new loaders, before it reaches a card.
+		echo "build.sh: PB2 loaders built here are not the ones res/sdcard/pb2-loaders.sha256 pins (TF-A $(git -C "$TFA_PATH" describe --tags 2>/dev/null || echo '?'))" >&2
 		;;
 	'SK'|'SK-AM62B'|'SK-AM62B-P1')
 		DEFAULT_OUT_FOLDER="sk"
@@ -138,6 +144,8 @@ cd "$TFA_PATH" || exit 1
 # No EARLY_CONSOLE=1: since v2.14 it makes bl31_main call
 # plat_setup_early_console(), which the TI K3 port does not define, and the
 # link fails. K3 registers its UART in early platform setup anyway.
+# This is the TF-A release's, so it holds for every board, the PocketBeagle 2
+# too: see the PB2 case above for its pinned loaders.
 make CROSS_COMPILE=$CC64 ARCH=aarch64 PLAT=k3 SPD=opteed TARGET_BOARD=$TFA_BOARD LOG_LEVEL=50
 
 # U-Boot's vendored pylibfdt does not build with SWIG >= 4.3 (Arch ships 4.5.x),
