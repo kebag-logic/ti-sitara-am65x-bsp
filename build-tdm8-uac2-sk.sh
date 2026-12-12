@@ -34,10 +34,17 @@
 # res/kl-sk-am62b.config for the SK's hardware. See
 # docs/integrator/porting-sk-am62b.md.
 #
-# Usage: build-tdm8-uac2-sk.sh [fetch|shim|dts|config|dtb|build|stage|deploy|all|image]
-#        all   = ... build + deploy over ssh (live board)
-#        image = ... build + stage into res/spare-sd-sk/boot for build-spare-sd.sh
+# Usage: build-tdm8-uac2-sk.sh [fetch|shim|dts|config|dtb|build|stage|deploy|all|image|
+#                               rootfs|bootloader|sdimage [OUT.img]|card]
+#        all        = ... build + deploy over ssh (live board)
+#        image      = ... build + stage into res/spare-sd-sk/boot for build-spare-sd.sh
+#        rootfs     = Buildroot ti_sk_am62b_avb_defconfig into ../buildroot-sk
+#                     (after image: its post-build installs the staged modules)
+#        bootloader = check u-boot-official/out_sk (./build.sh SK) is HS-FS
+#        sdimage    = microSD image from the three, res/spare-sd-sk/sk-am62b-<label>.img
+#        card       = image + rootfs + bootloader + sdimage
 # Env:   KVER BOARD JOBS CROSS_COMPILE SK_DEFAULT_LABEL SK_USB_APPEND
+#        UBOUT_SK BR_SRC BR_OUT ROOTTAR
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 KVER="${KVER:-v7.1}"
@@ -54,6 +61,10 @@ DTB_STOCK="k3-am625-sk"            # untouched mainline SK tree, the fallback
 OUTDIR="$HERE/res/tdm8-sk"
 STAGE="$HERE/.kstage-tdm8-sk"
 BOOTDIR="$HERE/res/spare-sd-sk/boot"
+UBOUT_SK="${UBOUT_SK:-$HERE/u-boot-official/out_sk}"   # ./build.sh SK
+UB_VARIANT=hs-fs                   # the SK-AM62B-P1's silicon
+BR_SRC="${BR_SRC:-$HERE/../buildroot}"     # fetch.sh, at buildroot.pin
+BR_OUT="${BR_OUT:-$HERE/../buildroot-sk}"  # apart from the PocketBeagle 2's
 # Which label the boot menu selects on its own. "tdm8" is the McASP1 8x8 tree;
 # set SK_DEFAULT_LABEL=tdm8-j3 on a board where the FPGA cable lands on the
 # 40-pin header instead, which is capture only, and SK_DEFAULT_LABEL=usb for
@@ -330,6 +341,58 @@ echo "then reboot; the serial console can still pick 'notdm8'"
 REMOTE
 }
 
+# Root file system. The post-build (board/ti-sk-am62b) runs the PocketBeagle 2
+# one, which installs the modules stage() left in $STAGE, so run image first.
+rootfs() {
+	local tar="$BR_OUT/images/rootfs.tar.gz" v
+	[ -f "$BR_SRC/Makefile" ] || { echo "no Buildroot at $BR_SRC: run ./fetch.sh" >&2; exit 1; }
+	[ -d "$STAGE/lib/modules" ] || { echo "no modules in $STAGE: run $0 image first" >&2; exit 1; }
+	make -C "$BR_SRC" O="$BR_OUT" BR2_EXTERNAL="$HERE/br2-external" ti_sk_am62b_avb_defconfig
+	make -C "$BR_SRC" O="$BR_OUT" BR2_JLEVEL="$JOBS"
+	# the two settings the SK post-build writes over the PocketBeagle 2 overlay
+	v=$(tar -xOzf "$tar" ./etc/avb/avb.env | sed -n 's/^AVB_IDENTIFY_BUTTON=//p')
+	[ "$v" = tps65219-pwrbutton ] || { echo "rootfs: AVB_IDENTIFY_BUTTON=$v, not tps65219-pwrbutton" >&2; exit 1; }
+	v=$(tar -xOzf "$tar" ./etc/rauc/system.conf | sed -n 's/^compatible=//p')
+	[ "$v" = sk-am62b-p1-am62x ] || { echo "rootfs: RAUC compatible=$v, not sk-am62b-p1-am62x" >&2; exit 1; }
+	echo "rootfs: $tar (identify tps65219-pwrbutton, RAUC sk-am62b-p1-am62x)"
+}
+
+bootloader() {
+	[ -d "$UBOUT_SK" ] || { echo "no $UBOUT_SK: run ./build.sh SK" >&2; exit 1; }
+	SOC=am62x VARIANT="$UB_VARIANT" "$HERE/res/uboot/check-bootloader.sh" "$UBOUT_SK"
+}
+
+# The microSD image, with every SK path filled in: build-spare-sd.sh defaults
+# to the MYIR GP chain, and one dropped assignment builds a card out of
+# another board's bootloader.
+sdimage() {
+	local rel label out roottar r5 f miss=0
+	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$BOOTDIR/ti/$DTB_USB_NAME.dtb" 1
+	rel=$(M -s kernelrelease)
+	label=$(awk '$1 == "default" { print $2; exit }' "$BOOTDIR/extlinux/extlinux.conf" 2>/dev/null || true)
+	out="${1:-$HERE/res/spare-sd-sk/sk-am62b-${label:-tdm8}.img}"
+	roottar="${ROOTTAR:-$BR_OUT/images/rootfs.tar.gz}"
+	r5="$UBOUT_SK/r5/tiboot3-am62x-$UB_VARIANT-evm.bin"
+	for f in "$BOOTDIR/Image-$rel.gz" "$BOOTDIR/extlinux/extlinux.conf" \
+	         "$r5" "$UBOUT_SK/a53/tispl.bin" "$UBOUT_SK/a53/u-boot.img" "$roottar"; do
+		[ -s "$f" ] || { echo "missing: $f" >&2; miss=1; }
+	done
+	if [ "$miss" -ne 0 ]; then
+		echo "  kernel + DTBs + extlinux : $0 image" >&2
+		echo "  bootloaders              : ./build.sh SK" >&2
+		echo "  rootfs                   : $0 rootfs, or ROOTTAR=" >&2
+		exit 1
+	fi
+	echo "building $out"
+	echo "  boot     $BOOTDIR (Image-$rel.gz, default label ${label:-?})"
+	echo "  chain    $UB_VARIANT: $(basename "$r5"), tispl.bin, u-boot.img"
+	echo "  rootfs   $roottar"
+	BOOTSRC="$BOOTDIR" UBOUT="$UBOUT_SK" R5="$r5" \
+	TISPL="$UBOUT_SK/a53/tispl.bin" UB="$UBOUT_SK/a53/u-boot.img" \
+	KIMG_NAME="Image-$rel.gz" ROOTTAR="$roottar" \
+		"$HERE/build-spare-sd.sh" "$out"
+}
+
 case "${1:-all}" in
 fetch)  fetch ;;
 shim)   fetch; shim ;;
@@ -341,5 +404,9 @@ stage)  stage ;;
 deploy) deploy ;;
 all)    fetch; shim; dts; config; dtb; build; deploy ;;
 image)  fetch; shim; dts; config; dtb; build; stage ;;
-*) echo "Usage: $0 {fetch|shim|dts|config|dtb|build|stage|deploy|all|image}"; exit 1 ;;
+rootfs) rootfs ;;
+bootloader) bootloader ;;
+sdimage) sdimage "${2:-}" ;;
+card)   fetch; shim; dts; config; dtb; build; stage; rootfs; bootloader; sdimage "${2:-}" ;;
+*) echo "Usage: $0 {fetch|shim|dts|config|dtb|build|stage|deploy|all|image|rootfs|bootloader|sdimage [OUT]|card}"; exit 1 ;;
 esac
