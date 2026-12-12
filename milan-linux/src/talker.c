@@ -646,6 +646,9 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		if (!have) {
 			memset(usb, 0, sizeof(int32_t) * fpp * c->usb_channels);
 		}
+		if (c->loopback != NULL) {
+			c->loopback->write(c->loopback, f, have ? usb : NULL, fpp, c->usb_channels);
+		}
 		read_taps(c, f, tap, fpp, tap_width);
 
 		if (phc_stepped(tk)) {
@@ -878,7 +881,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 				}
 				any = any || o->active;
 			}
-			if (!any) {
+			if (!any && c->loopback == NULL) {
 				break;
 			}
 		}
@@ -948,7 +951,7 @@ static void *talker_main(void *arg)
 		if (fd < 0) {
 			fd = open_socket(c);
 		}
-		if (fd < 0 || !any_stream(tk)) {
+		if (fd < 0 || (c->loopback == NULL && !any_stream(tk))) {
 			// nothing to send: what the host sends goes, so a start primes afresh
 			long a = c->src->avail(c->src);
 			discard(c->src, a > 0 ? a : 0);

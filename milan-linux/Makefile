@@ -79,7 +79,7 @@ CTRLD_SRCS := src/identify.c src/identify_button.c src/milan_ctrld.c src/usb_con
 	src/cluster_names.c
 CTRLD_OBJS := $(addprefix $(O)/,$(notdir $(CTRLD_SRCS:.c=.o)))
 MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/servo.c src/talker_fifo.c src/cushion.c \
-	src/gptp_time.c src/alsa_port.c src/audio_alsa.c src/audio_sim.c src/asrc.c src/jack_in.c src/datapath.c src/media.c \
+	src/gptp_time.c src/alsa_port.c src/audio_alsa.c src/audio_sim.c src/asrc.c src/jack_in.c src/loopback.c src/datapath.c src/media.c \
 	src/shmblk.c src/media_clock.c
 MEDIAD_OBJS := $(addprefix $(O)/,$(notdir $(MEDIAD_SRCS:.c=.o)))
 DP_OBJS := $(addprefix $(O)/,milan_dp.o datapath.o media.o shmblk.o gptp_shm.o)
@@ -213,6 +213,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	tests/run-netns-tu.sh $(O)
 	tests/run-netns-clock.sh $(O)
 	tests/run-netns-loop.sh $(O)
+	tests/run-netns-usb-loopback.sh $(O)
 	tests/run-netns-roundtrip.sh $(O)
 	tests/run-netns-aecp-storm.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-aecp-mrp-storm.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
@@ -278,6 +279,15 @@ check-jack-in: $(O)/test_jack_in
 $(O)/test_jack_in: tests/test_jack_in.c src/jack_in.c src/jack_in.h src/asrc.c src/asrc.h src/servo.c src/shmblk.c
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_jack_in.c src/jack_in.c src/asrc.c src/servo.c src/shmblk.c -lm
+
+# the USB loopback (loopback.h) into a playout ring placed by hand
+.PHONY: check-loopback
+check: check-loopback
+check-loopback: $(O)/test_loopback
+	$(O)/test_loopback
+$(O)/test_loopback: tests/test_loopback.c src/loopback.c src/loopback.h src/playout.c src/playout.h src/talker.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_loopback.c src/loopback.c src/playout.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
 
 # the headphone jack's rate converter (asrc.h) on a fake codec: its rate, response, delay and errors
 .PHONY: check-asrc

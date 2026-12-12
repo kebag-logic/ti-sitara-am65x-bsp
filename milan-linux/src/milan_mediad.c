@@ -53,6 +53,7 @@
 #include "media.h"
 #include "media_clock.h"
 #include "listener.h"
+#include "loopback.h"
 #include "playout.h"
 #include "talker.h"
 
@@ -78,6 +79,7 @@ static struct {
 	int64_t guard_ns;
 	int64_t interrupt_ns;
 	unsigned channels;
+	unsigned loopback;               // -u: host playback channels looped back to its capture (loopback.h)
 	uint32_t pto_ns;
 	int64_t early_ns;               // -e: the listeners' window, 0 for the defaults below
 	uint32_t fixed_delay_ns;        // -F: added to every PDU's presentation time with its PTO
@@ -283,6 +285,8 @@ static void usage(FILE *to)
 		"  -w NS       each slot's PDUs are sent this long before its time, so a wake up to\n"
 		"              that late still sends them on time (125000: one class A interval)\n"
 		"  -c N        the gadget's channels each way (8)\n"
+		"  -u N        USB loopback: the gadget's playback has N more channels, which carry its\n"
+		"              capture channels 1..N back to the host a constant -o later (0: none)\n"
 		"  -o NS       presentation time offset (2000000)\n"
 		"  -e NS       listeners: the farthest ahead a PDU may be stamped and still play (0: the AAF\n"
 		"              inputs 2126000, Milan v1.2 4.4.2.1; the CRF input max(4 x -o, 8000000))\n"
@@ -358,7 +362,7 @@ static int runs(const char *arg, unsigned out[MILAN_MEDIA_MAX_AAF])
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:J:T:S:W:j:p:q:Kk:G:B:w:c:o:e:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
+	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:J:T:S:W:j:p:q:Kk:G:B:w:c:u:o:e:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'I': opt.vlan_ifname = optarg; break;
@@ -394,6 +398,7 @@ static int parse(int argc, char **argv)
 			break;
 		case 'w': opt.lead_ns = strtoll(optarg, NULL, 0); break;
 		case 'c': opt.channels = (unsigned)strtoul(optarg, NULL, 0); break;
+		case 'u': opt.loopback = (unsigned)strtoul(optarg, NULL, 0); break;
 		case 'o': opt.pto_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
 		case 'e': opt.early_ns = strtoll(optarg, NULL, 0); break;
 		case 'F': opt.fixed_delay_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
@@ -652,6 +657,23 @@ static void jack_report(const struct playout *jack, bool every)
 	}
 }
 
+// The USB loopback, when the host starts or stops sending and every 10 s while
+// it sends: the media block has no room for it
+static void usb_loop_report(const struct loopback *l, bool every)
+{
+	static struct loopback_counts last;
+	struct loopback_counts n;
+	loopback_report(l, &n);
+	if (!every && n.active == last.active && n.late == last.late) {
+		return;
+	}
+	last = n;
+	if (!every || n.active) {
+		say(LOG_INFO, "usb loopback %s | frames %llu late %llu", n.active ? "active" : "idle",
+		    (unsigned long long)n.frames, (unsigned long long)n.late);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	if (parse(argc, argv) != 0) {
@@ -695,6 +717,13 @@ int main(int argc, char **argv)
 			return 2;
 		}
 	}
+	if (opt.loopback > 0 && (!opt.talker || !opt.listener || opt.loopback > opt.channels ||
+				 opt.channels + opt.loopback > PLAYOUT_MAX_CHANNELS || opt.sim_loop)) {
+		say(LOG_ERR, "-u: up to -c channels looped back, %u in all, with -r talker,listener and without -K",
+		    PLAYOUT_MAX_CHANNELS);
+		return 2;
+	}
+	const unsigned play_channels = opt.channels + opt.loopback;
 	struct gptp_time clk;
 	int rc = gptp_time_open(&clk, opt.ifname);
 	if (rc != 0) {
@@ -753,8 +782,8 @@ int main(int argc, char **argv)
 					      : audio_alsa_open(opt.pcm, opt.ctl, opt.channels, 48000);
 		}
 		if (opt.listener && snk == NULL) {
-			snk = opt.sim != NULL ? audio_sim_sink_open(opt.channels, 48000, strtod(opt.sim, NULL), opt.sim_wav)
-					      : audio_alsa_sink_open(opt.playback, opt.ctl, opt.channels, 48000);
+			snk = opt.sim != NULL ? audio_sim_sink_open(play_channels, 48000, strtod(opt.sim, NULL), opt.sim_wav)
+					      : audio_alsa_sink_open(opt.playback, opt.ctl, play_channels, 48000);
 		}
 		if ((need_src && src == NULL) || (opt.listener && snk == NULL)) {
 			if (i == 0) {
@@ -858,17 +887,6 @@ int main(int argc, char **argv)
 		say(LOG_INFO, "jack in on %s: the cluster of STREAM_PORT_OUTPUT %u past its %u channels, as mapped; "
 		    "%u frames queued for the talker", opt.jack, tcfg.tap_port, tch[tcfg.tap_port], mic->target);
 	}
-	if (need_src) {
-		rc = talker_start(&tk, &tcfg);
-		if (rc != 0) {
-			say(LOG_ERR, "talker thread: %s", strerror(rc));
-			return 1;
-		}
-		say(LOG_INFO, "talker on %s: %u AAF outputs of %s channels%s, PTO %u ns, fixed delay %u ns, sent %lld ns ahead, "
-		    "level %u..%u frames, PHC %d", opt.vlan_ifname, tcfg.n_streams, opt.talker_runs ? opt.talker_runs : "all",
-		    opt.crf_out ? ", CRF output" : "", opt.pto_ns, opt.fixed_delay_ns, (long long)opt.lead_ns,
-		    opt.level_target, opt.level_max, clk.phc_index);
-	}
 	// The listeners' window is the remote talkers', not this talker's -o (PTO401).
 	// AAF inputs: Milan v1.2 4.4.2.1 has a Listener buffer received audio for up
 	// to 2.126 ms, 2 ms (the maximum presentation time offset) + 125 us (timing
@@ -881,7 +899,7 @@ int main(int argc, char **argv)
 			   : 4 * (int64_t)opt.pto_ns > 8000000 ? 4 * (int64_t)opt.pto_ns : 8000000;
 	static struct playout po;
 	struct playout_cfg pcfg = {
-		.channels = opt.channels,
+		.channels = play_channels,
 		.in_flight_ns = opt.sim != NULL ? 0 : opt.in_flight_ns,
 		.queue_ns = opt.queue_ns,
 		// whole frames, rounded up: no input writes closer to the writer than asked
@@ -984,6 +1002,33 @@ int main(int argc, char **argv)
 		// (counted LATE_TIMESTAMP): its talker's PTO must cover it plus the path
 		say(LOG_INFO, "listener: plays PDUs that arrive %lld ns or more before their presentation time, "
 		    "and up to %lld ns before it (-e)", (long long)playout_lead_ns(&pcfg), (long long)early);
+	}
+	// the host's first channels back to it, presented as a Milan listener would
+	// present them: -o after the talker takes them (loopback.h)
+	static struct loopback loop;
+	if (opt.loopback > 0) {
+		int64_t delay = ((int64_t)opt.pto_ns * 48 + 999999) / 1000000;
+		rc = loopback_init(&loop, &po, opt.loopback, opt.channels, delay);
+		if (rc != 0) {
+			say(LOG_ERR, "-u: a loopback of %u channels %lld frames ahead does not fit the playout",
+			    opt.loopback, (long long)delay);
+			return 1;
+		}
+		tcfg.loopback = &loop.hook;
+		say(LOG_INFO, "USB loopback: host channels 1..%u back on its capture channels %u..%u, %lld frames after "
+		    "the talker takes them and a constant %lld ns more", opt.loopback, opt.channels + 1, play_channels,
+		    (long long)delay, (long long)(pcfg.in_flight_ns + pcfg.queue_ns));
+	}
+	if (need_src) {
+		rc = talker_start(&tk, &tcfg);
+		if (rc != 0) {
+			say(LOG_ERR, "talker thread: %s", strerror(rc));
+			return 1;
+		}
+		say(LOG_INFO, "talker on %s: %u AAF outputs of %s channels%s, PTO %u ns, fixed delay %u ns, sent %lld ns ahead, "
+		    "level %u..%u frames, PHC %d", opt.vlan_ifname, tcfg.n_streams, opt.talker_runs ? opt.talker_runs : "all",
+		    opt.crf_out ? ", CRF output" : "", opt.pto_ns, opt.fixed_delay_ns, (long long)opt.lead_ns,
+		    opt.level_target, opt.level_max, clk.phc_index);
 	}
 
 	// every ring, umem and thread stack is allocated by now: lock them, and what
@@ -1099,6 +1144,9 @@ int main(int argc, char **argv)
 		if (tcfg.n_taps > 0) {
 			mic_report(mic, tick % 100u == 99u);
 		}
+		if (tcfg.loopback != NULL) {
+			usb_loop_report(&loop, tick % 100u == 99u);
+		}
 	}
 	loop_report();
 	if (need_src && opt.pace_ns < 0 && !opt.link_mbps) {
@@ -1108,6 +1156,10 @@ int main(int argc, char **argv)
 	if (need_src) {
 		talker_stop(&tk);
 		talker_report(&tk, &m);
+	}
+	if (tcfg.loopback != NULL) {
+		loopback_close(&loop);
+		usb_loop_report(&loop, true);
 	}
 	if (opt.listener) {
 		listener_stop(&ls);

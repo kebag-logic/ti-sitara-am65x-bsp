@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Production builder regression using fake configfs, without device access.
-# Usage: BSP_ROOT=/path/to/bsp python3 test-gadget.py --out NEW_DIRECTORY
+# Usage: BSP_ROOT=/path/to/bsp python3 test-gadget.py --out NEW_DIRECTORY [--shell "busybox sh"]
 # Requires Python and sh; retains builder.sh, operations.log, configfs.json
 # and the two fresh-image runs (fresh-1, fresh-2, fresh-state).
 # Only scratch files are changed; no root privileges are needed.
@@ -12,8 +12,15 @@ import argparse
 import json
 import os
 import re
+import shlex
+import shutil
 from pathlib import Path
 import subprocess
+
+# The shell the builder runs under (--shell): the board's /bin/sh is bash; a
+# busybox shell also gets busybox's applets first in PATH, as on a busybox image.
+SHELL = ["sh"]
+SHELL_PATH = None
 
 
 PROFILE = "br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/uac2-milan.env"
@@ -21,7 +28,13 @@ PROVISIONED = dict(TDM8_SERIAL="fixture-device", TDM8_USB0_IP="192.0.2.2/24",
                    TDM8_ECM_DEV_ADDR="02:00:00:00:00:01", TDM8_ECM_HOST_ADDR="02:00:00:00:00:02")
 
 
-def run_builder(bsp_root, out, identity, stderr=None, profile=None):
+def shell_env(env):
+    if SHELL_PATH:
+        env["PATH"] = SHELL_PATH + os.pathsep + env.get("PATH", "")
+    return env
+
+
+def run_builder(bsp_root, out, identity, stderr=None, profile=None, trace=False):
     """Run gadget-up against a fake configfs in OUT; return the gadget, its files, the log and the env."""
     out.mkdir(parents=True)
     script = (bsp_root / "br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh").read_text()
@@ -93,7 +106,10 @@ def run_builder(bsp_root, out, identity, stderr=None, profile=None):
     env.update(identity, TDM8_ENV=str(profile or bsp_root / PROFILE), TDM8_UDC="fixture-udc",
                TEST_LOG=str(out / "operations.log"),
                TDM8_ENTITY_CONF=str(bsp_root / "milan-linux/config/entity.conf"))
-    subprocess.run(["sh", str(out / "builder.sh"), "gadget-up"], env=env, check=True, stderr=stderr, text=True)
+    shell_env(env)
+    # every write(2) of the run, with the path it went to: the channel names must be one each
+    strace = ["strace", "-f", "-qq", "-y", "-s", "8192", "-e", "trace=write", "-o", str(out / "writes.log")] if trace else []
+    subprocess.run(strace + SHELL + [str(out / "builder.sh"), "gadget-up"], env=env, check=True, stderr=stderr, text=True)
     gadget_dir = out / "sys/kernel/config/usb_gadget/g"
     files = {str(p.relative_to(gadget_dir)): p.read_text().strip() for p in gadget_dir.rglob("*")
              if p.is_file() and not p.is_symlink()}
@@ -158,9 +174,11 @@ def names(prefix, first, last):
 
 def check_ios_profile(bsp_root, out):
     """TDM8_USB_PROFILE=ios: front left/right on the first host -> board channels, SET_CUR accepted, and
-    f_uac2's channel names only for the 30 channels without a location (it refuses any other count)."""
+    f_uac2's channel names only for the 30 channels without a location (it refuses any other count).
+    The profile keeps 32 x 32: no loopback."""
     profile = out / "ios.env"
-    profile.write_text((bsp_root / PROFILE).read_text() + "TDM8_USB_PROFILE=ios\n")
+    # set as local.env sets it: before the profile's own rules
+    profile.write_text("TDM8_USB_PROFILE=ios\n" + (bsp_root / PROFILE).read_text())
     _, files, _, _ = run_builder(bsp_root, out / "ios", PROVISIONED, profile=profile)
     uac2 = "functions/uac2.0/"
     assert files[uac2 + "c_chmask"] == "0x3", files[uac2 + "c_chmask"]
@@ -168,25 +186,95 @@ def check_ios_profile(bsp_root, out):
     assert files[uac2 + "clk_set_cur"] == "1", files[uac2 + "clk_set_cur"]
     assert files[uac2 + "c_ch_names"] == names("AVB Out", 3, 32), files[uac2 + "c_ch_names"]
     assert files[uac2 + "p_chmask"] == "0" and files[uac2 + "p_ch_names"] == names("AVB In", 1, 32)
+    assert files[uac2 + "p_channels"] == "32", files[uac2 + "p_channels"]
     assert files["UDC"] == "fixture-udc"
-    print("PASS: the ios profile locates host -> board channels 1-2, accepts SET_CUR, names channels 3-32")
+    print("PASS: the ios profile locates host -> board channels 1-2, accepts SET_CUR, names channels 3-32, "
+          "keeps 32 x 32")
+
+
+def check_one_write(out, files):
+    """Each channel-name list reaches configfs in one write(2) (the 4.0.2-rc0 bug: a line at a time)."""
+    if not shutil.which("strace"):
+        print("SKIP: one write per channel-name list (no strace)")
+        return
+    log = (out / "writes.log").read_text()
+    for attr in ("p_ch_names", "c_ch_names"):
+        writes = [l for l in log.splitlines() if re.search(r"write\(\d+</[^>]*/functions/uac2\.0/" + attr + ">", l)]
+        assert len(writes) == 1, (attr, writes)
+        count = int(writes[0].rsplit("=", 1)[1])
+        assert count == len(files["functions/uac2.0/" + attr]) + 1, (attr, count)
+    print("PASS: each channel-name list reaches configfs in one write")
+
+
+def check_loopback_off(bsp_root, out):
+    """An owner's TDM8_LOOPBACK_CHANNELS=0: 32 x 32, as before the loopback."""
+    profile = out / "noloop.env"
+    profile.write_text("TDM8_LOOPBACK_CHANNELS=0\n" + (bsp_root / PROFILE).read_text())
+    _, files, _, _ = run_builder(bsp_root, out / "noloop", PROVISIONED, profile=profile)
+    uac2 = "functions/uac2.0/"
+    assert files[uac2 + "p_channels"] == "32" and files[uac2 + "p_ch_names"] == names("AVB In", 1, 32)
+    print("PASS: TDM8_LOOPBACK_CHANNELS=0 builds 32 x 32")
+
+
+def check_loopback_needs_counts(bsp_root, out):
+    """A loopback on predefined channels (a mask, no count) stops the builder before it binds."""
+    profile = out / "maskloop.env"
+    profile.write_text((bsp_root / PROFILE).read_text() + "TDM8_NON_PREDEFINED_CHANNELS=no\n")
+    run = out / "maskloop"
+    try:
+        run_builder(bsp_root, run, PROVISIONED, profile=profile, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        assert "TDM8_LOOPBACK_CHANNELS" in error.stderr, error.stderr
+        assert not (run / "sys/kernel/config/usb_gadget/g/UDC").exists()
+        print("PASS: a loopback without explicit channel counts stops the builder before it binds")
+        return
+    raise AssertionError("the gadget was bound with a loopback on a channel mask")
+
+
+def check_sk_cluster_names(bsp_root, out):
+    """The SK-AM62B-P1's cluster names: 32 inputs, the jack's 2, 32 outputs, the microphone's 1.
+    Host input channels take the 32 inputs' then the loopback's; output channels the 32 outputs'."""
+    cf = out / "sk-cluster-names"
+    lines = [f"In {c}" for c in range(1, 33)] + ["Jack Out L", "Jack Out R"] + \
+            [f"Out {c}" for c in range(1, 33)] + ["Jack In"]
+    cf.write_text("\n".join(lines) + "\n")
+    profile = out / "sk.env"
+    profile.write_text((bsp_root / PROFILE).read_text() +
+                       f"TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2\nTDM8_CHANNEL_NAMES_EXTRA_OUTPUTS=1\nTDM8_CHANNEL_NAMES_FILE={cf}\n")
+    _, files, _, _ = run_builder(bsp_root, out / "sk", PROVISIONED, profile=profile)
+    uac2 = "functions/uac2.0/"
+    want_p = "\n".join(lines[:32]) + "\n" + names("Loopback", 1, 2)
+    assert files[uac2 + "p_ch_names"] == want_p, files[uac2 + "p_ch_names"]
+    assert files[uac2 + "c_ch_names"] == "\n".join(lines[34:66]), files[uac2 + "c_ch_names"]
+    print("PASS: the SK's 67 cluster names: 32 inputs + Loopback 01-02 in, 32 outputs out")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--shell", default="sh", help='the builder\'s shell, e.g. bash or "busybox sh"')
     args = parser.parse_args()
     args.out = args.out.resolve()
+    global SHELL, SHELL_PATH
+    SHELL = shlex.split(args.shell)
+    if Path(SHELL[0]).name == "busybox":
+        bb = shutil.which(SHELL[0])
+        assert bb, SHELL[0]
+        applets = args.out.parent / (args.out.name + "-busybox-bin")
+        applets.mkdir(parents=True)
+        subprocess.run([bb, "--install", "-s", str(applets)], check=True)
+        SHELL_PATH = str(applets)
+    print(f"builder shell: {' '.join(SHELL)}")
     bsp_root = Path(os.environ.get("BSP_ROOT", str(Path(__file__).resolve().parents[2])))
     profile = bsp_root / PROFILE
-    gadget_dir, files, _, env = run_builder(bsp_root, args.out, PROVISIONED)
+    gadget_dir, files, _, env = run_builder(bsp_root, args.out, PROVISIONED, trace=bool(shutil.which("strace")))
     links = [line.split()[-2].split("/functions/")[-1] for line in
              (args.out / "operations.log").read_text().splitlines() if "/functions/" in line]
     # Independently verify the existing profile policy survived the function swap.
     policy = subprocess.check_output([
         "sh", "-c", '. "$1"; printf "%s\\n" "$TDM8_ECM_DEV_ADDR" "$TDM8_ECM_HOST_ADDR" "$TDM8_USB0_IP" "$TDM8_SERIAL"',
         "policy", str(profile)
-    ], text=True, env=env).splitlines()
+    ], text=True, env=shell_env(dict(env))).splitlines()
     network_function = links[-1]
     assert files["functions/" + network_function + "/dev_addr"] == policy[0]
     assert files["functions/" + network_function + "/host_addr"] == policy[1]
@@ -241,7 +329,8 @@ def main():
     assert (gadget_dir / "os_desc/c.1").resolve() == (gadget_dir / "configs/c.1").resolve()
     assert int(files["bcdUSB"], 0) >= 0x0201
     assert files["strings/0x409/product"] == "Kebag-logic - Bosphorus bridge"
-    for attr, value in dict(p_chmask="0", c_chmask="0", p_channels="32", c_channels="32", p_srate="48000",
+    # 34 x 32: the board -> host side carries the USB loopback's 2 channels after the 32
+    for attr, value in dict(p_chmask="0", c_chmask="0", p_channels="34", c_channels="32", p_srate="48000",
                             c_srate="48000", p_ssize="4", c_ssize="4",
                             p_hs_bint="1", c_hs_bint="1", req_number="4").items():
         assert files["functions/uac2.0/" + attr] == value, attr
@@ -252,13 +341,18 @@ def main():
     assert int(files["functions/uac2.0/c_terminal_type"] or "0", 0) == 0x0603, files["functions/uac2.0/c_terminal_type"]
     assert files["functions/uac2.0/p_terminal_type"] == "", files["functions/uac2.0/p_terminal_type"]
     # the default profile: every channel named after its AVDECC cluster's default name, SET_CUR still stalled
-    assert files["functions/uac2.0/p_ch_names"] == names("AVB In", 1, 32), files["functions/uac2.0/p_ch_names"]
+    assert files["functions/uac2.0/p_ch_names"] == names("AVB In", 1, 32) + "\n" + names("Loopback", 1, 2), \
+        files["functions/uac2.0/p_ch_names"]
     assert files["functions/uac2.0/c_ch_names"] == names("AVB Out", 1, 32), files["functions/uac2.0/c_ch_names"]
     assert files["functions/uac2.0/p_ot_name"] == "AVB In" and files["functions/uac2.0/c_it_name"] == "AVB Out"
     assert files["functions/uac2.0/clk_set_cur"] == "", files["functions/uac2.0/clk_set_cur"]
-    print("PASS: configfs NCM + MS OS 2.0 opt-in, usb0, its interface named, qmult 1, UAC2 first and unchanged,"
-          " its capture terminal a line input, its channels named AVB In/Out 01-32")
+    print("PASS: configfs NCM + MS OS 2.0 opt-in, usb0, its interface named, qmult 1, UAC2 first, 34 x 32,"
+          " its capture terminal a line input, its channels named AVB In 01-32 + Loopback 01-02 / AVB Out 01-32")
+    check_one_write(args.out, files)
     check_ios_profile(bsp_root, args.out)
+    check_loopback_off(bsp_root, args.out)
+    check_loopback_needs_counts(bsp_root, args.out)
+    check_sk_cluster_names(bsp_root, args.out)
     check_fresh(bsp_root, args.out)
     check_unnamed_kernel(bsp_root, args.out)
     check_out_requests_kernel(bsp_root, args.out)

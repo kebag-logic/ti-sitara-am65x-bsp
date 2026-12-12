@@ -96,7 +96,12 @@ TDM8_OUT_TERMINAL_TYPE=${TDM8_OUT_TERMINAL_TYPE:-}
 # TDM8_STATE_DIR/cluster-names-<entity model>, holding TDM8_CHANNELS input
 # names then TDM8_CHANNELS output names. An empty line keeps the default.
 # TDM8_CHANNEL_NAMES_EXTRA_INPUTS input clusters no USB channel carries come
-# between them (the SK-AM62B-P1's headphone jack: 2) and name nothing here.
+# between them (the SK-AM62B-P1's headphone jack: 2) and name nothing here, as
+# TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS output clusters after them (its microphone: 1).
+# TDM8_LOOPBACK_CHANNELS board -> host channels follow the TDM8_CHANNELS: the
+# USB loopback (milan-mediad -u), which carries back what the host plays on its
+# first channels, named "<TDM8_LOOPBACK_CHANNEL_PREFIX> nn". It needs
+# TDM8_NON_PREDEFINED_CHANNELS=yes and TDM8_DIRECTION=duplex; 0 has none.
 TDM8_IN_NAME=${TDM8_IN_NAME:-}
 TDM8_OUT_NAME=${TDM8_OUT_NAME:-}
 TDM8_IN_SOURCE_NAME=${TDM8_IN_SOURCE_NAME:-"$TDM8_IN_NAME Source"}
@@ -106,6 +111,9 @@ TDM8_OUT_CHANNEL_PREFIX=${TDM8_OUT_CHANNEL_PREFIX:-Output}
 TDM8_CHANNEL_NAMES=${TDM8_CHANNEL_NAMES:-}
 TDM8_CHANNEL_NAMES_FILE=${TDM8_CHANNEL_NAMES_FILE:-}
 TDM8_CHANNEL_NAMES_EXTRA_INPUTS=${TDM8_CHANNEL_NAMES_EXTRA_INPUTS:-0}
+TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS=${TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS:-0}
+TDM8_LOOPBACK_CHANNELS=${TDM8_LOOPBACK_CHANNELS:-0}
+TDM8_LOOPBACK_CHANNEL_PREFIX=${TDM8_LOOPBACK_CHANNEL_PREFIX:-Loopback}
 # TDM8_ECM and its address variables remain the provisioned network policy.
 # Only the USB-to-Milan profile selects NCM; other board profiles keep ECM.
 TDM8_NET_FUNCTION=${TDM8_NET_FUNCTION:-ecm}
@@ -289,8 +297,9 @@ cluster_names_file() {
 	fi
 	[ -r "$cf" ] || return 0
 	lines=$(($(wc -l < "$cf")))
-	if [ "$lines" != $((2 * TDM8_CHANNELS + TDM8_CHANNEL_NAMES_EXTRA_INPUTS)) ]; then
-		echo "tdm8-uac2: $cf names $lines clusters, not $((2 * TDM8_CHANNELS + TDM8_CHANNEL_NAMES_EXTRA_INPUTS)): default channel names" >&2
+	want=$((2 * TDM8_CHANNELS + TDM8_CHANNEL_NAMES_EXTRA_INPUTS + TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS))
+	if [ "$lines" != "$want" ]; then
+		echo "tdm8-uac2: $cf names $lines clusters, not $want: default channel names" >&2
 		return 0
 	fi
 	echo "$cf"
@@ -352,16 +361,22 @@ uac2_names() {
 		located=$(popcount "$mask")
 		n=$((n - located))
 		[ "$n" -gt 0 ] || continue
-		# the file's input names first, then any extra input clusters', then its output names
-		if [ "$dir" = p ]; then prefix=$TDM8_IN_CHANNEL_PREFIX; first=1
-		else prefix=$TDM8_OUT_CHANNEL_PREFIX; first=$((TDM8_CHANNELS + TDM8_CHANNEL_NAMES_EXTRA_INPUTS + 1)); fi
+		# the file's input names first, then any extra input clusters', then its output names;
+		# the loopback's channels follow the inputs, named here
+		if [ "$dir" = p ]; then prefix=$TDM8_IN_CHANNEL_PREFIX; first=1; extra=$loop
+		else prefix=$TDM8_OUT_CHANNEL_PREFIX; first=$((TDM8_CHANNELS + TDM8_CHANNEL_NAMES_EXTRA_INPUTS + 1)); extra=0; fi
 		first=$((first + located))
+		n=$((n - extra))
 		names=$(channel_names "$prefix" "$n" "$names_file" "$first" $((located + 1)))
-		if set_channel_names "$1/${dir}_ch_names" "$names"; then continue; fi
+		tail=""
+		if [ "$extra" != 0 ]; then tail=$(channel_names "$TDM8_LOOPBACK_CHANNEL_PREFIX" "$extra"); fi
+		if set_channel_names "$1/${dir}_ch_names" "$names${tail:+
+$tail}"; then continue; fi
 		# a name f_uac2 refuses must not cost the host its audio
 		[ -n "$names_file" ] || die "${dir}_ch_names: f_uac2 refused the names"
 		echo "tdm8-uac2: ${dir}_ch_names: f_uac2 refused names from $names_file: default channel names" >&2
-		set_channel_names "$1/${dir}_ch_names" "$(channel_names "$prefix" "$n" "" 1 $((located + 1)))" ||
+		set_channel_names "$1/${dir}_ch_names" "$(channel_names "$prefix" "$n" "" 1 $((located + 1)))${tail:+
+$tail}" ||
 			die "${dir}_ch_names: f_uac2 refused the names"
 	done
 	if [ -n "$names_file" ]; then echo "tdm8-uac2: channel names from $names_file"; fi
@@ -400,8 +415,18 @@ gadget_up() {
 		chmask=$(printf '0x%x' $(((1 << TDM8_CHANNELS) - 1)))
 		count=0
 	fi
+	# the loopback's channels: board -> host only, after the TDM8_CHANNELS
+	loop=$TDM8_LOOPBACK_CHANNELS
+	case "$loop" in
+	''|*[!0-9]*) die "TDM8_LOOPBACK_CHANNELS=$loop is not a number of channels" ;;
+	esac
+	if [ "$loop" != 0 ]; then
+		[ "$count" != 0 ] && [ "$TDM8_DIRECTION" = duplex ] ||
+			die "TDM8_LOOPBACK_CHANNELS needs TDM8_NON_PREDEFINED_CHANNELS=yes and TDM8_DIRECTION=duplex"
+		[ "$loop" -le "$TDM8_CHANNELS" ] || die "TDM8_LOOPBACK_CHANNELS=$loop: more than the $TDM8_CHANNELS host -> board channels"
+	fi
 	case "$TDM8_DIRECTION" in
-	duplex)   p_chmask=$chmask; c_chmask=$chmask; p_count=$count; c_count=$count ;;
+	duplex)   p_chmask=$chmask; c_chmask=$chmask; p_count=$((count + loop)); c_count=$count ;;
 	capture)  p_chmask=$chmask; c_chmask=0;       p_count=$count; c_count=0 ;;
 	playback) p_chmask=0;       c_chmask=$chmask; p_count=0;      c_count=$count ;;
 	*) die "unsupported TDM8_DIRECTION=$TDM8_DIRECTION (use duplex, capture or playback)" ;;
@@ -590,7 +615,7 @@ gadget_up() {
 	card_rename
 
 	echo "tdm8-uac2: gadget bound to $udc" \
-	     "(p_chmask=$p_chmask c_chmask=$c_chmask, dir=$TDM8_DIRECTION," \
+	     "(p_chmask=$p_chmask c_chmask=$c_chmask, dir=$TDM8_DIRECTION, loopback $loop," \
 	     "${TDM8_RATE} Hz, ${ssize}-byte samples, OUT sync=$TDM8_OUT_SYNC)"
 	# what the queued IN requests hold, the USB share of the board -> host
 	# latency; queued OUT requests only bound how late their completions may run
