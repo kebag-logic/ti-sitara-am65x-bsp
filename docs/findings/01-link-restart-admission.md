@@ -51,7 +51,7 @@ None. This is Linux driver and init behaviour.
 | Source |
 |---|
 | [Model test: the reopen check](../../validation/pb2-tsn/test-avb-policy.c#L301) |
-| [Image build: runs the model test](../../build-tdm8-uac2-pb2.sh#L179) |
+| [Image build: runs the model test](../../build-tdm8-uac2-pb2.sh#L185) |
 | [Changelog, 3.96.39](../../CHANGELOG.md#39639) |
 | [Reproducing the classic issues](../developer/classic-issues.md) |
 | [Integrator invariants](../integrator/invariants.md) |

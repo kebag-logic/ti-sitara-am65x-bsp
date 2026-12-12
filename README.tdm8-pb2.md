@@ -382,7 +382,7 @@ PocketBeagle 2 has no audio node at all, so the TDM8 trees set it themselves or 
 
 Run one board's `image` or `all` through to the end before starting another's.
 
-The three kernels do *not* collide once built ;  `-tdm8` vs `-tdm8-sk` vs `-tdm8-pb2` keeps `/lib/modules` and the staged `Image-*.gz` apart, and the staging dirs (`.kstage-tdm8`, `.kstage-tdm8-sk`, `.kstage-tdm8-pb2`) are separate too.
+The two kernels do *not* collide once built ;  `-tdm8` vs `-tdm8-pb2-rt` keeps `/lib/modules` and the staged `Image-*.gz` apart, and the staging dirs (`.kstage-tdm8`, `.kstage-tdm8-pb2`) are separate too. The SK-AM62B-P1 runs this kernel: `build-tdm8-uac2-sk.sh` calls this script.
 
 ---
 
@@ -740,9 +740,9 @@ The `build` phase also `ls -l`s the codec module, so a missing `snd-soc-kl-tdm8-
 
 #### 5. Rootfs
 
-One Buildroot checkout, three boards: `.config` and `output/` are per build
-directory, so building in `../buildroot` itself overwrites the MYIR ones. Give
-PocketBeagle 2 its own output directory, the way the SK gets `../buildroot-sk`:
+One Buildroot checkout, two images: `.config` and `output/` are per build
+directory, so building in `../buildroot` itself overwrites the MYIR ones.
+Give the PocketBeagle 2 and SK-AM62B-P1 image its own:
 
 ```sh
 make -C ../buildroot O=$PWD/../buildroot-pb2 \

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The SK-AM62B-P1 runs the PocketBeagle 2's kernel, image and RAUC bundle on an A/B card. Its own files are picked at boot from the device tree.
+
 ## 4.0.2-rc3
 
 Release candidate for testing, not qualified. It includes the 4.0.2-rc2 changes, which were not published on their own (the first three lines).
