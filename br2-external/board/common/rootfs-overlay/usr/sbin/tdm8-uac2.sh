@@ -300,10 +300,20 @@ popcount() {
 	echo "$k"
 }
 
-# set_channel_names ATTR NAMES: one write (configfs replaces the list at
-# every write), read back
+# set_channel_names ATTR NAMES: the whole list in one write(2), read back.
+# configfs replaces the list at every write, and the board's /bin/sh is bash,
+# whose builtins line-buffer stdout: printf/echo redirected to ATTR write one
+# line at a time and leave only the last name (4.0.2-rc0 never bound). The
+# list goes through a file and a single dd block (configfs takes one page).
 set_channel_names() {
-	printf '%s\n' "$2" > "$1" 2>/dev/null && [ "$(cat "$1")" = "$2" ]
+	t=$(mktemp) || return 1
+	rc=1
+	if printf '%s\n' "$2" > "$t" && [ $(($(wc -c < "$t"))) -le 4096 ] &&
+	   dd if="$t" of="$1" bs=4096 count=1 2>/dev/null && [ "$(cat "$1")" = "$2" ]; then
+		rc=0
+	fi
+	rm -f "$t"
+	return "$rc"
 }
 
 # uac2_names FUNCTION_DIR: name every entity of the audio function after the
