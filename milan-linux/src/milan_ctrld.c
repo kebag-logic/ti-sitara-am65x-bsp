@@ -119,6 +119,7 @@
 static struct {
 	const char *ifname;
 	const char *identify_input;
+	const struct identify_source *identify_source; // -b
 	const char *identify_led;
 	const char *entity_path;
 	const char *gptp_shm;           // flexptpd's status block, NULL for none
@@ -141,6 +142,7 @@ static struct {
 } opt = {
 	.ifname = "eth0",
 	.identify_led = "auto",
+	.identify_source = NULL,        // pb2-identify unless -b says otherwise
 	.entity_path = "/etc/milan/entity.conf",
 	.gptp_shm = NULL,               // "flexptpd.<interface>" unless -g says otherwise
 	.dp_name = MILAN_DP_NAME,
@@ -1378,7 +1380,9 @@ static void usage(FILE *to)
 		"usage: milan-ctrld [options]\n"
 		"  -i IFACE   AVB interface (eth0)\n"
 		"  -B INPUT   the USER button toggles Identify (IDENTIFY.md): its evdev device, \"auto\" for\n"
-		"             pb2-identify, read on CPU 0 at SCHED_OTHER\n"
+		"             the one -b names, read on CPU 0 at SCHED_OTHER\n"
+		"  -b NAME    the identify key's evdev device: pb2-identify (KEY_PROG1, PocketBeagle 2 USER,\n"
+		"             the default) or tps65219-pwrbutton (KEY_POWER, the PMIC's push button: SK-AM62B-P1 SW5)\n"
 		"  -I LED     the LED Identify blinks, a sysfs directory (auto: the device tree's leds/led-3)\n"
 		"  -e FILE    entity description (/etc/milan/entity.conf), the compiled AEM image's\n"
 		"  -g NAME    flexptpd's gPTP status block, a shm_open() name (flexptpd.IFACE), \"none\" for no gPTP\n"
@@ -1411,10 +1415,17 @@ static void usage(FILE *to)
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:e:g:d:m:N:C:V:R:L:Q:B:I:F:S:Ansvh")) != -1) {
+	while ((c = getopt(argc, argv, "i:e:g:d:m:N:C:V:R:L:Q:B:b:I:F:S:Ansvh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'B': opt.identify_input = optarg; break;
+		case 'b':
+			opt.identify_source = identify_source_find(optarg);
+			if (opt.identify_source == NULL) {
+				fprintf(stderr, "milan-ctrld: -b %s: pb2-identify or tps65219-pwrbutton\n", optarg);
+				return -1;
+			}
+			break;
 		case 'I': opt.identify_led = optarg; break;
 		case 'e': opt.entity_path = optarg; break;
 		case 'g':
@@ -1457,6 +1468,9 @@ static int parse(int argc, char **argv)
 		case 'h': usage(stdout); exit(0);
 		default: usage(stderr); return -1;
 		}
+	}
+	if (opt.identify_source == NULL) {
+		opt.identify_source = identify_source_find("pb2-identify");
 	}
 	return optind == argc ? 0 : -1;
 }
@@ -1520,7 +1534,7 @@ int main(int argc, char **argv)
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGUSR1, &sa, NULL);
 
-	if (opt.identify_input && identify_start(opt.identify_input, opt.identify_led) != 0) {
+	if (opt.identify_input && identify_start(opt.identify_input, opt.identify_source, opt.identify_led) != 0) {
 		say(LOG_ERR, "identify worker: %s", strerror(errno));
 		stop_requested = 1;
 	}

@@ -123,6 +123,31 @@ Restoration errors are logged and retried while running.
 
 SIGKILL/power loss cannot execute cleanup; power-cycle boot restores the device-tree defaults.
 
+## SK-AM62B-P1: SW5 and LD11
+
+`milan-ctrld -b NAME` picks the identify key by its evdev device name; the key code follows from the name.
+
+| `-b` | Key | Board |
+|---|---|---|
+| `pb2-identify` (default) | `KEY_PROG1` | PocketBeagle 2 USER button, gpio-keys in the Ethernet Cap tree |
+| `tps65219-pwrbutton` | `KEY_POWER` | the TPS65219 PMIC's push button: SW5 on the SK-AM62B-P1 |
+
+`milan-bridge.sh` passes `AVB_IDENTIFY_BUTTON` from `/etc/avb/avb.env`; the SK image's post-build sets it to `tps65219-pwrbutton`.
+
+Any other name is refused at start.
+
+On the SK-AM62B-P1 (design files SPRM860, PROC142B), SW5 reaches only the TPS6521904's EN/PB/VSENSE pin (U14 pin 25, net `PMIC_PBN`, configured as push button).
+
+Linux sees it through the PMIC's PB_FALLING/PB_RISING_EDGE_DETECT interrupts on nINT, which the board ties to the SoC's EXTINTn (`res/tdm8-sk/k3-am625-sk-usb.dts`).
+
+The PMIC deglitches each edge for 59 to 137 ms (`tPB_INT_DEGL`, TPS65219 datasheet SLVSGA0D), before the reader's own 50 ms.
+
+**Holding SW5 for 7.2 to 8.8 s powers the board off** (`tPB_OFF`, not configurable). A short press is all Identify needs.
+
+The LED is LD11, "User Test LED 2", TCA6424 line 23 (`IO_EXP_TEST_LED`, SPRUJ40F Table 2-26), labelled `kl:identify` at `/leds/led-3` as on the PocketBeagle 2.
+
+LD1 on GPIO1_49 keeps mainline's heartbeat.
+
 ## Host checks
 
 Use a freshly fetched firmware tree with every patch in `patches/milan-fpga` applied (0014 for IDENTIFY_NOTIFICATION);
