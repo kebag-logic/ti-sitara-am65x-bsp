@@ -202,8 +202,12 @@ def main():
     assert files["functions/ncm.usb0/ifname"] == "usb0"
     assert files["functions/ncm.usb0/bulk_mbps"] == "50"
     ops = (args.out / "operations.log").read_text().splitlines()
-    _, minor, patch = (int(v) for v in (bsp_root / "VERSION").read_text().split("."))
-    expected = f"0x{minor:02}{patch:02}" if max(minor, patch) <= 99 else "0x0000"
+    # docs/versioning.md: 0xMMPP below 4.0.0, 0xAMPP from 4.0.0; a release candidate -rcN packs as its release
+    major, minor, patch = (int(v) for v in (bsp_root / "VERSION").read_text().strip().split("-rc")[0].split("."))
+    if major < 4:
+        expected = f"0x{minor:02}{patch:02}" if max(minor, patch) <= 99 else "0x0000"
+    else:
+        expected = f"0x{major}{minor}{patch:02}" if major <= 9 and minor <= 9 and patch <= 99 else "0x0000"
     assert files["bcdDevice"] == expected
     assert f"bcdDevice before UDC bind: {expected}" in ops
     assert files["UDC"] == "fixture-udc"
