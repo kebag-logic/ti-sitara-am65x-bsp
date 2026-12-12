@@ -135,7 +135,10 @@ fi
 
 cd "$TFA_PATH" || exit 1
 #Prepare the A53 to be woken-up
-make CROSS_COMPILE=$CC64 ARCH=aarch64 PLAT=k3 SPD=opteed TARGET_BOARD=$TFA_BOARD EARLY_CONSOLE=1 LOG_LEVEL=50
+# No EARLY_CONSOLE=1: since v2.14 it makes bl31_main call
+# plat_setup_early_console(), which the TI K3 port does not define, and the
+# link fails. K3 registers its UART in early platform setup anyway.
+make CROSS_COMPILE=$CC64 ARCH=aarch64 PLAT=k3 SPD=opteed TARGET_BOARD=$TFA_BOARD LOG_LEVEL=50
 
 # U-Boot's vendored pylibfdt does not build with SWIG >= 4.3 (Arch ships 4.5.x),
 # and binman needs it to assemble tiboot3.bin / tispl.bin. Idempotent no-op once
