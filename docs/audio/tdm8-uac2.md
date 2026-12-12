@@ -715,8 +715,10 @@ Once TDM8 works, its eight channels can feed PipeWire/`module-avb` instead of, o
 ## 11. iPhone and iPad (USB profile)
 
 `tdm8-uac2.sh` builds the same descriptors for every host unless the owner
-selects a USB profile. On the USB-to-Milan bridge the setting goes in
-`/data/etc/avb/local.env`, which `uac2-milan.env` reads last, and takes effect
+selects a USB profile.
+
+On the USB-to-Milan bridge the setting goes in
+`/data/etc/avb/local.env`, which `uac2-milan.env` reads last. It takes effect
 at the next boot (or the next `gadget-up`):
 
 ```sh
@@ -737,7 +739,9 @@ warns and builds the default descriptors. An owner setting wins over the
 profile (`TDM8_OUT_CHMASK=` in `local.env` turns the mask off again).
 
 With the profile, host-to-board channels 1 and 2 are named by their location
-(front left, front right) and channels 3-32 keep their names, "AVB Out 03" to
+(front left, front right).
+
+Channels 3-32 keep their names, "AVB Out 03" to
 "AVB Out 32" ([usb-names.md](../usb-names.md)): f_uac2 takes names only for
 the channels without a location.
 
@@ -751,5 +755,7 @@ Bisection knobs, valid with or without a profile:
 | `TDM8_SELF_POWERED` | `no` | `yes` sets the self-powered bit, for a board with its own supply |
 
 Apart from the stream, terminal and channel names ([usb-names.md](../usb-names.md)),
-the default profile's descriptors are those of v4.0.1. The `ios` profile
+the default profile's descriptors are those of v4.0.1.
+
+The `ios` profile
 has not yet been run against Windows, Linux or macOS hosts.
