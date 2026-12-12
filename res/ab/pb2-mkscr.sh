@@ -18,12 +18,16 @@
 # build-tdm8-uac2-pb2.sh abcard and res/ab/test-pb2-bootchooser.sh both make
 # their boot.scr here, so the sandbox sources the same format the board does.
 #
-# Usage: pb2-mkscr.sh <mkimage> <boot.cmd> <boot.scr>
+# The SK-AM62B-P1's U-Boot is built from the same tree with the same image
+# settings (build-tdm8-uac2-sk.sh bootdir): it names itself in [description].
+#
+# Usage: pb2-mkscr.sh <mkimage> <boot.cmd> <boot.scr> [description]
 set -e
 
-MKIMAGE=${1:?usage: $0 <mkimage> <boot.cmd> <boot.scr>}
-CMD=${2:?usage: $0 <mkimage> <boot.cmd> <boot.scr>}
-OUT=${3:?usage: $0 <mkimage> <boot.cmd> <boot.scr>}
+MKIMAGE=${1:?usage: $0 <mkimage> <boot.cmd> <boot.scr> [description]}
+CMD=${2:?usage: $0 <mkimage> <boot.cmd> <boot.scr> [description]}
+OUT=${3:?usage: $0 <mkimage> <boot.cmd> <boot.scr> [description]}
+DESC=${4:-PB2 A/B bootchooser}
 
 # mkimage compiles the .its with "dtc" from PATH: the U-Boot build's own when
 # the host has none
@@ -40,12 +44,12 @@ cat > "$W/boot.its" <<EOF
 /dts-v1/;
 
 / {
-	description = "PB2 A/B bootchooser";
+	description = "$DESC";
 	#address-cells = <1>;
 
 	images {
 		bootchooser {
-			description = "PB2 A/B bootchooser";
+			description = "$DESC";
 			data = /incbin/("$W/boot.cmd");
 			type = "script";
 			compression = "none";
@@ -60,7 +64,7 @@ cat > "$W/boot.its" <<EOF
 		default = "conf-1";
 
 		conf-1 {
-			description = "PB2 A/B bootchooser";
+			description = "$DESC";
 			script = "bootchooser";
 		};
 	};
