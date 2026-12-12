@@ -13,6 +13,15 @@
 #   /etc/rauc/system.conf  compatible: an SK bundle never installs on a PB2,
 #                          nor a PB2 bundle on an SK
 #
+# and adds the headphone jack, which the PocketBeagle 2 does not have
+# (docs/integrator/bring-up-sk-am62b.md):
+#
+#   /etc/avb/avb.env       AVB_JACK_PCM, the codec's playback PCM, and
+#                          AVB_JACK_SETUP, its mixer set once (sk-jack-mixer.sh)
+#   /etc/avb/uac2-milan.env  TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2: the SK model's
+#                          cluster names have the jack's two after the 32
+#                          inputs', which no USB channel takes
+#
 # The kernel modules default to the SK kernel's staging directory,
 # .kstage-tdm8-sk (build-tdm8-uac2-sk.sh build). KL_MODDIR=none skips them.
 set -e
@@ -31,5 +40,17 @@ set_key() {
 	echo "post-build: /$1 $2=$3"
 }
 
+# <file> <key> <value>: a key the PocketBeagle 2's file does not have, appended
+add_key() {
+	[ -f "$TARGET_DIR/$1" ] || { echo "post-build: no /$1" >&2; exit 1; }
+	if ! grep -q "^$2=" "$TARGET_DIR/$1"; then
+		printf '%s=%s\n' "$2" "$3" >> "$TARGET_DIR/$1"
+	fi
+	set_key "$@"
+}
+
 set_key etc/avb/avb.env AVB_IDENTIFY_BUTTON tps65219-pwrbutton
 set_key etc/rauc/system.conf compatible sk-am62b-p1-am62x
+add_key etc/avb/avb.env AVB_JACK_PCM hw:CARD=AM62xSKEVM,DEV=0
+add_key etc/avb/avb.env AVB_JACK_SETUP /usr/sbin/sk-jack-mixer.sh
+add_key etc/avb/uac2-milan.env TDM8_CHANNEL_NAMES_EXTRA_INPUTS 2

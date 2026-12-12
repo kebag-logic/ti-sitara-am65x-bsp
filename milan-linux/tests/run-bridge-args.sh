@@ -88,4 +88,20 @@ bridge stop
 line=$(grep '^milan-ctrld ' "$TMP/log")
 check "no version file: -F empty, the generated firmware_version" " [-F] [] " "$line"
 check "no TDM8_SERIAL: -S empty, the generated serial_number" " [-S] [] " "$line"
+line=$(grep '^milan-mediad ' "$TMP/log")
+case "$line" in
+*"[-j]"*) echo "FAIL no AVB_JACK_PCM: milan-mediad has no jack: $line"; fail=1 ;;
+*) echo "PASS no AVB_JACK_PCM: milan-mediad has no jack" ;;
+esac
+
+# the SK-AM62B-P1's headphone jack: its PCM and queue to milan-mediad, its mixer set once before
+: > "$TMP/log"
+printf '#!/bin/sh\necho set >> "%s"\n' "$TMP/setup.log" > "$TMP/bin/jack-setup"
+chmod +x "$TMP/bin/jack-setup"
+printf 'AVB_JACK_PCM=hw:CARD=AM62xSKEVM,DEV=0\nAVB_JACK_SETUP=%s\n' "$TMP/bin/jack-setup" >> "$TMP/avb.env"
+bridge start
+bridge stop
+line=$(grep '^milan-mediad ' "$TMP/log")
+check "AVB_JACK_PCM: milan-mediad plays the jack on it" " [-j] [hw:CARD=AM62xSKEVM,DEV=0] [-q] [4000000] " "$line"
+check "AVB_JACK_SETUP: run once, before milan-mediad" "set" "$(cat "$TMP/setup.log" 2>/dev/null)"
 exit "$fail"

@@ -92,6 +92,7 @@ BR2_PACKAGE_HTOP=y
 # The USB-to-Milan bridge (README.pb2-tsn.md, path A): milan-ctrld, the Milan
 # control plane, built from milan-linux/ and milan-fpga at milan-fpga.pin
 BR2_PACKAGE_MILAN_BRIDGE=y
+BR2_PACKAGE_MILAN_BRIDGE_PROFILE="config/sk-am62b"
 # The PocketBeagle 2's size, which the A/B card's slots are made for
 # (AB_SLOT_MB), although the SK has 2 GB of DDR.
 BR2_TARGET_ROOTFS_EXT2=y

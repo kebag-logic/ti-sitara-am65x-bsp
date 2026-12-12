@@ -13,7 +13,10 @@
 #                 AAF talkers (AVB_TALKER_CHANNELS) and the CRF talker on
 #                 AVB_RT_CPU, the AAF listeners (AVB_LISTENER_CHANNELS) and the
 #                 CRF input on AVB_RX_CPU, the playout to the host on
-#                 AVB_PLAYOUT_CPU, SCHED_FIFO near AVB_MEDIAD_PRIO
+#                 AVB_PLAYOUT_CPU, SCHED_FIFO near AVB_MEDIAD_PRIO; with
+#                 AVB_JACK_PCM, a headphone jack's playout too (the
+#                 SK-AM62B-P1's codec, docs/integrator/bring-up-sk-am62b.md),
+#                 after AVB_JACK_SETUP has set its mixer once
 #
 # AVB_SRP_DOMAIN=none runs milan-ctrld with -n, for a direct link to a peer
 # without SRP: a settled listener does not wait for a talker registration that
@@ -92,6 +95,14 @@ RUN=${AVB_RUN_DIR:-/run/avb}
 # the board's cgroup helper (avb-cgroup.sh on the PocketBeagle 2): the daemons
 # start outside a login's cgroup, wherever start was typed
 CGROUP_HELPER=${AVB_CGROUP_HELPER:-}
+
+# The SK-AM62B-P1's headphone jack (milan-mediad -j): its playback PCM, empty
+# for none, as on the PocketBeagle 2; the frames its playout keeps queued in the
+# codec; and what sets the codec's mixer once before milan-mediad opens it
+# (nothing touches the mixer at run time)
+JACK_PCM=${AVB_JACK_PCM:-}
+JACK_QUEUE=${AVB_JACK_QUEUE_NS:-4000000}
+JACK_SETUP=${AVB_JACK_SETUP:-}
 
 # milan-ctrld's datapath block (datapath.h MILAN_DP_NAME), which milan-mediad
 # waits for
@@ -217,6 +228,13 @@ start() {
 	if [ -n "$XSK" ]; then
 		xsk="-x $XSK"
 	fi
+	jack=
+	if [ -n "$JACK_PCM" ]; then
+		if [ -n "$JACK_SETUP" ] && ! "$JACK_SETUP"; then
+			echo "milan-bridge: $JACK_SETUP failed: the jack may stay silent" >&2
+		fi
+		jack="-j $JACK_PCM -q $JACK_QUEUE"
+	fi
 	daemon milan-mediad \
 		-i "$IF" \
 		$xsk \
@@ -236,6 +254,7 @@ start() {
 		-a "$CPU" \
 		-b "$RXCPU" \
 		-A "$PLAYCPU" \
+		$jack \
 		-s || return 1
 
 	# both have had their first second; without milan-ctrld, a milan-mediad
