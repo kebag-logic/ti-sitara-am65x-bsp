@@ -31,6 +31,7 @@
 #define PRIME_WAIT_NS 20000000          // a start waits this long for the first frames
 #define RESTART_LATE_NS 50000000        // no stream active: this far behind its slots, skip to the current one
 #define RESTART_EARLY_NS 50000000       // this far ahead too: the time base jumped back
+#define STEP_NS 1000000                 // gPTP time ran this far ahead of the monotonic clock between wakes: it stepped forward
 #define MAX_CHANNELS 64u
 #define MAX_FRAMES 64u
 #define MAX_PDUS (MILAN_MEDIA_MAX_AAF + 1u)
@@ -405,6 +406,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 	long pitch = 1000000;
 	int64_t pace_mark = 0;          // when the last slot's PDUs could go, on the monotonic clock
 	uint64_t skipped = 0;           // slots not sent, owed after a wake too late for them
+	int64_t prev_gptp = 0, prev_mono = 0; // the last wake, on gPTP time and on the monotonic clock
 
 	for (uint64_t k = 0; !atomic_load(&tk->stop); ++k, f += MEDIA_CLOCK_SLOT_FRAMES) {
 		// the slot's time on the media clock; a new epoch of it is a media clock
@@ -427,8 +429,17 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		int64_t ahead = gptp_sleep_until(c->clk, t - c->lead_ns);
 		// the sleep never ends before its time, but when gPTP time went back
 		// past the whole wait: a step, as above
-		int64_t woke = gptp_now(c->clk) - (t - c->lead_ns);
-		if (ahead > RESTART_EARLY_NS || woke < 0) {
+		int64_t now_gptp = gptp_now(c->clk), now_mono = milan_mono_ns();
+		int64_t woke = now_gptp - (t - c->lead_ns);
+		// A late wake is the talker's (stopped or not scheduled: both clocks
+		// moved, the skip below) or a forward step of gPTP time (it moved
+		// further than the monotonic clock, beyond any rate difference): a
+		// jump of the time base, as a step back is
+		int64_t mono_adv = now_mono - prev_mono;
+		bool stepped = prev_mono != 0 && (now_gptp - prev_gptp) - mono_adv > STEP_NS + mono_adv / 1000;
+		prev_gptp = now_gptp;
+		prev_mono = now_mono;
+		if (ahead > RESTART_EARLY_NS || woke < 0 || stepped) {
 			// An epoch change already marked this slot's restart. Otherwise
 			// mark the discontinuity here; each output counts it only when
 			// its next PDU is successfully sent (including the CRF output).
@@ -623,7 +634,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		// overshoots its time by does not add up and eat the pace (a
 		// spin's overshoot on a VM was 1.2 us, all of a pace of 10 Gb/s)
 		int64_t pace = atomic_load_explicit(&tk->pace_ns, memory_order_relaxed);
-		int64_t now_mono = milan_mono_ns();
+		now_mono = milan_mono_ns();
 		if (pace > 0 && pace_mark != 0 && now_mono < pace_mark + SLOT_NS - pace) {
 			int64_t earliest = pace_mark + SLOT_NS - pace;
 			while (milan_mono_ns() < earliest) {

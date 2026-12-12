@@ -56,7 +56,7 @@ long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsig
 	for (unsigned j = 0; j < frames; ++j) {
 		int64_t g = f + (int64_t)j;
 		// taken, or about to be; or too far ahead for the ring
-		if (g < next + (int64_t)p->cfg.guard_frames || g >= next + (int64_t)p->ring_frames) {
+		if (g < next + (int64_t)playout_guard(&p->cfg) || g >= next + (int64_t)p->ring_frames) {
 			continue;
 		}
 		memcpy(&p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch + off], &samples[(size_t)j * stride],
@@ -65,7 +65,7 @@ long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsig
 	}
 	atomic_thread_fence(memory_order_seq_cst);
 	int64_t after = atomic_load_explicit(&p->next, memory_order_seq_cst);
-	for (int64_t g = f > next + (int64_t)p->cfg.guard_frames ? f : next + (int64_t)p->cfg.guard_frames;
+	for (int64_t g = f > next + (int64_t)playout_guard(&p->cfg) ? f : next + (int64_t)playout_guard(&p->cfg);
 	     g < after && g < f + (int64_t)frames; ++g) {
 		memset(&p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch + off], 0, sizeof(int32_t) * n);
 		written--;
@@ -96,7 +96,7 @@ long playout_write_record(struct playout *p, unsigned path, int64_t f, const str
 
 	for (unsigned j = 0; j < frames; ++j) {
 		int64_t g = f + (int64_t)j;
-		if (g < next + (int64_t)p->cfg.guard_frames) {
+		if (g < next + (int64_t)playout_guard(&p->cfg)) {
 			late++;
 			continue;
 		}
@@ -128,7 +128,7 @@ long playout_write_record(struct playout *p, unsigned path, int64_t f, const str
 	// are cleared so that nothing stale comes round with the ring
 	atomic_thread_fence(memory_order_seq_cst);
 	int64_t after = atomic_load_explicit(&p->next, memory_order_seq_cst);
-	for (int64_t g = f > next + (int64_t)p->cfg.guard_frames ? f : next + (int64_t)p->cfg.guard_frames;
+	for (int64_t g = f > next + (int64_t)playout_guard(&p->cfg) ? f : next + (int64_t)playout_guard(&p->cfg);
 	     g < after && g < f + (int64_t)frames; ++g) {
 		int32_t *cell = &p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch];
 		for (unsigned r = 0; r < n_routes; ++r)
@@ -420,12 +420,12 @@ int playout_start(struct playout *p, const struct playout_cfg *cfg)
 	// at its presentation time; what the gadget holds (its IN requests and the
 	// queue) is a constant latency after it, the same at every placement
 	p->cfg.post_ns = cfg->in_flight_ns + cfg->queue_ns;
-	if (p->cfg.guard_frames < PLAYOUT_GUARD_MIN) {
+	if (playout_guard(&p->cfg) < PLAYOUT_GUARD_MIN) {
 		return EINVAL;
 	}
 	// the frames that may be written ahead of the writer: what may arrive
 	// ahead_ns early, what it keeps queued, the guard, and room
-	int64_t need = (cfg->ahead_ns + cfg->queue_ns + cfg->in_flight_ns) * 48 / 1000000 + 2 * (int64_t)p->cfg.guard_frames + 64;
+	int64_t need = (cfg->ahead_ns + cfg->queue_ns + cfg->in_flight_ns) * 48 / 1000000 + 2 * (int64_t)playout_guard(&p->cfg) + 64;
 	p->ring_frames = PLAYOUT_MIN_RING;
 	while ((int64_t)p->ring_frames < need && p->ring_frames < (1u << 20)) {
 		p->ring_frames <<= 1;
