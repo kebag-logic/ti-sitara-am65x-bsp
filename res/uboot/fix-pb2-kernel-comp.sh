@@ -48,14 +48,18 @@
 #
 # Only u-boot.img changes; tiboot3.bin and tispl.bin are untouched.
 #
-# Idempotent.  Usage: fix-pb2-kernel-comp.sh [<u-boot-src>]  (default: ../../u-boot-pb)
+# Idempotent.  Usage: fix-pb2-kernel-comp.sh [<u-boot-src> [<board.env>]]
+# (defaults: ../../u-boot-pb, its pocketbeagle2.env). build.sh SK passes
+# u-boot-official and board/ti/am62x/am62x.env: mainline am62x_evm does not
+# set them either, and the SK-AM62B-P1's 2 GB fit the same addresses (its
+# reserved carveouts start at 0x9ca00000).
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 UB=${1:-$(cd "$HERE/../.." && pwd)/u-boot-pb}
-E="$UB/board/beagle/pocketbeagle2/pocketbeagle2.env"
+E="${2:-$UB/board/beagle/pocketbeagle2/pocketbeagle2.env}"
 
 [ -f "$UB/Makefile" ] || { echo "not a U-Boot tree: $UB" >&2; exit 1; }
-[ -f "$E" ] || { echo "no $E - not a PocketBeagle 2 U-Boot tree" >&2; exit 1; }
+[ -f "$E" ] || { echo "no board env $E in $UB" >&2; exit 1; }
 
 if grep -q '^kernel_comp_addr_r=' "$E"; then
 	echo "kernel_comp: already set in $(basename "$E")"
