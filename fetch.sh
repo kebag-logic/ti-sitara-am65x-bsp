@@ -22,6 +22,7 @@ UBOOT_TAG=v2026.04
 UBOOT_PB_REPO=https://openbeagle.org/beagleboard/u-boot.git
 UBOOT_PB_BRANCH=v2025.04-rc4-pocketbeagle2
 TFA_REPO=https://review.trustedfirmware.org/TF-A/trusted-firmware-a.git
+TFA_TAG=v2.16.0     # the K3 bl31 build.sh makes is checked against this release
 K3_IMG_GEN_REPO=https://git.ti.com/git/k3-image-gen/k3-image-gen.git
 SNAGBOOT_REPO=https://github.com/bootlin/snagboot.git
 
@@ -59,7 +60,7 @@ clone "$OPTEE_PATH" "$OPTEE_REPO"
 clone "$UBOOT_PATH" --depth 1 -b "$UBOOT_TAG" "$UBOOT_REPO"
 # PocketBeagle 2's U-Boot: BeagleBoard's fork, not in mainline at this tag.
 clone "$UBOOT_PB_PATH" -b "$UBOOT_PB_BRANCH" "$UBOOT_PB_REPO"
-clone "$TFA_PATH" "$TFA_REPO"
+clone "$TFA_PATH" -b "$TFA_TAG" "$TFA_REPO"
 clone "$K3_IMG_GEN_PATH" "$K3_IMG_GEN_REPO"
 clone "$SNAGBOOT_PATH" "$SNAGBOOT_REPO"
 # Buildroot at the pinned revision (buildroot.pin), not a branch head: the
