@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc4 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc3.
+VERSION reads 4.0.2-rc5 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc4.
 
+- Build safety, no change to what the boards run. `build.sh` stops at the first failing command and builds each board's loaders in the tree it builds from.
+
+  The root file system build stops on missing or stale staged kernel modules; `KL_MODDIR_OPTIONAL=1` turns that into a warning.
 - The SK-AM62B-P1 runs the PocketBeagle 2's kernel, image and RAUC bundle on an A/B card. Its own files are picked at boot from the device tree.
 - USB loopback on every board: the computer's input has 34 channels.
 
