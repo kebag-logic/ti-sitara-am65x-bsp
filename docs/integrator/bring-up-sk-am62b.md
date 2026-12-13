@@ -117,7 +117,9 @@ The tree leaves them as mainline does, and their state at power-on is not known 
 
 ### A board that ran an earlier image of this branch
 
-The jack changes the entity model, so the model ID changes (`0x024B4C4250420202` to `0x024B4C534B000101` for the jack output, then to `0x024B4C534B000102` with "Jack In"). The journal in `/var/lib/milan` is named after the model ID, so the new model starts a new one.
+The jack changes the entity model, so the model ID changes (`0x024B4C4250420202` to `0x024B4C534B000101` for the jack output, then to `0x024B4C534B000102` with "Jack In").
+
+The journal in `/var/lib/milan` is named after the model ID, so the new model starts a new one.
 
 `milan-ctrld` refuses to start when it finds the old model's journal for the same entity, as it would refuse an unknown predecessor.
 
@@ -139,7 +141,9 @@ Tested on a host, with no codec:
 
 ## The jack input
 
-The SK image captures the jack's microphone as one AUDIO_CLUSTER of its STREAM_PORT_OUTPUT 3, "Jack In" (descriptor 66, cluster 8 of the port, after "AVB Out 25" to "AVB Out 32").
+The SK image captures the jack's microphone as one AUDIO_CLUSTER of its STREAM_PORT_OUTPUT 3, "Jack In".
+
+It is descriptor 66, cluster 8 of the port, after "AVB Out 25" to "AVB Out 32".
 
 A controller sends it in any channel of STREAM_OUTPUT 3's stream. The jack outputs, "Jack Out L" and "Jack Out R", stay as above.
 
