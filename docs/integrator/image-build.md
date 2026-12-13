@@ -50,7 +50,7 @@ See the [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig) f
 
 The kernel command line isolates CPUs 1 to 3.
 
-See `PB2_ETHCAP_APPEND` in [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L148).
+See `PB2_ETHCAP_APPEND` in [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L144).
 
 ## Boot path and A/B slots
 
@@ -79,7 +79,7 @@ See `PB2_ETHCAP_APPEND` in [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.
 | Part | Device | Label | Content | Source |
 |---|---|---|---|---|
 | U-Boot environment | raw, at 512 KiB and 768 KiB | | two redundant copies | [Flashing the SD image](../FLASH.md) |
-| Boot | `mmcblk1p1`, FAT, 300 MiB | `BOOT` | `tiboot3.bin`, `tispl.bin`, `u-boot.img`, `boot.scr` | [`build-sdcard.py`](../../res/sdcard/build-sdcard.py#L139), [`bootdir`](../../build-tdm8-uac2-pb2.sh#L626) |
+| Boot | `mmcblk1p1`, FAT, 300 MiB | `BOOT` | `tiboot3.bin`, `tispl.bin`, `u-boot.img`, `boot.scr` | [`build-sdcard.py`](../../res/sdcard/build-sdcard.py#L139), [`bootdir`](../../build-tdm8-uac2-pb2.sh#L622) |
 | Root slot A | `mmcblk1p2`, ext4, 1.5 GiB | `rootfs.0` | the release's root | [`system.conf`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/rauc/system.conf) |
 | Root slot B | `mmcblk1p3`, ext4, 1.5 GiB | `rootfs.1` | the same root on a new card | [`system.conf`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/rauc/system.conf) |
 | Persistent storage | `mmcblk1p4`, ext4, 256 MiB | `data` | empty; identity, SSH host keys and settings after first boot | [Owner provisioning](../owner-provisioning.md) |
@@ -104,9 +104,9 @@ Prefer keys in `/data/etc/ssh/authorized_keys`: they survive updates.
 
 | Item | Value | Source |
 |---|---|---|
-| Bundle command | `rauc bundle --cert --key` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L950) |
-| Default certificate | `res/rauc/rauc-dev.cert.pem` | [`RAUC_CERT`](../../build-tdm8-uac2-pb2.sh#L579) |
-| Default key | `res/rauc/rauc-dev.key.pem`, not in the repository | [`RAUC_KEY`](../../build-tdm8-uac2-pb2.sh#L579) |
+| Bundle command | `rauc bundle --cert --key` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L946) |
+| Default certificate | `res/rauc/rauc-dev.cert.pem` | [`RAUC_CERT`](../../build-tdm8-uac2-pb2.sh#L575) |
+| Default key | `res/rauc/rauc-dev.key.pem`, not in the repository | [`RAUC_KEY`](../../build-tdm8-uac2-pb2.sh#L575) |
 | Board keyring | `/etc/rauc/keyring.pem` | [`system.conf`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/rauc/system.conf) |
 | No RTC on the board | the signing time is used for validity | [`use-bundle-signing-time`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/rauc/system.conf) |
 
@@ -119,7 +119,7 @@ Then ship the matching `keyring.pem` in the overlay.
 | Step | Result | Source |
 |---|---|---|
 | `VERSION` holds `MAJOR.MINOR.PATCH` | for example `4.0.0` | [`VERSION`](../../VERSION), [Versioning](../versioning.md) |
-| `tools/version.py stamp` | writes `VERSION_ID` into `/etc/os-release` | [`version.py`](../../tools/version.py#L48), [`post-build.sh`](../../br2-external/board/bb-pocketbeagle2/post-build.sh#L107) |
+| `tools/version.py stamp` | writes `VERSION_ID` into `/etc/os-release` | [`version.py`](../../tools/version.py#L48), [`post-build.sh`](../../br2-external/board/bb-pocketbeagle2/post-build.sh#L108) |
 | `usb-bcd-device` | packs 3.x as `0xMMPP` (MINOR, PATCH) and 4.x as `0xAMPP` (MAJOR, MINOR, PATCH) | [`usb-bcd-device`](../../br2-external/board/common/rootfs-overlay/usr/sbin/usb-bcd-device) |
 | The gadget script | writes it to `bcdDevice` | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L258) |
 | Hosts see | `0x4000` for 4.0.0, `0x9642` for 3.96.42 | [Versioning: USB device revision](../versioning.md#usb-device-revision) |
