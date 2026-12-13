@@ -6,8 +6,12 @@ VERSION reads 4.0.2-rc6 for board tests: not a release, no tag. Hosts see USB de
 
 - Build reproducibility. The PocketBeagle 2 and SK loaders that `build.sh` makes are the same bytes for one commit, from fresh source trees; the card loaders stay the pinned ones.
 
-  A rerun of the root file system build on the same tree changes nothing. The MYIR kernel's version string carries the commit date and a fixed build user and host.
-- Build safety, no change to what the boards run. `build.sh` stops at the first failing command and builds each board's loaders in the tree it builds from.
+  A rerun of the root file system build on the same tree changes nothing; it removes only the kernel modules it installed.
+
+  The MYIR kernel's version string carries the commit date and a fixed build user and host.
+
+  Every build takes the commit date from `tools/version.py epoch`; the kernels' version strings give it in UTC. Without git metadata a build carries the build time instead of failing.
+- Build safety, no change to what the boards run. `build.sh` stops at the first failing command.
 
   The root file system build stops on missing or stale staged kernel modules; `KL_MODDIR_OPTIONAL=1` turns that into a warning.
 - The SK-AM62B-P1 runs the PocketBeagle 2's kernel, image and RAUC bundle on an A/B card. Its own files are picked at boot from the device tree.

@@ -25,7 +25,7 @@ The USB `bcdDevice` field carries the version as four BCD digits (USB 2.0, 9.6.1
 | MAJOR below 4 | MINOR and PATCH, two digits each: `0xMMPP` | 3.96.42 gives `0x9642` | MINOR or PATCH above 99 |
 | MAJOR 4 to 9 | MAJOR, one-digit MINOR, two-digit PATCH: `0xAMPP` | 4.0.0 gives `0x4000`, 4.0.1 `0x4001`, 4.1.0 `0x4100` | MAJOR above 9, MINOR above 9, PATCH above 99 |
 
-[`tools/version.py`](../tools/version.py#L18) refuses a 4.x VERSION that the rule cannot pack, so no such image is built. At boot, [`usb-bcd-device`](../br2-external/board/common/rootfs-overlay/usr/sbin/usb-bcd-device) packs `VERSION_ID`; anything it cannot pack gives `0x0000` and a diagnostic. [`test-bcd-device.sh`](../validation/usb-ncm/test-bcd-device.sh) covers both ranges.
+[`tools/version.py`](../tools/version.py#L25) refuses a 4.x VERSION that the rule cannot pack, so no such image is built. At boot, [`usb-bcd-device`](../br2-external/board/common/rootfs-overlay/usr/sbin/usb-bcd-device) packs `VERSION_ID`; anything it cannot pack gives `0x0000` and a diagnostic. [`test-bcd-device.sh`](../validation/usb-ncm/test-bcd-device.sh) covers both ranges.
 
 The 4.x packing never reuses a 3.x value that shipped: every 3.x release had MINOR 96, so its revisions start with `0x96`.
 

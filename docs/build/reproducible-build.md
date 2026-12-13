@@ -20,9 +20,9 @@ This page tells you what the tag fixes, what your build host still supplies, and
 | Buildroot | `BUILDROOT_REV` on branch `2026.08.x`; the build refuses any other revision or local changes | [`buildroot.pin`](../../buildroot.pin), [`external.mk`](../../br2-external/external.mk#L20) |
 | gPTP daemon | the fork revision in `flexptp.pin` | [`flexptp.pin`](../../br2-external/package/flexptp-gptp/flexptp.pin) |
 | milan-fpga sources | `milan-fpga.pin`, sha256 checked | [`milan-fpga.pin`](../../milan-linux/milan-fpga.pin) |
-| Kernel | the `linux` gitlink; the `v7.1` tag that the `fetch` phase clones into an empty `linux/` gives the same bytes | [`.gitmodules`](../../.gitmodules), [`KVER`](../../build-tdm8-uac2-pb2.sh#L73), [the clone](../../build-tdm8-uac2-pb2.sh#L174) |
-| Every build date | `SOURCE_DATE_EPOCH` = the release commit's committer date | [`external.mk`](../../br2-external/external.mk#L31), [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L166), [`build.sh`](../../build.sh) |
-| Build ID | `VERSION` + the commit's 12-digit SHA | [`version.py`](../../tools/version.py#L34) |
+| Kernel | the `linux` gitlink; the `v7.1` tag that the `fetch` phase clones into an empty `linux/` gives the same bytes | [`.gitmodules`](../../.gitmodules), [`KVER`](../../build-tdm8-uac2-pb2.sh#L73), [the clone](../../build-tdm8-uac2-pb2.sh#L164) |
+| Every build date | `SOURCE_DATE_EPOCH` = the release commit's committer date, from `tools/version.py epoch`; the kernel's version string gives it in UTC | [`version.py`](../../tools/version.py), [`build-date.sh`](../../res/build-date.sh), [`external.mk`](../../br2-external/external.mk#L31) |
+| Build ID | `VERSION` + the commit's 12-digit SHA | [`version.py`](../../tools/version.py#L44) |
 | Card loaders | `tiboot3.bin`, `tispl.bin` and `u-boot.img` by sha256 only: they are built outside this tree | [`pb2-loaders.sha256`](../../res/sdcard/pb2-loaders.sha256) |
 
 ## What makes the bytes repeat
@@ -31,18 +31,20 @@ This page tells you what the tag fixes, what your build host still supplies, and
 |---|---|---|
 | `BR2_REPRODUCIBLE=y` | Buildroot's own reproducibility mode: dates, locale, sorted archives | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L5), [Buildroot manual, "Reproducible builds"](https://buildroot.org/downloads/manual/manual.html#reproducible) |
 | Root password as a fixed-salt hash | the password is still `root`; a clear-text value got a random salt on every build | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L14) |
-| `-ffile-prefix-map` on the kernel | the tree's path leaves the debug info that build IDs hash | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L169) |
+| `-ffile-prefix-map` on the kernel | the tree's path leaves the debug info that build IDs hash | [`kernel-build-stamps.sh`](../../res/kernel-build-stamps.sh) |
 | libtool and CMake build RPATHs | no build-directory bytes stay in a binary | [`libtool-no-build-rpath.py`](../../br2-external/board/common/libtool-no-build-rpath.py) |
-| Slot archive | `tar --sort=name --mtime=@SOURCE_DATE_EPOCH`, `gzip -n` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L915) |
-| Factory card | FAT serial, ext4 UUIDs and hash seeds derived from the image name | [`build-sdcard.py`](../../res/sdcard/build-sdcard.py#L131) |
-| Boot script | `bootdir` makes `boot.scr` with Buildroot's `mkimage` and `dtc`, dated by `SOURCE_DATE_EPOCH` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L653) |
-| Bundle squashfs | `mksquashfs` dates the file system `SOURCE_DATE_EPOCH`, clamps every file's date to it and sorts each directory; it refuses `-mkfs-time` or `-all-time` beside `SOURCE_DATE_EPOCH` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L166) |
-| Loader dates | U-Boot, TF-A and OP-TEE take their build date from `SOURCE_DATE_EPOCH` | [`build.sh`](../../build.sh) |
+| Slot archive | `tar --sort=name --mtime=@SOURCE_DATE_EPOCH`, `gzip -n` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L905) |
+| Factory card | FAT serial, ext4 UUIDs and hash seeds derived from the image name | [`build-sdcard.py`](../../res/sdcard/build-sdcard.py#L135) |
+| Boot script | `bootdir` makes `boot.scr` with Buildroot's `mkimage` and `dtc`, dated by `SOURCE_DATE_EPOCH` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L643) |
+| Bundle squashfs | `mksquashfs` dates the file system `SOURCE_DATE_EPOCH`, clamps every file's date to it and sorts each directory; it refuses `-mkfs-time` or `-all-time` beside `SOURCE_DATE_EPOCH` | [`build-date.sh`](../../res/build-date.sh) |
+| Loader dates | U-Boot, TF-A and OP-TEE take their build date from `SOURCE_DATE_EPOCH` | [`build.sh`](../../build.sh), [`build-date.sh`](../../res/build-date.sh) |
 | Loader certificates | binman's TI certificates: the serial from the sha256 of each certificate's configuration, valid 30 days from `SOURCE_DATE_EPOCH` | [`fix-binman-cert-date.sh`](../../res/uboot/fix-binman-cert-date.sh) |
-| Rerun of the root file system | `post-build.sh` leaves `sshd_config` as it is and replaces the kernel modules, so a rerun on the same tree changes nothing | [`post-build.sh`](../../br2-external/board/bb-pocketbeagle2/post-build.sh), [`install-kernel-modules.sh`](../../br2-external/board/common/install-kernel-modules.sh) |
-| MYIR kernel stamps | `build-tdm8-uac2.sh` sets the build user, host and date and `-ffile-prefix-map` as the PocketBeagle 2 script does; no MYIR rebuild has been compared yet | [`build-tdm8-uac2.sh`](../../build-tdm8-uac2.sh) |
+| Rerun of the root file system | `post-build.sh` leaves `sshd_config` as it is and replaces the kernel modules it installed, and no others, so a rerun on the same tree changes nothing | [`post-build.sh`](../../br2-external/board/bb-pocketbeagle2/post-build.sh), [`install-kernel-modules.sh`](../../br2-external/board/common/install-kernel-modules.sh) |
+| MYIR kernel stamps | `build-tdm8-uac2.sh` sets the same build user, host, date and `-ffile-prefix-map` as the PocketBeagle 2 script | [`kernel-build-stamps.sh`](../../res/kernel-build-stamps.sh) |
 
 Two consequences show on the board. Every file carries the commit date. Every card of one release carries the same file system UUIDs. Nothing on the board reads either: `fstab` names `/dev/mmcblk1pN`.
+
+No two MYIR builds have been compared yet: the MYIR row says what is set, not what was measured.
 
 ## What the tag does not pin
 
@@ -56,6 +58,7 @@ Two consequences show on the board. Every file carries the commit date. Every ca
 | OpenSSL below 3.4 | the loader certificates take their dates from `openssl req -not_before`, new in 3.4; without it they carry the build time | build the loaders with OpenSSL 3.4 or later; `build.sh` says so at its end |
 | PB2 loader sources | `fetch.sh` clones u-boot-pb, optee_os and ti-linux-firmware at branch heads, and `build.sh PB2` checks no commit | check them out at the commits in [`loaders.pin`](../../res/uboot/loaders.pin), which `build.sh SK` requires |
 | `config` with a reachable `BOARD` | `config` reads a live board's kernel configuration when `BOARD` answers ssh | set `BOARD` to an unreachable name |
+| A tree without git metadata | an archive download has no commit date, so every date is the build time; the build scripts say so | build from a clone of the tag |
 | A rebased or merged copy | another commit has another date and SHA, so other bytes | build from the tagged commit, not from a merge commit |
 
 ## Build from the tag
@@ -87,7 +90,7 @@ xz -T8 -2 -k OUT/sd/sdcard-X.Y.Z.img
 
 Two builds of one commit give the same three loaders, for `PB2` and for `SK`, in any directory.
 
-Start from fresh source trees: TF-A and OP-TEE keep the date of a tree's first build, and OP-TEE counts its builds.
+Start from fresh source trees: TF-A and OP-TEE keep the date of a tree's first build, and OP-TEE counts its builds. `build.sh` notes a reused tree at its end.
 
 A PB2 loader rebuild needs a new pin list, after a boot test of the new loaders on a PocketBeagle 2.
 
