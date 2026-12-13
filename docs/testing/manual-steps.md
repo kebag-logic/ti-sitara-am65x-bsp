@@ -2,7 +2,7 @@
 
 Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
 
-Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+Run repository commands from the repository root. Replace [uppercase placeholders](../README.md#placeholders) with your own configuration; recorded observations are not new validation.
 
 Everything build/verify/document is done and committed. The steps below are the only ones that need you at the bench (a card reader, the board, or the boot switch).
 

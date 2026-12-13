@@ -65,17 +65,31 @@ Each guide links back to the pages below. Diagram sources sit in [diagrams](diag
 - [Boot process illustration](assets/bootprocess.png)
 - [AM64 R5 SRAM layout illustration](assets/sram_layout_R5.png)
 
+## Placeholders
+
+Uppercase names in commands stand for values of your own setup; replace them before running a command.
+
+| Placeholder | Stands for |
+|---|---|
+| `TARGET` | an ssh host alias that reaches the board |
+| `JUMP_HOST` | an ssh jump host on the board's network |
+| `ADDRESS` | the board's IPv4 address on the network you reach it through |
+| `CONSOLE_HOST` | the machine the board's serial console USB cable is plugged into |
+| `CAP_ADDRESS` | the PocketBeagle 2 Ethernet Cap's eth0 address |
+| `ETH1_ADDRESS` | the MYIR board's eth1 address |
+| `USB0_ADDRESS` | the board's address on the USB gadget network link usb0 |
+| `BOARD` | the ssh alias the build-tdm8-uac2*.sh scripts read for live-board phases (default pb2 or sk) |
+| `USER1@HOST1` and `USER2@HOST2` | the public keys allowed to log in as root |
+| `NEWDIR` | a directory that does not exist yet, for test receipts |
+| `X.Y.Z` | the release version from the VERSION file |
+
 ## Known gaps
 
 | Area | Gap | What to do |
 |---|---|---|
 | Historical guides | they disagree on kernels, console ports and firmware-update readiness | verify configuration and recovery paths first |
 | AVB guide | it describes unsigned GP artifacts; the silicon guide records signed ones | follow the silicon guide's artifact checks |
-| Buildroot overview | it describes two boards; PocketBeagle 2 configuration also exists | use the PocketBeagle 2 board guide's build sequence |
-| `fetch.sh` | malformed `LINUX_REPO` (a space after `=`); empty `K3_IMG_GEN_PATH`, `LINUX_PATH`, `SNAGBOOT_PATH` | inspect it first, or use the board guides' clone commands |
 | Version claims | kept as historical records; no image rebuilt, no hardware revalidated | treat them as history |
-| Connection names | `TARGET`, `JUMP_HOST`, `CONSOLE_HOST`, `ADDRESS` and similar placeholders | set them locally |
-| Endpoint labels | distinct endpoints get distinct labels: `CAP_ADDRESS`, `ETH1_ADDRESS`, `USB0_ADDRESS` | keep them apart |
 | Tunables tables | values come from each board's tracked `tdm8.env`; address rows name that file | read the file for addresses |
 
 | Illustration | Shows | Status |

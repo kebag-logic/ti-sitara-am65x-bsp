@@ -2,7 +2,7 @@
 
 Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
 
-Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+Run repository commands from the repository root. Replace [uppercase placeholders](../README.md#placeholders) with your own configuration; recorded observations are not new validation.
 
 This extends the [MYIR TDM8/UAC2](tdm8-uac2.md) and [TI SK-AM62B-P1](tdm8-sk-am62b.md) function to PocketBeagle 2.
 

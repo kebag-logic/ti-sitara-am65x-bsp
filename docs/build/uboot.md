@@ -2,7 +2,7 @@
 
 Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
 
-Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+Run repository commands from the repository root. Replace [uppercase placeholders](../README.md#placeholders) with your own configuration; recorded observations are not new validation.
 
 The board's bootloader is **official U-Boot v2026.04** with the MYIR board ported in
 (`u-boot-official/`, branch `myir-myc-am62x-v2026.04`). This replaces the as-shipped

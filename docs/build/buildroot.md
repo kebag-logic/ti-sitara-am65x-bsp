@@ -2,14 +2,14 @@
 
 Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
 
-Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+Run repository commands from the repository root. Replace [uppercase placeholders](../README.md#placeholders) with your own configuration; recorded observations are not new validation.
 
 A Buildroot external tree (`BR2_EXTERNAL`) for the AM62x AVB / TDM8 rootfs. It
 is rootfs-only — the kernel and bootloaders are built by the BSP `build.sh` and
 `build-tdm8-uac2*.sh`, not by Buildroot.
 
-Two boards are supported; they share everything that is not actually
-board-specific.
+It builds two images: the MYIR board's, and one that the PocketBeagle 2 and
+the TI SK-AM62B-P1 both run. They share everything that is not board-specific.
 
 ## Layout
 

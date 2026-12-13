@@ -82,7 +82,7 @@ The system `mke2fs` and `mtools` must come first on `PATH` for the card step.
 
 `bundle` checks the version against `origin/main`, which a clone from GitHub has.
 
-The two Buildroot lines do what [`fetch.sh`](../../fetch.sh) does for Buildroot, without its known gaps (see the [documentation index](../README.md#known-gaps)).
+The two Buildroot lines do what [`fetch.sh`](../../fetch.sh) does for Buildroot.
 
 The [board guide](../audio/tdm8-pb2.md) explains each kernel phase.
 

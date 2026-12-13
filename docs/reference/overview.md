@@ -4,7 +4,7 @@ This page was the original root README, titled “PocketBeagle 2 sources to buil
 
 Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
 
-Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+Run repository commands from the repository root. Replace [uppercase placeholders](../README.md#placeholders) with your own configuration; recorded observations are not new validation.
 
 This is the repository base used to work with the pocketbeagle 2(PB2).
 
