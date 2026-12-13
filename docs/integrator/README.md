@@ -18,6 +18,7 @@ By task:
 | Task | Pages |
 |---|---|
 | Flash and provision a board | [Flashing the SD image](../FLASH.md), [Owner provisioning](../owner-provisioning.md), [Bosphorus bridge](../bosphorus-bridge.md), [USB audio names](../usb-names.md) |
+| Build a release image | `make help` lists one target per build step; [Rebuilding a release from its tag](../build/reproducible-build.md) runs them in order |
 | Set up the build host | [Host prerequisites and source trees](../build/prerequisites.md), [Configuration map](../build/config-map.md) |
 | Build the loaders | [U-Boot build and recovery](../build/uboot.md), [Silicon variants](../boards/silicon.md), [Boot flow](../build/boot-flow.md) |
 | Build the kernel and root | [Kernel installation](../build/install-kernel.md), [Buildroot external tree](../build/buildroot.md), [SD card layout](../build/sd-card.md) |

@@ -130,55 +130,22 @@ net recovers) before it is trusted; nothing risky touches the golden SD first.
 
   OTA flow end-to-end: RAUC bundle → inactive rootfs slot (validated P2b); FWU capsule → inactive firmware bank (built P3, needs HW validation); `bootcount`/bootchooser reverts either on a failed trial boot.
 
-## PocketBeagle 2 (2026-10-08, #27)
+## PocketBeagle 2
 
-The same OS A/B scheme, with these differences:
+The same OS A/B scheme. The [Ethernet Cap guide, section 7](../network/pb2-ethcap.md#7-updates-through-rauc-the-ab-card-27) describes its card, slots, health check, watchdog and bootloader slot.
 
-- **U-Boot:** BeagleBoard's U-Boot fork.
-  - It shipped with `CONFIG_ENV_IS_NOWHERE`. `res/uboot/pb2-ab-env.sh` gives it
-    MYIR's redundant raw environment on the microSD, in the fork's older Kconfig
-    names (`SYS_REDUNDAND_ENVIRONMENT`, `SYS_MMC_ENV_DEV`).
-  - Only U-Boot proper (`u-boot.img`) has it.
+What differs from MYIR in the boot chain:
 
-    The A53 SPL keeps its environment nowhere, as the stock build does.
+- **Environment:** BeagleBoard's U-Boot fork shipped with `CONFIG_ENV_IS_NOWHERE`. `res/uboot/pb2-ab-env.sh` gives it MYIR's redundant raw environment on the microSD, in the fork's older Kconfig names (`SYS_REDUNDAND_ENVIRONMENT`, `SYS_MMC_ENV_DEV`).
 
-    The first A/B card had an SPL that read it from the microSD, and never reached the bootchooser.
-- **Bootchooser:** `res/ab/pb2-boot.cmd.in`, run as `/boot.scr` by bootstd's
-  `script` bootmeth (not by `envboot`, which skips `boot.scr` when BOOTSTD is on).
-  - `/boot.scr` is a FIT script (`res/ab/pb2-mkscr.sh`). The board's U-Boot has
-    FIT_SIGNATURE and no LEGACY_IMAGE_FORMAT, so it turns a plain
-    `mkimage -T script` image away and falls through to "nothing to boot".
-  - It lights all four user LEDs; the script's header lists what each LED
-    pattern says about how far a boot got.
-  - It boots the slot's gzipped `Image.gz` (the board env sets
-    `kernel_comp_addr_r`), the Ethernet Cap device tree, and the `ethcap`
-    label's arguments plus `panic=5`.
-  - It resets after a failed `booti`, so a bad slot burns its attempts on its
-    own: there is no serial console on the cap board.
-- **Card:** a fourth partition, `data` (`/data`), carries what must survive a
-  slot switch. S05growrootfs grows it, not the root slot, to the end of the card.
-- **Bootloader updates:** the boot partition is RAUC's `bootloader.0` slot
-  (`boot-mbr-switch`), in a region twice its size that the card reserves.
-  - RAUC writes the unused half, then moves p1 onto it with one MBR write.
-  - Atomic, but with no fallback: a bootloader that does not boot needs the
-    card reflashed. So bootloader bundles (`bootbundle`) stay separate, and
-    are tested first.
-- **Builders:** `./build-tdm8-uac2-pb2.sh abcard`, `bundle` and `bootbundle`
-  build without root (fakeroot, `mke2fs -d`, mtools).
-- **Bundles:** compatible `pocketbeagle2-am62x`, signed with the same
-  development key.
-- **Health check:** `S99bootgood` marks the slot good only once `flexptpd` and
-  the bridge run.
-- **Watchdog:** the bootchooser starts RTI0 as its last step before `booti`
-  (U-Boot has the driver and `wdt`, but no autostart, and does not pet it).
-  `S04watchdog` then does two things:
-  - it pets RTI0; without that, the board resets within about 90 s;
-  - it reboots a slot that is not healthy 150 s into the boot, unless the
-    other slot has no attempts left.
+  Only U-Boot proper (`u-boot.img`) has it. The A53 SPL keeps its environment nowhere, as the stock build does.
 
-  So a slot that hangs, or never gets healthy, falls back by itself.
+  The first A/B card had an SPL that read it from the microSD, and never reached the bootchooser.
+- **Bootchooser:** `res/ab/pb2-boot.cmd.in`, run as `/boot.scr` by bootstd's `script` bootmeth. `envboot` would skip `boot.scr` when BOOTSTD is on.
 
-See [the Ethernet Cap guide, section 7](../network/pb2-ethcap.md#7-updates-through-rauc-the-ab-card-27).
+  `/boot.scr` is a FIT script (`res/ab/pb2-mkscr.sh`). The board's U-Boot has FIT_SIGNATURE and no LEGACY_IMAGE_FORMAT, so it turns a plain `mkimage -T script` image away and falls through to "nothing to boot".
+- **LEDs:** the script lights all four user LEDs; its header lists what each pattern says about how far a boot got. There is no serial console on the cap board.
+- **Kernel:** the slot's gzipped `Image.gz`, which needs `kernel_comp_addr_r` in the board environment.
 
 ## Recovery cheat-sheet (until P1 lands)
 

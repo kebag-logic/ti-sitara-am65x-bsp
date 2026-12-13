@@ -12,7 +12,7 @@ One external tree, a few pinned sources, one version file.
 | Post-build | [`post-build.sh`](../../br2-external/board/bb-pocketbeagle2/post-build.sh) | modules, executable bits, version stamp |
 | Build script | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L2) | kernel, bootloader, `abcard`, `bundle`, `bootdir` actions |
 
-Release builds use `./build-tdm8-uac2-pb2.sh bundle`. A release rebuilds byte for byte from its tag: see [Rebuilding a release from its tag](../build/reproducible-build.md).
+Release builds run the top-level `Makefile`'s steps; `make help` lists them. [Rebuilding a release from its tag](../build/reproducible-build.md) gives the commands, and a release rebuilds byte for byte from its tag.
 
 See [Versioning](../versioning.md) and [Buildroot external tree](../build/buildroot.md).
 
@@ -121,7 +121,7 @@ Then ship the matching `keyring.pem` in the overlay.
 | `VERSION` holds `MAJOR.MINOR.PATCH` | for example `4.0.0` | [`VERSION`](../../VERSION), [Versioning](../versioning.md) |
 | `tools/version.py stamp` | writes `VERSION_ID` into `/etc/os-release` | [`version.py`](../../tools/version.py#L48), [`post-build.sh`](../../br2-external/board/bb-pocketbeagle2/post-build.sh#L108) |
 | `usb-bcd-device` | packs 3.x as `0xMMPP` (MINOR, PATCH) and 4.x as `0xAMPP` (MAJOR, MINOR, PATCH) | [`usb-bcd-device`](../../br2-external/board/common/rootfs-overlay/usr/sbin/usb-bcd-device) |
-| The gadget script | writes it to `bcdDevice` | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L258) |
+| The gadget script | writes it to `bcdDevice` | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L259) |
 | Hosts see | `0x4000` for 4.0.0, `0x9642` for 3.96.42 | [Versioning: USB device revision](../versioning.md#usb-device-revision) |
 
 A changed `bcdDevice` makes hosts reload the audio configuration. The build refuses a 4.x version the packing cannot hold ([`version.py`](../../tools/version.py#L25)).

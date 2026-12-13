@@ -125,7 +125,7 @@ Installing `setuptools` alone is insufficient. U-Boot binman through v2025.07 ac
 
 The recorded Arch environment used setuptools 84 with Python 3.14; the import failed despite setuptools being installed.
 
-Because `build.sh` lacks `set -e`, the build finished with an empty output directory instead of stopping:
+The `build.sh` of that time had no `set -e`, so the build finished with an empty output directory instead of stopping; it now stops at the first failing command:
 
 ```
 File ".../tools/binman/control.py", line 16, in <module>

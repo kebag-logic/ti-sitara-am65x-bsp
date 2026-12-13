@@ -23,7 +23,7 @@ Most of the port is device tree and configuration.
 | CPSW port used | port 2 (RGMII2); port 1 disabled | port 2 (RGMII2) with PHY 1, as on the cap; port 1 and PHY 0 disabled | [ethcap tree](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts#L230); [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts) |
 | PHY reference clock | not documented here | 25 MHz from an LMK1C1103 buffer | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.1 |
 | PTP clock | CPTS of CPSW3G | the same CPTS, same SoC | [defconfig comment](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L79); [upstream AM62 tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62-main.dtsi#L716) |
-| Bridge audio path | UAC2 USB gadget | UAC2 USB gadget, unchanged | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L256) |
+| Bridge audio path | UAC2 USB gadget | UAC2 USB gadget, unchanged | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L257) |
 | On-board audio | none | TLV320AIC3106 codec on McASP1, its 3.5 mm jack the bridge's jack output and its microphone the jack input | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.5; [The jack output](#the-jack-output) |
 | USB-C for the gadget | `usb0`, `dr_mode = "peripheral"` | J13 on USB0, dual role through a TPS65988 | [upstream PB2 tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62-pocketbeagle2.dts#L379); [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.10.2, [upstream SK tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62x-sk-common.dtsi#L360) |
 | Power | not documented here | USB Type-C input, 5 V to 15 V | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.1.3 |
@@ -169,7 +169,7 @@ How to connect it from a controller, its latency and its clocking: [bring-up che
 | CPU plan and `isolcpus=1-3` | four A53 cores on both | [`PB2_ETHCAP_APPEND`](../../build-tdm8-uac2-pb2.sh#L144), [`avb.env`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L160) |
 | `S95avb` device tree path | the CPSW node is `bus@f0000/ethernet@8000000` on both | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L31), [upstream AM62 tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62-main.dtsi#L716) |
 | IRQ names in `avb.env` | `8000000.ethernet`, `dwc3`, `mmc` | [`avb.env`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L177) |
-| USB ids and `bcdDevice` | `0x1d6b`, `0x0104`, from `VERSION` | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L256), [Image build](image-build.md#version-to-usb-device-revision) |
+| USB ids and `bcdDevice` | `0x1d6b`, `0x0104`, from `VERSION` | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L257), [Image build](image-build.md#version-to-usb-device-revision) |
 | usb0 cap | `TDM8_NCM_BULK_MBPS=50` | [`uac2-milan.env`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/uac2-milan.env#L17) |
 | Milan daemons and flexptpd | no board-specific code | [milan-linux README](../../milan-linux/README.md) |
 

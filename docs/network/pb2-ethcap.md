@@ -20,8 +20,10 @@ Everything else (kernel, bootloader chain, rootfs, card layout) is the
 PocketBeagle 2 build in [PocketBeagle 2 TDM8 and UAC2](../audio/tdm8-pb2.md). This file covers only what the
 cap adds.
 
-> **Status:** built and checked on the host (device tree, kernel config, image
-> contents). Not yet brought up on a rev B board. §5 is the bring-up check.
+> **Status:** brought up on a rev B board. §5 is the bring-up check.
+>
+> TSN on top of it (gPTP, shaper, the USB-to-Milan bridge) is in the
+> [traffic priority guide](../traffic-priority.md) and the [Bosphorus bridge](../bosphorus-bridge.md).
 
 ---
 
@@ -243,7 +245,7 @@ ptp4l -i eth0 -2 -m --tx_timestamp_timeout=20   # gPTP needs an AVB switch or pe
 | `res/kl-pb2-am62.config` | CPSW, DaVinci MDIO, GMII_SEL, DP83867 built in; CPTS, CPSW_QOS, VLAN, mqprio/cbs/etf/taprio |
 | `build-tdm8-uac2-pb2.sh` | fourth DTB, `ethcap` label in `stage`/`deploy`, `PB2_DEFAULT_LABEL`, card named after the default label, config check for the Ethernet stack |
 | `br2-external/configs/bb_pocketbeagle2_avb_defconfig` | `ethtool`, `iperf3` (`linuxptp` was already there) |
-| `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/network/interfaces` | `eth0` static `/24` address on the AVB subnet, as shipped in this file; it is distinct from the MYIR and SK board addresses |
+| `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/network/interfaces` | `eth0` by DHCP, for optional remote administration (AVDECC needs no IP address); `usb0` has no address by default |
 | `br2-external/board/bb-pocketbeagle2/post-build.sh` | sshd: `PermitRootLogin yes`, `PasswordAuthentication yes` |
 
 **SSH password login.** root logs in with the password `root` (`BR2_TARGET_GENERIC_ROOT_PASSWD`, stored as a fixed-salt hash), as well as with the keys in `/root/.ssh/authorized_keys`.
@@ -276,7 +278,9 @@ How a boot picks its slot:
   (`/etc/fw_env.config`).
 - **`boot.scr`** (`res/ab/pb2-boot.cmd.in`) is the bootchooser of RAUC's U-Boot backend.
 
-  It takes one attempt of the first slot in `BOOT_ORDER` that has any (`BOOT_A_LEFT`, `BOOT_B_LEFT`, 3 each), then boots that slot's kernel with the `ethcap` label's arguments, `root=` the slot and `rauc.slot=`.
+  It picks the first slot in `BOOT_ORDER` with attempts left (`BOOT_A_LEFT`, `BOOT_B_LEFT`, 3 each) and takes one of them.
+
+  It boots that slot's kernel with the `ethcap` label's arguments, plus `root=` the slot and `rauc.slot=`.
 
   No `BOOT_ORDER` means U-Boot started on its built-in environment. The script then reads both stored copies once more, so a pending update into B is kept.
 
@@ -295,7 +299,11 @@ How a boot picks its slot:
 - **`S04watchdog`** pets the hardware watchdog, and starts the boot deadline:
   - the watchdog is RTI0, petted by busybox `watchdog`; the script runs before S05growrootfs and loads `rti_wdt` itself.
 
-    A board that hangs, or loses the daemon, resets within about 90 s: 60 s from the last pet the windowed RTI took, up to 31 s after the hang.
+    RTI0 is a windowed watchdog: the kernel holds back a pet that comes in the first 31 s of its 60 s period.
+
+    A board that hangs, or loses the daemon, resets 60 s after the last pet let through.
+
+    That pet can land up to 31 s after the hang: about 90 s at worst.
 
     Once started, it cannot be stopped;
   - on an A/B slot, a slot that is not healthy 150 s into the boot
@@ -348,8 +356,8 @@ U-Boot's environment sits before the region, so the slots' attempts survive the 
 ```sh
 ./build.sh PB2                                   # tiboot3, tispl, u-boot.img
 ./build-tdm8-uac2-pb2.sh bootbundle              # -> res/rauc/pocketbeagle2-am62x-boot.raucb, signed
-scp res/rauc/pocketbeagle2-am62x-boot.raucb root@CAP_ADDRESS:PERSISTENT_DIR/
-ssh root@CAP_ADDRESS 'rauc install PERSISTENT_DIR/pocketbeagle2-am62x-boot.raucb && reboot'
+scp res/rauc/pocketbeagle2-am62x-boot.raucb root@CAP_ADDRESS:/data/
+ssh root@CAP_ADDRESS 'rauc install /data/pocketbeagle2-am62x-boot.raucb && reboot'
 ssh root@CAP_ADDRESS 'cat /proc/cmdline'       # pb2.boot= names the new build
 ```
 

@@ -639,7 +639,9 @@ Not done here: the pinned tag is what this BSP has been built and documented aga
 
 *Needs:* network access and `git`. *Produces:* `ti-linux-firmware/`,
 `optee_os/`, `u-boot-pb/`, `trusted-firmware-a/` and, next to the BSP,
-`../buildroot`. `linux/` is not cloned here: step 4's `fetch` phase does it, on
+`../buildroot` at the revision in `buildroot.pin`.
+
+`linux/` is not cloned here: step 4's `fetch` phase does it, on
 its own, into `linux/`.
 *Success:* those directories exist and are non-empty.
 
@@ -950,9 +952,9 @@ Only the three address entries differ from the MYIR file. The first three rows r
 | `TDM8_ENABLE` | `yes` (as MYIR) | `S99usb_gadgets` builds the TDM8 gadget + bridge at boot |
 | `TDM8_DIRECTION` | `duplex` (as MYIR) | both trees are full duplex; there is no capture-only fallback on this board |
 | `TDM8_ECM` | `yes` (as MYIR) | **not optional here** — no Ethernet, so `usb0` is the only network path |
-| `TDM8_USB0_IP` | board-specific `/24`; see the tracked file | the MYIR, SK and PB2 files ship distinct addresses, so all three boards can share one host |
-| `TDM8_ECM_DEV_ADDR` | board-specific; see the tracked file | ditto, distinct from the other two gadgets |
-| `TDM8_ECM_HOST_ADDR` | board-specific; see the tracked file | ditto, distinct from the other two gadgets |
+| `TDM8_USB0_IP` | empty | set a private device address/prefix, as [owner provisioning](../owner-provisioning.md#identity) says; empty leaves the network configuration unchanged |
+| `TDM8_ECM_DEV_ADDR` | empty | the gadget's `usb0` MAC (ECM `dev_addr`): kernel-generated unless a private overlay supplies it |
+| `TDM8_ECM_HOST_ADDR` | empty | the host-side interface's MAC (ECM `host_addr`): kernel-generated unless a private overlay supplies it |
 
 ---
 
