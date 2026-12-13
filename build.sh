@@ -56,9 +56,6 @@ UBOOT_SRC=$UBOOT_DIR
 DEFAULT_A53_CONFIG=$MYIR_AM6254_A53_CONFIG
 DEFAULT_R5_DFU_CONFIG=$MYIR_AM6254_R5_DFU_CONFIG
 DEFAULT_R5_CONFIG=$MYIR_AM6254_R5_CONFIG
-# Default patgh
-UB_R5_PATH=${UBOOT_DIR}/out_${DEFAULT_OUT_FOLDER}/r5
-UB_A53_PATH=${UBOOT_DIR}/out_${DEFAULT_OUT_FOLDER}/a53
 
 BL31_PATH=$TFA_PATH/build/k3/$TFA_BOARD/release/bl31.bin
 TEE_PATH=$OPTEE_PATH/out/arm-plat-k3/core/tee-raw.bin
@@ -69,8 +66,6 @@ case $1 in
 	'PB2')
 		DEFAULT_OUT_FOLDER="bp2"
 		UBOOT_SRC=$UBOOT_DIR_PB
-		UB_R5_PATH=${UBOOT_DIR_PB}/out_${DEFAULT_OUT_FOLDER}/r5
-		UB_A53_PATH=${UBOOT_DIR_PB}/out_${DEFAULT_OUT_FOLDER}/a53
 		# HS-FS board: binman builds tiboot3-am62x-hs-fs-evm.bin (symlinked
 		# to tiboot3.bin) plus the HS-SE one, and no GP image. Verify what
 		# comes out with res/uboot/check-bootloader.sh - see README.silcons.
@@ -95,8 +90,6 @@ case $1 in
 		DEFAULT_OUT_FOLDER="sk"
 		# the PocketBeagle 2's U-Boot tree, the same bootloader source
 		UBOOT_SRC=$UBOOT_DIR_PB
-		UB_R5_PATH=${UBOOT_DIR_PB}/out_${DEFAULT_OUT_FOLDER}/r5
-		UB_A53_PATH=${UBOOT_DIR_PB}/out_${DEFAULT_OUT_FOLDER}/a53
 		[ -d "$UBOOT_DIR_PB" ] || {
 			echo "SK builds from BeagleBoard's U-Boot fork at $UBOOT_DIR_PB, as PB2" >&2
 			echo "run ./fetch.sh first (clones it at v2025.04-rc4-pocketbeagle2)" >&2
@@ -121,6 +114,10 @@ case $1 in
 	echo "No board given (PB2, SK or MYIR), choosing default MYIR"
 	;;
 esac
+
+# Each board's bootloaders are built inside the tree it builds from.
+UB_R5_PATH=${UBOOT_SRC}/out_${DEFAULT_OUT_FOLDER}/r5
+UB_A53_PATH=${UBOOT_SRC}/out_${DEFAULT_OUT_FOLDER}/a53
 
 echo "Going to build the ${DEFAULT_OUT_FOLDER}"
 

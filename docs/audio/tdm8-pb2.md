@@ -579,12 +579,6 @@ Confirm the silicon on the board: U-Boot prints `SoC:   AM62X SR1.0 HS-FS`.
 
 If boot fails earlier, `res/parse_uart_boot_socid.py` decodes `DeviceType` directly from the ROM's UART-boot SoC ID dump.
 
-**Known rough edge in `build.sh`.** The `PB2` case sets `UB_R5_PATH`/ `UB_A53_PATH` under `$UBOOT_DIR_PB`, but the build steps below the `case` still `cd $UBOOT_DIR` (`u-boot-official/`).
-
-Since `am6232_pocketbeagle2_*_defconfig` does not exist in `u-boot-official`, the build fails loudly rather than producing a wrong binary — but it does need the `cd` to follow the board before `./build.sh PB2` works.
-
-Left alone here on purpose: `build.sh` has uncommitted changes in this tree.
-
 If you would rather not touch the bootloader at all, don't: `deploy` replaces
 only the kernel, the device trees and `extlinux.conf`, so the chain that came on
 the card keeps running.
