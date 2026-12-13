@@ -13,7 +13,7 @@ config BR2_PACKAGE_MILAN_BRIDGE
 	  UAC2 gadget, on the media clock, with the servo that steers the
 	  USB host); and milan-dp, which prints what both publish. Started
 	  by S95avb with AVB_STACK=native through /usr/sbin/milan-bridge.sh.
-	  See README.pb2-tsn.md.
+	  See docs/bosphorus-bridge.md.
 
 config BR2_PACKAGE_MILAN_BRIDGE_PROFILE
 	string "entity model"

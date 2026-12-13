@@ -61,7 +61,7 @@ fi
 if [ "$BUILD_BOARD" = PB2 ]; then
 	# HS-FS board: binman builds tiboot3-am62x-hs-fs-evm.bin (symlinked
 	# to tiboot3.bin) plus the HS-SE one, and no GP image. Verify what
-	# comes out with res/uboot/check-bootloader.sh - see README.silcons.
+	# comes out with res/uboot/check-bootloader.sh - see docs/boards/silicon.md.
 	#
 	# The PB2 release cards carry the loaders res/sdcard/pb2-loaders.sha256
 	# pins, built before TF-A was pinned at v2.16.0 without EARLY_CONSOLE.

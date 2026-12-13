@@ -57,17 +57,9 @@ The top-level `Makefile` names each step of the build: loaders, kernel, root fil
 
 ## Guides
 
-Start with the [documentation index](docs/README.md), [Bosphorus bridge guide](docs/bosphorus-bridge.md), and [flashing instructions](docs/FLASH.md). The [configuration map](docs/build/config-map.md) lists the build knobs and the TDM8 shape, the file that sets each and its reader.
+Every guide lives under `docs/`. The [documentation index](docs/README.md) sends integrators, managers and developers each to their own page.
 
 Read [VERSION](VERSION) for the current version and [CHANGELOG](CHANGELOG.md) for release changes.
-
-| You are | Start with |
-|---|---|
-| Integrator: you build, configure, port or update the image | [Integrator guide](docs/integrator/README.md) |
-| Manager: you read release pages and the board's numbers | [Manager guide](docs/manager/README.md) |
-| Developer: you trace, diagnose and test the bridge | [Developer guide](docs/developer/README.md) |
-
-Every guide lives under `docs/`. The `README.*` files at the top level only point there; scripts and device trees still name them.
 
 # License
 

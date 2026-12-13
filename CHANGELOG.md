@@ -6,7 +6,9 @@ VERSION reads 4.0.2-rc9 for board tests: not a release, no tag. Hosts see USB de
 
 - Documentation in one place, no change to what the boards run. Every guide lives under `docs/`; [docs/README.md](docs/README.md) sends integrators, managers and developers each to one entry page.
 
-  The top-level `README.*` files only point there. Local CI holds them to that, and holds shell examples to the placeholder table.
+  The top-level `README.*` copies are gone. Comments in scripts, device trees and root file system files name the `docs/` page instead.
+
+  Local CI checks those names, and checks the uppercase words in shell examples against the placeholder table.
 - One entry point per build step, no change to what the boards run. The top-level `Makefile` names them (`make help`): loaders, kernel, root file system, bundle, cards.
 
   It is the one copy of the release recipe; `tools/test_makefile.py` holds it to its command lines. The three `build-tdm8-uac2*.sh` scripts take their shared kernel and boot menu steps from `scripts/lib/board-build.sh`.

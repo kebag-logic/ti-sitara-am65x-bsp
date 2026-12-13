@@ -14,7 +14,7 @@
 # U-Boot backend and the A/B bootchooser (res/ab/pb2-boot.cmd) keep their state
 # there: BOOT_ORDER and the attempts left per slot, BOOT_A_LEFT and
 # BOOT_B_LEFT. So the A53 defconfig gets the MYIR board's layout
-# (README.safe-update.md, P0):
+# (docs/build/safe-update.md, P0):
 #
 #   a redundant raw environment on the microSD (mmc 1, user area), in the gap
 #   before the first partition, which starts at 1 MiB:
