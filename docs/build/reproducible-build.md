@@ -4,6 +4,8 @@ Since 3.96.42, one release commit gives the same bytes in any directory.
 
 This holds for the kernel, the root file system, the update bundle's payload and the factory card.
 
+The PocketBeagle 2 and SK loaders that [`build.sh`](../../build.sh) makes repeat too.
+
 This page tells you what the tag fixes, what your build host still supplies, and how to prove that your build is the release.
 
 ![Tag, pins, build host, outputs and the hashes to compare](../diagrams/reproducible-build.svg)
@@ -19,8 +21,8 @@ This page tells you what the tag fixes, what your build host still supplies, and
 | gPTP daemon | the fork revision in `flexptp.pin` | [`flexptp.pin`](../../br2-external/package/flexptp-gptp/flexptp.pin) |
 | milan-fpga sources | `milan-fpga.pin`, sha256 checked | [`milan-fpga.pin`](../../milan-linux/milan-fpga.pin) |
 | Kernel | the `linux` gitlink; the `v7.1` tag that the `fetch` phase clones into an empty `linux/` gives the same bytes | [`.gitmodules`](../../.gitmodules), [`KVER`](../../build-tdm8-uac2-pb2.sh#L73), [the clone](../../build-tdm8-uac2-pb2.sh#L174) |
-| Every build date | `SOURCE_DATE_EPOCH` = the release commit's committer date | [`external.mk`](../../br2-external/external.mk#L31), [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L166) |
-| Build ID | `VERSION` + the commit's 12-digit SHA | [`version.py`](../../tools/version.py#L27) |
+| Every build date | `SOURCE_DATE_EPOCH` = the release commit's committer date | [`external.mk`](../../br2-external/external.mk#L31), [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L166), [`build.sh`](../../build.sh) |
+| Build ID | `VERSION` + the commit's 12-digit SHA | [`version.py`](../../tools/version.py#L34) |
 | Card loaders | `tiboot3.bin`, `tispl.bin` and `u-boot.img` by sha256 only: they are built outside this tree | [`pb2-loaders.sha256`](../../res/sdcard/pb2-loaders.sha256) |
 
 ## What makes the bytes repeat
@@ -34,6 +36,11 @@ This page tells you what the tag fixes, what your build host still supplies, and
 | Slot archive | `tar --sort=name --mtime=@SOURCE_DATE_EPOCH`, `gzip -n` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L915) |
 | Factory card | FAT serial, ext4 UUIDs and hash seeds derived from the image name | [`build-sdcard.py`](../../res/sdcard/build-sdcard.py#L131) |
 | Boot script | `bootdir` makes `boot.scr` with Buildroot's `mkimage` and `dtc`, dated by `SOURCE_DATE_EPOCH` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L653) |
+| Bundle squashfs | `mksquashfs` dates the file system `SOURCE_DATE_EPOCH`, clamps every file's date to it and sorts each directory; it refuses `-mkfs-time` or `-all-time` beside `SOURCE_DATE_EPOCH` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L166) |
+| Loader dates | U-Boot, TF-A and OP-TEE take their build date from `SOURCE_DATE_EPOCH` | [`build.sh`](../../build.sh) |
+| Loader certificates | binman's TI certificates: the serial from the sha256 of each certificate's configuration, valid 30 days from `SOURCE_DATE_EPOCH` | [`fix-binman-cert-date.sh`](../../res/uboot/fix-binman-cert-date.sh) |
+| Rerun of the root file system | `post-build.sh` leaves `sshd_config` as it is and replaces the kernel modules, so a rerun on the same tree changes nothing | [`post-build.sh`](../../br2-external/board/bb-pocketbeagle2/post-build.sh), [`install-kernel-modules.sh`](../../br2-external/board/common/install-kernel-modules.sh) |
+| MYIR kernel stamps | `build-tdm8-uac2.sh` sets the build user, host and date and `-ffile-prefix-map` as the PocketBeagle 2 script does; no MYIR rebuild has been compared yet | [`build-tdm8-uac2.sh`](../../build-tdm8-uac2.sh) |
 
 Two consequences show on the board. Every file carries the commit date. Every card of one release carries the same file system UUIDs. Nothing on the board reads either: `fstab` names `/dev/mmcblk1pN`.
 
@@ -42,8 +49,12 @@ Two consequences show on the board. Every file carries the commit date. Every ca
 | Item | Why it matters | What to do |
 |---|---|---|
 | Host tools outside Buildroot | the kernel's `aarch64-linux-gnu-gcc` and GNU ld, GNU tar and gzip (slot archive), e2fsprogs and mtools (card), xz, fakeroot, python 3: another version can change bytes | record their versions next to your hashes |
-| The bundle's signature | RAUC's CMS signature carries the signing time, so the `.raucb` file differs on every signing | compare the payload, not the whole `.raucb` |
+| The bundle's signature | RAUC's CMS signature carries the signing time, so the bytes after the payload differ on every signing | compare the payload, not the whole `.raucb` ([below](#prove-it-is-the-release)) |
 | The loaders | `tiboot3.bin`, `tispl.bin`, `u-boot.img` come from outside this tree; the tag holds only their sha256 | take them from the release; `bootdir` refuses any other |
+| The loaders' EFI capsule | `tiboot3-capsule.bin`'s PKCS#7 signature carries `mkeficapsule`'s signing time | nothing: no card or bundle carries it |
+| MYIR loaders | `u-boot-official`'s binman certificates still date from now(), with a random serial | nothing: no release carries them |
+| OpenSSL below 3.4 | the loader certificates take their dates from `openssl req -not_before`, new in 3.4; without it they carry the build time | build the loaders with OpenSSL 3.4 or later; `build.sh` says so at its end |
+| PB2 loader sources | `fetch.sh` clones u-boot-pb, optee_os and ti-linux-firmware at branch heads, and `build.sh PB2` checks no commit | check them out at the commits in [`loaders.pin`](../../res/uboot/loaders.pin), which `build.sh SK` requires |
 | `config` with a reachable `BOARD` | `config` reads a live board's kernel configuration when `BOARD` answers ssh | set `BOARD` to an unreachable name |
 | A rebased or merged copy | another commit has another date and SHA, so other bytes | build from the tagged commit, not from a merge commit |
 
@@ -73,6 +84,10 @@ xz -T8 -2 -k OUT/sd/sdcard-X.Y.Z.img
 `bootdir` copies them only if they match [`pb2-loaders.sha256`](../../res/sdcard/pb2-loaders.sha256). It adds `boot.scr`, made from the tree.
 
 [`build.sh`](../../build.sh) `PB2` does not rebuild those loaders. It builds TF-A at the `v2.16.0` that [`fetch.sh`](../../fetch.sh) pins, without `EARLY_CONSOLE`; the pinned loaders predate both. `bootdir` refuses what it builds.
+
+Two builds of one commit give the same three loaders, for `PB2` and for `SK`, in any directory.
+
+Start from fresh source trees: TF-A and OP-TEE keep the date of a tree's first build, and OP-TEE counts its builds.
 
 A PB2 loader rebuild needs a new pin list, after a boot test of the new loaders on a PocketBeagle 2.
 
