@@ -2,7 +2,7 @@
 
 Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
 
-Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+Run repository commands from the repository root. Replace [uppercase placeholders](../README.md#placeholders) with your own configuration; recorded observations are not new validation.
 
 The [Ethernet Cap](https://github.com/kebag-logic/pocketbeagle2_ethernet_cap) puts a TI **DP83867IR** gigabit PHY and an RJ45 magjack on the PocketBeagle 2's P1/P2 headers.
 

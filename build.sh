@@ -3,8 +3,12 @@
 # Usage: build.sh [PB2|SK|MYIR]; another or absent argument selects MYIR.
 # Inputs: fetched source trees and ARM cross-compilers on PATH.
 # Outputs: bootloader binaries below each selected U-Boot output directory.
+# VERBOSE=1 traces every command.
 
-set -x
+set -euo pipefail
+if [ "${VERBOSE:-0}" = 1 ]; then
+	set -x
+fi
 # Most of the documentation is found here:
 # https://software-dl.ti.com/processor-sdk-linux/esd/AM62X/latest/exports/docs/linux/Foundational_Components/U-Boot/BG-Build-K3.html
 # https://docs.u-boot.org/en/stable/board/ti/k3.html
@@ -56,21 +60,17 @@ UBOOT_SRC=$UBOOT_DIR
 DEFAULT_A53_CONFIG=$MYIR_AM6254_A53_CONFIG
 DEFAULT_R5_DFU_CONFIG=$MYIR_AM6254_R5_DFU_CONFIG
 DEFAULT_R5_CONFIG=$MYIR_AM6254_R5_CONFIG
-# Default patgh
-UB_R5_PATH=${UBOOT_DIR}/out_${DEFAULT_OUT_FOLDER}/r5
-UB_A53_PATH=${UBOOT_DIR}/out_${DEFAULT_OUT_FOLDER}/a53
 
 BL31_PATH=$TFA_PATH/build/k3/$TFA_BOARD/release/bl31.bin
 TEE_PATH=$OPTEE_PATH/out/arm-plat-k3/core/tee-raw.bin
 
 echo "Starting building/image creator"
 BUILD_BOARD=""
-case $1 in
+case ${1:-} in
 	'PB2')
+		BUILD_BOARD=PB2
 		DEFAULT_OUT_FOLDER="bp2"
 		UBOOT_SRC=$UBOOT_DIR_PB
-		UB_R5_PATH=${UBOOT_DIR_PB}/out_${DEFAULT_OUT_FOLDER}/r5
-		UB_A53_PATH=${UBOOT_DIR_PB}/out_${DEFAULT_OUT_FOLDER}/a53
 		# HS-FS board: binman builds tiboot3-am62x-hs-fs-evm.bin (symlinked
 		# to tiboot3.bin) plus the HS-SE one, and no GP image. Verify what
 		# comes out with res/uboot/check-bootloader.sh - see README.silcons.
@@ -95,8 +95,6 @@ case $1 in
 		DEFAULT_OUT_FOLDER="sk"
 		# the PocketBeagle 2's U-Boot tree, the same bootloader source
 		UBOOT_SRC=$UBOOT_DIR_PB
-		UB_R5_PATH=${UBOOT_DIR_PB}/out_${DEFAULT_OUT_FOLDER}/r5
-		UB_A53_PATH=${UBOOT_DIR_PB}/out_${DEFAULT_OUT_FOLDER}/a53
 		[ -d "$UBOOT_DIR_PB" ] || {
 			echo "SK builds from BeagleBoard's U-Boot fork at $UBOOT_DIR_PB, as PB2" >&2
 			echo "run ./fetch.sh first (clones it at v2025.04-rc4-pocketbeagle2)" >&2
@@ -122,12 +120,14 @@ case $1 in
 	;;
 esac
 
+# Each board's bootloaders are built inside the tree it builds from.
+UB_R5_PATH=${UBOOT_SRC}/out_${DEFAULT_OUT_FOLDER}/r5
+UB_A53_PATH=${UBOOT_SRC}/out_${DEFAULT_OUT_FOLDER}/a53
+
 echo "Going to build the ${DEFAULT_OUT_FOLDER}"
 
-# Every tree must be a real checkout before anything runs: this script has no
-# `set -e`, so a missing tree made a `cd` fail and the next make ran in
-# whatever directory was left - U-Boot's A53 command inside optee_os, writing
-# OP-TEE objects into out_*/a53 with the 64-bit compiler on 32-bit code.
+# Every tree must be a real checkout before anything runs, so a missing one is
+# named here rather than by the first make that fails in it.
 nosrc=""
 for d in "$TFA_PATH" "$UBOOT_SRC" "$OPTEE_PATH"; do
 	[ -f "$d/Makefile" ] || nosrc="$nosrc $d"
@@ -148,7 +148,7 @@ if [ "$BUILD_BOARD" = SK ]; then
 	for p in "$UBOOT_SRC=$UBOOT_PB_REV" "$TFA_PATH=$TFA_REV" \
 	         "$OPTEE_PATH=$OPTEE_REV" "$LNX_FW_PATH=$TI_FW_REV"; do
 		d=${p%=*}
-		have=$(git -C "$d" rev-parse HEAD 2>/dev/null)
+		have=$(git -C "$d" rev-parse HEAD 2>/dev/null || true)
 		[ "$have" = "${p##*=}" ] || off="$off
   $d is at ${have:-no commit}, the pin is ${p##*=}"
 	done
@@ -179,7 +179,7 @@ if pkg-config --atleast-version=4 libcrypto 2>/dev/null; then
 	export PKG_CONFIG_PATH="$ossl3${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 fi
 
-cd "$TFA_PATH" || exit 1
+cd "$TFA_PATH"
 #Prepare the A53 to be woken-up
 # No EARLY_CONSOLE=1: since v2.14 it makes bl31_main call
 # plat_setup_early_console(), which the TI K3 port does not define, and the
@@ -206,7 +206,7 @@ fi
 
 # PocketBeagle 2 only. All three are no-ops on any other tree, but run them
 # just for PB2 so a MYIR/SK build cannot be surprised by them.
-if [ "$1" = "PB2" ]; then
+if [ "$BUILD_BOARD" = PB2 ]; then
 	# The A53 SPL's console pinmux group has no bootph-*, so fdtgrep drops it
 	# and the SPL prints into an unmuxed UART: boot goes silent right after
 	# "Entry point address = 0x80080000".
@@ -237,18 +237,18 @@ if [ "$BUILD_BOARD" = SK ]; then
 	${SCRIPT_DIR}/res/uboot/pb2-ab-env.sh "${SK_AB_ENV:-on}" "$UBOOT_SRC" sk
 fi
 
-cd "$UBOOT_SRC" || exit 1
+cd "$UBOOT_SRC"
 #Prepare the R5 Wakeup Domain processor
 make ARCH=arm CROSS_COMPILE=$CC32 ${DEFAULT_R5_CONFIG} O=${UB_R5_PATH} -j$(nproc) V=1
 make ARCH=arm CROSS_COMPILE=$CC32 O=${UB_R5_PATH} BINMAN_INDIRS=${LNX_FW_PATH} -j$(nproc) -j$(nproc)
 
 
-cd "$OPTEE_PATH" || exit 1
-make CROSS_COMPILE=$CC32 CROSS_COMPILE64=$CC64 CFG_ARM64_core=y $OPTEE_EXTRA_ARGS \
+cd "$OPTEE_PATH"
+make CROSS_COMPILE=$CC32 CROSS_COMPILE64=$CC64 CFG_ARM64_core=y ${OPTEE_EXTRA_ARGS:-} \
 	      PLATFORM=$OPTEE_PLATFORM -j$(nproc)
 #
 ##build A53 uboot
-cd "$UBOOT_SRC" || exit 1
+cd "$UBOOT_SRC"
 make ARCH=arm CROSS_COMPILE=$CC64 $DEFAULT_A53_CONFIG O=$UB_A53_PATH
 make ARCH=arm CROSS_COMPILE=$CC64 BINMAN_INDIRS=$LNX_FW_PATH  O=$UB_A53_PATH \
 	       BL31=$BL31_PATH TEE=$TEE_PATH -j$(nproc)
@@ -262,10 +262,8 @@ fi
 ##mkimage -A arm64 -O linux -T kernel -C none -a 0x80008000 -e 0x80008000 -n "Linux kernel" -d linux/arch/arm/boot/Image uImage
 #mkimage -r -f fitImage.its fitimage #-k $UBOOT_PATH/arch/arm/mach-k3/keys -K $UBOOT_PATH/build/$ARMV8/dts/dt.dtb fitImage
 
-# This script has no `set -e`, and a binman failure does not stop the make it
-# runs under - so a run that produced no bootloader at all still reaches here.
-# That is exactly how an "OK" build ends up with an empty output directory.
-# Check the artifacts before claiming success.
+# binman runs with missing blobs allowed, so a make that succeeds can still
+# leave out an image: check the artifacts before claiming success.
 missing=""
 ls ${UB_R5_PATH}/tiboot3*.bin >/dev/null 2>&1 || missing="$missing tiboot3*.bin"
 [ -s "${UB_A53_PATH}/tispl.bin" ]   || missing="$missing tispl.bin"
@@ -274,8 +272,7 @@ if [ -n "$missing" ]; then
 	set +x
 	echo "" >&2
 	echo "build.sh: BUILD INCOMPLETE for ${DEFAULT_OUT_FOLDER} - missing:$missing" >&2
-	echo "  Search the output above for 'Error' - binman and make sub-builds" >&2
-	echo "  fail without aborting this script." >&2
+	echo "  Search the output above for binman's 'missing' warnings." >&2
 	exit 1
 fi
 set +x

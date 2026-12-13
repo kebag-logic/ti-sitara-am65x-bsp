@@ -2,7 +2,7 @@
 
 Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
 
-Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+Run repository commands from the repository root. Replace [uppercase placeholders](../README.md#placeholders) with your own configuration; recorded observations are not new validation.
 
 Stream an 8-channel-in / 8-channel-out TDM8 link into a **USB Audio Class 2.0 device** that the AM62x presents on its USB-C OTG port.
 
@@ -476,6 +476,12 @@ So the rootfs already carries the `7.1.0-tdm8` modules; nothing is `scp`'d after
 flashing. Override with `KL_MODDIR=/path/to/lib/modules`, or `KL_MODDIR=none` to
 skip module installation entirely.
 
+A missing or stale `$KL_MODDIR` stops the build with "NO staged kernel modules"
+or "STALE kernel modules"; `KL_MODDIR_OPTIONAL=1` turns either into a warning.
+
+Stale means staged before the kernel tree last built its `Image.gz`. That tree is
+`KL_KERNEL_TREE`, by default `$KSRC`, then `linux/`.
+
 Output: `output/images/rootfs.tar.gz` and `rootfs.ext4`.
 
 Confirm before moving on:
@@ -746,18 +752,24 @@ Channels 3-32 keep their names, "AVB Out 03" to
 the channels without a location.
 
 The profile has no USB loopback: it stays 32 × 32 (`TDM8_LOOPBACK_CHANNELS`
-defaults to 0 under it, 2 otherwise). The iPhone was validated with 32
-board-to-host channels, and the profile exists to keep the descriptors an
-iPhone accepts. 34 channels have not been run against an iPhone or iPad. To try
-them, set `TDM8_LOOPBACK_CHANNELS=2` beside the profile in `local.env`.
+defaults to 0 under it, 2 otherwise).
+
+The iPhone was validated with 32 board-to-host channels, and the profile exists
+to keep the descriptors an iPhone accepts. 34 channels have not been run against
+an iPhone or iPad.
+
+To try them, set `TDM8_LOOPBACK_CHANNELS=2` beside the profile in `local.env`.
 
 The default profile has the loopback: board-to-host channels 33 and 34,
 "Loopback 01" and "Loopback 02", carry back what the host plays on its channels
-1 and 2 ([usb-names.md](../usb-names.md#the-usb-loopback)). A packet of 7
-frames of 34 channels is 952 bytes, inside the 1024 of one high-speed
-isochronous transaction. The kernel patches already in
-`res/tdm8-pb2/uac2-patches` carry it: explicit channel counts (0004, 0005,
-up to 255 channels), 34 channel names (0008), the bandwidth in 32 bits (0003).
+1 and 2 ([usb-names.md](../usb-names.md#the-usb-loopback)).
+
+A packet of 7 frames of 34 channels is 952 bytes, inside the 1024 of one
+high-speed isochronous transaction.
+
+The kernel patches already in `res/tdm8-pb2/uac2-patches` carry it: explicit
+channel counts (0004, 0005, up to 255 channels), 34 channel names (0008), the
+bandwidth in 32 bits (0003).
 
 Bisection knobs, valid with or without a profile:
 

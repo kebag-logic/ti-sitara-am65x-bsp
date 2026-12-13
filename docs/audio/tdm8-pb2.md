@@ -2,7 +2,7 @@
 
 Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
 
-Run repository commands from the repository root. Replace uppercase connection placeholders with your own configuration; recorded observations are not new validation.
+Run repository commands from the repository root. Replace [uppercase placeholders](../README.md#placeholders) with your own configuration; recorded observations are not new validation.
 
 This extends the [MYIR TDM8/UAC2](tdm8-uac2.md) and [TI SK-AM62B-P1](tdm8-sk-am62b.md) function to PocketBeagle 2.
 
@@ -78,8 +78,8 @@ Three things about that list that are not obvious, each explained where it
 belongs below:
 
 * **5 must follow 4.** `post-build.sh` copies `.kstage-tdm8-pb2/lib/modules`
-  into the rootfs as Buildroot assembles it. Run 5 first and you get an image
-  with no TDM8 modules and no warning. (§5.5)
+  into the rootfs. Run 5 first and it stops: "NO staged kernel modules", or
+  "STALE kernel modules" after a kernel-only rebuild. (§5.5)
 * **`O=` in step 5 is not optional.** One Buildroot checkout serves three
   boards; building in `../buildroot` itself overwrites the MYIR `.config`.
   Images then land in `<O>/images/`, *not* `<O>/output/images/`. (§5.5)
@@ -578,12 +578,6 @@ Non-zero exit means do not flash. It ends by printing the exact
 Confirm the silicon on the board: U-Boot prints `SoC:   AM62X SR1.0 HS-FS`.
 
 If boot fails earlier, `res/parse_uart_boot_socid.py` decodes `DeviceType` directly from the ROM's UART-boot SoC ID dump.
-
-**Known rough edge in `build.sh`.** The `PB2` case sets `UB_R5_PATH`/ `UB_A53_PATH` under `$UBOOT_DIR_PB`, but the build steps below the `case` still `cd $UBOOT_DIR` (`u-boot-official/`).
-
-Since `am6232_pocketbeagle2_*_defconfig` does not exist in `u-boot-official`, the build fails loudly rather than producing a wrong binary — but it does need the `cd` to follow the board before `./build.sh PB2` works.
-
-Left alone here on purpose: `build.sh` has uncommitted changes in this tree.
 
 If you would rather not touch the bootloader at all, don't: `deploy` replaces
 only the kernel, the device trees and `extlinux.conf`, so the chain that came on

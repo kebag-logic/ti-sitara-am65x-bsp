@@ -49,7 +49,7 @@ Two consequences show on the board. Every file carries the commit date. Every ca
 
 ## Build from the tag
 
-Run in a clean clone of the tag. Do not set `SOURCE_DATE_EPOCH`, `KCFLAGS` or `KAFLAGS`.
+Run in a clean clone of the tag, with [uppercase placeholders](../README.md#placeholders) replaced. Do not set `SOURCE_DATE_EPOCH`, `KCFLAGS` or `KAFLAGS`.
 
 ```sh
 git clone -b vX.Y.Z https://github.com/kebag-logic/ti-sitara-am65x-bsp.git bsp && cd bsp
@@ -82,7 +82,7 @@ The system `mke2fs` and `mtools` must come first on `PATH` for the card step.
 
 `bundle` checks the version against `origin/main`, which a clone from GitHub has.
 
-The two Buildroot lines do what [`fetch.sh`](../../fetch.sh) does for Buildroot, without its known gaps (see the [documentation index](../README.md#known-gaps)).
+The two Buildroot lines do what [`fetch.sh`](../../fetch.sh) does for Buildroot.
 
 The [board guide](../audio/tdm8-pb2.md) explains each kernel phase.
 

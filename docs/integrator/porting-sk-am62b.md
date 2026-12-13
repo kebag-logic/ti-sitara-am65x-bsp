@@ -143,7 +143,9 @@ To boot another of the slot's trees: `fw_setenv sk_dtb k3-am625-sk-tdm8.dtb`.
 
 ## The jack output
 
-The SK adds one thing the PocketBeagle 2 cannot have: its 3.5 mm jack, the headphones a Milan output and the microphone a Milan input. Only the SK image has it.
+The SK adds one thing the PocketBeagle 2 cannot have: its 3.5 mm jack, the headphones a Milan output and the microphone a Milan input.
+
+Only the SK image has it.
 
 The PocketBeagle 2's model and AEM are unchanged. Its USB descriptors change only by the USB loopback every board has ([usb-names.md](../usb-names.md#the-usb-loopback)).
 

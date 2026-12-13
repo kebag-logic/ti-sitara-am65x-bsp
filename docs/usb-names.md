@@ -26,7 +26,9 @@ Every board has 34 input channels and 32 output channels on USB. Input channels 
 | 34 | `Loopback 02` | output channel 2, `AVB Out 02` |
 
 - The samples come back bit for bit: nothing is mixed, converted or resampled.
-- The latency is constant while the bridge runs. It is the talker's queue (`AVB_TALKER_LEVEL`, 3 ms), the presentation time offset (`AVB_PTO_NS`, 2 ms) and the playout's USB delay (1 ms): about 6 ms by design, not yet measured on a board.
+- The latency is constant while the bridge runs. It is the talker's queue (`AVB_TALKER_LEVEL`, 3 ms), the presentation time offset (`AVB_PTO_NS`, 2 ms) and the playout's USB delay (1 ms).
+
+  That is about 6 ms by design, not yet measured on a board.
 - When the computer plays nothing, the loopback channels are silent.
 - The loopback works with or without Milan streams. It does not change the AVDECC model, the streams or their channels.
 
@@ -84,7 +86,9 @@ The file is per entity model, as the journal is. A slot with another model never
 
 ## Computers and cached names
 
-The descriptors keep the vendor and product. A rename changes strings only. The device revision (`bcdDevice`) follows the release, so a computer reads the new release's descriptors afresh, the loopback's 34 input channels included.
+The descriptors keep the vendor and product. A rename changes strings only.
+
+The device revision (`bcdDevice`) follows the release, so a computer reads the new release's descriptors afresh, the loopback's 34 input channels included.
 
 A computer may keep the names it read for that device and revision. Whether macOS and Windows read them again after a bridge reboot alone is not yet measured.
 
