@@ -923,12 +923,15 @@ int main(int argc, char **argv)
 	// the codec through the rate converter, whose pitch its servo steers as it
 	// steers the gadget's. Audio leaves the jack -q (and the codec's own
 	// filters) after its presentation time: nothing lies before the codec's
-	// queue, so no in-flight time
+	// queue, so no in-flight time. The codec's path holds frames past its PCM
+	// buffer (the rate converter's taps, the serial port's FIFO; 1.1 ms on the
+	// SK-AM62B-P1) that its delay counts: measured after each placement
 	static struct playout jack;
 	struct playout_cfg jcfg = pcfg;
 	jcfg.channels = JACK_CHANNELS;
 	jcfg.in_flight_ns = 0;
 	jcfg.queue_ns = opt.jack_queue_ns;
+	jcfg.measure_latency = true;
 	jcfg.snk = jack_snk;
 	static struct listener ls;
 	// the CRF input's PDUs in another subtype that the listener receives (crf_rx.h)
