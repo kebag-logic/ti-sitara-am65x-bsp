@@ -85,6 +85,7 @@ bundle:
 sd:
 	@test -n "$(LOADERS)" || { echo 'usage: make sd LOADERS=DIR' >&2; exit 1; }
 	rm -rf $(SD_WORK)
+	mkdir -p $(SD_WORK)
 	$(BR_HOST)/bin/unsquashfs -d $(SD_WORK)/raucb $(RAUCB)
 	BR_HOST=$(BR_HOST) ./build-tdm8-uac2-pb2.sh bootdir $(LOADERS) $(SD_WORK)/boot
 	fakeroot python3 res/sdcard/build-sdcard.py --genimage $(BR_HOST)/bin/genimage \

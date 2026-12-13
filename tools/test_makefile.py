@@ -72,6 +72,7 @@ class DryRunTests(unittest.TestCase):
         host = f'{self.out}/host'
         self.assertEqual(self.lines('sd', 'LOADERS=/L')[1:], [
             f'rm -rf {work}',
+            f'mkdir -p {work}',
             f'{host}/bin/unsquashfs -d {work}/raucb {raucb}',
             f'BR_HOST={host} ./build-tdm8-uac2-pb2.sh bootdir /L {work}/boot',
             f'fakeroot python3 res/sdcard/build-sdcard.py --genimage {host}/bin/genimage '
