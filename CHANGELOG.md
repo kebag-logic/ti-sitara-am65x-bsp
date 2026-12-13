@@ -6,7 +6,7 @@ VERSION reads 4.0.2-rc7 for board tests: not a release, no tag. Hosts see USB de
 
 - Configuration in one place, no change to what the boards run. Each board's facts live in `boards/<board>.conf`: U-Boot tree, defconfigs, output folder, staged modules and device trees.
 
-  Every build script reads them there. `tools/check-board-confs.sh` and `tools/check-tdm8-env.sh` run in local CI. The [configuration map](docs/build/config-map.md) lists every knob.
+  The build scripts read them there. `tools/check_board_confs.py` and `tools/check-tdm8-env.sh` run in local CI. The [configuration map](docs/build/config-map.md) lists the build knobs and the copies that stay.
 - Build reproducibility. The PocketBeagle 2 and SK loaders that `build.sh` makes are the same bytes for one commit, from fresh source trees; the card loaders stay the pinned ones.
 
   A rerun of the root file system build on the same tree changes nothing; it removes only the kernel modules it installed.
