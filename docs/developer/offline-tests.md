@@ -9,7 +9,7 @@ Every test here runs on a build host. None needs a board or a network.
 | Whole branch | `PATCHED_KERNEL=DIR tools/local-ci.sh` | the BSP suites below, in order | [`local-ci.sh`](../../tools/local-ci.sh) |
 | Board scripts | `sh validation/pb2-tsn/selftest.sh` | init, admission, shaper, link, trace, IRQ placement | [`selftest.sh`](../../validation/pb2-tsn/selftest.sh) |
 | Quick board scripts | `sh validation/pb2-tsn/selftest.sh --skip-v13` | the same, without the 10-minute ramp check | [`selftest.sh`](../../validation/pb2-tsn/selftest.sh#L16) |
-| Kernel policy | `python3 validation/pb2-tsn/test-cpsw-strict.py DIR` | the strict CPSW patches in a patched tree | [`local-ci.sh`](../../tools/local-ci.sh#L46) |
+| Kernel policy | `python3 validation/pb2-tsn/test-cpsw-strict.py DIR` | the strict CPSW patches in a patched tree | [`local-ci.sh`](../../tools/local-ci.sh#L49) |
 | Port admission | `python3 validation/pb2-tsn/test-avb-policy.py DIR NEWDIR` | the driver's open, replay, admission and link-up code | [validation README](../../validation/pb2-tsn/README.md#samples) |
 | Control relay | `sudo unshare -nm python3 validation/control-relay/test_netns.py --output NEWDIR` | relay rules on veth pairs, including board frames | [`test_netns.py`](../../validation/control-relay/test_netns.py#L4) |
 | Documentation | `python3 tools/test_doc_checks.py` | the link and style checkers | [`test_doc_checks.py`](../../tools/test_doc_checks.py) |
@@ -74,7 +74,7 @@ expect 0 "resume-port under a burst of reopens: superseded events leave quietly,
 | [Board script self-test: the resume burst line](../../validation/pb2-tsn/selftest.sh#L80) |
 | [Relay test: the board-addressed check](../../validation/control-relay/test_netns.py#L302) |
 | [milan-linux Makefile: ADP link return](../../milan-linux/Makefile#L594) |
-| [Image build: the admission test runs here](../../build-tdm8-uac2-pb2.sh#L175) |
+| [Image build: the admission test runs here](../../build-tdm8-uac2-pb2.sh#L171) |
 | [flexPTP: the unit target](https://github.com/kebag-logic/flexPTP/blob/a5abe9d953ce4e17b974e1460eadcf5ea7ce7fe5/tests/linux/Makefile#L33) |
 | [flexPTP pin](../../br2-external/package/flexptp-gptp/flexptp.pin) |
 | [Validation guide](../../README.tdm8-validation.md) |

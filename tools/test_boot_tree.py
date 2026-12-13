@@ -7,7 +7,15 @@ import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-BOOT = ROOT / 'res/spare-sd-pb2/boot'
+
+
+def pb2(name):
+    """A value of boards/pb2.conf."""
+    return subprocess.check_output(['sh', str(ROOT / 'tools/board-conf.sh'), 'pb2', name],
+                                   text=True).strip()
+
+
+BOOT = ROOT / pb2('BOOT_DIR')
 
 
 class BootTreeTests(unittest.TestCase):
@@ -32,7 +40,7 @@ class BootTreeTests(unittest.TestCase):
 
     def test_module_staging_is_untracked(self):
         tracked = subprocess.check_output(
-            ['git', '-C', str(ROOT), 'ls-files', '--', '.kstage-tdm8-pb2'])
+            ['git', '-C', str(ROOT), 'ls-files', '--', pb2('STAGE_DIR')])
         self.assertEqual(tracked, b'')
 
 

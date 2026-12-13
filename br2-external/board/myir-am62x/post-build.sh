@@ -25,4 +25,5 @@ chmod 0700 "$TARGET_DIR/root/.ssh" 2>/dev/null || true
 chmod 0600 "$TARGET_DIR/root/.ssh/authorized_keys" 2>/dev/null || true
 
 # The TDM8 kernel's modules; KL_MODDIR=$BSP/.kstage/lib/modules for the plain kernel's.
-sh "$HERE/../common/install-kernel-modules.sh" "$TARGET_DIR" "$BSP/.kstage-tdm8/lib/modules"
+STAGE_DIR=$(sh "$BSP/tools/board-conf.sh" myir STAGE_DIR)
+sh "$HERE/../common/install-kernel-modules.sh" "$TARGET_DIR" "$BSP/$STAGE_DIR/lib/modules"

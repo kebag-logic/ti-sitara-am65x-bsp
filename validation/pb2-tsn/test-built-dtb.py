@@ -14,9 +14,11 @@ import sys
 root = Path(__file__).resolve().parents[2]
 work = Path(sys.argv[1]).resolve()
 work.mkdir(parents=True, exist_ok=True)
-source = (root / 'build-tdm8-uac2-pb2.sh').read_text()
+builder = root / 'build-tdm8-uac2-pb2.sh'
+source = builder.read_text()
 definitions = source.split('case "${1:-all}" in')[0]
-sk_dtbs = source.split('\nSK_DTBS="', 1)[1].split('"', 1)[0].split()
+sk_dtbs = subprocess.run(['sh', str(root / 'tools/board-conf.sh'), 'sk', 'KERNEL_DTBS'],
+                         check=True, text=True, capture_output=True).stdout.split()
 node = '/bus@f0000/ethernet@8000000/mdio@f00/ethernet-phy@0'
 name = 'k3-am62-pocketbeagle2-ethcap.dtb'
 good = root / 'res/tdm8-pb2' / name
@@ -56,18 +58,16 @@ for missing in variants:
         (case / 'sk' / f'{sk}.dtb').write_bytes(b'fixture')
     q = shlex.quote
     script = definitions + f'''
-HERE={q(str(root))}
 SK_OUTDIR={q(str(case / 'sk'))}
 KSRC={q(str(case / 'kernel'))}
 STAGE={q(str(case / 'modules'))}
 OUTDIR={q(str(case))}
-DTB_NAME=${{DTB_ETHCAP_NAME}}
-DTB_ASYNC_NAME=${{DTB_ETHCAP_NAME}}
-DTB_STOCK=${{DTB_ETHCAP_NAME}}
+KERNEL_DTBS=${{DTB_ETHCAP_NAME}}
 M() {{ echo test; }}
 ab_inputs {q(str(case / 'rootfs.tar.gz'))}
 '''
-    result = subprocess.run(['bash', '-c', script], text=True, capture_output=True)
+    # $0 is the builder, so the HERE it derives is the BSP wherever this runs.
+    result = subprocess.run(['bash', '-c', script, str(builder)], text=True, capture_output=True)
     print('ab_inputs', missing or 'good', 'rc', result.returncode, result.stderr.strip())
     if (result.returncode == 0) != (missing is None):
         failures.append(f'ab_inputs accepted {missing}' if missing else 'good DTB rejected')
@@ -81,23 +81,23 @@ ab_inputs {q(str(case / 'rootfs.tar.gz'))}
         (dst / 'content').mkdir()
         (dst / 'overlay/boot').mkdir(parents=True)
         shutil.copyfile(dtb, dst / 'overlay/boot' / name)
+        packaged = dst / 'packaged'
         shim = f'''
 HERE={q(str(root))}
 DTB_ETHCAP_NAME=k3-am62-pocketbeagle2-ethcap
 ab_slot_tree() {{ cp {q(str(good))} "$1/boot/$DTB_ETHCAP_NAME.dtb"; }}
 chown() {{ :; }}
-tar() {{ echo PACKAGED; }}
-mke2fs() {{ echo PACKAGED; }}
+tar() {{ touch {q(str(packaged))}; }}
+mke2fs() {{ touch {q(str(packaged))}; }}
 '''
         args = [str(dst), 'test', 'unused']
         if overlay_arg == 5:
             args.append('1')
         args.append(str(dst / 'overlay'))
-        result = subprocess.run(['bash', '-c', shim + body, '_', *args],
+        result = subprocess.run(['bash', '-c', shim + body, str(builder), *args],
                                 text=True, capture_output=True)
         print(action, 'overlay', missing or 'good', 'rc', result.returncode, result.stderr.strip())
-        packaged = 'PACKAGED' in result.stdout
-        if packaged != (missing is None) or (missing is None and result.returncode):
+        if packaged.exists() != (missing is None) or (missing is None and result.returncode):
             failures.append(f'{action} overlay: {missing or "good"}')
 assert not failures, failures
 print('PASS compiled DTB properties, PHY identity, strict TX DMA properties, DMA bus levels, security accelerator disabled, input and final overlay gates')

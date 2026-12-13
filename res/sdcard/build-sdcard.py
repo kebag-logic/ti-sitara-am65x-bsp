@@ -16,6 +16,12 @@ import zlib
 HERE = Path(__file__).resolve().parent
 
 
+def pb2_conf(name):
+    conf = subprocess.run(["sh", HERE.parents[1] / "tools/board-conf.sh", "pb2", name],
+                          check=True, capture_output=True, text=True)
+    return conf.stdout.strip()
+
+
 def run(*args):
     subprocess.run([str(x) for x in args], check=True)
 
@@ -85,7 +91,7 @@ def main():
     parser.add_argument("--genimage", default="genimage")
     # the device tree each slot must carry: the PocketBeagle 2's Ethernet Cap
     # tree; the SK-AM62B-P1 card (build-tdm8-uac2-sk.sh sdcard) names its own
-    parser.add_argument("--dtb", default="k3-am62-pocketbeagle2-ethcap.dtb")
+    parser.add_argument("--dtb", default=pb2_conf("DTB_ETHCAP_NAME") + ".dtb")
     args = parser.parse_args()
     assert Path(args.dtb).name == args.dtb and args.dtb.endswith(".dtb")
     assert Path(args.name).name == args.name and args.name.endswith(".img")

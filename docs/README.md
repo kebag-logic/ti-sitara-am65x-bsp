@@ -43,6 +43,7 @@ Each guide links back to the pages below. Diagram sources sit in [diagrams](diag
 - [Configfs mounting](build/configfs.md)
 - [A/B updates and recovery design](build/safe-update.md)
 - [Rebuilding a release from its tag](build/reproducible-build.md)
+- [Configuration map: the build knobs and the TDM8 shape, their files and readers](build/config-map.md)
 
 ## Audio and networking
 

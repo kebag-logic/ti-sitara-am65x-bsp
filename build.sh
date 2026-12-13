@@ -25,110 +25,57 @@ CC64=${CC64:-aarch64-linux-gnu-}
 
 LNX_FW_PATH=${SCRIPT_DIR}/ti-linux-firmware/
 OPTEE_PATH=${SCRIPT_DIR}/optee_os
-UBOOT_DIR=${SCRIPT_DIR}/u-boot-official
-UBOOT_DIR_PB=${SCRIPT_DIR}/u-boot-pb
 TFA_PATH=${SCRIPT_DIR}/trusted-firmware-a/
 
 # This is for hte TARGET BOARD https://docs.u-boot.org/en/stable/board/ti/k3.html#building-tispl-bin
 TFA_BOARD=lite
 OPTEE_PLATFORM=k3-am62x
 
-
-PB2_A53_CONFIG=am6232_pocketbeagle2_a53_defconfig
-PB2_R5_DFU_CONFIG="am6232_pocketbeagle2_r5_defconfig am62x_r5_usbdfu.config"
-PB2_R5_CONFIG=am6232_pocketbeagle2_r5_defconfig
-
-# TI AM625 Starter Kit (SK-AM62B / SK-AM62B-P1). U-Boot calls the SK "evm";
-# its control DTB is ti/k3-am625-sk, and binman symlinks tiboot3.bin to the
-# HS-FS image, which is the silicon the SK-AM62B-P1 ships with. The SK boots
-# the PocketBeagle 2's chain: these defconfigs from the PocketBeagle 2's tree
-# (u-boot-pb, which carries them untouched), with TF-A, OP-TEE and the TI
-# firmware at the commits of its pinned loaders (res/uboot/loaders.pin).
-SK_AM62B_A53_CONFIG=am62x_evm_a53_defconfig
-SK_AM62B_R5_DFU_CONFIG="am62x_evm_r5_defconfig am62x_r5_usbdfu.config"
-SK_AM62B_R5_CONFIG=am62x_evm_r5_defconfig
-
-MYIR_AM6254_A53_CONFIG=myc_am62x_a53_defconfig
-MYIR_AM6254_R5_DFU_CONFIG="myc_am62x_r5_defconfig am62x_r5_usbdfu.config"
-MYIR_AM6254_R5_CONFIG=myc_am62x_r5_defconfig
-
-# Below the default values
-DEFAULT_OUT_FOLDER="myir"
-
-# Which U-Boot tree this board builds from. PocketBeagle 2 is the odd one out:
-# its support lives in BeagleBoard's fork (u-boot-pb, cloned by fetch.sh), so
-# am6232_pocketbeagle2_*_defconfig does not exist in u-boot-official at all.
-# Everything below the case statement uses UBOOT_SRC, not UBOOT_DIR.
-UBOOT_SRC=$UBOOT_DIR
-
-DEFAULT_A53_CONFIG=$MYIR_AM6254_A53_CONFIG
-DEFAULT_R5_DFU_CONFIG=$MYIR_AM6254_R5_DFU_CONFIG
-DEFAULT_R5_CONFIG=$MYIR_AM6254_R5_CONFIG
-
-BL31_PATH=$TFA_PATH/build/k3/$TFA_BOARD/release/bl31.bin
-TEE_PATH=$OPTEE_PATH/out/arm-plat-k3/core/tee-raw.bin
-
 echo "Starting building/image creator"
-BUILD_BOARD=""
 case ${1:-} in
-	'PB2')
-		BUILD_BOARD=PB2
-		DEFAULT_OUT_FOLDER="bp2"
-		UBOOT_SRC=$UBOOT_DIR_PB
-		# HS-FS board: binman builds tiboot3-am62x-hs-fs-evm.bin (symlinked
-		# to tiboot3.bin) plus the HS-SE one, and no GP image. Verify what
-		# comes out with res/uboot/check-bootloader.sh - see README.silcons.
-		[ -d "$UBOOT_DIR_PB" ] || {
-			echo "PB2 needs BeagleBoard's U-Boot fork at $UBOOT_DIR_PB" >&2
-			echo "run ./fetch.sh first (clones it at v2025.04-rc4-pocketbeagle2)" >&2
-			exit 1
-		}
-
-		DEFAULT_A53_CONFIG=$PB2_A53_CONFIG
-		DEFAULT_R5_DFU_CONFIG=$PB2_R5_DFU_CONFIG
-		DEFAULT_R5_CONFIG=$PB2_R5_CONFIG
-		# The PB2 release cards carry the loaders res/sdcard/pb2-loaders.sha256
-		# pins, built before TF-A was pinned at v2.16.0 without EARLY_CONSOLE.
-		# What this builds differs from them, and build-tdm8-uac2-pb2.sh bootdir
-		# refuses it: a PB2 loader rebuild needs a new pin list, and a PB2 boot
-		# test of the new loaders, before it reaches a card.
-		echo "build.sh: PB2 loaders built here are not the ones res/sdcard/pb2-loaders.sha256 pins (TF-A $(git -C "$TFA_PATH" describe --tags 2>/dev/null || echo '?'))" >&2
-		;;
-	'SK'|'SK-AM62B'|'SK-AM62B-P1')
-		BUILD_BOARD=SK
-		DEFAULT_OUT_FOLDER="sk"
-		# the PocketBeagle 2's U-Boot tree, the same bootloader source
-		UBOOT_SRC=$UBOOT_DIR_PB
-		[ -d "$UBOOT_DIR_PB" ] || {
-			echo "SK builds from BeagleBoard's U-Boot fork at $UBOOT_DIR_PB, as PB2" >&2
-			echo "run ./fetch.sh first (clones it at v2025.04-rc4-pocketbeagle2)" >&2
-			exit 1
-		}
-		# TF-A, OP-TEE and the TI firmware at the commits of the PocketBeagle
-		# 2's pinned loaders: fetch.sh's worktrees in loaders-src/, so the
-		# trees above stay at their own pins for the other boards
-		TFA_PATH=${SCRIPT_DIR}/loaders-src/trusted-firmware-a/
-		OPTEE_PATH=${SCRIPT_DIR}/loaders-src/optee_os
-		LNX_FW_PATH=${SCRIPT_DIR}/loaders-src/ti-linux-firmware/
-		BL31_PATH=$TFA_PATH/build/k3/$TFA_BOARD/release/bl31.bin
-		TEE_PATH=$OPTEE_PATH/out/arm-plat-k3/core/tee-raw.bin
-
-		DEFAULT_A53_CONFIG=$SK_AM62B_A53_CONFIG
-		DEFAULT_R5_DFU_CONFIG=$SK_AM62B_R5_DFU_CONFIG
-		DEFAULT_R5_CONFIG=$SK_AM62B_R5_CONFIG
-		;;
-	'MYIR')
-		;;
+	'PB2') BUILD_BOARD=PB2 ;;
+	'SK'|'SK-AM62B'|'SK-AM62B-P1') BUILD_BOARD=SK ;;
+	'MYIR') BUILD_BOARD=MYIR ;;
 	*)
 	echo "No board given (PB2, SK or MYIR), choosing default MYIR"
+	BUILD_BOARD=MYIR
 	;;
 esac
 
-# Each board's bootloaders are built inside the tree it builds from.
-UB_R5_PATH=${UBOOT_SRC}/out_${DEFAULT_OUT_FOLDER}/r5
-UB_A53_PATH=${UBOOT_SRC}/out_${DEFAULT_OUT_FOLDER}/a53
+# The board's U-Boot tree, defconfigs, output folder and loader trees.
+. "$SCRIPT_DIR/boards/${BUILD_BOARD,,}.conf"
+UBOOT_SRC=$SCRIPT_DIR/$UBOOT_TREE
+if [ -n "$LOADER_TREES" ]; then
+	TFA_PATH=$SCRIPT_DIR/$LOADER_TREES/trusted-firmware-a/
+	OPTEE_PATH=$SCRIPT_DIR/$LOADER_TREES/optee_os
+	LNX_FW_PATH=$SCRIPT_DIR/$LOADER_TREES/ti-linux-firmware/
+fi
+BL31_PATH=$TFA_PATH/build/k3/$TFA_BOARD/release/bl31.bin
+TEE_PATH=$OPTEE_PATH/out/arm-plat-k3/core/tee-raw.bin
 
-echo "Going to build the ${DEFAULT_OUT_FOLDER}"
+if [ "$UBOOT_TREE" = u-boot-pb ] && [ ! -d "$UBOOT_SRC" ]; then
+	echo "$BUILD_BOARD builds from BeagleBoard's U-Boot fork at $UBOOT_SRC" >&2
+	echo "run ./fetch.sh first (clones it at v2025.04-rc4-pocketbeagle2)" >&2
+	exit 1
+fi
+if [ "$BUILD_BOARD" = PB2 ]; then
+	# HS-FS board: binman builds tiboot3-am62x-hs-fs-evm.bin (symlinked
+	# to tiboot3.bin) plus the HS-SE one, and no GP image. Verify what
+	# comes out with res/uboot/check-bootloader.sh - see README.silcons.
+	#
+	# The PB2 release cards carry the loaders res/sdcard/pb2-loaders.sha256
+	# pins, built before TF-A was pinned at v2.16.0 without EARLY_CONSOLE.
+	# What this builds differs from them, and build-tdm8-uac2-pb2.sh bootdir
+	# refuses it: a PB2 loader rebuild needs a new pin list, and a PB2 boot
+	# test of the new loaders, before it reaches a card.
+	echo "build.sh: PB2 loaders built here are not the ones res/sdcard/pb2-loaders.sha256 pins (TF-A $(git -C "$TFA_PATH" describe --tags 2>/dev/null || echo '?'))" >&2
+fi
+
+# Each board's bootloaders are built inside the tree it builds from.
+UB_R5_PATH=$SCRIPT_DIR/$UBOOT_BUILD/r5
+UB_A53_PATH=$SCRIPT_DIR/$UBOOT_BUILD/a53
+
+echo "Going to build the ${UBOOT_OUT}"
 
 # Every tree must be a real checkout before anything runs, so a missing one is
 # named here rather than by the first make that fails in it.
@@ -159,7 +106,7 @@ if [ "$BUILD_BOARD" = SK ]; then
 	if [ -n "$off" ]; then
 		set +x
 		echo "build.sh: SK builds from the PocketBeagle 2 loaders' sources (res/uboot/loaders.pin):$off" >&2
-		echo "  ./fetch.sh makes loaders-src/ at those commits; check u-boot-pb out at its pin" >&2
+		echo "  ./fetch.sh makes $LOADER_TREES/ at those commits; check $UBOOT_TREE out at its pin" >&2
 		exit 1
 	fi
 fi
@@ -213,14 +160,14 @@ ${SCRIPT_DIR}/res/uboot/fix-binman-pkg-resources.sh "$UBOOT_SRC"
 # binman dates its TI certificates from now() and draws a random serial; on
 # u-boot-pb (PB2, SK) both follow SOURCE_DATE_EPOCH instead.
 # See res/uboot/fix-binman-cert-date.sh.
-pins_cert_dates() { [ "$UBOOT_SRC" = "$UBOOT_DIR_PB" ]; }
+pins_cert_dates() { [ "$UBOOT_TREE" = u-boot-pb ]; }
 if pins_cert_dates; then
 	${SCRIPT_DIR}/res/uboot/fix-binman-cert-date.sh "$UBOOT_SRC"
 fi
 
 # SK-AM62B: mainline am62x_evm sets no kernel_comp_addr_r/kernel_comp_size,
 # so booti refuses the gzipped Image of every extlinux label (err=-14).
-if [ "$DEFAULT_OUT_FOLDER" = sk ]; then
+if [ "$BUILD_BOARD" = SK ]; then
 	${SCRIPT_DIR}/res/uboot/fix-pb2-kernel-comp.sh "$UBOOT_SRC" "$UBOOT_SRC/board/ti/am62x/am62x.env"
 fi
 
@@ -259,7 +206,7 @@ fi
 
 cd "$UBOOT_SRC"
 #Prepare the R5 Wakeup Domain processor
-make ARCH=arm CROSS_COMPILE=$CC32 ${DEFAULT_R5_CONFIG} O=${UB_R5_PATH} -j$(nproc) V=1
+make ARCH=arm CROSS_COMPILE=$CC32 ${UBOOT_R5_CONFIG} O=${UB_R5_PATH} -j$(nproc) V=1
 make ARCH=arm CROSS_COMPILE=$CC32 O=${UB_R5_PATH} BINMAN_INDIRS=${LNX_FW_PATH} -j$(nproc) -j$(nproc)
 
 
@@ -269,7 +216,7 @@ make CROSS_COMPILE=$CC32 CROSS_COMPILE64=$CC64 CFG_ARM64_core=y ${OPTEE_EXTRA_AR
 #
 ##build A53 uboot
 cd "$UBOOT_SRC"
-make ARCH=arm CROSS_COMPILE=$CC64 $DEFAULT_A53_CONFIG O=$UB_A53_PATH
+make ARCH=arm CROSS_COMPILE=$CC64 $UBOOT_A53_CONFIG O=$UB_A53_PATH
 make ARCH=arm CROSS_COMPILE=$CC64 BINMAN_INDIRS=$LNX_FW_PATH  O=$UB_A53_PATH \
 	       BL31=$BL31_PATH TEE=$TEE_PATH -j$(nproc)
 
@@ -291,13 +238,13 @@ ls ${UB_R5_PATH}/tiboot3*.bin >/dev/null 2>&1 || missing="$missing tiboot3*.bin"
 if [ -n "$missing" ]; then
 	set +x
 	echo "" >&2
-	echo "build.sh: BUILD INCOMPLETE for ${DEFAULT_OUT_FOLDER} - missing:$missing" >&2
+	echo "build.sh: BUILD INCOMPLETE for ${UBOOT_OUT} - missing:$missing" >&2
 	echo "  Search the output above for binman's 'missing' warnings." >&2
 	exit 1
 fi
 set +x
 echo ""
-echo "build.sh: ${DEFAULT_OUT_FOLDER} bootloaders built"
+echo "build.sh: ${UBOOT_OUT} bootloaders built"
 echo "  R5  : ${UB_R5_PATH}"
 echo "  A53 : ${UB_A53_PATH}"
 echo "  verify: ./res/uboot/check-bootloader.sh $(dirname ${UB_R5_PATH})"

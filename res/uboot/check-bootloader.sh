@@ -27,14 +27,14 @@
 # So this checks the artifacts, not the build log: it looks for the actual TI
 # firmware bytes inside the images.
 #
-# Usage: check-bootloader.sh [<uboot-out-dir>]      (default: u-boot-pb/out_bp2)
-# Env:   SOC=am62x  VARIANT=hs-fs|hs|gp  FW=<ti-linux-firmware dir>
+# Usage: check-bootloader.sh [<uboot-out-dir>]      (default: the PocketBeagle 2's)
+# Env:   SOC=am62x  VARIANT=hs-fs|hs|gp (default: the PocketBeagle 2's)  FW=<ti-linux-firmware dir>
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 BSP=$(cd "$HERE/../.." && pwd)
-OUT=${1:-$BSP/u-boot-pb/out_bp2}
+OUT=${1:-$BSP/$(sh "$BSP/tools/board-conf.sh" pb2 UBOOT_BUILD)}
 SOC=${SOC:-am62x}
-VARIANT=${VARIANT:-hs-fs}
+VARIANT=${VARIANT:-$(sh "$BSP/tools/board-conf.sh" pb2 UBOOT_VARIANT)}
 FW=${FW:-$BSP/ti-linux-firmware}
 
 R5="$OUT/r5"

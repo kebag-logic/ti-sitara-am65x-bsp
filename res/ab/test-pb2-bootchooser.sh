@@ -38,30 +38,32 @@
 #
 # Usage: test-pb2-bootchooser.sh <ab.img>
 # Env:   SANDBOX_O (sandbox build dir), UBOUT_PB2 (the bootloaders the card
-#        was built with, as for build-tdm8-uac2-pb2.sh; default u-boot-pb/out_bp2)
+#        was built with, as for build-tdm8-uac2-pb2.sh; default its UBOOT_BUILD)
 #        BOOT_BOARD=sk: the SK-AM62B-P1's card (build-tdm8-uac2-sk.sh card),
 #        its script pb2-boot.cmd.in through res/ab/sk-boot.sed, its device tree
-#        k3-am625-sk-usb.dtb, its bootloaders UBOUT_SK (default u-boot-pb/out_sk)
+#        k3-am625-sk-usb.dtb, its bootloaders UBOUT_SK (default its UBOOT_BUILD)
 # Exit 0 = pass.
 set -e
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 BSP=$(cd "$HERE/../.." && pwd)
 IMG=${1:?usage: $0 <ab.img>}
-UB_SRC="$BSP/u-boot-pb"
-O=${SANDBOX_O:-$BSP/u-boot-pb/out_sandbox}
-case "${BOOT_BOARD:-pb2}" in
+BOOT_BOARD=${BOOT_BOARD:-pb2}
+conf() { sh "$BSP/tools/board-conf.sh" "$BOOT_BOARD" "$1"; }
+case "$BOOT_BOARD" in
 pb2)
-	UBOUT=${UBOUT_PB2:-$UB_SRC/out_bp2}
-	DTB=k3-am62-pocketbeagle2-ethcap.dtb
+	UBOUT=${UBOUT_PB2:-$BSP/$(conf UBOOT_BUILD)}
+	DTB=$(conf DTB_ETHCAP_NAME).dtb
 	CONSOLE=ttyS3 ;;
 sk)
-	UBOUT=${UBOUT_SK:-$UB_SRC/out_sk}
-	DTB=k3-am625-sk-usb.dtb
+	UBOUT=${UBOUT_SK:-$BSP/$(conf UBOOT_BUILD)}
+	DTB=$(conf DTB_USB_NAME).dtb
 	CONSOLE=ttyS2 ;;
 *)
 	echo "BOOT_BOARD=$BOOT_BOARD: pb2 or sk" >&2; exit 2 ;;
 esac
+UB_SRC="$BSP/$(conf UBOOT_TREE)"
+O=${SANDBOX_O:-$UB_SRC/out_sandbox}
 MKIMAGE="$UBOUT/a53/tools/mkimage"
 
 BOARD_CONFIG="$UBOUT/a53/.config"
@@ -114,7 +116,7 @@ W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 
 # the board's script: the PocketBeagle 2's, or the SK's render of it
-if [ "${BOOT_BOARD:-pb2}" = sk ]; then
+if [ "$BOOT_BOARD" = sk ]; then
 	# as build-tdm8-uac2-sk.sh renders it: the dropped comments leave no blank runs
 	sed -f "$HERE/sk-boot.sed" "$HERE/pb2-boot.cmd.in" | cat -s > "$W/board.cmd.in"
 else

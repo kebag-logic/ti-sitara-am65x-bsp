@@ -12,8 +12,10 @@ ROOTTAR="${ROOTTAR:-$HERE/../buildroot/output/images/rootfs.tar.gz}"
 KIMG="${KIMG:-$HERE/linux/arch/arm64/boot/Image}"
 # DTB content is overridable (e.g. res/tdm8/k3-am625x-myd-6254-tdm8.dtb); the
 # NAME it lands under in the slot must stay in step with res/ab/boot.cmd.
-DTB="${DTB:-$HERE/res/spare-sd/boot/ti/k3-am625x-myd-6254-71.dtb}"
-DTB_NAME="${DTB_NAME:-k3-am625x-myd-6254-71.dtb}"
+myir() { sh "$HERE/tools/board-conf.sh" myir "$1"; }
+SLOT_DTB=$(myir DTB_SLOT_NAME).dtb
+DTB="${DTB:-$HERE/$(myir BOOT_DIR)/ti/$SLOT_DTB}"
+DTB_NAME="${DTB_NAME:-$SLOT_DTB}"
 MODDIR="${MODDIR:-$HERE/linux/output_modules/lib/modules}"   # TDM8: .kstage-tdm8/lib/modules
 # kernel release the Image actually reports — modules_install may add -dirty/-gNNNN which would break modprobe (uname mismatch)
 KREL=$(strings "$KIMG" 2>/dev/null | grep -m1 -oE 'Linux version [0-9][^ ]+' | awk '{print $3}')
