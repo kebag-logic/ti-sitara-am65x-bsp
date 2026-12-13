@@ -16,17 +16,17 @@ image, every reference definition CommonMark keeps (the first of a repeated labe
 href/src attribute in raw HTML. A target must exist inside the repository; a fragment on a Markdown target must
 name one of its headings or HTML id/name anchors.
 
-A top-level README.<topic>.md must be a pointer: a title and one paragraph whose links lead into docs/ (or to
-VERSION), since docs/ is the one home of every guide; scripts and device trees still name these files.
-
 Also reported: rendered bracketed text followed at once by "(" or "[", a link CommonMark did not parse; a setext
-heading written over several lines, whose anchor is not computed; and a document that is not valid UTF-8.
+heading written over several lines, whose anchor is not computed; a document that is not valid UTF-8; and a
+docs/*.md path, named in any other file git tracks (a script or device tree comment), that does not exist.
 
 Not checked: external URLs (any scheme or host), and anything CommonMark does not render as a link, such as text
 in code blocks, code spans and HTML comments.
 """
 
+import fnmatch
 import re
+import subprocess
 import sys
 import unicodedata
 from urllib.parse import unquote, urlsplit
@@ -44,10 +44,10 @@ LINK_SHAPED = re.compile(r"\[[^\0]*?\][(\[]")
 LINK_SHAPED_TEXT = "text looks like a link but is not rendered as one"
 # Finding for a setext heading written over several lines; its anchor is not computed (see headings()).
 MULTILINE_SETEXT = "setext heading spans several lines; write it on one line so its anchor can be checked"
-# A top-level README.<topic>.md, and the only blocks and link targets it may hold.
-POINTER = re.compile(r"README\..+\.md")
-POINTER_BLOCKS = {"heading_open", "heading_close", "paragraph_open", "paragraph_close", "inline"}
-POINTER_FINDING = "a top-level README.<topic>.md holds a title and one paragraph linking into docs/"
+# A guide path named outside the Markdown documents: in a script, a device tree or a configuration comment.
+CODE_REFERENCE = re.compile(r"(?<![\w/.-])docs/[\w./-]+\.md\b")
+# Not read for it: patches name the patched repository's pages, tests name the pages of their fixtures.
+CODE_REFERENCE_SKIP = ("*.patch", "tools/test_*.py")
 
 
 def slug(title):
@@ -140,16 +140,6 @@ def local_target(target, source, root):
     return (source.parent / path).resolve()
 
 
-def pointer_problems(tokens, references):
-    """Findings for a top-level README.<topic>.md that is more than a pointer into docs/."""
-    paragraphs = sum(token.type == "paragraph_open" for token in tokens)
-    targets = [target for _, target, problem in link_sites(tokens, references) if not problem]
-    if (paragraphs != 1 or any(token.type not in POINTER_BLOCKS for token in tokens)
-            or not targets or any(not t.startswith("docs/") and t != "VERSION" for t in targets)):
-        return [(1, POINTER_FINDING)]
-    return []
-
-
 def check(path, root=ROOT):
     """Return a list of (line, reason) findings for the Markdown file at path; empty means every link resolves."""
     text = read_markdown(path)
@@ -157,8 +147,6 @@ def check(path, root=ROOT):
         return [(1, NOT_UTF8)]
     tokens, references = parse(text)
     failures = [(line, problem) for line, _, problem in headings(tokens) if problem]
-    if path.parent.resolve() == root.resolve() and POINTER.fullmatch(path.name):
-        failures += pointer_problems(tokens, references)
     for line, target, problem in link_sites(tokens, references):
         if problem:
             failures.append((line, problem))
@@ -180,6 +168,23 @@ def check(path, root=ROOT):
     return sorted(failures)
 
 
+def code_references(root, documented):
+    """Yield (name, line, target) for each docs/*.md path that a tracked file, other than documented, names and
+    that does not exist. Outside a git work tree there is nothing to read."""
+    listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, check=False).stdout
+    for name in filter(None, listed.decode().split("\0")):
+        if root / name in documented or any(fnmatch.fnmatch(name, skip) for skip in CODE_REFERENCE_SKIP):
+            continue
+        try:
+            text = (root / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            for target in CODE_REFERENCE.findall(line):
+                if not (root / target).is_file():
+                    yield name, number, target
+
+
 def main(root=ROOT):
     """Check every document under root, print the findings and a summary, and return the exit status (0 or 1)."""
     failures = 0
@@ -188,6 +193,9 @@ def main(root=ROOT):
         for line, reason in check(path, root):
             print(f"{path.relative_to(root)}:{line}: {reason}")
             failures += 1
+    for name, line, target in code_references(root, set(paths)):
+        print(f"{name}:{line}: names {target}, which does not exist")
+        failures += 1
     print(f"documentation links: {'FAIL' if failures else 'OK'} ({len(paths)} documents, {failures} findings; "
           f"markdown-it-py {PARSER_VERSION})")
     return 1 if failures else 0

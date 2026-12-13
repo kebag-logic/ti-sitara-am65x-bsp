@@ -45,7 +45,6 @@ Out of scope, therefore:
 - Report rendered bracketed text followed at once by `(` or `[`. CommonMark shows such text literally, so an intended link was lost.
 - Report a setext heading written over several lines; its anchor is not computed. Write such a heading on one line.
 - Report a Markdown document that is not valid UTF-8.
-- Report a top-level `README.<topic>.md` that is more than a title and one paragraph linking into `docs/`, the one home of every guide.
 - Ignore external URLs. External availability needs separate verification.
 - Plain source paths and generated artifact names in code spans are documentation, not navigable links.
 
@@ -69,15 +68,23 @@ Paragraph boundaries are CommonMark's. For example:
 
 ## Placeholders
 
-[`check_doc_placeholders.py`](../../tools/check_doc_placeholders.py) holds shell commands to the [placeholders table](../README.md#placeholders).
+[`check_doc_placeholders.py`](../../tools/check_doc_placeholders.py) checks shell commands against the [placeholders table](../README.md#placeholders).
 
-- Each bare uppercase word in an `sh`, `bash`, `shell` or `console` code block is a listed placeholder, or a literal the script lists.
-- Not bare: `$NAME`, `${NAME}`, `NAME=`, `{{NAME}}`, quoted text and comments.
-- Each listed placeholder appears in some other document's code, so no row goes stale.
+- Each bare uppercase word in an `sh`, `bash` or `shell` code block is a listed placeholder, part of one (`USER1` of `USER1@HOST1`), or a literal the script lists.
+- It reads a block as the shell does: a quote may span lines, and `#` starts a comment only at the start of a word.
+- Not checked: quoted text, comments, here-document bodies, URLs, a word inside a path, `$NAME`, `${NAME}`, `NAME=` and `{{NAME}}`.
+- Not checked either: code spans, and blocks of any other language or none. Write commands with a placeholder in a shell block.
+- Each listed placeholder appears, as a whole word, in some other document's code, so no row goes stale.
+
+## Where guides live
+
+Every guide lives under `docs/`. Comments in scripts, device trees and configuration name the `docs/` page.
+
+The link check reports a `docs/` path named in any file git tracks that does not exist, so a moved page shows up there too.
 
 ## Tests
 
-`tools/test_doc_checks.py` holds a regression test for each behaviour above.
+`tools/test_doc_checks.py` has a regression test for each behaviour above.
 
 It also covers each Markdown form that a review found hiding a link or words; five of them also run through both checks' exit status.
 
