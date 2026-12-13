@@ -16,13 +16,13 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 KVER="${KVER:-v7.1}"
-BOARD="${BOARD:-board}"            # ssh alias (ProxyJump via jump-host)
+. "$HERE/boards/myir.conf"
+BOARD="${BOARD:-$SSH_HOST}"        # ssh alias (ProxyJump via jump-host)
 JOBS="${JOBS:-$(nproc)}"
 KSRC="$HERE/linux"
-DTB_NAME="k3-am625x-myd-6254-tdm8"
-BASE_DTB="${BASE_DTB:-$HERE/res/spare-sd/boot/ti/k3-am625x-myd-6254.dtb}"
-OUT_DTB="$HERE/res/tdm8/$DTB_NAME.dtb"
-STAGE="$HERE/.kstage-tdm8"
+BASE_DTB="${BASE_DTB:-$HERE/$BOOT_DIR/ti/k3-am625x-myd-6254.dtb}"
+OUT_DTB="$HERE/$DTB_DIR/$DTB_NAME.dtb"
+STAGE="$HERE/$STAGE_DIR"
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 # The release is exactly 7.1.0-tdm8 on every rebuild, with the commit's stamps.
 . "$HERE/res/kernel-build-stamps.sh"
@@ -79,7 +79,7 @@ build() {
 stage() {
 	local rel boot append existing
 	rel=$(M -s kernelrelease)
-	boot="$HERE/res/spare-sd/boot"
+	boot="$HERE/$BOOT_DIR"
 	[ -f "$OUT_DTB" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
 	[ -f "$KSRC/arch/arm64/boot/Image.gz" ] || { echo "run '$0 build' first" >&2; exit 1; }
 

@@ -46,23 +46,17 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 KVER="${KVER:-v7.1}"
-BOARD="${BOARD:-sk}"               # ssh alias of a live SK-AM62B-P1
+. "$HERE/boards/sk.conf"
+BOARD="${BOARD:-$SSH_HOST}"        # ssh alias of a live SK-AM62B-P1
 JOBS="${JOBS:-$(nproc)}"
 export KVER BOARD JOBS
 KSRC="$HERE/linux"
 PB2="$HERE/build-tdm8-uac2-pb2.sh" # the one kernel, its trees and the bundle
-DTB_NAME="k3-am625-sk-tdm8"        # McASP1 8x8, audio-bus tap
-DTB_OSPI_NAME="k3-am625-sk-tdm8-ospi"      # McASP1 8x8 via OSPI0 pads + J3-15
-DTB_SPLIT_NAME="k3-am625-sk-tdm8-split"    # McASP1 TX + McASP0 RX, 2 off-header wires
-DTB_J3_NAME="k3-am625-sk-tdm8-j3"  # McASP0 on J3, capture only
-DTB_J3M1_NAME="k3-am625-sk-tdm8-j3-mcasp1" # McASP1 on J3, capture only, no TIFS clash
-DTB_USB_NAME="k3-am625-sk-usb"     # USB-to-Milan bridge, RGMII2 -> eth0
-DTB_STOCK="k3-am625-sk"            # untouched mainline SK tree, the fallback
-OUTDIR="$HERE/res/tdm8-sk"         # build-tdm8-uac2-pb2.sh dtb puts them here
-STAGE="$HERE/.kstage-tdm8-pb2"     # the one kernel's modules
-BOOTDIR="$HERE/res/spare-sd-sk/boot"
-UBOUT_SK="${UBOUT_SK:-$HERE/u-boot-pb/out_sk}"   # ./build.sh SK, from the PocketBeagle 2's tree
-UB_VARIANT=hs-fs                   # the SK-AM62B-P1's silicon
+OUTDIR="$HERE/$DTB_DIR"            # build-tdm8-uac2-pb2.sh dtb puts them here
+STAGE="$HERE/$STAGE_DIR"           # the one kernel's modules
+BOOTDIR="$HERE/$BOOT_DIR"
+UBOUT_SK="${UBOUT_SK:-$HERE/$UBOOT_TREE/out_$UBOOT_OUT}"   # ./build.sh SK, from the PocketBeagle 2's tree
+UB_VARIANT=$UBOOT_VARIANT
 BR_SRC="${BR_SRC:-$HERE/../buildroot}"         # fetch.sh, at buildroot.pin
 BR_OUT="${BR_OUT:-$HERE/../buildroot-pb2}"     # the one root file system
 # Which label the boot menu selects on its own. "tdm8" is the McASP1 8x8 tree;
@@ -95,14 +89,14 @@ M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= "$@"; }
 stage() {
 	local rel append existing
 	rel=$(M -s kernelrelease)
-	for d in "$DTB_NAME" "$DTB_OSPI_NAME" "$DTB_SPLIT_NAME" "$DTB_J3_NAME" "$DTB_J3M1_NAME" "$DTB_USB_NAME" "$DTB_STOCK"; do
+	for d in $KERNEL_DTBS; do
 		[ -f "$OUTDIR/$d.dtb" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
 	done
 	[ -f "$KSRC/arch/arm64/boot/Image.gz" ] || { echo "run '$0 build' first" >&2; exit 1; }
 
 	mkdir -p "$BOOTDIR/ti" "$BOOTDIR/extlinux"
 	cp "$KSRC/arch/arm64/boot/Image.gz" "$BOOTDIR/Image-$rel.gz"
-	for d in "$DTB_NAME" "$DTB_OSPI_NAME" "$DTB_SPLIT_NAME" "$DTB_J3_NAME" "$DTB_J3M1_NAME" "$DTB_USB_NAME" "$DTB_STOCK"; do
+	for d in $KERNEL_DTBS; do
 		cp "$OUTDIR/$d.dtb" "$BOOTDIR/ti/$d.dtb"
 	done
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$BOOTDIR/ti/$DTB_USB_NAME.dtb" 1
@@ -177,7 +171,7 @@ stage() {
 	echo "  Image-$rel.gz"
 	echo "  ti/$DTB_NAME.dtb  ti/$DTB_OSPI_NAME.dtb  ti/$DTB_SPLIT_NAME.dtb  ti/$DTB_J3_NAME.dtb  ti/$DTB_J3M1_NAME.dtb  ti/$DTB_USB_NAME.dtb  ti/$DTB_STOCK.dtb"
 	echo "  extlinux/extlinux.conf  (default=$SK_DEFAULT_LABEL; kept: $(echo "$existing" | grep -c '^label ') pre-existing label(s))"
-	echo "next: BOOTSRC=res/spare-sd-sk/boot UBOUT=u-boot-pb/out_sk \\"
+	echo "next: BOOTSRC=$BOOT_DIR UBOUT=$UBOOT_TREE/out_$UBOOT_OUT \\"
 	echo "      R5_NAME=tiboot3-am62x-hs-fs-evm.bin KIMG_NAME=Image-$rel.gz \\"
 	echo "      ROOTTAR=../buildroot-pb2/images/rootfs.tar.gz \\"
 	echo "      ./build-spare-sd.sh res/spare-sd-sk/sk-am62b-tdm8.img"
@@ -186,7 +180,7 @@ stage() {
 
 deploy() {
 	local rel; rel=$(M -s kernelrelease)
-	for d in "$DTB_NAME" "$DTB_OSPI_NAME" "$DTB_SPLIT_NAME" "$DTB_J3_NAME" "$DTB_J3M1_NAME" "$DTB_USB_NAME" "$DTB_STOCK"; do
+	for d in $KERNEL_DTBS; do
 		[ -f "$OUTDIR/$d.dtb" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
 	done
 	tar -C "$STAGE/lib/modules" -czf /tmp/kmods-"$rel".tgz "$rel"
@@ -298,7 +292,6 @@ BR_HOST="${BR_HOST:-$BR_OUT/host}"
 export BR_HOST
 SK_LOADERS_LIST="$HERE/res/sdcard/sk-loaders.sha256"
 SK_FACTORY_ENV="$HERE/res/sdcard/sk-factory-env.txt"
-SK_DTBS="$DTB_NAME $DTB_OSPI_NAME $DTB_SPLIT_NAME $DTB_J3_NAME $DTB_J3M1_NAME $DTB_USB_NAME $DTB_STOCK"
 
 # One work directory for an A/B action, removed on exit
 ab_tmp() {
@@ -373,7 +366,7 @@ ab_check_board() {
 ab_check_slot() {
 	local r="$1" dtb="$1/boot/$DTB_USB_NAME.dtb" d bad=0
 	ab_check_board "$r"
-	for d in $SK_DTBS; do
+	for d in $KERNEL_DTBS; do
 		[ -s "$r/boot/$d.dtb" ] || { echo "$r/boot: no $d.dtb" >&2; bad=1; }
 	done
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$dtb" 1 >/dev/null || bad=1

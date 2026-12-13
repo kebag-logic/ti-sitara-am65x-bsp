@@ -71,27 +71,23 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 KVER="${KVER:-v7.1}"
-BOARD="${BOARD:-pb2}"              # ssh alias of a live PocketBeagle 2
-JOBS="${JOBS:-$(nproc)}"
-KSRC="${KSRC:-$HERE/linux}"
-DTB_NAME="k3-am62-pocketbeagle2-tdm8"             # McASP0 8x8, 4 wires on P1/P2
-DTB_ASYNC_NAME="k3-am62-pocketbeagle2-tdm8-async" # same + separate RX clocks
-DTB_STOCK="k3-am62-pocketbeagle2"                 # untouched mainline tree, the fallback
-DTB_ETHCAP_NAME="k3-am62-pocketbeagle2-ethcap"    # Kebag-Logic Ethernet Cap rev B, eth0
-OUTDIR="$HERE/res/tdm8-pb2"
 # The TI SK-AM62B-P1 runs this image too, with its own device trees: built here
 # from the same kernel tree and put into every slot next to these, so one
 # bundle boots both boards (build-tdm8-uac2-sk.sh, docs/integrator/porting-sk-am62b.md).
-# The SK's TDM8 trees and its USB-to-Milan bridge tree, then its stock tree.
-SK_OUTDIR="$HERE/res/tdm8-sk"
-SK_DTBS="k3-am625-sk-tdm8 k3-am625-sk-tdm8-ospi k3-am625-sk-tdm8-split k3-am625-sk-tdm8-j3 k3-am625-sk-tdm8-j3-mcasp1 k3-am625-sk-usb k3-am625-sk"
-STAGE="$HERE/.kstage-tdm8-pb2"
-BOOTDIR="$HERE/res/spare-sd-pb2/boot"
+SK_DTBS=$("$HERE/tools/board-conf.sh" sk KERNEL_DTBS)
+SK_DTB_USB_NAME=$("$HERE/tools/board-conf.sh" sk DTB_USB_NAME)
+SK_OUTDIR="$HERE/$("$HERE/tools/board-conf.sh" sk DTB_DIR)"
+. "$HERE/boards/pb2.conf"
+BOARD="${BOARD:-$SSH_HOST}"        # ssh alias of a live PocketBeagle 2
+JOBS="${JOBS:-$(nproc)}"
+KSRC="${KSRC:-$HERE/linux}"
+OUTDIR="$HERE/$DTB_DIR"
+STAGE="$HERE/$STAGE_DIR"
+BOOTDIR="$HERE/$BOOT_DIR"
 # Where ./build.sh PB2 leaves the bootloaders, and the security variant this
-# board is expected to be.  VARIANT=hs-fs => signed with U-Boot's in-tree demo
-# key, no encryption of our payloads, no customer keys fused.
-UBOUT_PB2="${UBOUT_PB2:-$HERE/u-boot-pb/out_bp2}"
-UB_VARIANT="${UB_VARIANT:-hs-fs}"
+# board is expected to be.
+UBOUT_PB2="${UBOUT_PB2:-$HERE/$UBOOT_TREE/out_$UBOOT_OUT}"
+UB_VARIANT="${UB_VARIANT:-$UBOOT_VARIANT}"
 # Which label the boot menu selects on its own.  "tdm8" is the four-wire
 # synchronous tree; "tdm8-async" is for an FPGA that drives two clock pairs;
 # "ethcap" is for a board wearing the Ethernet Cap.  Every label stays in the
@@ -266,7 +262,7 @@ dtb() {
 	for d in $SK_DTBS; do
 		cp "$KSRC/arch/arm64/boot/dts/ti/$d.dtb" "$SK_OUTDIR/$d.dtb"
 	done
-	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$SK_OUTDIR/k3-am625-sk-usb.dtb" 1
+	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$SK_OUTDIR/$SK_DTB_USB_NAME.dtb" 1
 	ls -l "$SK_OUTDIR"/*.dtb
 }
 
@@ -352,7 +348,7 @@ stage() {
 	echo
 	echo "The bootloaders come from BeagleBoard's U-Boot fork, not u-boot-official."
 	echo "PocketBeagle 2 is HS-FS: signed, not encrypted, no customer keys fused."
-	echo "  ./build.sh PB2                 # -> u-boot-pb/out_bp2/{r5,a53}"
+	echo "  ./build.sh PB2                 # -> $UBOOT_TREE/out_$UBOOT_OUT/{r5,a53}"
 	echo "  $0 bootloader   # verify before flashing"
 	echo "next, to build the card:"
 	echo
@@ -362,7 +358,7 @@ stage() {
 	echo "board and checks each one exists first. Do NOT hand-write that call to"
 	echo "build-spare-sd.sh: every default in it points at the MYIR GP chain, so"
 	echo "one dropped assignment gives you a card built from another board's"
-	echo "bootloader, or a \"missing input: .../res/spare-sd/boot/...\" naming a"
+	echo "bootloader, or a \"missing input\" for the MYIR boot files, naming a"
 	echo "path you never typed."
 	echo "(or, to keep the card's own chain, skip build-spare-sd.sh entirely and"
 	echo " use '$0 deploy', which touches only the kernel, DTBs and extlinux.conf)"
@@ -396,7 +392,7 @@ bootloader() {
 	[ -d "$UBOUT_PB2" ] || {
 		echo "no $UBOUT_PB2 - build it first:" >&2
 		echo "  ./fetch.sh          # clones u-boot-pb (BeagleBoard fork)" >&2
-		echo "  ./build.sh PB2      # -> u-boot-pb/out_bp2/{r5,a53}" >&2
+		echo "  ./build.sh PB2      # -> $UBOOT_TREE/out_$UBOOT_OUT/{r5,a53}" >&2
 		exit 1
 	}
 	SOC=am62x VARIANT="$UB_VARIANT" "$HERE/res/uboot/check-bootloader.sh" "$UBOUT_PB2"
