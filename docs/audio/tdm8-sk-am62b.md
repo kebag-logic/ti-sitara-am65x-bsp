@@ -495,7 +495,7 @@ capture with healthy framing means FSYNC polarity (`simple-audio-card,frame-inve
 
 ## 7. Tunables
 
-The SK ships `br2-external/board/ti-sk-am62b/rootfs-overlay/etc/tdm8/tdm8.env` as `/etc/tdm8/tdm8.env`. It sets the variables of the
+The SK ships `br2-external/board/ti-sk-am62b/board-data/etc/tdm8/tdm8.env`, installed under `/usr/share/board/sk-am62b/` and used as `/etc/tdm8/tdm8.env` when the image boots on the SK. It sets the variables of the
 MYIR table ([MYIR TDM8 and UAC2, section 8](tdm8-uac2.md#8-tunables)).
 
 It also carries `TDM8_CARD_ID_TX` and `TDM8_CARD_ID_RX` commented out, for the split tree. Its values match the MYIR file except in these rows:
@@ -503,9 +503,9 @@ It also carries `TDM8_CARD_ID_TX` and `TDM8_CARD_ID_RX` commented out, for the s
 | Variable | SK value | Notes |
 |---|---|---|
 | `TDM8_DIRECTION` | `capture` | `duplex` \| `capture` \| `playback`. `capture` = the J3 device tree: UAC2 becomes 8-in / 0-out and only the `to-host` alsaloop leg runs. The default `tdm8` label wants `duplex`; see step 3 |
-| `TDM8_USB0_IP` | board-specific `/24`; see the tracked file | the SK and MYIR files ship distinct addresses, so the two boards can share a host |
-| `TDM8_ECM_DEV_ADDR` | board-specific; see the tracked file | ditto, distinct from the MYIR gadget |
-| `TDM8_ECM_HOST_ADDR` | board-specific; see the tracked file | ditto, distinct from the MYIR gadget |
+| `TDM8_USB0_IP` | empty | set a private device address/prefix, as [owner provisioning](../owner-provisioning.md#identity) says; empty leaves the network configuration unchanged |
+| `TDM8_ECM_DEV_ADDR` | empty | the gadget's `usb0` MAC (ECM `dev_addr`): kernel-generated unless a private overlay supplies it |
+| `TDM8_ECM_HOST_ADDR` | empty | the host-side interface's MAC (ECM `host_addr`): kernel-generated unless a private overlay supplies it |
 
 `TDM8_ENABLE=yes` is the same as on MYIR: `S99usb_gadgets` builds the TDM8 gadget + bridge at boot.
 

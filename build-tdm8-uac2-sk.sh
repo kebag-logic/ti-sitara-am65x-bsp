@@ -26,7 +26,7 @@
 #
 # The TDM8 bring-up flows stay: stage/deploy put the shared kernel and the SK's
 # trees on an extlinux card or a live board, one label per tree, the stock tree
-# as a fallback. See README.tdm8-sk-am62b.md.
+# as a fallback. See docs/audio/tdm8-sk-am62b.md.
 #
 # Usage: build-tdm8-uac2-sk.sh [fetch|shim|dts|config|dtb|build|stage|deploy|all|image|
 #                               rootfs|bootloader|loaders|bootdir|bundle|sdcard|card]

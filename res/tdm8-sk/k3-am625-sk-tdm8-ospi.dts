@@ -44,7 +44,7 @@
  * second lane is ever wanted.
  *
  * Trade-off: the OSPI NOR flash is gone while this tree is booted.  Nothing in
- * this BSP boots from it - see README.tdm8-sk-am62b.md.
+ * this BSP boots from it - see docs/audio/tdm8-sk-am62b.md.
  */
 
 #include "k3-am625-sk.dts"

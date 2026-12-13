@@ -71,14 +71,14 @@ git clone -b 2026.08.x https://gitlab.com/buildroot.org/buildroot.git ../buildro
 git -C ../buildroot checkout --detach "$(sed -n 's/^BUILDROOT_REV=//p' buildroot.pin)"
 make kernel rootfs
 RAUC_KEY=YOUR_KEY make bundle
-make sd LOADERS=LOADERS
+make sd LOADERS=LOADER_DIR
 ```
 
-The [`Makefile`](../../Makefile) holds the commands of each step, the one copy of this recipe; `make -n kernel rootfs bundle sd LOADERS=LOADERS` prints them.
+The [`Makefile`](../../Makefile) holds the commands of each step, the one copy of this recipe; `make -n kernel rootfs bundle sd LOADERS=LOADER_DIR` prints them.
 
 The outputs go to `images/`: the bundle `bosphorus-X.Y.Z.raucb`, and the card `sd/sdcard-X.Y.Z.img` with its `.xz`.
 
-`LOADERS` holds the release's `tiboot3.bin`, `tispl.bin` and `u-boot.img`. They are built outside this tree and pinned by hash only.
+`LOADER_DIR` holds the release's `tiboot3.bin`, `tispl.bin` and `u-boot.img`. They are built outside this tree and pinned by hash only.
 
 `bootdir` copies them only if they match [`pb2-loaders.sha256`](../../res/sdcard/pb2-loaders.sha256). It adds `boot.scr`, made from the tree.
 

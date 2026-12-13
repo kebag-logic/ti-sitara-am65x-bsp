@@ -57,39 +57,9 @@ The top-level `Makefile` names each step of the build: loaders, kernel, root fil
 
 ## Guides
 
-Start with the [documentation index](docs/README.md), [Bosphorus bridge guide](docs/bosphorus-bridge.md), and [flashing instructions](docs/FLASH.md). The [configuration map](docs/build/config-map.md) lists the build knobs and the TDM8 shape, the file that sets each and its reader.
+Every guide lives under `docs/`. The [documentation index](docs/README.md) sends integrators, managers and developers each to their own page.
 
 Read [VERSION](VERSION) for the current version and [CHANGELOG](CHANGELOG.md) for release changes.
-
-* `README.prereq.md` ;  **build-host prerequisites**: toolchains, `dtc`/`bc`,
-  `mtools` for the SD images, RAUC/DFU extras, and the loop-module gotcha
-* `README.board-facts.md` ;  the MYIR MYD-YM62X / MYC-YM62X hardware fact sheet
-* `README.uboot.md` / `README.sd-card.md` ;  bootloaders and SD layout
-* `README.silcons` explains GP, HS-FS and HS-SE bootloader selection for `tiboot3`, `tispl.bin` and `u-boot.img`.
-
-  It explains HS-FS secure boot without encryption or customer keys, and `res/uboot/check-bootloader.sh` verification before writing a card.
-* `README.install-kernel.md` - build + deploy a mainline kernel, with a fallback;
-  also how this BSP's kernel patch series (`res/tdm8/patches/`) is staged into
-  `linux/` by `res/tdm8/apply-tdm8-kernel.sh`, which every kernel build runs
-* `README.avb-am62x.md` ;  PipeWire AVB / Milan bring-up over `eth1`
-* `README.safe-update.md` ;  A/B, RAUC and the USB-C DFU brick-net
-* `README.tdm8-uac2.md` describes TDM8 8×8 on McASP1/J11 to UAC2: pinout, cable, FPGA clock/framing, codec shim, device tree and alsaloop bridge.
-
-  It covers rootfs, spare-SD, A/B-SD and RAUC-bundle builds.
-* `README.tdm8-sk-am62b.md` covers TDM8/UAC2 on TI SK-AM62B-P1, connector tables and builds.
-
-  It distinguishes McASP1 8×8 from capture-only McASP0 on J3, requiring separate device trees.
-* `README.tdm8-pb2.md` covers TDM8/UAC2 on PocketBeagle 2 (AM6254, quad A53). Complete McASP0 exposure on P1/P2 enables four-wire 8×8 duplex without soldering.
-
-  It includes header/ball/pad tables, paired header-pin hazards and build steps.
-* `README.pb2-ethcap.md` describes Ethernet Cap rev B: DP83867IR on CPSW3G port 2/RGMII2 as eth0, CPTS, and TSN qdiscs.
-
-  It includes pin mapping, device tree and ethcap image builds.
-* `README.pb2-tsn.md` covers the USB-to-Milan foundation: PREEMPT_RT, isolated CPUs, CPTS gPTP, VLAN and CPSW class A/B shaping.
-
-  It documents S95avb, the UAC2 profile and `validation/pb2-tsn/`.
-* `README.tdm8-validation.md` ;  bench log of the FPGA ↔ McASP1 link: what is
-  proven, what is not, and the reproducible procedure
 
 # License
 

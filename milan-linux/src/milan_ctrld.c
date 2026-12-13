@@ -453,6 +453,7 @@ static void maap_allocated(void *ctx, unsigned interface, uint64_t base, uint16_
 {
 	(void)ctx;
 	(void)interface;
+	// The next start probes this range first; only a preference (maap_store.h).
 	if (valid) maap_store_allocated(&maap_saved, base, count);
 	milan_dp_begin(dp);
 	dp->maap_valid = valid;
@@ -618,6 +619,9 @@ static struct {
 	int last_err;
 } shaper;
 
+// A refusal leaves set_bps at the slope the qdisc has: the next SRP slope is
+// weighed against it, and a link-rate change sets it again. A refusal is logged
+// when its error differs from the last one.
 static void shaper_set(uint32_t bps)
 {
 	int err = cbs_qdisc_set(&cbs, bps, srp_cfg.link_rate_bps);

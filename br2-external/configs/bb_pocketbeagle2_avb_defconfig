@@ -83,8 +83,8 @@ BR2_PACKAGE_RT_TESTS=y
 # for on the shared RGMII pins.
 BR2_PACKAGE_ETHTOOL=y
 BR2_PACKAGE_IPERF3=y
-# The TSN validation (README.pb2-tsn.md): stress-ng is the load under which
-# cyclictest must hold its bound, and tcpdump captures AVTP on the board itself.
+# The TSN validation (docs/traffic-priority.md): stress-ng is the load under
+# which cyclictest must hold its bound, and tcpdump captures AVTP on the board.
 BR2_PACKAGE_STRESS_NG=y
 BR2_PACKAGE_TCPDUMP=y
 # taskset and chrt, to place the validation's load and measurements
@@ -93,7 +93,7 @@ BR2_PACKAGE_UTIL_LINUX_SCHEDUTILS=y
 # priorities and CPUs at a glance (the talker on the isolated CPU 3).
 # /etc/profile.d/htop.sh makes it what `top` runs in a login shell.
 BR2_PACKAGE_HTOP=y
-# The USB-to-Milan bridge (README.pb2-tsn.md, path A): milan-ctrld, the Milan
+# The USB-to-Milan bridge (docs/bosphorus-bridge.md): milan-ctrld, the Milan
 # control plane, built from milan-linux/ and milan-fpga at milan-fpga.pin
 BR2_PACKAGE_MILAN_BRIDGE=y
 # and the SK-AM62B-P1's entity model (the headphone jack's clusters), for the

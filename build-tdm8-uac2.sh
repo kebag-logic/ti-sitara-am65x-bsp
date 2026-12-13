@@ -62,7 +62,7 @@ stage() {
 	stage_boot_files "$rel"
 
 	# reuse the cmdline the staged config already uses; fall back to the one the
-	# board actually boots with (see README.install-kernel.md)
+	# board actually boots with (see docs/build/install-kernel.md)
 	append=$(extlinux_append "$BOOTDIR/extlinux/extlinux.conf" "$BOOTDIR/extlinux/extlinux.conf.orig")
 	[ -n "$append" ] || append="console=ttyS2,115200n8 earlycon=ns16550a,mmio32,0x02800000 root=/dev/mmcblk1p2 ro rootfstype=ext4 rootwait net.ifnames=0"
 	existing=$(extlinux_kept "$BOOTDIR/extlinux/extlinux.conf" tdm8 notdm8)

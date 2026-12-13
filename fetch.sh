@@ -68,7 +68,7 @@ pin() {
 clone "$LNX_FW_PATH" "$LNX_FW_REPO"
 clone "$OPTEE_PATH" "$OPTEE_REPO"
 # Mainline U-Boot: SK-AM62B (am62x_evm_*) builds from it as is; the MYIR board
-# port is a local branch on top of the same tag (README.uboot.md).
+# port is a local branch on top of the same tag (docs/build/uboot.md).
 clone "$UBOOT_PATH" --depth 1 -b "$UBOOT_TAG" "$UBOOT_REPO"
 pin "$UBOOT_PATH" "$UBOOT_TAG"
 # PocketBeagle 2's U-Boot: BeagleBoard's fork, not in mainline at this tag.

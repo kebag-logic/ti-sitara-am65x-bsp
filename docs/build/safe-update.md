@@ -130,6 +130,23 @@ net recovers) before it is trusted; nothing risky touches the golden SD first.
 
   OTA flow end-to-end: RAUC bundle → inactive rootfs slot (validated P2b); FWU capsule → inactive firmware bank (built P3, needs HW validation); `bootcount`/bootchooser reverts either on a failed trial boot.
 
+## PocketBeagle 2
+
+The same OS A/B scheme. The [Ethernet Cap guide, section 7](../network/pb2-ethcap.md#7-updates-through-rauc-the-ab-card-27) describes its card, slots, health check, watchdog and bootloader slot.
+
+What differs from MYIR in the boot chain:
+
+- **Environment:** BeagleBoard's U-Boot fork shipped with `CONFIG_ENV_IS_NOWHERE`. `res/uboot/pb2-ab-env.sh` gives it MYIR's redundant raw environment on the microSD, in the fork's older Kconfig names (`SYS_REDUNDAND_ENVIRONMENT`, `SYS_MMC_ENV_DEV`).
+
+  Only U-Boot proper (`u-boot.img`) has it. The A53 SPL keeps its environment nowhere, as the stock build does.
+
+  The first A/B card had an SPL that read it from the microSD, and never reached the bootchooser.
+- **Bootchooser:** `res/ab/pb2-boot.cmd.in`, run as `/boot.scr` by bootstd's `script` bootmeth. `envboot` would skip `boot.scr` when BOOTSTD is on.
+
+  `/boot.scr` is a FIT script (`res/ab/pb2-mkscr.sh`). The board's U-Boot has FIT_SIGNATURE and no LEGACY_IMAGE_FORMAT, so it turns a plain `mkimage -T script` image away and falls through to "nothing to boot".
+- **LEDs:** the script lights all four user LEDs; its header lists what each pattern says about how far a boot got. There is no serial console on the cap board.
+- **Kernel:** the slot's gzipped `Image.gz`, which needs `kernel_comp_addr_r` in the board environment.
+
 ## Recovery cheat-sheet (until P1 lands)
 
 No DFU yet → a bad bootloader/env recovers via the **serial console** or an SD reader.

@@ -676,9 +676,9 @@ The "MYIR value" column is the value in that tracked file. A script fallback is 
 | `TDM8_REQ_NUMBER` | `4` | pre-allocated USB requests; 8 ch needs more than f_uac2's default 2 |
 | `TDM8_FB_MAX` | `5` | max extra bandwidth for the async feedback endpoint |
 | `TDM8_ECM` | `yes` | keep `usb0` (ssh/rauc) in the same composite gadget |
-| `TDM8_USB0_IP` | board-specific `/24`; see the tracked file | unchanged from the existing setup |
-| `TDM8_ECM_DEV_ADDR` | board-specific; see the tracked file | MAC address of the gadget's `usb0` (ECM `dev_addr`) |
-| `TDM8_ECM_HOST_ADDR` | board-specific; see the tracked file | MAC address of the host-side network interface (ECM `host_addr`) |
+| `TDM8_USB0_IP` | empty | set a private device address/prefix, as [owner provisioning](../owner-provisioning.md#identity) says; empty leaves the network configuration unchanged |
+| `TDM8_ECM_DEV_ADDR` | empty | the gadget's `usb0` MAC (ECM `dev_addr`): kernel-generated unless a private overlay supplies it |
+| `TDM8_ECM_HOST_ADDR` | empty | the host-side interface's MAC (ECM `host_addr`): kernel-generated unless a private overlay supplies it |
 | `TDM8_UDC` | *(empty: auto)* | first entry in `/sys/class/udc` |
 
 `tdm8-uac2.sh` sub-commands: `up`, `down`, `status`, `gadget-up`, `gadget-down`,
