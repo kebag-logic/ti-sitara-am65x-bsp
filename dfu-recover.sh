@@ -11,18 +11,20 @@ DFU_HOST="${DFU_HOST:-serial-host}"          # host whose USB-C is wired to the 
 DDIR="${DDIR:-dfu}"                     # staging dir under the host's $HOME
 myir() { sh "$HERE/tools/board-conf.sh" myir "$1"; }
 UBOOT_TREE=$(myir UBOOT_TREE)
-R5D="$HERE/$UBOOT_TREE/out_$(myir UBOOT_OUT)_dfu/r5"; A53D="$HERE/$UBOOT_TREE/out_$(myir UBOOT_OUT)_dfu/a53"
+DFU_OUT="$HERE/$(myir UBOOT_BUILD)_dfu"
+R5D="$DFU_OUT/r5"; A53D="$DFU_OUT/a53"
+R5_IMAGE=$(myir UBOOT_R5_IMAGE)
 LFW="$HERE/ti-linux-firmware"
 BL31="$HERE/trusted-firmware-a/build/k3/lite/release/bl31.bin"
 TEE="$HERE/optee_os/out/arm-plat-k3/core/tee-raw.bin"
 
 build() {
 	# DFU-capable SPLs: the usbdfu fragments add SPL USB-gadget/DFU so each stage can be pushed over USB
-	make -C "$UBOOT_TREE" ARCH=arm CROSS_COMPILE=arm-none-eabi- $(myir UBOOT_R5_DFU_CONFIG) O="$R5D"
+	make -C "$UBOOT_TREE" ARCH=arm CROSS_COMPILE=arm-none-eabi- "$(myir UBOOT_R5_CONFIG)" am62x_r5_usbdfu.config O="$R5D"
 	make -C "$UBOOT_TREE" ARCH=arm CROSS_COMPILE=arm-none-eabi- O="$R5D" BINMAN_INDIRS="$LFW" -j"$(nproc)"
 	make -C "$UBOOT_TREE" ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- "$(myir UBOOT_A53_CONFIG)" am62x_a53_usbdfu.config O="$A53D"
 	make -C "$UBOOT_TREE" ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- O="$A53D" BINMAN_INDIRS="$LFW" BL31="$BL31" TEE="$TEE" -j"$(nproc)"
-	echo "built: $R5D/tiboot3-am62x-gp-myc-am62x.bin + $A53D/{tispl.bin,u-boot.img}"
+	echo "built: $R5D/$R5_IMAGE + $A53D/{tispl.bin,u-boot.img}"
 }
 
 host_setup() {
@@ -33,7 +35,7 @@ host_setup() {
 		[ -n "$f" ] && sed -i "s/get_string(dev, intf.iInterface)/get_string(dev, intf.iInterface, 0x0409)/" "$f"
 		"$HOME"/.local/bin/snagrecover --version 2>&1 | head -1; echo "langid-patched: $(grep -c 0x0409 "$f")"'
 	ssh "$DFU_HOST" "mkdir -p ~/$DDIR"
-	scp -q "$R5D/tiboot3-am62x-gp-myc-am62x.bin" "$DFU_HOST:~/$DDIR/tiboot3.bin"
+	scp -q "$R5D/$R5_IMAGE" "$DFU_HOST:~/$DDIR/tiboot3.bin"
 	scp -q "$A53D/tispl.bin" "$DFU_HOST:~/$DDIR/tispl.bin"
 	scp -q "$A53D/u-boot.img" "$DFU_HOST:~/$DDIR/u-boot.img"
 	ssh "$DFU_HOST" "printf 'tiboot3:\n  path: %s/$DDIR/tiboot3.bin\ntispl:\n  path: %s/$DDIR/tispl.bin\nu-boot:\n  path: %s/$DDIR/u-boot.img\n' \$HOME \$HOME \$HOME > ~/$DDIR/myir-am62x.yaml; echo 'staged ~/$DDIR'"

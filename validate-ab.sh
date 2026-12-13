@@ -7,7 +7,7 @@
 # Usage: validate-ab.sh [bundle.raucb]   env: BOARD (ssh host, default board)
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
-BOARD="${BOARD:-board}"
+BOARD="${BOARD:-$(sh "$HERE/tools/board-conf.sh" myir SSH_HOST)}"
 BUNDLE="${1:-$HERE/res/rauc/myir-am62x-bundle.raucb}"
 SSH="ssh -o ConnectTimeout=10 $BOARD"
 # eth1's MAC randomizes each boot (DT has no MAC) -> the jump host's ARP for the board goes stale after a reboot; flush it to reconnect

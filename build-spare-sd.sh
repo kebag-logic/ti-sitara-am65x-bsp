@@ -9,15 +9,13 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT="${1:-$HERE/res/spare-sd/spare-am62x-v2026.img}"
 # Everything below defaults to the MYIR AM6254 chain (boards/myir.conf). A
-# second board passes its own staged boot dir and U-Boot output in, e.g. for
-# the TI SK-AM62B-P1:
-#   BOOTSRC=res/spare-sd-sk/boot UBOUT=u-boot-pb/out_sk \
-#   R5_NAME=tiboot3-am62x-hs-fs-evm.bin ./build-spare-sd.sh out.img
+# second board passes its own staged boot dir, U-Boot output and R5 image in,
+# the values of its boards/*.conf: build-tdm8-uac2-sk.sh stage prints the SK's.
 myir() { sh "$HERE/tools/board-conf.sh" myir "$1"; }
 BOOTSRC="${BOOTSRC:-$HERE/$(myir BOOT_DIR)}"     # kernels/DTBs/extlinux staged by build-tdm8-uac2*.sh
 ROOTTAR="${ROOTTAR:-$HERE/res/spare-sd/rootfs.tar.gz}"   # board rootfs; override with the Buildroot output/images/rootfs.tar.gz
-UBOUT="${UBOUT:-$HERE/$(myir UBOOT_TREE)/out_$(myir UBOOT_OUT)}"
-R5_NAME="${R5_NAME:-tiboot3-am62x-gp-myc-am62x.bin}"
+UBOUT="${UBOUT:-$HERE/$(myir UBOOT_BUILD)}"
+R5_NAME="${R5_NAME:-$(myir UBOOT_R5_IMAGE)}"
 R5="${R5:-$UBOUT/r5/$R5_NAME}"
 TISPL="${TISPL:-$UBOUT/a53/tispl.bin}"
 UB="${UB:-$UBOUT/a53/u-boot.img}"

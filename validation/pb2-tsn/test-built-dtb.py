@@ -62,9 +62,7 @@ SK_OUTDIR={q(str(case / 'sk'))}
 KSRC={q(str(case / 'kernel'))}
 STAGE={q(str(case / 'modules'))}
 OUTDIR={q(str(case))}
-DTB_NAME=${{DTB_ETHCAP_NAME}}
-DTB_ASYNC_NAME=${{DTB_ETHCAP_NAME}}
-DTB_STOCK=${{DTB_ETHCAP_NAME}}
+KERNEL_DTBS=${{DTB_ETHCAP_NAME}}
 M() {{ echo test; }}
 ab_inputs {q(str(case / 'rootfs.tar.gz'))}
 '''

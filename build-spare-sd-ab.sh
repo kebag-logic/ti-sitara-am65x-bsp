@@ -9,16 +9,17 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT="${1:-$HERE/res/spare-sd/spare-am62x-ab.img}"
 myir() { sh "$HERE/tools/board-conf.sh" myir "$1"; }
-UBOUT="$HERE/$(myir UBOOT_TREE)/out_$(myir UBOOT_OUT)"
-R5="$UBOUT/r5/tiboot3-am62x-gp-myc-am62x.bin"
+UBOUT="$HERE/$(myir UBOOT_BUILD)"
+R5="$UBOUT/r5/$(myir UBOOT_R5_IMAGE)"
 TISPL="$UBOUT/a53/tispl.bin"
 UB="$UBOUT/a53/u-boot.img"
 MKIMAGE="$UBOUT/a53/tools/mkimage"
 KIMG="${KIMG:-$HERE/linux/arch/arm64/boot/Image}"
 # DTB content is overridable (e.g. res/tdm8/k3-am625x-myd-6254-tdm8.dtb); the
 # NAME it lands under in the slot must stay in step with res/ab/boot.cmd.
-DTB="${DTB:-$HERE/$(myir BOOT_DIR)/ti/k3-am625x-myd-6254-71.dtb}"
-DTB_NAME="${DTB_NAME:-k3-am625x-myd-6254-71.dtb}"
+SLOT_DTB=$(myir DTB_SLOT_NAME).dtb
+DTB="${DTB:-$HERE/$(myir BOOT_DIR)/ti/$SLOT_DTB}"
+DTB_NAME="${DTB_NAME:-$SLOT_DTB}"
 # Buildroot rootfs (pipewire-master + rauc + P0 env tools); override with ROOTTAR=...
 ROOTTAR="${ROOTTAR:-$HERE/../buildroot/output/images/rootfs.tar.gz}"
 # staged kernel modules matching the deployed Image, copied into each slot if present

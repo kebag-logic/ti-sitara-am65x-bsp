@@ -20,7 +20,7 @@ KVER="${KVER:-v7.1}"
 BOARD="${BOARD:-$SSH_HOST}"        # ssh alias (ProxyJump via jump-host)
 JOBS="${JOBS:-$(nproc)}"
 KSRC="$HERE/linux"
-BASE_DTB="${BASE_DTB:-$HERE/$BOOT_DIR/ti/k3-am625x-myd-6254.dtb}"
+BASE_DTB="${BASE_DTB:-$HERE/$BOOT_DIR/ti/$DTB_BASE_NAME.dtb}"
 OUT_DTB="$HERE/$DTB_DIR/$DTB_NAME.dtb"
 STAGE="$HERE/$STAGE_DIR"
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
@@ -112,12 +112,12 @@ stage() {
 		echo "    append $append"
 		# same kernel, stock device tree: isolates a TDM8 DT problem from a
 		# kernel problem without reflashing
-		if [ -f "$boot/ti/k3-am625x-myd-6254.dtb" ]; then
+		if [ -f "$boot/ti/$DTB_BASE_NAME.dtb" ]; then
 			echo "label notdm8"
 			echo "    menu label Linux $rel, stock device tree (TDM8 off)"
 			echo "    kernel /Image-$rel.gz"
 			echo "    fdtdir /"
-			echo "    fdt /ti/k3-am625x-myd-6254.dtb"
+			echo "    fdt /ti/$DTB_BASE_NAME.dtb"
 			echo "    append $append"
 		fi
 		[ -n "$existing" ] && echo "$existing"
@@ -138,7 +138,7 @@ deploy() {
 	scp "$KSRC/arch/arm64/boot/Image.gz" "$BOARD":/tmp/Image-"$rel".gz
 	scp /tmp/kmods-"$rel".tgz "$BOARD":/tmp/
 	scp "$OUT_DTB" "$BOARD":/tmp/"$DTB_NAME".dtb
-	ssh "$BOARD" "rel='$rel' DTB='$DTB_NAME' sh -s" <<'REMOTE'
+	ssh "$BOARD" "rel='$rel' DTB='$DTB_NAME' DTB_BASE='$DTB_BASE_NAME' sh -s" <<'REMOTE'
 set -e
 # the board's tar is BusyBox (no -z); modules go to a versioned dir so kernels coexist
 gzip -dc /tmp/kmods-"$rel".tgz | tar -C /lib/modules -xf -
@@ -162,12 +162,12 @@ label tdm8
 label rebuilt
     kernel /Image-$rel.gz
     fdtdir /
-    fdt /ti/k3-am625x-myd-6254.dtb
+    fdt /ti/$DTB_BASE.dtb
     append $A
 label linux
     kernel /Image.gz
     fdtdir /
-    fdt /ti/k3-am625x-myd-6254.dtb
+    fdt /ti/$DTB_BASE.dtb
     append $A
 EXL
 sync; umount /mnt/bootp

@@ -125,12 +125,18 @@ def inject(dts, sections):
     return "".join(lines)
 
 
+def myir(name):
+    """A value of boards/myir.conf, the board this tree is for."""
+    return subprocess.run(["sh", os.path.join(BSP, "tools/board-conf.sh"), "myir", name],
+                          check=True, text=True, capture_output=True).stdout.strip()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("base", nargs="?",
-                    default=os.path.join(BSP, "res/spare-sd/boot/ti/k3-am625x-myd-6254.dtb"))
+                    default=os.path.join(BSP, myir("BOOT_DIR"), "ti", myir("DTB_BASE_NAME") + ".dtb"))
     ap.add_argument("out", nargs="?",
-                    default=os.path.join(BSP, "res/tdm8/k3-am625x-myd-6254-tdm8.dtb"))
+                    default=os.path.join(BSP, myir("DTB_DIR"), myir("DTB_NAME") + ".dtb"))
     ap.add_argument("--dtsi", default=os.path.join(HERE, "k3-am625x-myd-6254-tdm8.dtsi"))
     ap.add_argument("--keep-dts", action="store_true",
                     help="also write the intermediate .dts next to the output")

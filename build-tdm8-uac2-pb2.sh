@@ -74,9 +74,9 @@ KVER="${KVER:-v7.1}"
 # The TI SK-AM62B-P1 runs this image too, with its own device trees: built here
 # from the same kernel tree and put into every slot next to these, so one
 # bundle boots both boards (build-tdm8-uac2-sk.sh, docs/integrator/porting-sk-am62b.md).
-SK_DTBS=$("$HERE/tools/board-conf.sh" sk KERNEL_DTBS)
-SK_DTB_USB_NAME=$("$HERE/tools/board-conf.sh" sk DTB_USB_NAME)
-SK_OUTDIR="$HERE/$("$HERE/tools/board-conf.sh" sk DTB_DIR)"
+SK_DTBS=$(sh "$HERE/tools/board-conf.sh" sk KERNEL_DTBS)
+SK_DTB_USB_NAME=$(sh "$HERE/tools/board-conf.sh" sk DTB_USB_NAME)
+SK_OUTDIR="$HERE/$(sh "$HERE/tools/board-conf.sh" sk DTB_DIR)"
 . "$HERE/boards/pb2.conf"
 BOARD="${BOARD:-$SSH_HOST}"        # ssh alias of a live PocketBeagle 2
 JOBS="${JOBS:-$(nproc)}"
@@ -86,7 +86,7 @@ STAGE="$HERE/$STAGE_DIR"
 BOOTDIR="$HERE/$BOOT_DIR"
 # Where ./build.sh PB2 leaves the bootloaders, and the security variant this
 # board is expected to be.
-UBOUT_PB2="${UBOUT_PB2:-$HERE/$UBOOT_TREE/out_$UBOOT_OUT}"
+UBOUT_PB2="${UBOUT_PB2:-$HERE/$UBOOT_BUILD}"
 UB_VARIANT="${UB_VARIANT:-$UBOOT_VARIANT}"
 # Which label the boot menu selects on its own.  "tdm8" is the four-wire
 # synchronous tree; "tdm8-async" is for an FPGA that drives two clock pairs;
@@ -249,9 +249,9 @@ dtb() {
 	for d in "$DTB_NAME" "$DTB_ETHCAP_NAME"; do
 		[ -f "$KSRC/arch/arm64/boot/dts/ti/$d.dts" ] || { echo "run '$0 dts' first" >&2; exit 1; }
 	done
-	M "ti/$DTB_NAME.dtb" "ti/$DTB_ASYNC_NAME.dtb" "ti/$DTB_STOCK.dtb" "ti/$DTB_ETHCAP_NAME.dtb"
+	M $(for d in $KERNEL_DTBS; do echo "ti/$d.dtb"; done)
 	mkdir -p "$OUTDIR"
-	for d in "$DTB_NAME" "$DTB_ASYNC_NAME" "$DTB_STOCK" "$DTB_ETHCAP_NAME"; do
+	for d in $KERNEL_DTBS; do
 		cp "$KSRC/arch/arm64/boot/dts/ti/$d.dtb" "$OUTDIR/$d.dtb"
 	done
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$OUTDIR/$DTB_ETHCAP_NAME.dtb"
@@ -280,14 +280,14 @@ build() {
 stage() {
 	local rel append existing
 	rel=$(M -s kernelrelease)
-	for d in "$DTB_NAME" "$DTB_ASYNC_NAME" "$DTB_STOCK" "$DTB_ETHCAP_NAME"; do
+	for d in $KERNEL_DTBS; do
 		[ -f "$OUTDIR/$d.dtb" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
 	done
 	[ -f "$KSRC/arch/arm64/boot/Image.gz" ] || { echo "run '$0 build' first" >&2; exit 1; }
 
 	mkdir -p "$BOOTDIR/ti" "$BOOTDIR/extlinux"
 	cp "$KSRC/arch/arm64/boot/Image.gz" "$BOOTDIR/Image-$rel.gz"
-	for d in "$DTB_NAME" "$DTB_ASYNC_NAME" "$DTB_STOCK" "$DTB_ETHCAP_NAME"; do
+	for d in $KERNEL_DTBS; do
 		cp "$OUTDIR/$d.dtb" "$BOOTDIR/ti/$d.dtb"
 	done
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$BOOTDIR/ti/$DTB_ETHCAP_NAME.dtb"
@@ -348,7 +348,7 @@ stage() {
 	echo
 	echo "The bootloaders come from BeagleBoard's U-Boot fork, not u-boot-official."
 	echo "PocketBeagle 2 is HS-FS: signed, not encrypted, no customer keys fused."
-	echo "  ./build.sh PB2                 # -> $UBOOT_TREE/out_$UBOOT_OUT/{r5,a53}"
+	echo "  ./build.sh PB2                 # -> $UBOOT_BUILD/{r5,a53}"
 	echo "  $0 bootloader   # verify before flashing"
 	echo "next, to build the card:"
 	echo
@@ -392,7 +392,7 @@ bootloader() {
 	[ -d "$UBOUT_PB2" ] || {
 		echo "no $UBOUT_PB2 - build it first:" >&2
 		echo "  ./fetch.sh          # clones u-boot-pb (BeagleBoard fork)" >&2
-		echo "  ./build.sh PB2      # -> $UBOOT_TREE/out_$UBOOT_OUT/{r5,a53}" >&2
+		echo "  ./build.sh PB2      # -> $UBOOT_BUILD/{r5,a53}" >&2
 		exit 1
 	}
 	SOC=am62x VARIANT="$UB_VARIANT" "$HERE/res/uboot/check-bootloader.sh" "$UBOUT_PB2"
@@ -452,15 +452,16 @@ sdimage() {
 
 deploy() {
 	local rel; rel=$(M -s kernelrelease)
-	for d in "$DTB_NAME" "$DTB_ASYNC_NAME" "$DTB_STOCK" "$DTB_ETHCAP_NAME"; do
+	for d in $KERNEL_DTBS; do
 		[ -f "$OUTDIR/$d.dtb" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
 	done
 	[ -d "$STAGE/lib/modules/$rel" ] || { echo "run '$0 build' first" >&2; exit 1; }
 	tar -C "$STAGE/lib/modules" -czf /tmp/kmods-"$rel".tgz "$rel"
 	scp "$KSRC/arch/arm64/boot/Image.gz" "$BOARD":/tmp/Image-"$rel".gz
 	scp /tmp/kmods-"$rel".tgz "$BOARD":/tmp/
-	scp "$OUTDIR/$DTB_NAME.dtb" "$OUTDIR/$DTB_ASYNC_NAME.dtb" "$OUTDIR/$DTB_STOCK.dtb" \
-	    "$OUTDIR/$DTB_ETHCAP_NAME.dtb" "$BOARD":/tmp/
+	local dtbs=()
+	for d in $KERNEL_DTBS; do dtbs+=("$OUTDIR/$d.dtb"); done
+	scp "${dtbs[@]}" "$BOARD":/tmp/
 	ssh "$BOARD" "rel='$rel' DTB='$DTB_NAME' DTB_ASYNC='$DTB_ASYNC_NAME' DTB_STOCK='$DTB_STOCK' \
 		DTB_ETHCAP='$DTB_ETHCAP_NAME' ETHCAP_APPEND='$PB2_ETHCAP_APPEND' \
 		DEFAULT_LABEL='$PB2_DEFAULT_LABEL' DEFAULT_APPEND='$DEFAULT_APPEND' sh -s" <<'REMOTE'
@@ -690,7 +691,7 @@ ab_inputs() {
 		[ -s "$f" ] || { echo "missing: $f" >&2; miss=1; }
 	done
 
-	for d in "$DTB_NAME" "$DTB_ASYNC_NAME" "$DTB_STOCK" "$DTB_ETHCAP_NAME"; do
+	for d in $KERNEL_DTBS; do
 		[ -s "$OUTDIR/$d.dtb" ] || { echo "missing: $OUTDIR/$d.dtb" >&2; miss=1; }
 	done
 	for d in $SK_DTBS; do
@@ -718,7 +719,7 @@ ab_slot_tree() {
 	mkdir -p "$dir/boot" "$dir/lib/modules"
 	cp "$KSRC/arch/arm64/boot/Image.gz" "$dir/boot/Image.gz"
 
-	for d in "$DTB_NAME" "$DTB_ASYNC_NAME" "$DTB_STOCK" "$DTB_ETHCAP_NAME"; do
+	for d in $KERNEL_DTBS; do
 		cp "$OUTDIR/$d.dtb" "$dir/boot/$d.dtb"
 	done
 	# the SK-AM62B-P1 boots the same slot with its own tree
@@ -757,7 +758,7 @@ abcard() {
 	# p2, p3: the same slot twice; p4: an empty data file system
 	mkdir "$w/slot"
 	export -f ab_slot_tree
-	export HERE KSRC OUTDIR STAGE CROSS DTB_NAME DTB_ASYNC_NAME DTB_STOCK DTB_ETHCAP_NAME SK_OUTDIR SK_DTBS
+	export HERE KSRC OUTDIR STAGE CROSS KERNEL_DTBS DTB_ETHCAP_NAME SK_OUTDIR SK_DTBS
 	# ROOT_OVERLAY, as for a bundle: a board's own identity over both slots
 	fakeroot -- bash -c '
 		set -e
@@ -883,7 +884,7 @@ bundle() {
 	# stays out of this tree.
 	mkdir "$w/slot" "$w/content"
 	export -f ab_slot_tree
-	export HERE KSRC OUTDIR STAGE CROSS DTB_NAME DTB_ASYNC_NAME DTB_STOCK DTB_ETHCAP_NAME SK_OUTDIR SK_DTBS
+	export HERE KSRC OUTDIR STAGE CROSS KERNEL_DTBS DTB_ETHCAP_NAME SK_OUTDIR SK_DTBS
 	fakeroot -- bash -c '
 		set -e -o pipefail
 		ab_slot_tree "$1/slot" "$2" "$3"

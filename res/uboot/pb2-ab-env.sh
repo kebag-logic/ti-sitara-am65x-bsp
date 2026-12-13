@@ -76,13 +76,11 @@ BOARD=${3:-pb2}
 case "$BOARD" in
 pb2)
 	NAME="PocketBeagle 2"
-	D="$UB/configs/$(sh "$HERE/../../tools/board-conf.sh" pb2 UBOOT_A53_CONFIG)"
 	DT="$UB/arch/arm/dts/k3-am6232-pocketbeagle2-u-boot.dtsi"
 	E=""
 	;;
 sk)
 	NAME="SK-AM62B-P1"
-	D="$UB/configs/$(sh "$HERE/../../tools/board-conf.sh" sk UBOOT_A53_CONFIG)"
 	DT="$UB/arch/arm/dts/k3-am625-sk-u-boot.dtsi"
 	E="$UB/board/ti/am62x/am62x.env"
 	;;
@@ -91,6 +89,7 @@ sk)
 	exit 2
 	;;
 esac
+D="$UB/configs/$(sh "$HERE/../../tools/board-conf.sh" "$BOARD" UBOOT_A53_CONFIG)"
 MARK="# --- kebag-logic: A/B environment for RAUC (res/uboot/pb2-ab-env.sh) ---"
 DT_MARK="/* --- kebag-logic: U-Boot keeps RTI0 only (res/uboot/pb2-ab-env.sh) --- */"
 DT_END="/* --- kebag-logic: end of RTI0 only --- */"

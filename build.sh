@@ -43,7 +43,7 @@ case ${1:-} in
 esac
 
 # The board's U-Boot tree, defconfigs, output folder and loader trees.
-. "$SCRIPT_DIR/boards/$(echo "$BUILD_BOARD" | tr '[:upper:]' '[:lower:]').conf"
+. "$SCRIPT_DIR/boards/${BUILD_BOARD,,}.conf"
 UBOOT_SRC=$SCRIPT_DIR/$UBOOT_TREE
 if [ -n "$LOADER_TREES" ]; then
 	TFA_PATH=$SCRIPT_DIR/$LOADER_TREES/trusted-firmware-a/
@@ -72,8 +72,8 @@ if [ "$BUILD_BOARD" = PB2 ]; then
 fi
 
 # Each board's bootloaders are built inside the tree it builds from.
-UB_R5_PATH=${UBOOT_SRC}/out_${UBOOT_OUT}/r5
-UB_A53_PATH=${UBOOT_SRC}/out_${UBOOT_OUT}/a53
+UB_R5_PATH=$SCRIPT_DIR/$UBOOT_BUILD/r5
+UB_A53_PATH=$SCRIPT_DIR/$UBOOT_BUILD/a53
 
 echo "Going to build the ${UBOOT_OUT}"
 
@@ -106,7 +106,7 @@ if [ "$BUILD_BOARD" = SK ]; then
 	if [ -n "$off" ]; then
 		set +x
 		echo "build.sh: SK builds from the PocketBeagle 2 loaders' sources (res/uboot/loaders.pin):$off" >&2
-		echo "  ./fetch.sh makes loaders-src/ at those commits; check u-boot-pb out at its pin" >&2
+		echo "  ./fetch.sh makes $LOADER_TREES/ at those commits; check $UBOOT_TREE out at its pin" >&2
 		exit 1
 	fi
 fi
@@ -160,8 +160,7 @@ ${SCRIPT_DIR}/res/uboot/fix-binman-pkg-resources.sh "$UBOOT_SRC"
 # binman dates its TI certificates from now() and draws a random serial; on
 # u-boot-pb (PB2, SK) both follow SOURCE_DATE_EPOCH instead.
 # See res/uboot/fix-binman-cert-date.sh.
-pins_cert_dates() { [ "$UBOOT_TREE" = u-boot-pb ]; }
-if pins_cert_dates; then
+if [ "$UBOOT_TREE" = u-boot-pb ]; then
 	${SCRIPT_DIR}/res/uboot/fix-binman-cert-date.sh "$UBOOT_SRC"
 fi
 

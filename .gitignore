@@ -12,11 +12,9 @@
 /k3-image-gen/
 /snagboot/
 
-# Kernel module staging + large generated/backup artifacts
-/.kstage/
-/.kstage2/
-/.kstage-tdm8/
-/.kstage-tdm8-pb2
+# Kernel module staging (every boards/*.conf STAGE_DIR starts with .kstage) +
+# large generated/backup artifacts
+/.kstage*/
 /res/spare-sd/
 /res/spare-sd-sk/
 # AVB policy test the kernel build scripts compile (validation/pb2-tsn)

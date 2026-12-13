@@ -8,9 +8,9 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 KVER="${KVER:-v7.1}"          # latest stable 7.x mainline (6.19-rc became v7.0, then v7.1)
-BOARD="${BOARD:-board}"   # ssh alias (ProxyJump via jump-host)
+BOARD="${BOARD:-$(sh "$HERE/tools/board-conf.sh" myir SSH_HOST)}"   # ssh alias (ProxyJump via jump-host)
 JOBS="${JOBS:-$(nproc)}"
-DTB="${DTB:-k3-am625x-myd-6254}"
+DTB="${DTB:-$(sh "$HERE/tools/board-conf.sh" myir DTB_BASE_NAME)}"
 KSRC="$HERE/linux"
 M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- "$@"; }
 

@@ -53,9 +53,9 @@ export KVER BOARD JOBS
 KSRC="$HERE/linux"
 PB2="$HERE/build-tdm8-uac2-pb2.sh" # the one kernel, its trees and the bundle
 OUTDIR="$HERE/$DTB_DIR"            # build-tdm8-uac2-pb2.sh dtb puts them here
-STAGE="$HERE/$STAGE_DIR"           # the one kernel's modules
+STAGE="$HERE/$(sh "$HERE/tools/board-conf.sh" pb2 STAGE_DIR)"   # the one kernel's modules
 BOOTDIR="$HERE/$BOOT_DIR"
-UBOUT_SK="${UBOUT_SK:-$HERE/$UBOOT_TREE/out_$UBOOT_OUT}"   # ./build.sh SK, from the PocketBeagle 2's tree
+UBOUT_SK="${UBOUT_SK:-$HERE/$UBOOT_BUILD}"   # ./build.sh SK, from the PocketBeagle 2's tree
 UB_VARIANT=$UBOOT_VARIANT
 BR_SRC="${BR_SRC:-$HERE/../buildroot}"         # fetch.sh, at buildroot.pin
 BR_OUT="${BR_OUT:-$HERE/../buildroot-pb2}"     # the one root file system
@@ -171,8 +171,8 @@ stage() {
 	echo "  Image-$rel.gz"
 	echo "  ti/$DTB_NAME.dtb  ti/$DTB_OSPI_NAME.dtb  ti/$DTB_SPLIT_NAME.dtb  ti/$DTB_J3_NAME.dtb  ti/$DTB_J3M1_NAME.dtb  ti/$DTB_USB_NAME.dtb  ti/$DTB_STOCK.dtb"
 	echo "  extlinux/extlinux.conf  (default=$SK_DEFAULT_LABEL; kept: $(echo "$existing" | grep -c '^label ') pre-existing label(s))"
-	echo "next: BOOTSRC=$BOOT_DIR UBOUT=$UBOOT_TREE/out_$UBOOT_OUT \\"
-	echo "      R5_NAME=tiboot3-am62x-hs-fs-evm.bin KIMG_NAME=Image-$rel.gz \\"
+	echo "next: BOOTSRC=$BOOT_DIR UBOUT=$UBOOT_BUILD \\"
+	echo "      R5_NAME=$UBOOT_R5_IMAGE KIMG_NAME=Image-$rel.gz \\"
 	echo "      ROOTTAR=../buildroot-pb2/images/rootfs.tar.gz \\"
 	echo "      ./build-spare-sd.sh res/spare-sd-sk/sk-am62b-tdm8.img"
 	echo "(a TDM8 bring-up card; the SK's A/B card is: $0 card)"
@@ -400,7 +400,7 @@ ab_check_env() {
 bootloader() {
 	[ -d "$UBOUT_SK" ] || { echo "no $UBOUT_SK: run ./build.sh SK" >&2; exit 1; }
 	# the TI firmware the loaders were built from (res/uboot/loaders.pin)
-	FW="${FW:-$HERE/loaders-src/ti-linux-firmware}" SOC=am62x VARIANT="$UB_VARIANT" \
+	FW="${FW:-$HERE/$LOADER_TREES/ti-linux-firmware}" SOC=am62x VARIANT="$UB_VARIANT" \
 		"$HERE/res/uboot/check-bootloader.sh" "$UBOUT_SK"
 	# a bootloader without the A/B environment would forget every attempt
 	grep -q '^CONFIG_ENV_IS_IN_MMC=y' "$UBOUT_SK/a53/.config" || {
@@ -417,7 +417,7 @@ loaders() {
 	bootloader
 	[ ! -e "$out" ] || { echo "$out exists" >&2; exit 1; }
 	mkdir -p "$out"
-	cp "$UBOUT_SK/r5/tiboot3-am62x-$UB_VARIANT-evm.bin" "$out/tiboot3.bin"
+	cp "$UBOUT_SK/r5/$UBOOT_R5_IMAGE" "$out/tiboot3.bin"
 	cp "$UBOUT_SK/a53/tispl.bin" "$out/tispl.bin"
 	cp "$UBOUT_SK/a53/u-boot.img" "$out/u-boot.img"
 	(cd "$out" && sha256sum tiboot3.bin tispl.bin u-boot.img)
