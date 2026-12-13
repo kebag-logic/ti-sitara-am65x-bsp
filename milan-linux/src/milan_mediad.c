@@ -200,8 +200,9 @@ static void *link_main(void *arg)
 	return NULL;
 }
 
-// SCHED_OTHER from creation: a default thread would inherit the SCHED_FIFO
-// that milan-bridge.sh gives the process, before link_main can demote itself.
+// SCHED_OTHER from creation, whatever class the caller has: a default thread
+// inherits its creator's (milan-mediad started under chrt, say), and link_main
+// could demote itself only once it runs.
 static int link_start(void)
 {
 	pthread_attr_t attr;
