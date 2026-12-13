@@ -42,14 +42,22 @@ import sys
 p = sys.argv[1]
 s = open(p).read()
 
-call = "                '-sha512']\n"
-if s.count(call) != 4:
-    sys.exit(f"openssl.py: expected 4 'req -x509' calls, found {s.count(call)}; "
-             "this tree does not match the U-Boot this script was written for")
-s = s.replace(call, "                '-sha512'] + pinned_cert_args(config_fname)\n")
 
-anchor = "class Bintoolopenssl(bintool.Bintool):\n"
-helper = '''def pinned_cert_args(config_fname):
+def replace_exactly(s, old, new, count, label):
+    if s.count(old) != count:
+        sys.exit(f"openssl.py: expected {count} {label}, found {s.count(old)}; "
+                 "this tree does not match the U-Boot this script was written for")
+    return s.replace(old, new)
+
+
+helper = '''@functools.lru_cache(maxsize=None)
+def openssl_can_date_certs():
+    probe = subprocess.run(['openssl', 'req', '-help'], capture_output=True,
+                           text=True, check=False)
+    return '-not_before' in probe.stdout + probe.stderr
+
+
+def pinned_cert_args(config_fname):
     """openssl req arguments that make a certificate a function of its inputs
 
     Set only with SOURCE_DATE_EPOCH: the serial comes from the config, the
@@ -61,25 +69,27 @@ helper = '''def pinned_cert_args(config_fname):
     with open(config_fname, 'rb') as fd:
         digest = hashlib.sha256(fd.read()).digest()
     args = ['-set_serial', str(int.from_bytes(digest[:8], 'big') >> 1)]
-    probe = subprocess.run(['openssl', 'req', '-help'], capture_output=True,
-                           text=True, check=False)
-    if '-not_before' not in probe.stdout + probe.stderr:
+    if not openssl_can_date_certs():
         print('binman: openssl req has no -not_before: certificate dated now()')
         return args
+
+    def stamp(t):
+        return time.strftime('%Y%m%d%H%M%SZ', time.gmtime(t))
+
     start = int(epoch)
-    stamp = lambda t: time.strftime('%Y%m%d%H%M%SZ', time.gmtime(t))
     return args + ['-not_before', stamp(start),
                    '-not_after', stamp(start + 30 * 24 * 3600)]
 
 
 '''
-if s.count(anchor) != 1:
-    sys.exit("openssl.py: no Bintoolopenssl class")
-s = s.replace(anchor, helper + anchor)
-imports = "import hashlib\n"
-if s.count(imports) != 1:
-    sys.exit("openssl.py: no 'import hashlib' line")
-s = s.replace(imports, "import hashlib\nimport os\nimport subprocess\nimport time\n")
+s = replace_exactly(s, "                '-sha512']\n",
+                    "                '-sha512'] + pinned_cert_args(config_fname)\n",
+                    4, "'req -x509' calls")
+anchor = "class Bintoolopenssl(bintool.Bintool):\n"
+s = replace_exactly(s, anchor, helper + anchor, 1, "Bintoolopenssl class")
+s = replace_exactly(s, "import hashlib\n",
+                    "import functools\nimport hashlib\nimport os\nimport subprocess\nimport time\n",
+                    1, "'import hashlib' line")
 open(p, "w").write(s)
 PY
 
