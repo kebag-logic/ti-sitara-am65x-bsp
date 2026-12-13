@@ -24,8 +24,5 @@ chmod 0644 "$TARGET_DIR/etc/tdm8/tdm8.env" 2>/dev/null || true
 chmod 0700 "$TARGET_DIR/root/.ssh" 2>/dev/null || true
 chmod 0600 "$TARGET_DIR/root/.ssh/authorized_keys" 2>/dev/null || true
 
-# Kernel modules: the TDM8 kernel's (build-tdm8-uac2.sh build), or the plain
-# kernel's with KL_MODDIR=$BSP/.kstage/lib/modules. KL_MODDIR=none skips them;
-# see board/common/install-kernel-modules.sh for KL_MODDIR_OPTIONAL.
-KL_MODDIR="${KL_MODDIR:-$BSP/.kstage-tdm8/lib/modules}"
-sh "$HERE/../common/install-kernel-modules.sh" "$TARGET_DIR" "$KL_MODDIR" "$BSP/linux"
+# The TDM8 kernel's modules; KL_MODDIR=$BSP/.kstage/lib/modules for the plain kernel's.
+sh "$HERE/../common/install-kernel-modules.sh" "$TARGET_DIR" "$BSP/.kstage-tdm8/lib/modules"

@@ -473,6 +473,9 @@ skip module installation entirely.
 A missing or stale `$KL_MODDIR` stops the build with "NO staged kernel modules"
 or "STALE kernel modules"; `KL_MODDIR_OPTIONAL=1` turns either into a warning.
 
+Stale means staged before the kernel tree last built its `Image.gz`. That tree is
+`KL_KERNEL_TREE`, by default `$KSRC`, then `linux/`.
+
 Output: `output/images/rootfs.tar.gz` and `rootfs.ext4`.
 
 Confirm before moving on:

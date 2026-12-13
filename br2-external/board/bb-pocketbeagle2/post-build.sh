@@ -88,11 +88,7 @@ if [ -f "$SSHD_CONFIG" ]; then
 	echo "post-build: sshd allows password login (PermitRootLogin yes, PasswordAuthentication yes)"
 fi
 
-# Kernel modules: the PocketBeagle 2 kernel's (build-tdm8-uac2-pb2.sh build),
-# which the SK-AM62B-P1 runs too. KL_MODDIR=none skips them; see
-# board/common/install-kernel-modules.sh for KL_MODDIR_OPTIONAL.
-KL_MODDIR="${KL_MODDIR:-$BSP/.kstage-tdm8-pb2/lib/modules}"
-sh "$HERE/../common/install-kernel-modules.sh" "$TARGET_DIR" "$KL_MODDIR" "$BSP/linux"
+sh "$HERE/../common/install-kernel-modules.sh" "$TARGET_DIR" "$BSP/.kstage-tdm8-pb2/lib/modules"
 
 # A public root filesystem contains no deployed host keys or access grants.
 find "$TARGET_DIR/etc/ssh" -maxdepth 1 -name 'ssh_host_*' -exec rm -f {} +
