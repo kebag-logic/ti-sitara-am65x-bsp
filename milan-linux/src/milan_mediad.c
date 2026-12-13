@@ -664,6 +664,24 @@ static void jack_report(const struct playout *jack, bool every)
 	}
 }
 
+// The jack's latency, as its playout measured it after a placement (playout.h):
+// the latest measurement, at most every 10 s (100 ticks), so that a playout
+// placed again every backoff does not flood the log
+static void jack_latency_report(struct playout *jack, unsigned tick)
+{
+	static unsigned long long last_n;
+	static unsigned last_tick;
+	unsigned long long n = atomic_load_explicit(&jack->latency_n, memory_order_acquire);
+	if (n == last_n || (last_n != 0 && tick - last_tick < 100u)) {
+		return;
+	}
+	say(LOG_INFO, "jack latency %lld us measured after placement %llu (%llu since the last line), %u frames skipped",
+	    (long long)(atomic_load_explicit(&jack->latency_ns, memory_order_relaxed) / 1000), n, n - last_n,
+	    atomic_load_explicit(&jack->latency_skipped, memory_order_relaxed));
+	last_n = n;
+	last_tick = tick;
+}
+
 // The USB loopback, when the host starts or stops sending and every 10 s while
 // it sends: the media block has no room for it
 static void usb_loop_report(const struct loopback *l, bool every)
@@ -1158,6 +1176,7 @@ int main(int argc, char **argv)
 		}
 		if (lcfg.jack != NULL) {
 			jack_report(&jack, tick % 100u == 99u);
+			jack_latency_report(&jack, tick);
 		}
 		if (tcfg.n_taps > 0) {
 			mic_report(mic, tick % 100u == 99u);

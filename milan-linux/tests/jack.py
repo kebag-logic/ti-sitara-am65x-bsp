@@ -27,7 +27,9 @@ frame n carrying n * 32 + c, as four 8-channel streams bound to B's inputs.
    settled the converter's pitch on 1e6 / (1 + PPM): the crystal's drift
    absorbed, none of it lost or repeated. The codec path's fixed latency is
    not a presentation error, not a jump: the jack's playout keeps its first
-   placement.
+   placement, and milan-mediad logs the latency it measured after it: the
+   simulated path's and the rate converter's 16-frame hold (0.33 ms), within
+   0.6 ms of the path's.
 4. REMOVE_AUDIO_MAPPINGS: the jack is silent again.
 """
 
@@ -99,7 +101,7 @@ def jack_lines(log: str) -> list:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    for k in ("--b-mac", "--wav", "--log", "--mediad-b", "--ppm"):
+    for k in ("--b-mac", "--wav", "--log", "--mediad-b", "--ppm", "--latency-us"):
         ap.add_argument(k, required=True)
     a = ap.parse_args()
     ppm = float(a.ppm)
@@ -187,6 +189,11 @@ def main() -> int:
     g.check("3 the jack's playout kept its placement: no jump since it first reported active",
             bool(held) and all(held) and held[-1].group(2) == held[0].group(2),
             lines[-1] if lines else "no 'jack active' report")
+    log = Path(a.log).read_text(errors="replace")
+    measured = [int(x) for x in re.findall(r"jack latency (-?\d+) us measured after placement", log)]
+    g.check(f"3 the jack's playout logged the latency it measured after its placement, {a.latency_us} us simulated",
+            bool(measured) and all(0 <= x - int(a.latency_us) < 600 for x in measured),
+            f"{measured} us" if measured else "no 'jack latency' line")
     after = [i for i in range(min(mark_silent, n), n) if left[i] or right[i]]
     g.check("4 the jack silent again after REMOVE_AUDIO_MAPPINGS", mark_silent < n and not after,
             f"{n - mark_silent} frames from {mark_silent}, {len(after)} not silent")

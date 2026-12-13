@@ -101,7 +101,7 @@ done
 echo "[INFO] B's inputs locked: $(b_locked) after ${i} s"
 
 if ! python3 -I "$HERE/jack.py" --b-mac 02:00:00:00:00:02 --wav "$TMP/jack.wav" --log "$TMP/mediad-b.log" \
-	--mediad-b "$MEDIAD_B" --ppm "$JPPM"; then
+	--mediad-b "$MEDIAD_B" --ppm "$JPPM" --latency-us "$JLAT"; then
 	fail=1
 fi
 if [ "$fail" != 0 ]; then

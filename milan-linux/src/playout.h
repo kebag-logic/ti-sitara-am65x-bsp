@@ -132,6 +132,9 @@ struct playout {
 	atomic_llong next;              // the next frame the writer takes
 	atomic_llong drained;           // gPTP time the listener's last drain began, 0 for none (playout_drained)
 	atomic_int err_ns;              // its presentation error at the last servo update
+	atomic_llong latency_ns;        // measure_latency: the sink's latency at the last measurement,
+	atomic_uint latency_skipped;    // the frames skipped for it,
+	atomic_ullong latency_n;        // and the measurements so far (one a placement)
 	int32_t *ring;                  // ring frames x channels
 	unsigned ring_frames;           // a power of two: ahead_ns and the queue, and room
 					// Diagnostic frame tags only: never consulted to decide audio output.

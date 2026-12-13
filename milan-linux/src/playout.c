@@ -374,8 +374,11 @@ static void *playout_main(void *arg)
 			measure = false;
 			int64_t late = now < sample_start ? 0 : err_lo * FS / 1000000000;
 			int64_t most = c->queue_ns * FS / 2000000000;
+			late = late < 0 ? 0 : late < most ? late : most;
+			atomic_store_explicit(&p->latency_ns, err_lo, memory_order_relaxed);
+			atomic_store_explicit(&p->latency_skipped, (unsigned)late, memory_order_relaxed);
+			atomic_fetch_add_explicit(&p->latency_n, 1, memory_order_release);
 			if (late > 0) {
-				late = late < most ? late : most;
 				skip(p, w, w + late);
 				w += late;
 				continue;

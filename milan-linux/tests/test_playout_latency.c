@@ -26,6 +26,9 @@ static int (*real_start)(struct audio_sink *);
 static struct playout *current;
 static struct media_clock mclock;
 static struct milan_media_playout before_step;
+static unsigned long long measured_n;           // the playout's published measurements
+static long long measured_ns;
+static unsigned measured_skipped;
 
 static int fake_clock_gettime(clockid_t id, struct timespec *ts)
 {
@@ -84,13 +87,18 @@ static struct milan_media_playout exercise(unsigned latency, bool measured)
 	atomic_store(&p.want, 1);
 	playout_main(&p);
 	struct milan_media_playout rep = p.live.p;
+	measured_n = atomic_load(&p.latency_n);
+	measured_ns = atomic_load(&p.latency_ns);
+	measured_skipped = atomic_load(&p.latency_skipped);
 	free(p.ring);
 	sink->close(sink);
 	printf("latency=%u measured=%d: before the step placements=%llu jumps=%llu locked=%u err=%d; "
-	       "at the end placements=%llu jumps=%llu locked=%u err=%d underruns=%llu; sink started %u times\n",
+	       "at the end placements=%llu jumps=%llu locked=%u err=%d underruns=%llu; sink started %u times; "
+	       "%llu measurements, the last %lld ns, %u frames skipped\n",
 	       latency, measured, (unsigned long long)before_step.placements, (unsigned long long)before_step.jumps,
 	       before_step.locked, before_step.err_avg_ns, (unsigned long long)rep.placements,
-	       (unsigned long long)rep.jumps, rep.locked, rep.err_avg_ns, (unsigned long long)rep.underruns, starts);
+	       (unsigned long long)rep.jumps, rep.locked, rep.err_avg_ns, (unsigned long long)rep.underruns, starts, measured_n,
+	       measured_ns, measured_skipped);
 	return rep;
 }
 
@@ -111,10 +119,12 @@ int main(void)
 	bad |= check(rep.jumps == 1 && rep.placements == 2 && starts == 2,
 		     "a 3 ms presentation step after lock is a jump, and the playout is placed again");
 	bad |= check(rep.locked && rep.underruns == 0, "and locks again, with no underrun");
+	bad |= check(measured_n == 2 && measured_ns > 1000000 && measured_ns < 1200000 && measured_skipped >= 48 &&
+		     measured_skipped <= 57, "each placement's measurement is published: 1.1 ms, about 52 frames skipped");
 
 	// the gadget's playout does not measure: the same 1.1 ms past its frames
 	// is a presentation error past 1 ms, placed again every backoff
 	rep = exercise(LATENCY_FRAMES, false);
-	bad |= check(starts > 50, "a playout that does not measure keeps the 1 ms reset at placement");
+	bad |= check(starts > 50 && measured_n == 0, "a playout that does not measure keeps the 1 ms reset at placement");
 	return bad;
 }
