@@ -25,7 +25,7 @@ as_root() {
     fi
 }
 python3 tools/version.py check --base "${1:-origin/main}"
-sh tools/check-board-confs.sh
+python3 tools/check_board_confs.py
 sh tools/check-tdm8-env.sh
 python3 tools/test_version.py
 python3 tools/test_provision.py
