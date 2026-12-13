@@ -124,6 +124,12 @@ static inline uint32_t gptp_phc_steps(const struct gptp_time *g)
 	return atomic_load_explicit((const _Atomic uint32_t *)word, memory_order_relaxed);
 }
 
+// The clock identity of the system whose flexptpd writes the block on the
+// watched page, which milan-ctrld names as the grandmaster while there is none
+// (gptp_shm.h). 0 with no block, or while its writer kept it busy for every
+// retry.
+uint64_t gptp_own_identity(const struct gptp_time *g);
+
 static inline int64_t ts_ns(const struct timespec *ts)
 {
 	return (int64_t)ts->tv_sec * 1000000000 + ts->tv_nsec;

@@ -669,9 +669,15 @@ Back on 0, the stamps step exactly as before.
 
 `tests/test_clock.c` checks the timeline alone: INTERNAL's arithmetic, the rate and phase it follows, the epochs, the holdover and each anchor's bound.
 
-`tests/run-netns-tu.sh` (with `tests/tu.py`) plays flexptpd and changes its grandmaster under a running talker.
+`tests/run-netns-tu.sh` (with `tests/tu.py`) plays flexptpd: a talker's first start, a grandmaster handover, a step of the PHC, a grandmaster lost and found, one from none, and outputs stopped by a link loss, with the talker's thread stopped and running on.
 
-Every AAF and CRF PDU carries tu from the change for 0.25 s (Milan v1.2 Annex B.1.1), then clear again; after a step of the PHC, for 2 s.
+Every AAF and CRF PDU carries tu for 0.25 s after a clean handover from one grandmaster to another (Milan v1.2 Annex B.1.1).
+
+Any other change of the grandmaster holds tu 2 s, as a step does: to or from none, and any with no flexptpd block to tell.
+
+The talker's thread holds tu for each change it reads, also with no output streaming while the USB loopback (`-u`) keeps it running, as on the board. A link loss that makes this system its own grandmaster, then finds the other again, then holds tu 2 s from the return.
+
+A thread that stops with its outputs sees no change meanwhile: under the grandmaster they stopped with, they start again with no tu; under another, that change's hold. Outputs first started under a steady grandmaster carry none, as before.
 
 The streams run on, and each output's TIMESTAMP_UNCERTAIN moves (IEEE 1722-2016 4.4.4.7, Milan v1.2 4.3.5.2).
 

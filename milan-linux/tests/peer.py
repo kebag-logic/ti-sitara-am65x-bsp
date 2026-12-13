@@ -313,7 +313,7 @@ def avtp_at(frame: bytes) -> int | None:
 
 def avtpdus(ifname: str, src_mac: bytes, seconds: float):
     """The AVTPDUs from `src_mac` that `ifname` receives for `seconds`, in order, each as its octets from the subtype
-    on."""
+    on. A link going down ends no read."""
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
     s.bind((ifname, ETH_P_ALL))
     s.settimeout(0.05)
@@ -323,6 +323,10 @@ def avtpdus(ifname: str, src_mac: bytes, seconds: float):
             try:
                 d = s.recv(2048)
             except socket.timeout:
+                continue
+            except OSError as e:
+                if e.errno != errno.ENETDOWN:
+                    raise
                 continue
             at = avtp_at(d) if len(d) >= 34 and d[6:12] == src_mac else None
             if at is not None:

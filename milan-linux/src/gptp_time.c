@@ -151,6 +151,25 @@ bool gptp_time_watch_follow(struct gptp_time *g)
 	return true;
 }
 
+// A few tries, never a wait: the caller is the real-time path.
+uint64_t gptp_own_identity(const struct gptp_time *g)
+{
+	const struct gptp_shm_block *b = g->step_page;
+	if (b == NULL || memcmp(b->magic, GPTP_SHM_MAGIC, sizeof GPTP_SHM_MAGIC) != 0) {
+		return 0;
+	}
+	const _Atomic uint32_t *seq = (const _Atomic uint32_t *)&b->seq;
+	for (int i = 0; i < 4; ++i) {
+		uint32_t before = atomic_load_explicit(seq, memory_order_acquire);
+		uint64_t own = b->status.own_identity;
+		atomic_thread_fence(memory_order_acquire);
+		if ((before & 1u) == 0u && atomic_load_explicit(seq, memory_order_relaxed) == before) {
+			return own;
+		}
+	}
+	return 0;
+}
+
 // Send the readers to the other copy of the model: every write before it is seen before the count moves, and
 // the count moves before any write after it.
 static void latch(struct gptp_time *g)

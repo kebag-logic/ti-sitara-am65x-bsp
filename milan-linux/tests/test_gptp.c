@@ -303,6 +303,38 @@ static void test_step_watch(void)
 	gptp_time_close(&g);
 }
 
+// ---- what flexptpd shows of gPTP time ----
+
+static void test_own(void)
+{
+	char name[64], path[80];
+	snprintf(name, sizeof name, "flexptpd-test-own-%d", (int)getpid());
+	snprintf(path, sizeof path, "/%s", name);
+	shm_unlink(path);
+
+	struct gptp_time g;
+	gptp_time_init(&g);
+	check("own identity: 0 with no watch", gptp_own_identity(&g) == 0u, "");
+	gptp_time_watch(&g, name);
+	check("own identity: 0 with no block", gptp_own_identity(&g) == 0u, "");
+
+	struct gptp_shm_block *b = make_block(name);
+	memcpy(b->magic, GPTP_SHM_MAGIC, sizeof GPTP_SHM_MAGIC);
+	gptp_time_watch_follow(&g);
+	b->seq = 2;
+	b->status.own_identity = 0x044707fffe2dbffcull;
+	check("own identity: the block's", gptp_own_identity(&g) == 0x044707fffe2dbffcull, "");
+	b->magic[0] ^= 1u;
+	check("own identity: 0 from a block of another layout", gptp_own_identity(&g) == 0u, "");
+	b->magic[0] ^= 1u;
+	b->seq = 3;
+	check("own identity: 0 while the writer is mid-copy", gptp_own_identity(&g) == 0u, "");
+
+	munmap(b, sizeof *b);
+	shm_unlink(path);
+	gptp_time_close(&g);
+}
+
 static void test_shm(void)
 {
 	char name[64];
@@ -417,6 +449,7 @@ int main(void)
 	test_writer_stopped();
 	test_shm();
 	test_step_watch();
+	test_own();
 	test_sleep_not_early();
 
 	printf("test_gptp: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
