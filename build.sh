@@ -160,7 +160,8 @@ ${SCRIPT_DIR}/res/uboot/fix-binman-pkg-resources.sh "$UBOOT_SRC"
 # binman dates its TI certificates from now() and draws a random serial; on
 # u-boot-pb (PB2, SK) both follow SOURCE_DATE_EPOCH instead.
 # See res/uboot/fix-binman-cert-date.sh.
-if [ "$UBOOT_TREE" = u-boot-pb ]; then
+pins_cert_dates() { [ "$UBOOT_TREE" = u-boot-pb ]; }
+if pins_cert_dates; then
 	${SCRIPT_DIR}/res/uboot/fix-binman-cert-date.sh "$UBOOT_SRC"
 fi
 
