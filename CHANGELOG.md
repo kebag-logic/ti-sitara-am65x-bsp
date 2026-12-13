@@ -2,8 +2,35 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc9 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc8.
+VERSION reads 4.0.2-rc10 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc9.
 
+- After a 1 s Ethernet link loss, the bridge's Talker streams return about 11 to 12 s after the loss instead of about 30 s.
+
+  On the board, its peer saw no late PDU and no sequence error across the bridge's own link losses.
+
+  Streams from a peer that draws a new address range at the link's return still take about 30 s.
+
+  MAAP probes the address range it held again (IEEE 1722-2016 Table B.7 note a), so every Talker keeps its destination and is declared again at once.
+
+  If another device took the range meanwhile, MAAP takes a new one, and those streams wait out the 29.5 s hold-off as before.
+
+  After `ip link set down` and up, the PocketBeagle 2's Ethernet driver drops what the talker queued while the port was down, instead of sending it seconds late.
+
+  It drops on each port as that port opens, and counts the frames in the port's TX dropped counter (`ip -s link`): 512 per link loss on the board.
+
+  After a clean handover from one grandmaster to another, Talker PDUs carry tu for 0.25 s (Milan v1.2 Annex B.1.1), not 2 s.
+
+  Any other grandmaster change keeps 2 s: one lost, one found from none, or any while flexptpd's block cannot be read.
+
+  Without a grandmaster, tu clears after those 2 s, as before. Outputs first started under a steady grandmaster carry no tu.
+
+  The talker holds tu for each change it reads, also with no output streaming while the USB loopback keeps it running, as on the board.
+
+  So a link loss that makes the bridge its own grandmaster, then finds the other again, holds tu 2 s from the return.
+
+  Without the loopback, outputs restarted under the same grandmaster carry no tu.
+
+  A talker that cannot open AF_XDP logs why before it sends on a packet socket.
 - Documentation in one place, no change to what the boards run. Every guide lives under `docs/`; [docs/README.md](docs/README.md) sends integrators, managers and developers each to one entry page.
 
   The top-level `README.*` copies are gone. Comments in scripts, device trees and root file system files name the `docs/` page instead.
