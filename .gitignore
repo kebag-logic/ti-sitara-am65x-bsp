@@ -44,3 +44,6 @@
 /linux/
 __pycache__/
 *.pyc
+
+# make bundle, sd and sd-sk write here (Makefile IMAGES)
+/images/
