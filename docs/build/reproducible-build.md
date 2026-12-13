@@ -33,9 +33,9 @@ This page tells you what the tag fixes, what your build host still supplies, and
 | Root password as a fixed-salt hash | the password is still `root`; a clear-text value got a random salt on every build | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L14) |
 | `-ffile-prefix-map` on the kernel | the tree's path leaves the debug info that build IDs hash | [`kernel-build-stamps.sh`](../../res/kernel-build-stamps.sh) |
 | libtool and CMake build RPATHs | no build-directory bytes stay in a binary | [`libtool-no-build-rpath.py`](../../br2-external/board/common/libtool-no-build-rpath.py) |
-| Slot archive | `tar --sort=name --mtime=@SOURCE_DATE_EPOCH`, `gzip -n` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L901) |
-| Factory card | FAT serial, ext4 UUIDs and hash seeds derived from the image name | [`build-sdcard.py`](../../res/sdcard/build-sdcard.py#L135) |
-| Boot script | `bootdir` makes `boot.scr` with Buildroot's `mkimage` and `dtc`, dated by `SOURCE_DATE_EPOCH` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L639) |
+| Slot archive | `tar --sort=name --mtime=@SOURCE_DATE_EPOCH`, `gzip -n` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L902) |
+| Factory card | FAT serial, ext4 UUIDs and hash seeds derived from the image name | [`build-sdcard.py`](../../res/sdcard/build-sdcard.py#L141) |
+| Boot script | `bootdir` makes `boot.scr` with Buildroot's `mkimage` and `dtc`, dated by `SOURCE_DATE_EPOCH` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L640) |
 | Bundle squashfs | `mksquashfs` dates the file system `SOURCE_DATE_EPOCH`, clamps every file's date to it and sorts each directory; it refuses `-mkfs-time` or `-all-time` beside `SOURCE_DATE_EPOCH` | [`build-date.sh`](../../res/build-date.sh) |
 | Loader dates | U-Boot, TF-A and OP-TEE take their build date from `SOURCE_DATE_EPOCH` | [`build.sh`](../../build.sh), [`build-date.sh`](../../res/build-date.sh) |
 | Loader certificates | binman's TI certificates: the serial from the sha256 of each certificate's configuration, valid 30 days from `SOURCE_DATE_EPOCH` | [`fix-binman-cert-date.sh`](../../res/uboot/fix-binman-cert-date.sh) |
