@@ -601,8 +601,8 @@ ab_append() {
 	echo "$DEFAULT_APPEND${PB2_ETHCAP_APPEND:+ $PB2_ETHCAP_APPEND}" | sed 's/ root=[^ ]*//; s/ ro / /'
 }
 
-# The bootloader build, for pb2.boot= on the kernel command line: the BSP
-# revision (its U-Boot config and bootchooser) and the build time.
+# The bootloader build, for pb2.boot= on the kernel command line: the build ID
+# (VERSION and commit) of the BSP revision, its U-Boot config and bootchooser.
 ab_bootver() {
 	python3 "$HERE/tools/version.py" build-id
 }
