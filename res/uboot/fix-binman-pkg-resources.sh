@@ -25,8 +25,7 @@
 #   ModuleNotFoundError: No module named 'pkg_resources'
 #   make[1]: *** [Makefile:1135: .binman_stamp] Error 1
 #
-# and because build.sh has no `set -e`, the R5 and A53 builds then "finish"
-# with no tiboot3.bin, tispl.bin or u-boot.img in the output directory at all.
+# and the R5 and A53 builds stop with no tiboot3.bin, tispl.bin or u-boot.img.
 #
 # Upstream U-Boot moved these three call sites to importlib.resources; this
 # script applies that same change. Only u-boot-pb (BeagleBoard's v2025.04 fork,

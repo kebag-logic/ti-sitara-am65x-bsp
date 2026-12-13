@@ -68,6 +68,7 @@ echo "Starting building/image creator"
 BUILD_BOARD=""
 case ${1:-} in
 	'PB2')
+		BUILD_BOARD=PB2
 		DEFAULT_OUT_FOLDER="bp2"
 		UBOOT_SRC=$UBOOT_DIR_PB
 		# HS-FS board: binman builds tiboot3-am62x-hs-fs-evm.bin (symlinked
@@ -178,7 +179,7 @@ if pkg-config --atleast-version=4 libcrypto 2>/dev/null; then
 	export PKG_CONFIG_PATH="$ossl3${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 fi
 
-cd "$TFA_PATH" || exit 1
+cd "$TFA_PATH"
 #Prepare the A53 to be woken-up
 # No EARLY_CONSOLE=1: since v2.14 it makes bl31_main call
 # plat_setup_early_console(), which the TI K3 port does not define, and the
@@ -205,7 +206,7 @@ fi
 
 # PocketBeagle 2 only. All three are no-ops on any other tree, but run them
 # just for PB2 so a MYIR/SK build cannot be surprised by them.
-if [ "${1:-}" = "PB2" ]; then
+if [ "$BUILD_BOARD" = PB2 ]; then
 	# The A53 SPL's console pinmux group has no bootph-*, so fdtgrep drops it
 	# and the SPL prints into an unmuxed UART: boot goes silent right after
 	# "Entry point address = 0x80080000".
@@ -236,18 +237,18 @@ if [ "$BUILD_BOARD" = SK ]; then
 	${SCRIPT_DIR}/res/uboot/pb2-ab-env.sh "${SK_AB_ENV:-on}" "$UBOOT_SRC" sk
 fi
 
-cd "$UBOOT_SRC" || exit 1
+cd "$UBOOT_SRC"
 #Prepare the R5 Wakeup Domain processor
 make ARCH=arm CROSS_COMPILE=$CC32 ${DEFAULT_R5_CONFIG} O=${UB_R5_PATH} -j$(nproc) V=1
 make ARCH=arm CROSS_COMPILE=$CC32 O=${UB_R5_PATH} BINMAN_INDIRS=${LNX_FW_PATH} -j$(nproc) -j$(nproc)
 
 
-cd "$OPTEE_PATH" || exit 1
+cd "$OPTEE_PATH"
 make CROSS_COMPILE=$CC32 CROSS_COMPILE64=$CC64 CFG_ARM64_core=y ${OPTEE_EXTRA_ARGS:-} \
 	      PLATFORM=$OPTEE_PLATFORM -j$(nproc)
 #
 ##build A53 uboot
-cd "$UBOOT_SRC" || exit 1
+cd "$UBOOT_SRC"
 make ARCH=arm CROSS_COMPILE=$CC64 $DEFAULT_A53_CONFIG O=$UB_A53_PATH
 make ARCH=arm CROSS_COMPILE=$CC64 BINMAN_INDIRS=$LNX_FW_PATH  O=$UB_A53_PATH \
 	       BL31=$BL31_PATH TEE=$TEE_PATH -j$(nproc)
