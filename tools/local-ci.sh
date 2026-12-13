@@ -38,6 +38,7 @@ python3 tools/test_doc_checks.py
 python3 tools/check_doc_links.py
 python3 tools/check_doc_style.py
 python3 validation/pb2-tsn/test-linkpol-dt.py "$CI_OUTPUT_DIR/linkpol-dt"
+python3 validation/pb2-tsn/test-built-dtb.py "$CI_OUTPUT_DIR/built-dtb"
 sh validation/pb2-tsn/selftest.sh
 python3 validation/pb2-tsn/test-cpsw-q8.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-q8-lifecycle.py "$PATCHED_KERNEL"
