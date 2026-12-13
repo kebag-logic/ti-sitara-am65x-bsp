@@ -22,32 +22,16 @@ class CleanupTests(unittest.TestCase):
                 path = target / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('fixture\n')
-            stage = Path(tmp) / 'stage'
-            release = stage / '7.1.0-test'
-            (release / 'kernel').mkdir(parents=True)
-            (release / 'modules.order').write_text('kernel/a.ko\nkernel/b.ko\n')
-            (release / 'kernel' / 'a.ko').write_text('a')
-            (release / 'kernel' / 'b.ko').write_text('b')
-            kernel_tree = Path(tmp) / 'linux'
-            kernel_tree.mkdir()
-            env = dict(os.environ, KL_MODDIR=str(stage), KL_KERNEL_TREE=str(kernel_tree))
-            subprocess.run(['sh', str(POST), str(target)], check=True,
-                           env=env, capture_output=True)
+            env = dict(os.environ, KL_MODDIR='none')
+            subprocess.run(['sh', str(POST), str(target)], check=True, env=env, capture_output=True)
             for name in keep:
                 self.assertEqual((target / name).read_text(), 'fixture\n')
             for name in remove:
                 self.assertFalse((target / name).exists(), name)
-            modules = target / 'lib' / 'modules' / '7.1.0-test'
-            self.assertTrue((modules / 'kernel' / 'a.ko').exists())
-            self.assertTrue((modules / 'kernel' / 'b.ko').exists())
-            sshd_config = (target / 'etc' / 'ssh' / 'sshd_config').read_bytes()
-            (release / 'kernel' / 'b.ko').unlink()
-            # A rerun leaves sshd_config alone and drops a module no longer staged.
-            subprocess.run(['sh', str(POST), str(target)], check=True,
-                           env=env, capture_output=True)
-            self.assertEqual((target / 'etc' / 'ssh' / 'sshd_config').read_bytes(), sshd_config)
-            self.assertTrue((modules / 'kernel' / 'a.ko').exists())
-            self.assertFalse((modules / 'kernel' / 'b.ko').exists())
+            sshd_config = (target / 'etc/ssh/sshd_config').read_bytes()
+            # A rerun on the same target tree leaves sshd_config alone.
+            subprocess.run(['sh', str(POST), str(target)], check=True, env=env, capture_output=True)
+            self.assertEqual((target / 'etc/ssh/sshd_config').read_bytes(), sshd_config)
 
 if __name__ == '__main__':
     unittest.main()

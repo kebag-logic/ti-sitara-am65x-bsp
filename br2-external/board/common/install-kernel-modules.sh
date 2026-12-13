@@ -8,6 +8,10 @@
 #                   (default $KSRC, then <bsp>/linux)
 #   KL_MODDIR_OPTIONAL=1 turns a missing or stale MODDIR into a warning.
 #
+# The releases it installs are listed beside the target tree (Buildroot's
+# output directory), so a rerun removes them and no other: Buildroot packages
+# may own other releases under lib/modules.
+#
 # The kernel is built outside Buildroot, so nothing orders the two builds: a
 # root file system made before the kernel's `build` phase would ship without
 # the TDM8 and gadget modules, and one made after a kernel rebuild without
@@ -17,6 +21,7 @@ TARGET_DIR="${1:?usage: install-kernel-modules.sh TARGET_DIR DEFAULT_MODDIR}"
 MODDIR="${KL_MODDIR:-$2}"
 BSP=$(cd "$(dirname "$0")/../../.." && pwd)
 KERNEL_TREE="${KL_KERNEL_TREE:-${KSRC:-$BSP/linux}}"
+INSTALLED="${TARGET_DIR%/}/../.installed-kernel-modules"
 
 # Stop the build on $1, or only warn under KL_MODDIR_OPTIONAL=1.
 stop_or_warn() {
@@ -39,14 +44,23 @@ check_fresh() {
 	[ -n "$rel" ] && [ -d "$MODDIR/$rel" ] && [ -f "$image" ] || return 0
 	[ "$MODDIR/$rel/modules.order" -nt "$image" ] ||
 		stop_or_warn "STALE kernel modules: $MODDIR/$rel is older than $image" \
-			"stage them again (the kernel's build phase), or KL_MODDIR_OPTIONAL=1 if a copy reset the file dates"
+			"stage them again (the kernel's build phase), set KL_KERNEL_TREE if the kernel was built in another tree, or KL_MODDIR_OPTIONAL=1 if a copy reset the file dates"
+}
+
+# A rerun on the same target tree starts from none of the modules this script
+# installed, so a release or a module no longer staged does not stay behind.
+remove_installed() {
+	[ -f "$INSTALLED" ] || return 0
+	while read -r name; do
+		case "$name" in '' | . | .. | */*) continue ;; esac
+		rm -rf "$TARGET_DIR/lib/modules/$name"
+	done <"$INSTALLED"
+	rm -f "$INSTALLED"
 }
 
 [ -d "$TARGET_DIR" ] || { echo "post-build: no target directory $TARGET_DIR" >&2; exit 1; }
+remove_installed
 [ "$MODDIR" != none ] || exit 0
-# A rerun on the same target tree starts from no modules, so a release or a
-# module no longer staged does not stay behind.
-rm -rf "$TARGET_DIR/lib/modules"
 if ! ls "$MODDIR"/*/modules.order >/dev/null 2>&1; then
 	stop_or_warn "NO staged kernel modules in $MODDIR" \
 		"build the kernel first (its build phase stages them), set KL_MODDIR, or KL_MODDIR=none"
@@ -58,6 +72,8 @@ for rel in "$MODDIR"/*; do
 	[ -d "$rel" ] || continue
 	name=${rel##*/}
 	dst="$TARGET_DIR/lib/modules/$name"
+	rm -rf "$dst"
+	echo "$name" >>"$INSTALLED"
 	mkdir -p "$dst"
 	cp -a "$rel"/. "$dst"/
 	# these point into the build host's kernel tree; dangling on target
