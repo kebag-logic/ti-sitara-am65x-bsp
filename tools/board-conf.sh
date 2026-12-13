@@ -13,6 +13,8 @@ case "$name" in
 '' | [!A-Z]* | *[!A-Z0-9_]*) echo "board-conf.sh: $name is not a variable name" >&2; exit 1 ;;
 esac
 [ -f "$conf" ] || { echo "board-conf.sh: no $conf" >&2; exit 1; }
+# The value comes from the conf alone, not from the caller's environment.
+unset "$name"
 . "$conf"
 eval "[ \"\${$name+set}\" ]" || { echo "board-conf.sh: $1.conf sets no $name" >&2; exit 1; }
 eval "printf '%s\n' \"\$$name\""
