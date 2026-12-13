@@ -26,7 +26,15 @@ STAGE="$HERE/.kstage-tdm8"
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 # LOCALVERSION= (set but empty) stops setlocalversion appending "+" for an
 # out-of-tag tree, so the release is exactly 7.1.0-tdm8 on every rebuild.
-M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= "$@"; }
+# The build stamps are the commit's, not the build machine's, and the tree's
+# path stays out of the objects, as in build-tdm8-uac2-pb2.sh.
+export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=kebag-logic
+export KBUILD_BUILD_TIMESTAMP="$(git -C "$HERE" show -s --format=%cD HEAD)"
+export KBUILD_BUILD_VERSION=1
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$HERE" show -s --format=%ct HEAD)}"
+KPREFIXMAP="-ffile-prefix-map=$KSRC=."
+M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= \
+	KCFLAGS="$KPREFIXMAP" KAFLAGS="$KPREFIXMAP" "$@"; }
 
 fetch() {
 	[ -f "$KSRC/Makefile" ] || git clone --depth 1 --branch "$KVER" \
