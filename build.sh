@@ -15,6 +15,13 @@ fi
 
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
+# Every date the loaders carry (U-Boot's version string, the FIT and binman's
+# certificates) is this commit's, so one commit builds the same bytes. Without
+# git metadata it stays unset: gcc refuses an empty SOURCE_DATE_EPOCH.
+if [ -z "${SOURCE_DATE_EPOCH:-}" ] && epoch=$(git -C "$SCRIPT_DIR" show -s --format=%ct HEAD 2>/dev/null); then
+	export SOURCE_DATE_EPOCH="$epoch"
+fi
+
 # override for a differently named 32-bit Arm toolchain, e.g. CC32=arm-linux-gnueabihf-
 CC32=${CC32:-arm-none-linux-gnueabihf-}
 CC64=${CC64:-aarch64-linux-gnu-}
@@ -198,6 +205,13 @@ ${SCRIPT_DIR}/res/uboot/fix-pylibfdt-swig.sh "$UBOOT_SRC"
 # See res/uboot/fix-binman-pkg-resources.sh.
 ${SCRIPT_DIR}/res/uboot/fix-binman-pkg-resources.sh "$UBOOT_SRC"
 
+# binman dates its TI certificates from now() and draws a random serial; on
+# u-boot-pb (PB2, SK) both follow SOURCE_DATE_EPOCH instead.
+# See res/uboot/fix-binman-cert-date.sh.
+if [ "$UBOOT_SRC" = "$UBOOT_DIR_PB" ]; then
+	${SCRIPT_DIR}/res/uboot/fix-binman-cert-date.sh "$UBOOT_SRC"
+fi
+
 # SK-AM62B: mainline am62x_evm sets no kernel_comp_addr_r/kernel_comp_size,
 # so booti refuses the gzipped Image of every extlinux label (err=-14).
 if [ "$DEFAULT_OUT_FOLDER" = sk ]; then
@@ -264,6 +278,14 @@ fi
 
 # binman runs with missing blobs allowed, so a make that succeeds can still
 # leave out an image: check the artifacts before claiming success.
+# binman dates its certificates with `openssl req -not_before` (OpenSSL 3.4+).
+openssl_can_date_certs() {
+	case "$(openssl req -help 2>&1 || true)" in
+	*-not_before*) return 0 ;;
+	*) return 1 ;;
+	esac
+}
+
 missing=""
 ls ${UB_R5_PATH}/tiboot3*.bin >/dev/null 2>&1 || missing="$missing tiboot3*.bin"
 [ -s "${UB_A53_PATH}/tispl.bin" ]   || missing="$missing tispl.bin"
@@ -281,3 +303,9 @@ echo "build.sh: ${DEFAULT_OUT_FOLDER} bootloaders built"
 echo "  R5  : ${UB_R5_PATH}"
 echo "  A53 : ${UB_A53_PATH}"
 echo "  verify: ./res/uboot/check-bootloader.sh $(dirname ${UB_R5_PATH})"
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+	echo "  note: no git commit date, so the loaders carry the build time"
+elif [ "$UBOOT_SRC" = "$UBOOT_DIR_PB" ] && ! openssl_can_date_certs; then
+	echo "  note: openssl has no 'req -not_before' (OpenSSL 3.4 and later have it),"
+	echo "  so the certificates carry the build time and the loaders differ on every build"
+fi
