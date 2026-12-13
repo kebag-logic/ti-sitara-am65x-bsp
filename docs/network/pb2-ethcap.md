@@ -249,3 +249,112 @@ ptp4l -i eth0 -2 -m --tx_timestamp_timeout=20   # gPTP needs an AVB switch or pe
 **SSH password login.** root logs in with the password `root` (`BR2_TARGET_GENERIC_ROOT_PASSWD`, stored as a fixed-salt hash), as well as with the keys in `/root/.ssh/authorized_keys`.
 
 Everyone knows that password, and `eth0` puts the board on a real network: run `passwd` before the board leaves the bench.
+
+---
+
+## 7. Updates through RAUC: the A/B card (#27)
+
+The card of §0 has one root partition, so an update means reflashing it.
+
+The A/B card contains two root slots. RAUC writes the inactive slot and reboots into it. The device retains that slot only after health checks.
+
+It is flashed **once**; every update after that is `rauc install`.
+
+| Partition | | |
+|---|---|---|
+| `mmcblk1p1` | FAT `BOOT` | `tiboot3.bin`, `tispl.bin`, `u-boot.img`, `boot.scr` (no `extlinux.conf`) |
+| (unused) | | as large as p1, right after it: RAUC writes the next boot partition here (see below) |
+| `mmcblk1p2` | ext4 `rootfs.A` | slot A: the rootfs, `/boot` (`Image.gz`, the four device trees), `/lib/modules` |
+| `mmcblk1p3` | ext4 `rootfs.B` | slot B, the same |
+| `mmcblk1p4` | ext4 `data` | `/data`: what survives a slot switch, the Milan saved-state journal among it; the first boot grows it to the end of the card |
+
+How a boot picks its slot:
+
+- **U-Boot** keeps a redundant environment in the gap before the first
+  partition, at 0x80000 and 0xC0000 (`res/uboot/pb2-ab-env.sh`, on by default
+  in `./build.sh PB2`). Linux reaches it with `fw_printenv`/`fw_setenv`
+  (`/etc/fw_env.config`).
+- **`boot.scr`** (`res/ab/pb2-boot.cmd.in`) is the bootchooser of RAUC's U-Boot backend.
+
+  It takes one attempt of the first slot in `BOOT_ORDER` that has any (`BOOT_A_LEFT`, `BOOT_B_LEFT`, 3 each), then boots that slot's kernel with the `ethcap` label's arguments, `root=` the slot and `rauc.slot=`.
+
+  No `BOOT_ORDER` means U-Boot started on its built-in environment. The script then reads both stored copies once more, so a pending update into B is kept.
+
+  Only if neither copy holds `BOOT_ORDER` does it write the defaults and boot slot A.
+
+  A kernel that does not boot, or panics (`panic=5`), resets the board, which costs that slot an attempt.
+
+  Its last step before `booti` starts the hardware watchdog (RTI0, 60 s), so a kernel that hangs before Linux takes the watchdog over resets the board too.
+
+  `pb2.boot=` on the kernel command line names the bootloader build.
+- **`S99bootgood`** marks the booted slot good (`rauc status mark-good`, which gives it its attempts back) once the root file system is writable, `flexptpd` runs and, with `AVB_STACK=native`, so do the bridge's daemons.
+
+  It leaves its verdict in `/run/bootgood`. With `unhealthy`, `/run/bootgood.why` names the criterion that failed.
+
+  A good boot logs `failed-boot evidence present: <dirs>` when earlier failed boots left evidence on `/data`, and leaves it there.
+- **`S04watchdog`** pets the hardware watchdog, and starts the boot deadline:
+  - the watchdog is RTI0, petted by busybox `watchdog`; the script runs before S05growrootfs and loads `rti_wdt` itself.
+
+    A board that hangs, or loses the daemon, resets within about 90 s: 60 s from the last pet the windowed RTI took, up to 31 s after the hang.
+
+    Once started, it cannot be stopped;
+  - on an A/B slot, a slot that is not healthy 150 s into the boot
+    (`BOOT_DEADLINE_S`) is rebooted;
+  - before that reboot, it saves the evidence to `/data/log/failed-boot/<slot>-<n>/`: the verdict and failed criterion, `dmesg`, syslog, and the init steps that failed.
+
+    Only the newest 3 entries are kept, each under 2 MiB, and only when `/data` is mounted read-write with 32 MiB free.
+
+    The copy holds the reboot back by 20 s at most.
+
+So a slot that never gets healthy, or hangs, is left after its 3 attempts, and the board is back on the other one, with no hands on it.
+
+When the other slot has no attempts left either, the board stays up rather than loop.
+
+Build and flash, once:
+
+```sh
+./build.sh PB2                                   # bootloaders with the A/B environment
+PB2_DEFAULT_LABEL=ethcap ./build-tdm8-uac2-pb2.sh image
+make -C ../buildroot O=$PWD/../buildroot-pb2 BR2_JLEVEL=32
+./build-tdm8-uac2-pb2.sh abcard                  # -> res/spare-sd-pb2/pocketbeagle2-ethcap-ab.img, no root needed
+sudo dd if=res/spare-sd-pb2/pocketbeagle2-ethcap-ab.img of=/dev/sdX bs=4M conv=fsync status=progress
+```
+
+Update, every time after:
+
+```sh
+./build-tdm8-uac2-pb2.sh bundle                  # -> res/rauc/pocketbeagle2-am62x.raucb, signed
+scp res/rauc/pocketbeagle2-am62x.raucb root@CAP_ADDRESS:/tmp/
+ssh root@CAP_ADDRESS 'rauc install /tmp/pocketbeagle2-am62x.raucb && reboot'
+ssh root@CAP_ADDRESS 'rauc status'              # booted from the other slot, marked good
+```
+
+The bundle contains a complete slot tar, which RAUC extracts after formatting the inactive slot. The BSP development key in `res/rauc/` signs it.
+
+Compatibility is `pocketbeagle2-am62x`. MYIR bundles are refused here; this bundle is refused on MYIR devices.
+
+### The bootloader
+
+The boot partition is RAUC's `bootloader.0` slot (`boot-mbr-switch`).
+
+The card reserves twice its size from 1 MiB (`region-size=600M`).
+
+RAUC writes the new boot partition into unused space, then updates p1’s MBR entry while preserving type and active flag.
+
+The switch requires one sector write. A power cut leaves either complete bootloader, rather than a partially overwritten image.
+
+U-Boot's environment sits before the region, so the slots' attempts survive the switch.
+
+```sh
+./build.sh PB2                                   # tiboot3, tispl, u-boot.img
+./build-tdm8-uac2-pb2.sh bootbundle              # -> res/rauc/pocketbeagle2-am62x-boot.raucb, signed
+scp res/rauc/pocketbeagle2-am62x-boot.raucb root@CAP_ADDRESS:PERSISTENT_DIR/
+ssh root@CAP_ADDRESS 'rauc install PERSISTENT_DIR/pocketbeagle2-am62x-boot.raucb && reboot'
+ssh root@CAP_ADDRESS 'cat /proc/cmdline'       # pb2.boot= names the new build
+```
+
+The switch is atomic, but nothing falls back from it: a bootloader that does not boot needs the card reflashed in a reader.
+
+Bootloader bundles therefore stay separate from the slot bundles.
+
+Each one is tested first, with `res/ab/test-pb2-bootchooser.sh` on a card image built from the same bootloaders, and on a bench card.

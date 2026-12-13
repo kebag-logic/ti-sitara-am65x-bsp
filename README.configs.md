@@ -1,6 +1,3 @@
 # Configfs
 
-To mount the configfs 
-```
- mount -t configfs none /sys/kernel/config/
-```
+See the [current guide](docs/build/configfs.md).

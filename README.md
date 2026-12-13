@@ -61,35 +61,13 @@ Start with the [documentation index](docs/README.md), [Bosphorus bridge guide](d
 
 Read [VERSION](VERSION) for the current version and [CHANGELOG](CHANGELOG.md) for release changes.
 
-* `README.prereq.md` ;  **build-host prerequisites**: toolchains, `dtc`/`bc`,
-  `mtools` for the SD images, RAUC/DFU extras, and the loop-module gotcha
-* `README.board-facts.md` ;  the MYIR MYD-YM62X / MYC-YM62X hardware fact sheet
-* `README.uboot.md` / `README.sd-card.md` ;  bootloaders and SD layout
-* `README.silcons` explains GP, HS-FS and HS-SE bootloader selection for `tiboot3`, `tispl.bin` and `u-boot.img`.
+| You are | Start with |
+|---|---|
+| Integrator: you build, configure, port or update the image | [Integrator guide](docs/integrator/README.md) |
+| Manager: you read release pages and the board's numbers | [Manager guide](docs/manager/README.md) |
+| Developer: you trace, diagnose and test the bridge | [Developer guide](docs/developer/README.md) |
 
-  It explains HS-FS secure boot without encryption or customer keys, and `res/uboot/check-bootloader.sh` verification before writing a card.
-* `README.install-kernel.md` - build + deploy a mainline kernel, with a fallback;
-  also how this BSP's kernel patch series (`res/tdm8/patches/`) is staged into
-  `linux/` by `res/tdm8/apply-tdm8-kernel.sh`, which every kernel build runs
-* `README.avb-am62x.md` ;  PipeWire AVB / Milan bring-up over `eth1`
-* `README.safe-update.md` ;  A/B, RAUC and the USB-C DFU brick-net
-* `README.tdm8-uac2.md` describes TDM8 8×8 on McASP1/J11 to UAC2: pinout, cable, FPGA clock/framing, codec shim, device tree and alsaloop bridge.
-
-  It covers rootfs, spare-SD, A/B-SD and RAUC-bundle builds.
-* `README.tdm8-sk-am62b.md` covers TDM8/UAC2 on TI SK-AM62B-P1, connector tables and builds.
-
-  It distinguishes McASP1 8×8 from capture-only McASP0 on J3, requiring separate device trees.
-* `README.tdm8-pb2.md` covers TDM8/UAC2 on PocketBeagle 2 (AM6254, quad A53). Complete McASP0 exposure on P1/P2 enables four-wire 8×8 duplex without soldering.
-
-  It includes header/ball/pad tables, paired header-pin hazards and build steps.
-* `README.pb2-ethcap.md` describes Ethernet Cap rev B: DP83867IR on CPSW3G port 2/RGMII2 as eth0, CPTS, and TSN qdiscs.
-
-  It includes pin mapping, device tree and ethcap image builds.
-* `README.pb2-tsn.md` covers the USB-to-Milan foundation: PREEMPT_RT, isolated CPUs, CPTS gPTP, VLAN and CPSW class A/B shaping.
-
-  It documents S95avb, the UAC2 profile and `validation/pb2-tsn/`.
-* `README.tdm8-validation.md` ;  bench log of the FPGA ↔ McASP1 link: what is
-  proven, what is not, and the reproducible procedure
+Every guide lives under `docs/`. The `README.*` files at the top level only point there; scripts and device trees still name them.
 
 # License
 
