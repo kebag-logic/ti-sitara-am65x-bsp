@@ -55,7 +55,7 @@ If no parameter is passed, `build.sh` selects MYIR.
 
 ## Guides
 
-Start with the [documentation index](docs/README.md), [Bosphorus bridge guide](docs/bosphorus-bridge.md), and [flashing instructions](docs/FLASH.md).
+Start with the [documentation index](docs/README.md), [Bosphorus bridge guide](docs/bosphorus-bridge.md), and [flashing instructions](docs/FLASH.md). The [configuration map](docs/build/config-map.md) lists every knob, the file that sets it and its reader.
 
 Read [VERSION](VERSION) for the current version and [CHANGELOG](CHANGELOG.md) for release changes.
 
