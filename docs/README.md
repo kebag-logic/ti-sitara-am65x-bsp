@@ -78,10 +78,12 @@ Uppercase names in commands stand for values of your own setup; replace them bef
 | `CAP_ADDRESS` | the PocketBeagle 2 Ethernet Cap's eth0 address |
 | `ETH1_ADDRESS` | the MYIR board's eth1 address |
 | `USB0_ADDRESS` | the board's address on the USB gadget network link usb0 |
-| `BOARD` | the ssh alias the build-tdm8-uac2*.sh scripts read for live-board phases (default pb2 or sk) |
+| `BOARD` | the ssh alias the build-tdm8-uac2*.sh scripts read for live-board phases (default `pb2`, `sk` or, for the MYIR board, `board`) |
 | `USER1@HOST1` and `USER2@HOST2` | the public keys allowed to log in as root |
 | `NEWDIR` | a directory that does not exist yet, for test receipts |
 | `X.Y.Z` | the release version from the VERSION file |
+| `YOUR_KEY` | your RAUC signing key, a PEM file |
+| `OUT` | a directory of your own for the build outputs |
 
 ## Known gaps
 

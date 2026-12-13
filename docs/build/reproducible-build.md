@@ -49,7 +49,7 @@ Two consequences show on the board. Every file carries the commit date. Every ca
 
 ## Build from the tag
 
-Run in a clean clone of the tag. Do not set `SOURCE_DATE_EPOCH`, `KCFLAGS` or `KAFLAGS`.
+Run in a clean clone of the tag, with [uppercase placeholders](../README.md#placeholders) replaced. Do not set `SOURCE_DATE_EPOCH`, `KCFLAGS` or `KAFLAGS`.
 
 ```sh
 git clone -b vX.Y.Z https://github.com/kebag-logic/ti-sitara-am65x-bsp.git bsp && cd bsp
