@@ -7,9 +7,10 @@
 
 Bridge B runs the SK model, whose STREAM_PORT_INPUT 3 has the jack's two
 AUDIO_CLUSTERs, "Jack Out L" and "Jack Out R", after the eight of its run
-(clusters 8 and 9 of the port), and milan-mediad -j sim:PPM:WAV: a simulated
-codec whose crystal runs PPM off gPTP, recording what the rate converter gives
-it. Bridge A sends the counting ramp of a simulated USB host, USB channel c of
+(clusters 8 and 9 of the port), and milan-mediad -j sim:PPM+US:WAV: a
+simulated codec whose crystal runs PPM off gPTP and whose path holds US
+microseconds past its buffer, recording what the rate converter gives it.
+Bridge A sends the counting ramp of a simulated USB host, USB channel c of
 frame n carrying n * 32 + c, as four 8-channel streams bound to B's inputs.
 
 1. The model's default map leaves the jack unmapped: GET_AUDIO_MAP of port 3
@@ -24,7 +25,9 @@ frame n carrying n * 32 + c, as four 8-channel streams bound to B's inputs.
    skipped or played twice; over the last seconds, the codec's frames carry
    the media clock's at 1 / (1 + PPM) each, and the playout's servo has
    settled the converter's pitch on 1e6 / (1 + PPM): the crystal's drift
-   absorbed, none of it lost or repeated.
+   absorbed, none of it lost or repeated. The codec path's fixed latency is
+   not a presentation error, not a jump: the jack's playout keeps its first
+   placement.
 4. REMOVE_AUDIO_MAPPINGS: the jack is silent again.
 """
 
@@ -166,8 +169,9 @@ def main() -> int:
             f"{len(bad_steps)} off" + (f", first at {lo + bad_steps[0]}: {steps[bad_steps[0]]}" if bad_steps
                                        else ""))
     s0 = hi - MEASURE_S * RATE
-    ratio = ((left[hi - 1] - left[s0]) & 0xFFFFFFFF) / (hi - 1 - s0) / 32.0
-    measured = (1.0 / ratio - 1.0) * 1e6
+    # a recording too short to measure (a jack that never played on) fails the check, not the grader
+    ratio = ((left[hi - 1] - left[s0]) & 0xFFFFFFFF) / (hi - 1 - s0) / 32.0 if s0 >= lo else 0.0
+    measured = (1.0 / ratio - 1.0) * 1e6 if ratio else float("nan")
     g.check(f"3 the codec, {ppm:+g} ppm off gPTP, takes the media clock's frames at 1 / (1 + PPM) each, "
             f"over the last {MEASURE_S} s", abs(measured - ppm) < 5.0, f"{measured:+.2f} ppm")
     locked = [x for x in lines if "locked" in x]
@@ -179,6 +183,10 @@ def main() -> int:
     g.check("3 the jack's servo locked, its pitch the crystal's offset", m is not None
             and abs(int(m.group(1)) - want) <= tolerance, f"{locked[-1] if locked else 'no locked report'}; "
             f"want {want:.0f} +- {tolerance:.0f}")
+    held = [re.search(r"placements (\d+) jumps (\d+)", x) for x in lines]
+    g.check("3 the jack's playout kept its placement: no jump since it first reported active",
+            bool(held) and all(held) and held[-1].group(2) == held[0].group(2),
+            lines[-1] if lines else "no 'jack active' report")
     after = [i for i in range(min(mark_silent, n), n) if left[i] or right[i]]
     g.check("4 the jack silent again after REMOVE_AUDIO_MAPPINGS", mark_silent < n and not after,
             f"{n - mark_silent} frames from {mark_silent}, {len(after)} not silent")

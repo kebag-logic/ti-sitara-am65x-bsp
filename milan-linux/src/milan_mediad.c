@@ -272,8 +272,9 @@ static void usage(FILE *to)
 		"  -j PCM      a headset jack's PCM (none), through software rate converters that follow\n"
 		"              the media clock: with -r listener, the clusters of the -p port past its\n"
 		"              input's run play into its 2 playback channels; with -r talker, its capture\n"
-		"              channel 0 is the cluster past the last output's run. sim:PPM[:WAV]\n"
-		"              simulates a codec PPM off gPTP (tests), recording into WAV, capturing the\n"
+		"              channel 0 is the cluster past the last output's run. sim:PPM[+US][:WAV]\n"
+		"              simulates a codec PPM off gPTP (tests), its path US microseconds of\n"
+		"              fixed latency past its buffer, recording into WAV, capturing the\n"
 		"              counting ramp shifted left by 4\n"
 		"  -p PORT     the jack's STREAM_PORT_INPUT (the last AAF input's)\n"
 		"  -q NS       frames the jack keeps queued each way, in the codec and for the talker\n"
@@ -557,8 +558,9 @@ static void follow_clock_source(struct media_clock *mc, const struct milan_dp *d
 // sim:PPM[:WAV]: a simulated codec's capture ramp is the counting ramp shifted by this
 #define JACK_SIM_SHIFT 4u
 
-// -j: the jack's sink, the codec's PCM behind the rate converter; sim:PPM[:WAV]
-// a codec whose crystal runs PPM off gPTP, recording what it plays into WAV.
+// -j: the jack's sink, the codec's PCM behind the rate converter;
+// sim:PPM[+US][:WAV] a codec whose crystal runs PPM off gPTP and whose path
+// holds US microseconds past its buffer, recording what it plays into WAV.
 // NULL when it cannot open
 static struct audio_sink *jack_open(const char *spec)
 {
@@ -566,10 +568,12 @@ static struct audio_sink *jack_open(const char *spec)
 	if (strncmp(spec, "sim:", 4) == 0) {
 		char *end;
 		double ppm = strtod(spec + 4, &end);
+		unsigned long us = *end == '+' ? strtoul(end + 1, &end, 10) : 0;
 		raw = audio_sim_sink_open(JACK_CHANNELS, 48000, ppm, *end == ':' ? end + 1 : NULL);
 		if (raw != NULL) {
 			// a crystal, not a USB host: it takes no pitch
 			raw->pitch_min = raw->pitch_max = 1000000;
+			audio_sim_sink_latency(raw, (unsigned)(us * 48u / 1000u));
 		}
 	} else {
 		raw = audio_alsa_sink_open(spec, NULL, JACK_CHANNELS, 48000);

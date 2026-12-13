@@ -238,6 +238,7 @@ struct sim_sink {
 	int64_t uframe;                 // the last microframe the host took
 	double owed;                    // fraction of a frame the next packet carries
 	uint64_t queued;                // frames written, not yet taken
+	unsigned latency;               // frames the delay counts beyond them while it runs
 	bool running;
 	FILE *wav;
 	uint64_t wav_frames;
@@ -273,7 +274,7 @@ static long sink_delay(struct audio_sink *snk)
 {
 	struct sim_sink *k = (struct sim_sink *)snk;
 	sink_advance(k);
-	return (long)k->queued;
+	return (long)k->queued + (k->running ? (long)k->latency : 0);
 }
 
 static void put_le(FILE *f, uint32_t v, unsigned bytes)
@@ -383,4 +384,9 @@ struct audio_sink *audio_sim_sink_open(unsigned channels, unsigned rate, double 
 		wav_header(k);
 	}
 	return &k->snk;
+}
+
+void audio_sim_sink_latency(struct audio_sink *snk, unsigned frames)
+{
+	((struct sim_sink *)snk)->latency = frames;
 }
