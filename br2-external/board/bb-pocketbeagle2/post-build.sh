@@ -93,8 +93,13 @@ sh "$HERE/../common/install-kernel-modules.sh" "$TARGET_DIR" "$BSP/.kstage-tdm8-
 # A public root filesystem contains no deployed host keys or access grants.
 find "$TARGET_DIR/etc/ssh" -maxdepth 1 -name 'ssh_host_*' -exec rm -f {} +
 rm -f "$TARGET_DIR/root/.ssh/authorized_keys"
-sed -i '/^[[:space:]]*AuthorizedKeysFile[[:space:]]/d' "$SSHD_CONFIG"
-printf '\nAuthorizedKeysFile /data/etc/ssh/authorized_keys\n' >> "$SSHD_CONFIG"
+# Keys live on the data partition. The line is the file's last, once, so a
+# rerun on the same target tree leaves the file as it is.
+AUTHORIZED_KEYS_LINE='AuthorizedKeysFile /data/etc/ssh/authorized_keys'
+if [ "$(tail -n 1 "$SSHD_CONFIG")" != "$AUTHORIZED_KEYS_LINE" ]; then
+	sed -i '/^[[:space:]]*AuthorizedKeysFile[[:space:]]/d' "$SSHD_CONFIG"
+	printf '\n%s\n' "$AUTHORIZED_KEYS_LINE" >> "$SSHD_CONFIG"
+fi
 printf 'bosphorus\n' > "$TARGET_DIR/etc/hostname"
 sed -i 's/^127\.0\.1\.1.*/127.0.1.1\tbosphorus/' "$TARGET_DIR/etc/hosts"
 chmod 0755 "$TARGET_DIR/usr/sbin/bridge-provision.sh" "$TARGET_DIR/etc/init.d/S00hostname" \

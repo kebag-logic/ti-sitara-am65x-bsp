@@ -26,6 +26,11 @@ class VersionTests(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(['git', '-C', str(self.root), *args], text=True).strip()
 
+    def test_epoch_is_the_commit_date(self):
+        self.assertEqual(module.epoch(self.root), self.git('log', '-1', '--format=%ct'))
+        with tempfile.TemporaryDirectory() as plain:
+            self.assertIsNone(module.epoch(Path(plain)))
+
     def test_semver(self):
         for value in ['1.2', '01.2.3', '1.2.3-rc', '1.2.3-rc01', '1.2.3-beta1', '1.2.3\nextra', '-1.2.3']:
             (self.root / 'VERSION').write_text(value)

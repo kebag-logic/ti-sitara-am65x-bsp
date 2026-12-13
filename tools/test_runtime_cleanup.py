@@ -12,7 +12,7 @@ POST = ROOT / 'br2-external/board/bb-pocketbeagle2/post-build.sh'
 class CleanupTests(unittest.TestCase):
     def test_post_build(self):
         with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp)
+            target = Path(tmp) / 'target'
             keep = ['usr/sbin/bridge-provision.sh', 'etc/init.d/S00hostname', 'etc/init.d/S02provision',
                     'usr/lib/libexample.so', 'usr/bin/example']
             remove = ['usr/lib/libexample.so-gdb.py', 'usr/lib/libexample.a',
@@ -22,14 +22,16 @@ class CleanupTests(unittest.TestCase):
                 path = target / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('fixture\n')
-            subprocess.run(['sh', str(POST), str(target)], check=True,
-                           env=dict(os.environ, KL_MODDIR='none'), capture_output=True)
+            env = dict(os.environ, KL_MODDIR='none')
+            subprocess.run(['sh', str(POST), str(target)], check=True, env=env, capture_output=True)
             for name in keep:
                 self.assertEqual((target / name).read_text(), 'fixture\n')
             for name in remove:
                 self.assertFalse((target / name).exists(), name)
-            subprocess.run(['sh', str(POST), str(target)], check=True,
-                           env=dict(os.environ, KL_MODDIR='none'), capture_output=True)
+            sshd_config = (target / 'etc/ssh/sshd_config').read_bytes()
+            # A rerun on the same target tree leaves sshd_config alone.
+            subprocess.run(['sh', str(POST), str(target)], check=True, env=env, capture_output=True)
+            self.assertEqual((target / 'etc/ssh/sshd_config').read_bytes(), sshd_config)
 
 if __name__ == '__main__':
     unittest.main()

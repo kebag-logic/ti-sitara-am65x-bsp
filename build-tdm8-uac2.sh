@@ -24,9 +24,8 @@ BASE_DTB="${BASE_DTB:-$HERE/res/spare-sd/boot/ti/k3-am625x-myd-6254.dtb}"
 OUT_DTB="$HERE/res/tdm8/$DTB_NAME.dtb"
 STAGE="$HERE/.kstage-tdm8"
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
-# LOCALVERSION= (set but empty) stops setlocalversion appending "+" for an
-# out-of-tag tree, so the release is exactly 7.1.0-tdm8 on every rebuild.
-M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= "$@"; }
+# The release is exactly 7.1.0-tdm8 on every rebuild, with the commit's stamps.
+. "$HERE/res/kernel-build-stamps.sh"
 
 fetch() {
 	[ -f "$KSRC/Makefile" ] || git clone --depth 1 --branch "$KVER" \

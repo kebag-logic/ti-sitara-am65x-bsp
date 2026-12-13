@@ -155,20 +155,10 @@ PB2_ETHCAP_APPEND="${PB2_ETHCAP_APPEND-isolcpus=domain,managed_irq,1-3 nohz_full
 PB2_CMDLINE_SLOT="${PB2_CMDLINE_SLOT:-}"
 PB2_CMDLINE_BOOTVER="${PB2_CMDLINE_BOOTVER:-unknown}"
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
-# LOCALVERSION= (set but empty) stops setlocalversion appending "+" for an
-# out-of-tag tree, so the release is exactly 7.1.0-tdm8-pb2 on every rebuild.
-# Stable, generic build metadata never inherits the build machine identity.
-export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=kebag-logic
-export KBUILD_BUILD_TIMESTAMP="$(git -C "$HERE" show -s --format=%cD HEAD)"
-export KBUILD_BUILD_VERSION=1
-# The same date for the bundle (its tar and squashfs) and the SD card: a rebuild
-# of this commit gives the same bytes. Buildroot's is the same (external.mk).
-export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$HERE" show -s --format=%ct HEAD)}"
-# The tree's path stays out of the objects' debug information, which the
-# kernel's and the modules' GNU build IDs hash: any checkout builds the same.
-KPREFIXMAP="-ffile-prefix-map=$KSRC=."
-M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= \
-	KCFLAGS="$KPREFIXMAP" KAFLAGS="$KPREFIXMAP" "$@"; }
+# The release is exactly 7.1.0-tdm8-pb2 on every rebuild, with the commit's
+# stamps. SOURCE_DATE_EPOCH also dates the bundle (its tar and squashfs) and
+# the SD card, as it dates the root file system (external.mk).
+. "$HERE/res/kernel-build-stamps.sh"
 
 fetch() {
 	[ -f "$KSRC/Makefile" ] || git clone --depth 1 --branch "$KVER" \
@@ -601,8 +591,8 @@ ab_append() {
 	echo "$DEFAULT_APPEND${PB2_ETHCAP_APPEND:+ $PB2_ETHCAP_APPEND}" | sed 's/ root=[^ ]*//; s/ ro / /'
 }
 
-# The bootloader build, for pb2.boot= on the kernel command line: the BSP
-# revision (its U-Boot config and bootchooser) and the build time.
+# pb2.boot= on the kernel command line: the build ID (VERSION and commit) of
+# the BSP revision whose U-Boot config and bootchooser script the card carries.
 ab_bootver() {
 	python3 "$HERE/tools/version.py" build-id
 }

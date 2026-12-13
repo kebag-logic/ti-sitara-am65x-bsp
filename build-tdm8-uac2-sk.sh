@@ -84,9 +84,8 @@ DEFAULT_APPEND="console=ttyS2,115200n8 earlycon=ns16550a,mmio32,0x02800000,11520
 # explained), the same four A53s. Set it empty to boot without isolation.
 SK_USB_APPEND="${SK_USB_APPEND-isolcpus=domain,managed_irq,1-3 nohz_full=1-3 rcu_nocbs=1-3 irqaffinity=0 rcu_nocb_poll ti_am65_cpsw_nuss.rx_flows=8 ti_am65_cpsw_nuss.zc_rx_flows=4 ti_am65_cpsw_nuss.q8_layout=1 hugepages=16}"
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
-# As build-tdm8-uac2-pb2.sh: the BSP commit's date for the factory card, so a
-# rebuild of this commit gives the same bytes.
-export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "$HERE" show -s --format=%ct HEAD)}"
+# The BSP commit's date for the factory card, as in build-tdm8-uac2-pb2.sh.
+. "$HERE/res/build-date.sh"
 M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= "$@"; }
 
 # Stage the boot artifacts into res/spare-sd-sk/boot/ so build-spare-sd.sh can

@@ -31,6 +31,16 @@ def git(*args, root=ROOT):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
 
+def epoch(root=ROOT):
+    """The commit's date in seconds, every reproducible build's date; None without git metadata."""
+    try:
+        result = subprocess.run(["git", "-C", str(root), "log", "-1", "--format=%ct"],
+                                capture_output=True, text=True)
+    except OSError:
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
 def build_id(root=ROOT):
     return version(root) + "+" + git("rev-parse", "--short=12", "HEAD", root=root)
 
@@ -103,7 +113,7 @@ def check(base, root=ROOT, target=None, manifest=None, artifact=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['version', 'build-id', 'stamp', 'check'])
+    parser.add_argument('action', choices=['version', 'build-id', 'epoch', 'stamp', 'check'])
     parser.add_argument('--base', default='origin/main')
     parser.add_argument('--target', type=Path)
     parser.add_argument('--manifest', type=Path)
@@ -113,6 +123,11 @@ def main():
         print(version())
     elif args.action == 'build-id':
         print(build_id())
+    elif args.action == 'epoch':
+        value = epoch()
+        if value is None:
+            raise SystemExit(1)
+        print(value)
     elif args.action == 'stamp':
         if not args.target:
             parser.error('stamp requires --target')

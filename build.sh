@@ -15,6 +15,10 @@ fi
 
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
+# The dates the loaders carry (U-Boot's version string, the FIT and binman's
+# certificates) are this commit's.
+. "$SCRIPT_DIR/res/build-date.sh"
+
 # override for a differently named 32-bit Arm toolchain, e.g. CC32=arm-linux-gnueabihf-
 CC32=${CC32:-arm-none-linux-gnueabihf-}
 CC64=${CC64:-aarch64-linux-gnu-}
@@ -179,6 +183,14 @@ if pkg-config --atleast-version=4 libcrypto 2>/dev/null; then
 	export PKG_CONFIG_PATH="$ossl3${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 fi
 
+# TF-A and OP-TEE rebuild their version objects only when a source changes:
+# a tree built before keeps that build's date.
+if [ -e "$BL31_PATH" ] || [ -e "$TEE_PATH" ]; then
+	reused_trees=yes
+else
+	reused_trees=no
+fi
+
 cd "$TFA_PATH"
 #Prepare the A53 to be woken-up
 # No EARLY_CONSOLE=1: since v2.14 it makes bl31_main call
@@ -197,6 +209,14 @@ ${SCRIPT_DIR}/res/uboot/fix-pylibfdt-swig.sh "$UBOOT_SRC"
 # u-boot-pb (PocketBeagle 2) is that old; a no-op on u-boot-official.
 # See res/uboot/fix-binman-pkg-resources.sh.
 ${SCRIPT_DIR}/res/uboot/fix-binman-pkg-resources.sh "$UBOOT_SRC"
+
+# binman dates its TI certificates from now() and draws a random serial; on
+# u-boot-pb (PB2, SK) both follow SOURCE_DATE_EPOCH instead.
+# See res/uboot/fix-binman-cert-date.sh.
+pins_cert_dates() { [ "$UBOOT_SRC" = "$UBOOT_DIR_PB" ]; }
+if pins_cert_dates; then
+	${SCRIPT_DIR}/res/uboot/fix-binman-cert-date.sh "$UBOOT_SRC"
+fi
 
 # SK-AM62B: mainline am62x_evm sets no kernel_comp_addr_r/kernel_comp_size,
 # so booti refuses the gzipped Image of every extlinux label (err=-14).
@@ -281,3 +301,19 @@ echo "build.sh: ${DEFAULT_OUT_FOLDER} bootloaders built"
 echo "  R5  : ${UB_R5_PATH}"
 echo "  A53 : ${UB_A53_PATH}"
 echo "  verify: ./res/uboot/check-bootloader.sh $(dirname ${UB_R5_PATH})"
+openssl_can_date_certs() {
+	case "$(openssl req -help 2>&1 || true)" in
+	*-not_before*) ;;
+	*) false ;;
+	esac
+}
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+	echo "  note: no git commit date, so the loaders carry the build time"
+elif pins_cert_dates && ! openssl_can_date_certs; then
+	echo "  note: openssl has no 'req -not_before' (OpenSSL 3.4 and later have it),"
+	echo "  so the certificates carry the build time and the loaders differ on every build"
+fi
+if [ "$reused_trees" = yes ]; then
+	echo "  note: TF-A and OP-TEE were built in these trees before and keep that build's"
+	echo "  date: compare loaders built from fresh trees (docs/build/reproducible-build.md)"
+fi
