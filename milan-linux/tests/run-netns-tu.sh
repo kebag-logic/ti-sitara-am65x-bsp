@@ -3,9 +3,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: Apache-2.0
 
-# The talker's tu across a grandmaster change and a step of the PHC
-# (tests/tu.py says what is graded), in a private user and network namespace
-# (unshare -rn) on a veth pair: tu<pid> is the bridge, veth1 the observer.
+# The talker's tu at its first start, across a grandmaster change, a step of
+# the PHC, a grandmaster lost and found again and a link loss (tests/tu.py says
+# what is graded), in a private user and network namespace (unshare -rn) on a
+# veth pair: tu<pid> is the bridge, veth1 the observer.
 # The bridge's end is named for the run: milan-mediad follows flexptpd's block
 # by flexptpd's own name for it, flexptpd.<interface>, and /dev/shm is the
 # host's.

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import errno
 import mmap
 import os
 import signal
@@ -136,6 +137,11 @@ class Wire:
             try:
                 data, addr = self.sock.recvfrom(2048)
             except socket.timeout:
+                continue
+            except OSError as e:
+                # a socket bound to an interface is told once that it went down
+                if e.errno != errno.ENETDOWN:
+                    raise
                 continue
             if addr[2] == socket.PACKET_OUTGOING or len(data) < 16:
                 continue
@@ -307,7 +313,7 @@ def avtp_at(frame: bytes) -> int | None:
 
 def avtpdus(ifname: str, src_mac: bytes, seconds: float):
     """The AVTPDUs from `src_mac` that `ifname` receives for `seconds`, in order, each as its octets from the subtype
-    on."""
+    on. A link going down ends no read."""
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
     s.bind((ifname, ETH_P_ALL))
     s.settimeout(0.05)
@@ -317,6 +323,10 @@ def avtpdus(ifname: str, src_mac: bytes, seconds: float):
             try:
                 d = s.recv(2048)
             except socket.timeout:
+                continue
+            except OSError as e:
+                if e.errno != errno.ENETDOWN:
+                    raise
                 continue
             at = avtp_at(d) if len(d) >= 34 and d[6:12] == src_mac else None
             if at is not None:

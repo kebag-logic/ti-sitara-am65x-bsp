@@ -44,10 +44,20 @@
 // new PTO starts its stream over; it only comes while the output is stopped,
 // since AECP refuses SET_STREAM_INFO on a streaming one (STREAM_IS_RUNNING).
 //
-// After a discontinuity of gPTP time, a grandmaster change in the datapath
-// block, a step the time model detects or a step of the PHC flexptpd counts,
-// every PDU carries tu until gPTP has been stable for 2 s (IEEE 1722-2016
-// 4.4.4.7, which Milan v1.2 4.3.5.2 makes a "shall"), and TIMESTAMP_UNCERTAIN
+// After a discontinuity of gPTP time, every PDU carries tu until gPTP has
+// been stable for a hold (IEEE 1722-2016 4.4.4.7, which Milan v1.2 4.3.5.2
+// makes a "shall"): 0.25 s after a clean handover from one grandmaster to
+// another in the datapath block (Milan v1.2 Annex B.1.1); 2 s after any other
+// grandmaster change (one found, one lost, or any while flexptpd's block
+// cannot be read), a step the time model detects or a step of the PHC
+// flexptpd counts. With no grandmaster tu clears after the 2 s, as before.
+// Each change the talker's thread reads counts, also while no output streams
+// if the USB loopback keeps the thread running (-u): a link loss that makes
+// this system its own grandmaster, then finds the other again, holds tu 2 s
+// from the return. A thread stopped with its outputs sees no change
+// meanwhile: under the grandmaster they stopped with they start again with no
+// tu; first started under a steady one, none either, as before.
+// TIMESTAMP_UNCERTAIN
 // counts those intervals. flexptpd's count is read at every slot
 // (gptp_time.h), so the PDUs of the slot a step comes in carry tu, before the
 // time model has measured the step. A step or wake delay past 50 ms rebases
@@ -156,6 +166,7 @@ struct talker_cfg {
 	int cpu;                        // its CPU, -1 for any
 	uint64_t src_mac;               // -X: the frames' source MAC instead of the entity's (0: the entity's)
 	int xsk_queue;                  // AF_XDP on this TX queue (the class A channel), -1 for the packet socket
+	void (*say)(int level, const char *fmt, ...); // where a failed AF_XDP open is logged, NULL for nowhere
 	struct audio_src *src;
 	struct gptp_time *clk;
 	const struct milan_dp *dp;

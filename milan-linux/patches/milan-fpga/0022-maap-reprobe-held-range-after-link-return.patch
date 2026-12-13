@@ -1,0 +1,384 @@
+maap: probe the range held at a link loss again when the link returns
+
+--- a/docs/design/MAAP_FABRIC.md
++++ b/docs/design/MAAP_FABRIC.md
+@@ -122,6 +122,8 @@
+ - `port_operational_i` rising implements PortOperational! (B.3.5.9, Table B.7).
+   An enabled active engine immediately revokes validity and re-probes.
+   It draws a fresh range and sends four PROBEs.
++  The firmware core differs: tsn-c-stack's `maap.c` supplies the range it held at the link loss (Table B.7 note a) and draws only after a conflict.
++  Parity in this engine is an open decision.
+   The event does not increment the conflict counter.
+   A steady operational level causes no repeated restart.
+   Table B.3 defines no event for leaving the operational state.
+--- a/sw/firmware/ctrl/maap/README.md
++++ b/sw/firmware/ctrl/maap/README.md
+@@ -30,6 +30,8 @@
+ A supplied Begin range survives until the first operational port.
+ Table B.7 note a governs that saved-range reuse.
+ Conflict Restart draws again, after consuming the supplied range.
++A range held when the link goes down is supplied again when it returns, under the same note.
++Restart (a conflict, or a link return while probing or defending) and Begin forget it.
+ 
+ B.2 encoding uses control_data_length 16, MAAP version 1 and a zero stream ID.
+ Frames are padded to 60 bytes; the receiver accepts the complete 42-byte minimum.
+--- a/third_party/tsn-c-stack/docs/PORTING.md
++++ b/third_party/tsn-c-stack/docs/PORTING.md
+@@ -435,6 +435,7 @@
+ The `preferred` field holds the range supplied to `maap_begin`, consumed by the first reservation.
+ `maap_begin` is accepted only in INITIAL. It refuses an invalid preferred range.
+ `maap_port_operational` with link down withdraws the range; link up starts probing, including for a previously active range.
++`struct maap`'s `held` is the base of the range valid at the last link loss, 0 for none. The return from INITIAL probes it again when Begin! supplied no range, also after a loss during those PROBEs, as [IEEE 1722-2016 Table B.7 note a](https://standards.ieee.org/ieee/1722/5979/) allows. Restart! (a conflict, or a link return in PROBE or DEFEND) and `maap_begin` clear it.
+ `maap_release` withdraws the range and disables the machine.
+ `maap_poll` attempts at most two sends, allowing the final retransmission and ANNOUNCE together.
+ It returns true while output or a deferred expiry remains owed.
+--- a/third_party/tsn-c-stack/docs/requirements.json
++++ b/third_party/tsn-c-stack/docs/requirements.json
+@@ -269,10 +269,10 @@
+   },
+   {
+     "id": "MAAP-02",
+-    "text": "Reserve valid ranges using three probe retransmissions and randomized timer intervals.",
++    "text": "Reserve valid ranges using three probe retransmissions and randomized timer intervals. Supply the range held at a link loss again when the link returns; draw a new one only after a conflict or without one.",
+     "clauses": [
+       {
+-        "text": "IEEE 1722-2016 B.3.3, B.3.6.1 and B.4, Tables B.8 and B.9",
++        "text": "IEEE 1722-2016 B.3.3, B.3.6.1 and B.4, Table B.7 note a, Tables B.8 and B.9",
+         "url": "https://standards.ieee.org/ieee/1722/5979/"
+       }
+     ]
+@@ -812,7 +812,7 @@
+   {
+     "id": "MFRECOVERY-01",
+     "origin": "milan-fpga NFR-REL-01",
+-    "text": "Recover core advertisement, discovery, probing and address allocation after delivered link, grandmaster and peer-loss events. Keep bound sinks eligible to reconnect without core reinitialization.",
++    "text": "Recover core advertisement, discovery, probing and address allocation after delivered link, grandmaster and peer-loss events. After a link loss, probe the address range held at the loss again before drawing another. Keep bound sinks eligible to reconnect without core reinitialization.",
+     "clauses": [
+       {
+         "text": "Milan v1.2 5.5.3.5, 5.6.3.5 and 5.6.4.5",
+--- a/third_party/tsn-c-stack/docs/REQUIREMENTS.md
++++ b/third_party/tsn-c-stack/docs/REQUIREMENTS.md
+@@ -31,7 +31,7 @@
+ | ACMP-08 | Answer talker commands from live source state with the prescribed flags. | [Milan v1.2 5.5.4](https://avnu.org/resource/milan-specification/); [IEEE 1722.1-2021 8.2.1](https://standards.ieee.org/ieee/1722.1/6670/) |
+ | ACMP-09 | Queue bounded responses and delay notifications until their responses are accepted. | [Milan v1.2 5.5.3.5](https://avnu.org/resource/milan-specification/); [Local transport and port work budgets](PORTING.md) |
+ | MAAP-01 | Validate frame fields, destination, source, lengths and supported version behavior. | [IEEE 1722-2016 B.2, especially B.2.3](https://standards.ieee.org/ieee/1722/5979/) |
+-| MAAP-02 | Reserve valid ranges using three probe retransmissions and randomized timer intervals. | [IEEE 1722-2016 B.3.3, B.3.6.1 and B.4, Tables B.8 and B.9](https://standards.ieee.org/ieee/1722/5979/) |
++| MAAP-02 | Reserve valid ranges using three probe retransmissions and randomized timer intervals. Supply the range held at a link loss again when the link returns; draw a new one only after a conflict or without one. | [IEEE 1722-2016 B.3.3, B.3.6.1 and B.4, Table B.7 note a, Tables B.8 and B.9](https://standards.ieee.org/ieee/1722/5979/) |
+ | MAAP-03 | Resolve full-width range conflicts and priority. Defend the exact intersection. | [IEEE 1722-2016 B.3, Table B.7](https://standards.ieee.org/ieee/1722/5979/); [Milan v1.2 4.3.5.1](https://avnu.org/resource/milan-specification/) |
+ | MAAP-04 | Withdraw on loss and publish allocation only after accepted ANNOUNCE. Bound pending work. | [IEEE 1722-2016 B.3, Table B.7](https://standards.ieee.org/ieee/1722/5979/); [Local transport contract](PORTING.md) |
+ 
+@@ -210,7 +210,7 @@
+ | <a id="mfowner-01"></a>MFOWNER-01 | [milan-fpga NFR-SCOUT-02](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L322) | Assign each protocol instance one state owner. Serialize frames, timer expiry, link and grandmaster events through its port. Keep other protocol and transport ownership external. | [Milan v1.2 5.5.3.5 and 5.6.3.5](https://avnu.org/resource/milan-specification/); [IEEE 1722-2016 B.3](https://standards.ieee.org/ieee/1722/5979/) | port obligation: Single ownership is portable. Placement switches and platform ingress hardware are excluded parts of the source row. [Dispatch contract](PORTING.md#ownership-and-dispatch) |
+ | <a id="mfservice-01"></a>MFSERVICE-01 | [milan-fpga NFR-SCOUT-03](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L323) | Budget at most 10 ms of total service per ADP, listener-discovery, ACMP or MAAP action. Include queueing, callbacks and refused sends. Account for only normative waiting time separately. | [Milan v1.2 5.5.2.3, 5.6.3.5 and 5.6.4.5](https://avnu.org/resource/milan-specification/); [IEEE 1722-2016 B.3.4](https://standards.ieee.org/ieee/1722/5979/) | port obligation: Ten milliseconds is project policy, proposed in the source register. Execution time depends on the scheduler and transport; no target timing is claimed. [Service measurement contract](PORTING.md#service-measurement) |
+ | <a id="mflatency-01"></a>MFLATENCY-01 | [milan-fpga NFR-LAT-02](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L300) | Meet the Milan 200 ms ACMP transaction timeout with positive measured margin. Include ingress, service, egress and the network allowance. | [Milan v1.2 5.5.2.3 and Table 5.26](https://avnu.org/resource/milan-specification/) | port obligation: Added because the source latency row also applies to ACMP. The core timer tests do not establish a wire deadline. AECP timing is excluded. [Service measurement contract](PORTING.md#service-measurement) |
+-| <a id="mfrecovery-01"></a>MFRECOVERY-01 | [milan-fpga NFR-REL-01](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L465) | Recover core advertisement, discovery, probing and address allocation after delivered link, grandmaster and peer-loss events. Keep bound sinks eligible to reconnect without core reinitialization. | [Milan v1.2 5.5.3.5, 5.6.3.5 and 5.6.4.5](https://avnu.org/resource/milan-specification/); [IEEE 1722-2016 B.3.2, Table B.7](https://standards.ieee.org/ieee/1722/5979/) | Tested through the linked declarations. |
++| <a id="mfrecovery-01"></a>MFRECOVERY-01 | [milan-fpga NFR-REL-01](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L465) | Recover core advertisement, discovery, probing and address allocation after delivered link, grandmaster and peer-loss events. After a link loss, probe the address range held at the loss again before drawing another. Keep bound sinks eligible to reconnect without core reinitialization. | [Milan v1.2 5.5.3.5, 5.6.3.5 and 5.6.4.5](https://avnu.org/resource/milan-specification/); [IEEE 1722-2016 B.3.2, Table B.7](https://standards.ieee.org/ieee/1722/5979/) | Tested through the linked declarations. |
+ | <a id="mfrecovery-02"></a>MFRECOVERY-02 | [milan-fpga NFR-REL-01](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L465) | Detect and deliver link, grandmaster and peer-loss events. Count each event and its recovery outcome. Preserve service failures in diagnostics while recovery proceeds. | [Milan v1.2 5.6.3.5 and 5.6.4.5](https://avnu.org/resource/milan-specification/); [IEEE 1722-2016 B.3.2](https://standards.ieee.org/ieee/1722/5979/) | port obligation: The cores expose selected counters, not a complete recovery event ledger. Media recovery and complete event counting belong to the application. [Recovery accounting contract](PORTING.md#recovery-accounting) |
+ | <a id="mfbuild-01"></a>MFBUILD-01 | [milan-fpga NFR-PORT-01](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L469) | Build the same C11 core on Linux with GCC and Clang and as freestanding RV32I with the minimal port. Link all core objects without an OS dependency. | [Source portability requirement](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#35-resource-reliability-and-the-rest) | verified by inspection: This is a build property. Hosted dependency audits and Debug and Release RV32 links inspect every core object. [Hosted boundary audit](../scripts/check_boundary.py); [RV32 link and execution gate](../scripts/baremetal.py); [Both target verification](VERIFICATION.md) |
+ | <a id="mfmemory-01"></a>MFMEMORY-01 | [milan-fpga #665 memory](https://github.com/kebag-logic/milan-fpga/issues/665#issuecomment-5992455815) | Use caller-owned instances and fixed arrays sized before execution. Protocol code shall not allocate from the heap or call OS services. | [Mark II memory decision](https://github.com/kebag-logic/milan-fpga/issues/665#issuecomment-5992455815) | verified by inspection: Static arrays are the pools. Source and symbol audits check the cores on both targets; test framework allocation is outside the core contract. [C subset](CODING_STANDARD.md); [Hosted boundary audit](../scripts/check_boundary.py); [RV32 audit](../scripts/baremetal.py) |
+--- a/third_party/tsn-c-stack/docs/STATIC_ANALYSIS.md
++++ b/third_party/tsn-c-stack/docs/STATIC_ANALYSIS.md
+@@ -8,7 +8,7 @@
+ 
+ | Analyzer | Suppression | Scope and rationale |
+ |---|---|---|
+-| cppcheck | `constParameterPointer` | The decoder parameter at [maap.c](../src/maap.c#L262) could be const. Preserve the imported signature in this move. The function only reads it. |
++| cppcheck | `constParameterPointer` | The decoder parameter at [maap.c](../src/maap.c#L268) could be const. Preserve the imported signature in this move. The function only reads it. |
+ | cppcheck | `constParameterCallback` | The read-only example callbacks at [gptp](../examples/adp_port.c#L32), [link_up](../examples/adp_port.c#L40) and [seed](../examples/adp_port.c#L46) must match the public mutable-context callback type. Changing it would require an incompatible function-pointer cast. |
+ | cppcheck | `redundantAssignment` | The [RV32 backpressure control](../examples/rv32/smoke.c#L137) changes transmit availability across a core call. The send callback reads the earlier value through its context pointer. |
+ | clang-tidy | `bugprone-signed-bitwise` | C integer promotion makes byte operands and literal shift counts signed. Values are nonnegative and bounded. The [wire tests](TESTS.md) and undefined-behavior run exercise these operations. |
+--- a/third_party/tsn-c-stack/docs/TESTS.md
++++ b/third_party/tsn-c-stack/docs/TESTS.md
+@@ -194,17 +194,22 @@
+ | [EntityYaml.MaapRoundTrip](../tests/test_entity.cpp#L36) | entity-dropped-field | ENTITY-01, MAAP-02 |
+ | [ExamplePort.DefersExpiryAndRetainsBlockedOutput](../tests/test_port.cpp#L8) | departing-keeps-index | PORT-01 |
+ | [MaapCell.TableB7](../tests/test_maap.cpp#L139) | maap-table-b7-0; maap-table-b7-1; maap-table-b7-2; maap-table-b7-3; maap-table-b7-4; maap-table-b7-5; maap-table-b7-6; maap-table-b7-7; maap-table-b7-8; maap-table-b7-9; maap-table-b7-10; maap-table-b7-11; maap-table-b7-12; maap-table-b7-13; maap-table-b7-14; maap-table-b7-15; maap-table-b7-16; maap-table-b7-17; maap-generic-initial-handles-conflict; maap-generic-probe-state-defends; maap-generic-probe-defend-uses-priority | MAAP-03, MFMAAP-01 |
++| [MaapCore.BeginAfterLossForgetsHeldRange](../tests/test_maap.cpp#L450) | maap-held-range-kept-after-begin | MAAP-02, MFRECOVERY-01 |
+ | [MaapCore.BeginBeforePortOperationalRetainsRange](../tests/test_maap.cpp#L318) | maap-begin-down-forgets-range | MAAP-02 |
++| [MaapCore.ConflictDuringReprobeDraws](../tests/test_maap.cpp#L423) | maap-held-range-dropped-at-loss; maap-held-range-kept-after-conflict | MAAP-03, MFRECOVERY-01 |
+ | [MaapCore.ConstantsStrictTimersAndSeed](../tests/test_maap.cpp#L117) | maap-constant-probe_base; maap-constant-probe_variation; maap-constant-announce_base; maap-constant-announce_variation; maap-seed-clock-ignored; maap-zero-seed-sticks | MAAP-02 |
+ | [MaapCore.DefendEchoAndIntersection](../tests/test_maap.cpp#L219) | maap-defend-multicast; maap-defend-echo-own-range; maap-intersection-too-long | MAAP-03, MFMAAP-01 |
+ | [MaapCore.DisjointAdjacentZeroAndDefendRange](../tests/test_maap.cpp#L232) | maap-adjacent-overlaps; maap-zero-count-conflicts; maap-defend-checks-request | MAAP-03 |
+ | [MaapCore.InitAndPreferredRangeBounds](../tests/test_maap.cpp#L271) | maap-range-end-off-by-one | MAAP-02 |
+ | [MaapCore.InitialAndThreeRetransmissions](../tests/test_maap.cpp#L94) | maap-initial-send-absent; maap-retransmit-count; maap-probe-count-not-decremented; maap-wire-version; maap-wire-length; maap-wire-source; maap-wire-padding; maap-allocation-seam-disconnected | MAAP-02, MFMAAP-01 |
+ | [MaapCore.LinkBounceDrawsAfterSuppliedRange](../tests/test_maap.cpp#L338) | r2-saved-range-never-consumed | MAAP-02, MFRECOVERY-01 |
++| [MaapCore.LinkBounceReprobesHeldRange](../tests/test_maap.cpp#L403) | maap-held-range-dropped-at-loss; maap-held-range-dropped-by-loss-during-probe | MAAP-02, MFRECOVERY-01 |
+ | [MaapCore.MalformedAndVersionCompatibility](../tests/test_maap.cpp#L244) | maap-malformed-ethertype; maap-malformed-subtype; maap-malformed-version; maap-malformed-reserved-zero; maap-malformed-reserved-high; maap-malformed-cdl-short; maap-malformed-cdl-truncated; maap-malformed-cdl-current; maap-malformed-source-zero; maap-malformed-source-group; maap-malformed-destination; maap-malformed-own-probe; maap-valid-minimum-refused; maap-future-version-refused | MAAP-01 |
++| [MaapCore.PortOperationalInDefendDraws](../tests/test_maap.cpp#L470) | maap-held-range-supplied-while-active | MAAP-02 |
+ | [MaapCore.PriorityAfterTiedOctets](../tests/test_maap.cpp#L179) | maap-reverse-five-octets; maap-compare-mac-lsb-only | MAAP-03 |
+ | [MaapCore.QueueBoundAndWithdrawal](../tests/test_maap.cpp#L380) | maap-overflow-uncounted; maap-poll-unbounded; maap-release-leaves-output | MAAP-04 |
+ | [MaapCore.ReentrantPortsAreCountedAndIgnored](../tests/test_maap.cpp#L394) | maap-reentry-not-counted | PORT-01 |
++| [MaapCore.ReleaseForgetsHeldRange](../tests/test_maap.cpp#L439) | maap-held-range-kept-after-begin | MAAP-04 |
+ | [MaapCore.ReleaseLossAndRetry](../tests/test_maap.cpp#L294) | maap-down-start-keeps-owner; maap-port-up-keeps-claim; maap-release-keeps-enable | MAAP-04, MFMAAP-01, MFRECOVERY-01 |
+ | [MaapCore.RestartDrawsNewRange](../tests/test_maap.cpp#L196) | maap-restart-reuses-range | MAAP-02 |
+ | [MaapCore.ReverseOctetPriority](../tests/test_maap.cpp#L170) | maap-numeric-mac-priority; maap-generic-equal-mac-wins | MAAP-03 |
+--- a/third_party/tsn-c-stack/docs/TRACEABILITY.md
++++ b/third_party/tsn-c-stack/docs/TRACEABILITY.md
+@@ -26,9 +26,9 @@
+ | [ACMP-12](REQUIREMENTS.md) | [tsn-c-stack issue 26](https://github.com/kebag-logic/tsn-c-stack/issues/26) | [IEEE 1722.1-2021 8.2.4 and 8.2.5, Tables 8-1 and 8-3](https://standards.ieee.org/ieee/1722.1/6670/); [Milan v1.2 5.5.2.3, 5.5.3.5 and 5.5.4, Table 5.26](https://avnu.org/resource/milan-specification/); [Local decline and redelivery contract](PORTING.md#acmp-owed-bound) | [AcmpCore.A19AFullQueueDeclinesTheCommandBeforeItActs](../tests/test_acmp.cpp#L1176); [AcmpOwed.HeldEgressDefersTheCommandBehindTheOwedSet](../tests/test_acmp.cpp#L2841); [AcmpOwed.TalkerCommandsBehindTheOwedSetAreAnsweredInTime](../tests/test_acmp.cpp#L2870); [AcmpOwed.DeclinedUnbindChangesNothingUntilItIsTaken](../tests/test_acmp.cpp#L2915); [AcmpOwed.ReadyPredicateMatchesTheOwedBound](../tests/test_acmp.cpp#L2941); [AcmpOwed.OnlyOwnCommandsAreDeclined](../tests/test_acmp.cpp#L2976); [AcmpOwed.DeclinedBindIsAnsweredAfterTheHold](../tests/test_acmp.cpp#L2999); [AcmpOwed.DeclinedGetTxStateIsAnsweredAfterTheHold](../tests/test_acmp.cpp#L3034); [AcmpOwed.DeferredBindWaitsForTwoSlotsAndLosesNoProbe](../tests/test_acmp.cpp#L3072); [AcmpOwed.ProbesFallingDueInTheDrainWaitForTheDeferredBind](../tests/test_acmp.cpp#L3103); [AcmpOwed.DeferredBindAtTheDocumentedMarginMeetsItsTimeout](../tests/test_acmp.cpp#L3166); [AcmpOwed.HoldEndsWithTheLastHeldProbe](../tests/test_acmp.cpp#L3183); [AcmpOwed.OwedSetIsEightFramesOfEightyBytes](../tests/test_acmp.cpp#L3217); [AcmpOwed.AnsweredOnlyBindAlsoWaitsForTwoSlots](../tests/test_acmp.cpp#L3223); [AcmpOwed.BindDeclinedBehindTheFullSetHoldsNoProbe](../tests/test_acmp.cpp#L3243); [AcmpOwed.OnlyTimerProbesAreHeldBesideTheWaitingBind](../tests/test_acmp.cpp#L3265); [AcmpOwed.RefusedPollLeavesTheBindWaitingAndItsHold](../tests/test_acmp.cpp#L3298); [AcmpOwed.BindToAnotherTalkerEndsTheHoldOfTheProbeItReplaces](../tests/test_acmp.cpp#L3348); [AcmpOwed.SameTalkerRebindKeepsTheHeldProbe](../tests/test_acmp.cpp#L3374); [AcmpOwed.GatedPortBudgetsOnePassPerProbeOwedAhead](../tests/test_acmp.cpp#L3400); [AcmpOwed.KeptCommandsLeaveOnePassPerFrameOwedAheadOfThem](../tests/test_acmp.cpp#L3436); [AcmpOwed.KeptBacklogWithinTheDocumentedBudgetMeetsItsTimeout](../tests/test_acmp.cpp#L3487); [AcmpOwed.KeptCommandsBehindSevenOwedLeaveOnePassSooner](../tests/test_acmp.cpp#L3516); [AcmpOwed.AnsweredProbeEndsTheHoldOfItsRetry](../tests/test_acmp.cpp#L3575); [AcmpOwed.CommandOfferedAfterTheTakenBindDelaysTheHeldRetry](../tests/test_acmp.cpp#L3610) |
+ | [ACMP-13](REQUIREMENTS.md) | [tsn-c-stack issue 32](https://github.com/kebag-logic/tsn-c-stack/issues/32) | [Local changed-sink walk contract](PORTING.md#acmp-changed-sink-walk); [Milan v1.2 5.5.3.5](https://avnu.org/resource/milan-specification/) | [AcmpCore.P1RebindChangingOnlyTheTalkerTopOctetIsSaved](../tests/test_acmp.cpp#L547); [AcmpCore.P2RebindChangingOnlyTheControllerTopOctetIsSaved](../tests/test_acmp.cpp#L559); [AcmpCore.P3RebindChangingOnlyTheUniqueIdHighOctetIsSaved](../tests/test_acmp.cpp#L571); [AcmpCore.P4EachIdOctetChangedAloneIsSaved](../tests/test_acmp.cpp#L583); [AcmpCore.P5TheViewCarriesTheBindingsStreamingWait](../tests/test_acmp.cpp#L608); [AcmpWalk.OneSinkMatchesTheFullWalk](../tests/test_acmp_walk.cpp#L364); [AcmpWalk.EightSinksMatchTheFullWalk](../tests/test_acmp_walk.cpp#L369); [AcmpWalk.ThirtyTwoSinksMatchTheFullWalk](../tests/test_acmp_walk.cpp#L374); [AcmpWalk.ThirtyThreeSinksMatchTheFullWalk](../tests/test_acmp_walk.cpp#L379); [AcmpWide.SinkThirtyTwoBoundAloneIsPublishedAndAdmitted](../tests/test_acmp_wide.cpp#L102) |
+ | [MAAP-01](REQUIREMENTS.md) | [Import baseline](REQUIREMENTS.md) | [IEEE 1722-2016 B.2, especially B.2.3](https://standards.ieee.org/ieee/1722/5979/) | [MaapCore.MalformedAndVersionCompatibility](../tests/test_maap.cpp#L244) |
+-| [MAAP-02](REQUIREMENTS.md) | [Import baseline](REQUIREMENTS.md) | [IEEE 1722-2016 B.3.3, B.3.6.1 and B.4, Tables B.8 and B.9](https://standards.ieee.org/ieee/1722/5979/) | [EntityYaml.MaapRoundTrip](../tests/test_entity.cpp#L36); [MaapCore.InitialAndThreeRetransmissions](../tests/test_maap.cpp#L94); [MaapCore.ConstantsStrictTimersAndSeed](../tests/test_maap.cpp#L117); [MaapCore.RestartDrawsNewRange](../tests/test_maap.cpp#L196); [MaapCore.UniformDrawRejectsIncompleteBucket](../tests/test_maap.cpp#L209); [MaapCore.InitAndPreferredRangeBounds](../tests/test_maap.cpp#L271); [MaapCore.BeginBeforePortOperationalRetainsRange](../tests/test_maap.cpp#L318); [MaapCore.LinkBounceDrawsAfterSuppliedRange](../tests/test_maap.cpp#L338) |
+-| [MAAP-03](REQUIREMENTS.md) | [Import baseline](REQUIREMENTS.md) | [IEEE 1722-2016 B.3, Table B.7](https://standards.ieee.org/ieee/1722/5979/); [Milan v1.2 4.3.5.1](https://avnu.org/resource/milan-specification/) | [MaapCell.TableB7](../tests/test_maap.cpp#L139); [MaapCore.ReverseOctetPriority](../tests/test_maap.cpp#L170); [MaapCore.PriorityAfterTiedOctets](../tests/test_maap.cpp#L179); [MaapCore.DefendEchoAndIntersection](../tests/test_maap.cpp#L219); [MaapCore.DisjointAdjacentZeroAndDefendRange](../tests/test_maap.cpp#L232) |
+-| [MAAP-04](REQUIREMENTS.md) | [Import baseline](REQUIREMENTS.md) | [IEEE 1722-2016 B.3, Table B.7](https://standards.ieee.org/ieee/1722/5979/); [Local transport contract](PORTING.md) | [MaapCore.ReleaseLossAndRetry](../tests/test_maap.cpp#L294); [MaapCore.StalledOutputRetainsOrderAndOriginalExpiry](../tests/test_maap.cpp#L361); [MaapCore.QueueBoundAndWithdrawal](../tests/test_maap.cpp#L380) |
++| [MAAP-02](REQUIREMENTS.md) | [Import baseline](REQUIREMENTS.md) | [IEEE 1722-2016 B.3.3, B.3.6.1 and B.4, Table B.7 note a, Tables B.8 and B.9](https://standards.ieee.org/ieee/1722/5979/) | [EntityYaml.MaapRoundTrip](../tests/test_entity.cpp#L36); [MaapCore.InitialAndThreeRetransmissions](../tests/test_maap.cpp#L94); [MaapCore.ConstantsStrictTimersAndSeed](../tests/test_maap.cpp#L117); [MaapCore.RestartDrawsNewRange](../tests/test_maap.cpp#L196); [MaapCore.UniformDrawRejectsIncompleteBucket](../tests/test_maap.cpp#L209); [MaapCore.InitAndPreferredRangeBounds](../tests/test_maap.cpp#L271); [MaapCore.BeginBeforePortOperationalRetainsRange](../tests/test_maap.cpp#L318); [MaapCore.LinkBounceDrawsAfterSuppliedRange](../tests/test_maap.cpp#L338); [MaapCore.LinkBounceReprobesHeldRange](../tests/test_maap.cpp#L403); [MaapCore.BeginAfterLossForgetsHeldRange](../tests/test_maap.cpp#L450); [MaapCore.PortOperationalInDefendDraws](../tests/test_maap.cpp#L470) |
++| [MAAP-03](REQUIREMENTS.md) | [Import baseline](REQUIREMENTS.md) | [IEEE 1722-2016 B.3, Table B.7](https://standards.ieee.org/ieee/1722/5979/); [Milan v1.2 4.3.5.1](https://avnu.org/resource/milan-specification/) | [MaapCell.TableB7](../tests/test_maap.cpp#L139); [MaapCore.ReverseOctetPriority](../tests/test_maap.cpp#L170); [MaapCore.PriorityAfterTiedOctets](../tests/test_maap.cpp#L179); [MaapCore.DefendEchoAndIntersection](../tests/test_maap.cpp#L219); [MaapCore.DisjointAdjacentZeroAndDefendRange](../tests/test_maap.cpp#L232); [MaapCore.ConflictDuringReprobeDraws](../tests/test_maap.cpp#L423) |
++| [MAAP-04](REQUIREMENTS.md) | [Import baseline](REQUIREMENTS.md) | [IEEE 1722-2016 B.3, Table B.7](https://standards.ieee.org/ieee/1722/5979/); [Local transport contract](PORTING.md) | [MaapCore.ReleaseLossAndRetry](../tests/test_maap.cpp#L294); [MaapCore.StalledOutputRetainsOrderAndOriginalExpiry](../tests/test_maap.cpp#L361); [MaapCore.QueueBoundAndWithdrawal](../tests/test_maap.cpp#L380); [MaapCore.ReleaseForgetsHeldRange](../tests/test_maap.cpp#L439) |
+ | [MFDISC-01](REQUIREMENTS.md) | [milan-fpga FR-DISC-01](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L187) | [IEEE 1722.1-2021 6.2.2.5 and 6.2.2.15](https://standards.ieee.org/ieee/1722.1/6670/); [Milan v1.2 5.6.2 and 5.6.3.5](https://avnu.org/resource/milan-specification/) | [AdpCore.A0toA2Schedule](../tests/test_adp.cpp#L824); [AdpCore.A9DrawKinds](../tests/test_adp.cpp#L836); [AdpCore.A10toA14DepartingIndex](../tests/test_adp.cpp#L840); [AdpCore.A25FirstDrawsAreUniformOverSamples](../tests/test_adp.cpp#L878); [AdpCore.A26NeighbouringHostsDrawUniformly](../tests/test_adp.cpp#L880); [AdpCore.A30EachQualifiedRiseTakesOneSample](../tests/test_adp.cpp#L888); [AdpCore.A31TheLinkUpsSampleSetsItsDraw](../tests/test_adp.cpp#L890) |
+ | [MFDISC-02](REQUIREMENTS.md) | [milan-fpga FR-DISC-02](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L188) | [IEEE 1722.1-2021 6.2.2.4 and 6.2.2.7](https://standards.ieee.org/ieee/1722.1/6670/); [Milan v1.2 5.6.3.5 and Table 5.51](https://avnu.org/resource/milan-specification/) | [AdpCore.A3toA5DiscoverAndDiscard](../tests/test_adp.cpp#L828); [AdpInputControl.ValidDiscovery](../tests/test_adp.cpp#L1167) |
+ | [MFDISC-03](REQUIREMENTS.md) | [milan-fpga FR-DISC-03](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L189) | [Milan v1.2 5.6.3.5.6, 5.6.3.5.8, 5.6.3.5.10 and 5.6.3.5.11](https://avnu.org/resource/milan-specification/) | [AdpCore.A10toA14DepartingIndex](../tests/test_adp.cpp#L840); [AdpCore.A15OwedDepartingAcrossARestart](../tests/test_adp.cpp#L844); [AdpCore.A18LinkLossKeepsTheOwedDeparting](../tests/test_adp.cpp#L856); [AdpCore.A20LinkLossDropsTheOwedAvailable](../tests/test_adp.cpp#L864); [AdpCore.LinkLevelsAndDisabledInputs](../tests/test_adp.cpp#L895) |
+@@ -49,7 +49,7 @@
+ | [MFOWNER-01](REQUIREMENTS.md) | [milan-fpga NFR-SCOUT-02](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L322) | [Milan v1.2 5.5.3.5 and 5.6.3.5](https://avnu.org/resource/milan-specification/); [IEEE 1722-2016 B.3](https://standards.ieee.org/ieee/1722/5979/) | port obligation: Single ownership is portable. Placement switches and platform ingress hardware are excluded parts of the source row. [Dispatch contract](PORTING.md#ownership-and-dispatch) |
+ | [MFSERVICE-01](REQUIREMENTS.md) | [milan-fpga NFR-SCOUT-03](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L323) | [Milan v1.2 5.5.2.3, 5.6.3.5 and 5.6.4.5](https://avnu.org/resource/milan-specification/); [IEEE 1722-2016 B.3.4](https://standards.ieee.org/ieee/1722/5979/) | port obligation: Ten milliseconds is project policy, proposed in the source register. Execution time depends on the scheduler and transport; no target timing is claimed. [Service measurement contract](PORTING.md#service-measurement) |
+ | [MFLATENCY-01](REQUIREMENTS.md) | [milan-fpga NFR-LAT-02](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L300) | [Milan v1.2 5.5.2.3 and Table 5.26](https://avnu.org/resource/milan-specification/) | port obligation: Added because the source latency row also applies to ACMP. The core timer tests do not establish a wire deadline. AECP timing is excluded. [Service measurement contract](PORTING.md#service-measurement) |
+-| [MFRECOVERY-01](REQUIREMENTS.md) | [milan-fpga NFR-REL-01](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L465) | [Milan v1.2 5.5.3.5, 5.6.3.5 and 5.6.4.5](https://avnu.org/resource/milan-specification/); [IEEE 1722-2016 B.3.2, Table B.7](https://standards.ieee.org/ieee/1722/5979/) | [AcmpCore.A15UnregisteredReprobes](../tests/test_acmp.cpp#L829); [AcmpCore.A22DiscoveredStateCells](../tests/test_acmp.cpp#L1316); [AcmpCore.A22DepartingAndAging](../tests/test_acmp.cpp#L1373); [AcmpCore.DepartingRetainsBindingAndReprobes](../tests/test_acmp.cpp#L1400); [AcmpCore.AdpTimeoutRetainsBindingAndReprobes](../tests/test_acmp.cpp#L1405); [AdpCore.A0toA2Schedule](../tests/test_adp.cpp#L824); [AdpCore.LinkLevelsAndDisabledInputs](../tests/test_adp.cpp#L895); [MaapCore.ReleaseLossAndRetry](../tests/test_maap.cpp#L294); [MaapCore.LinkBounceDrawsAfterSuppliedRange](../tests/test_maap.cpp#L338) |
++| [MFRECOVERY-01](REQUIREMENTS.md) | [milan-fpga NFR-REL-01](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L465) | [Milan v1.2 5.5.3.5, 5.6.3.5 and 5.6.4.5](https://avnu.org/resource/milan-specification/); [IEEE 1722-2016 B.3.2, Table B.7](https://standards.ieee.org/ieee/1722/5979/) | [AcmpCore.A15UnregisteredReprobes](../tests/test_acmp.cpp#L829); [AcmpCore.A22DiscoveredStateCells](../tests/test_acmp.cpp#L1316); [AcmpCore.A22DepartingAndAging](../tests/test_acmp.cpp#L1373); [AcmpCore.DepartingRetainsBindingAndReprobes](../tests/test_acmp.cpp#L1400); [AcmpCore.AdpTimeoutRetainsBindingAndReprobes](../tests/test_acmp.cpp#L1405); [AdpCore.A0toA2Schedule](../tests/test_adp.cpp#L824); [AdpCore.LinkLevelsAndDisabledInputs](../tests/test_adp.cpp#L895); [MaapCore.ReleaseLossAndRetry](../tests/test_maap.cpp#L294); [MaapCore.LinkBounceDrawsAfterSuppliedRange](../tests/test_maap.cpp#L338); [MaapCore.LinkBounceReprobesHeldRange](../tests/test_maap.cpp#L403); [MaapCore.ConflictDuringReprobeDraws](../tests/test_maap.cpp#L423); [MaapCore.BeginAfterLossForgetsHeldRange](../tests/test_maap.cpp#L450) |
+ | [MFRECOVERY-02](REQUIREMENTS.md) | [milan-fpga NFR-REL-01](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L465) | [Milan v1.2 5.6.3.5 and 5.6.4.5](https://avnu.org/resource/milan-specification/); [IEEE 1722-2016 B.3.2](https://standards.ieee.org/ieee/1722/5979/) | port obligation: The cores expose selected counters, not a complete recovery event ledger. Media recovery and complete event counting belong to the application. [Recovery accounting contract](PORTING.md#recovery-accounting) |
+ | [MFBUILD-01](REQUIREMENTS.md) | [milan-fpga NFR-PORT-01](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#L469) | [Source portability requirement](https://github.com/kebag-logic/milan-fpga/blob/5603c353137e90c1fa95429f6d00ef7a2298d9ee/docs/reference/FR_NFR.md#35-resource-reliability-and-the-rest) | verified by inspection: This is a build property. Hosted dependency audits and Debug and Release RV32 links inspect every core object. [Hosted boundary audit](../scripts/check_boundary.py); [RV32 link and execution gate](../scripts/baremetal.py); [Both target verification](VERIFICATION.md) |
+ | [MFMEMORY-01](REQUIREMENTS.md) | [milan-fpga #665 memory](https://github.com/kebag-logic/milan-fpga/issues/665#issuecomment-5992455815) | [Mark II memory decision](https://github.com/kebag-logic/milan-fpga/issues/665#issuecomment-5992455815) | verified by inspection: Static arrays are the pools. Source and symbol audits check the cores on both targets; test framework allocation is outside the core contract. [C subset](CODING_STANDARD.md); [Hosted boundary audit](../scripts/check_boundary.py); [RV32 audit](../scripts/baremetal.py) |
+--- a/third_party/tsn-c-stack/include/maap.h
++++ b/third_party/tsn-c-stack/include/maap.h
+@@ -47,6 +47,8 @@
+ 	uint64_t mac;
+ 	uint64_t base;
+ 	uint64_t preferred;
++	// IEEE 1722-2016 Table B.7 note a
++	uint64_t held;
+ 	uint16_t count;
+ 	uint8_t interface;
+ 	enum maap_state state;
+--- a/third_party/tsn-c-stack/scripts/static_analysis.py
++++ b/third_party/tsn-c-stack/scripts/static_analysis.py
+@@ -7,7 +7,7 @@
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ files = sorted(str(p.relative_to(ROOT)) for directory in ("src", "examples") for p in (ROOT / directory).rglob("*.c"))
+-commands = [["cppcheck", "--enable=warning,style,performance,portability", "--error-exitcode=1", "--std=c11", "--suppress=constParameterPointer:src/maap.c:262", "--suppress=constParameterCallback:examples/adp_port.c:32", "--suppress=constParameterCallback:examples/adp_port.c:40", "--suppress=constParameterCallback:examples/adp_port.c:46", "--suppress=redundantAssignment:examples/rv32/smoke.c:137", "-Iinclude", "-Iexamples", "-j16", *files]]
++commands = [["cppcheck", "--enable=warning,style,performance,portability", "--error-exitcode=1", "--std=c11", "--suppress=constParameterPointer:src/maap.c:268", "--suppress=constParameterCallback:examples/adp_port.c:32", "--suppress=constParameterCallback:examples/adp_port.c:40", "--suppress=constParameterCallback:examples/adp_port.c:46", "--suppress=redundantAssignment:examples/rv32/smoke.c:137", "-Iinclude", "-Iexamples", "-j16", *files]]
+ commands += [["clang-tidy", "--warnings-as-errors=*", "--checks=-*,clang-analyzer-*,bugprone-*,performance-*,-bugprone-signed-bitwise,-bugprone-easily-swappable-parameters,-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling", file, "--", "-std=c11", "-Iinclude", "-Iexamples", "-DNDEBUG"] for file in files]
+ 
+ 
+--- a/third_party/tsn-c-stack/src/maap.c
++++ b/third_party/tsn-c-stack/src/maap.c
+@@ -116,6 +116,7 @@
+ 
+ static void restart(struct maap *m)
+ {
++	m->held = 0;
+ 	stop_timer(m);
+ 	m->queued = 0;
+ 	m->state = MAAP_INITIAL;
+@@ -187,6 +188,7 @@
+ 	bool accepted = preferred == 0u || pool_range(preferred, m->count);
+ 	if (accepted && m->state == MAAP_INITIAL) {
+ 		m->preferred = preferred;
++		m->held = 0;
+ 		m->enabled = true;
+ 		m->rng = (uint32_t)m->mac + m->ports->clock(m->ports->ctx);
+ 		if (m->rng == 0u) {
+@@ -231,13 +233,17 @@
+ 	m->operational = up;
+ 	if (m->enabled) {
+ 		if (up) {
+-			if (m->preferred != 0u) {
+-				reserve(m, m->preferred);
++			uint64_t supplied = m->preferred != 0u ? m->preferred : m->held;
++			if (m->state == MAAP_INITIAL && supplied != 0u) {
++				reserve(m, supplied); // IEEE 1722-2016 Table B.7
+ 			} else {
+ 				restart(m); // IEEE 1722-2016 Table B.7
+ 			}
+ 			(void)pump(m);
+ 		} else {
++			if (m->valid) {
++				m->held = m->base;
++			}
+ 			withdraw(m);
+ 		}
+ 	}
+--- a/third_party/tsn-c-stack/tests/mutations.json
++++ b/third_party/tsn-c-stack/tests/mutations.json
+@@ -5919,6 +5919,95 @@
+     ]
+   },
+   {
++    "name": "maap-held-range-dropped-at-loss",
++    "path": "src/maap.c",
++    "old": "\t\t\tif (m->valid) {\n\t\t\t\tm->held = m->base;\n\t\t\t}",
++    "new": "\t\t\tif (false) {\n\t\t\t\tm->held = m->base;\n\t\t\t}",
++    "kills": [
++      {
++        "test": "MaapCore.LinkBounceReprobesHeldRange",
++        "needle": "PROBE for the held range"
++      },
++      {
++        "test": "MaapCore.ConflictDuringReprobeDraws",
++        "needle": "the held range is probed again"
++      }
++    ],
++    "original_tests": [
++      "MaapCore.LinkBounceReprobesHeldRange",
++      "MaapCore.ConflictDuringReprobeDraws"
++    ]
++  },
++  {
++    "name": "maap-held-range-dropped-by-loss-during-probe",
++    "path": "src/maap.c",
++    "old": "\t\t\tif (m->valid) {\n\t\t\t\tm->held = m->base;\n\t\t\t}",
++    "new": "\t\t\tm->held = m->valid ? m->base : 0u;",
++    "kills": [
++      {
++        "test": "MaapCore.LinkBounceReprobesHeldRange",
++        "needle": "PROBE for the held range"
++      }
++    ],
++    "original_tests": [
++      "MaapCore.LinkBounceReprobesHeldRange"
++    ]
++  },
++  {
++    "name": "maap-held-range-kept-after-conflict",
++    "path": "src/maap.c",
++    "old": "\tm->held = 0;\n\tstop_timer(m);",
++    "new": "\tstop_timer(m);",
++    "kills": [
++      {
++        "test": "MaapCore.ConflictDuringReprobeDraws",
++        "needle": "the lost range is not supplied again"
++      }
++    ],
++    "original_tests": [
++      "MaapCore.ConflictDuringReprobeDraws"
++    ]
++  },
++  {
++    "name": "maap-held-range-supplied-while-active",
++    "path": "src/maap.c",
++    "old": "\t\t\tif (m->state == MAAP_INITIAL && supplied != 0u) {",
++    "new": "\t\t\tif (supplied != 0u) {",
++    "kills": [
++      {
++        "test": "MaapCore.PortOperationalInDefendDraws",
++        "needle": "PortOperational! in DEFEND restarts with a draw"
++      }
++    ],
++    "original_tests": [
++      "MaapCore.PortOperationalInDefendDraws"
++    ]
++  },
++  {
++    "name": "maap-held-range-kept-after-begin",
++    "path": "src/maap.c",
++    "old": "\t\tm->preferred = preferred;\n\t\tm->held = 0;\n",
++    "new": "\t\tm->preferred = preferred;\n",
++    "kills": [
++      {
++        "test": "MaapCore.BeginAfterLossForgetsHeldRange",
++        "needle": "Begin! without a range after a loss draws"
++      },
++      {
++        "test": "MaapCore.BeginAfterLossForgetsHeldRange",
++        "needle": "the range held before Begin! is not supplied again"
++      },
++      {
++        "test": "MaapCore.ReleaseForgetsHeldRange",
++        "needle": "Begin! after Release! draws"
++      }
++    ],
++    "original_tests": [
++      "MaapCore.BeginAfterLossForgetsHeldRange",
++      "MaapCore.ReleaseForgetsHeldRange"
++    ]
++  },
++  {
+     "name": "adp-config-entity-id",
+     "path": "src/adp.c",
+     "old": "wire_put_be(pdu + 4, e->entity_id, 8);",
+--- a/third_party/tsn-c-stack/tests/test_maap.cpp
++++ b/third_party/tsn-c-stack/tests/test_maap.cpp
+@@ -398,4 +398,85 @@
+     EXPECT_EQ(r.frames.size(), 1u); EXPECT_TRUE(r.core.enabled);
+ }
+ 
++// IEEE 1722-2016 Table B.7
++// REQ: MAAP-02, MFRECOVERY-01
++TEST(MaapCore, LinkBounceReprobesHeldRange) {
++    CoreRig r; r.acquire();
++    const auto n = r.frames.size();
++    maap_port_operational(&r.core, false);
++    EXPECT_FALSE(r.valid) << "the held range is withdrawn while the link is down";
++    maap_port_operational(&r.core, true);
++    maap_port_operational(&r.core, false);
++    maap_port_operational(&r.core, true);
++    for (unsigned k = 0; k < 3; ++k) {
++        EXPECT_FALSE(r.valid) << "no allocation before the walk ends";
++        maap_timer_expired(&r.core);
++    }
++    ASSERT_EQ(r.frames.size(), n + 6) << "a PROBE cut short by a second loss, then four PROBEs and ANNOUNCE";
++    for (auto k = n; k < n + 5; ++k) EXPECT_EQ(r.frames[k], pdu(1, kBase, 8, kMac)) << "PROBE for the held range";
++    EXPECT_EQ(r.frames.back(), pdu(3, kBase, 8, kMac));
++    EXPECT_TRUE(r.valid) << "the held range is allocated again after the full walk";
++    EXPECT_EQ(r.core.conflicts, 0u);
++}
++
++// REQ: MAAP-03, MFRECOVERY-01
++TEST(MaapCore, ConflictDuringReprobeDraws) {
++    CoreRig r; r.acquire();
++    maap_port_operational(&r.core, false);
++    maap_port_operational(&r.core, true);
++    ASSERT_EQ(r.core.base, kBase) << "the held range is probed again";
++    r.receive(pdu(3));
++    EXPECT_EQ(r.core.conflicts, 1u);
++    EXPECT_NE(r.core.base, kBase) << "a conflict's Restart! draws a new range";
++    EXPECT_EQ(r.core.preferred, 0u);
++    EXPECT_EQ(r.frames.back(), pdu(1, r.core.base, 8, kMac));
++    maap_port_operational(&r.core, false);
++    maap_port_operational(&r.core, true);
++    EXPECT_NE(r.core.base, kBase) << "the lost range is not supplied again";
++}
++
++// REQ: MAAP-04
++TEST(MaapCore, ReleaseForgetsHeldRange) {
++    CoreRig r; r.acquire();
++    maap_port_operational(&r.core, false);
++    maap_release(&r.core);
++    ASSERT_TRUE(maap_begin(&r.core, 0));
++    maap_port_operational(&r.core, true);
++    EXPECT_NE(r.core.base, kBase) << "Begin! after Release! draws";
++}
++
++// IEEE 1722-2016 Table B.7
++// REQ: MAAP-02, MFRECOVERY-01
++TEST(MaapCore, BeginAfterLossForgetsHeldRange) {
++    CoreRig r; r.acquire();
++    maap_port_operational(&r.core, false);
++    ASSERT_TRUE(maap_begin(&r.core, 0));
++    maap_port_operational(&r.core, true);
++    EXPECT_NE(r.core.base, kBase) << "Begin! without a range after a loss draws";
++
++    CoreRig s; s.acquire();
++    const std::uint64_t other = kBase + 0x100;
++    maap_port_operational(&s.core, false);
++    ASSERT_TRUE(maap_begin(&s.core, other));
++    maap_port_operational(&s.core, true);
++    ASSERT_EQ(s.core.base, other) << "Begin!'s own range is probed";
++    maap_port_operational(&s.core, false);
++    maap_port_operational(&s.core, true);
++    EXPECT_NE(s.core.base, kBase) << "the range held before Begin! is not supplied again";
++}
++
++// IEEE 1722-2016 Table B.7
++// REQ: MAAP-02
++TEST(MaapCore, PortOperationalInDefendDraws) {
++    CoreRig r; r.acquire();
++    maap_port_operational(&r.core, false);
++    maap_port_operational(&r.core, true);
++    for (unsigned k = 0; k < 3; ++k) maap_timer_expired(&r.core);
++    ASSERT_EQ(r.core.state, MAAP_DEFEND);
++    ASSERT_EQ(r.core.base, kBase);
++    maap_port_operational(&r.core, true);
++    EXPECT_EQ(r.core.state, MAAP_PROBE);
++    EXPECT_NE(r.core.base, kBase) << "PortOperational! in DEFEND restarts with a draw";
++}
++
+ }

@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <syslog.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -38,7 +39,8 @@
 #define MAX_PDUS (MILAN_MEDIA_MAX_AAF + 1u)
 #define FRAME_BYTES 1600u
 #define MAX_STREAM_CHANNELS 8u          // an AAF output's channels at most (the model's formats)
-#define UNCERTAIN_HOLD_NS 2000000000LL  // tu stays set this long after gPTP's last discontinuity
+#define UNCERTAIN_HOLD_NS 2000000000LL  // tu stays set this long after a discontinuity of gPTP time
+#define GM_CHANGE_HOLD_NS 250000000LL   // or this long after a clean grandmaster handover (Milan v1.2 Annex B.1.1)
 #define UNMAPPED (-1)                   // a route: no USB channel feeds this stream channel, it carries silence
 
 // One output as the datapath block describes it.
@@ -158,12 +160,32 @@ static void routes_of(const struct talker_cfg *c, const struct milan_dp *dp, con
 	}
 }
 
+// The hold a change of the grandmaster the datapath block names starts. A
+// clean handover, from one grandmaster to another, GM_CHANGE_HOLD_NS; any
+// other change, UNCERTAIN_HOLD_NS: to or from none, which milan-ctrld names as
+// 0 before it has read flexptpd and as this system's own identity after
+// (gptp_status_grandmaster), and any change while flexptpd's block cannot be
+// read to tell the two apart.
+static int64_t gm_change_hold(uint64_t from, uint64_t to, uint64_t own)
+{
+	bool clean = own != 0u && from != 0u && to != 0u && from != own && to != own;
+	return clean ? GM_CHANGE_HOLD_NS : UNCERTAIN_HOLD_NS;
+}
+
 // Whether the PDUs carry tu (IEEE 1722-2016 4.4.4.7; Milan v1.2 4.3.5.2): from a
-// discontinuity of gPTP time until it has been stable for UNCERTAIN_HOLD_NS. A
-// discontinuity is a change of the grandmaster the datapath block names, its
-// first one included, a step of the time model, whose count the calibrating
-// thread writes (read relaxed: a late read delays tu by one datapath read), or
-// a step of the PHC flexptpd counts (phc_stepped, at every slot).
+// discontinuity of gPTP time until it has been stable for a hold. A step of the
+// time model, whose count the calibrating thread writes (read relaxed: a late
+// read delays tu by one datapath read), or of the PHC flexptpd counts
+// (phc_stepped, at every slot): UNCERTAIN_HOLD_NS, the time base moved. A
+// change of the grandmaster: gm_change_hold(), for each change the thread
+// reads. It reads the block while it runs: while its outputs stream, and with
+// none while the USB loopback's hook keeps it running (-u, as on the board).
+// So a link loss that makes this system its own grandmaster and finds the
+// other again holds tu 2 s from the return, outputs started within it
+// included. A thread stopped with its outputs sees no change meanwhile: under
+// the grandmaster they stopped with they start again with no tu. The first
+// read only records the grandmaster, so outputs first started under a steady
+// one carry none either.
 static bool uncertain(struct talker *tk, const struct milan_dp *dp)
 {
 	struct talker_uncertainty *u = &tk->uncertainty;
@@ -172,8 +194,15 @@ static bool uncertain(struct talker *tk, const struct milan_dp *dp)
 	if (!u->seen) {
 		u->phc_steps = gptp_phc_steps(tk->cfg.clk);
 	}
-	if (u->seen && (dp->gm_id != u->gm_id || steps != u->steps)) {
-		u->until_ns = mono + UNCERTAIN_HOLD_NS;
+	int64_t hold = 0;
+	if (u->seen && steps != u->steps) {
+		hold = UNCERTAIN_HOLD_NS;
+	} else if (u->seen && dp->gm_id != u->gm_id) {
+		hold = gm_change_hold(u->gm_id, dp->gm_id, gptp_own_identity(tk->cfg.clk));
+	}
+	// a grandmaster change does not cut short the hold of a step
+	if (hold != 0 && mono + hold > u->until_ns) {
+		u->until_ns = mono + hold;
 	}
 	u->seen = true;
 	u->gm_id = dp->gm_id;
@@ -938,6 +967,10 @@ static void *talker_main(void *arg)
 	if (c->xsk_queue >= 0) {
 		const char *step = "";
 		xs = xsk_tx_open(c->ifname, (unsigned)c->xsk_queue, &step);
+		if (xs == NULL && c->say != NULL) {
+			c->say(LOG_WARNING, "talker: AF_XDP on %s queue %d failed at %s: %s; the packet socket sends",
+			       c->ifname, c->xsk_queue, step, strerror(errno));
+		}
 		uint8_t transport = xs == NULL ? MILAN_TRANSPORT_PACKET
 				  : xsk_zero_copy(xs) ? MILAN_TRANSPORT_XDP_ZERO_COPY : MILAN_TRANSPORT_XDP_COPY;
 		for (unsigned i = 0; i < c->n_streams; ++i) {

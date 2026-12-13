@@ -39,6 +39,7 @@ entity declares against IEEE 802.1Q-2018 clause 35 and Milan v1.2 4.3.3:
            licensed, so streaming (Milan v1.2 5.3.9.1, Table 5.20)
 """
 import argparse
+import errno
 import os
 import socket
 import struct
@@ -190,6 +191,11 @@ class Mrp:
             try:
                 data, addr = self.sock.recvfrom(2048)
             except socket.timeout:
+                continue
+            except OSError as e:
+                # a socket bound to an interface is told once that it went down
+                if e.errno != errno.ENETDOWN:
+                    raise
                 continue
             if addr[2] == socket.PACKET_OUTGOING or len(data) < 15 or data[6:12] != self.dut_mac:
                 continue
