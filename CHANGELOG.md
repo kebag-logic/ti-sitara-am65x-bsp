@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc7 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc6.
+VERSION reads 4.0.2-rc8 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc7.
 
+- One entry point per build step, no change to what the boards run. The top-level `Makefile` names them (`make help`): loaders, kernel, root file system, bundle, cards.
+
+  It is the one copy of the release recipe; `tools/test_makefile.py` holds it to its command lines. The three `build-tdm8-uac2*.sh` scripts take their shared kernel and boot menu steps from `scripts/lib/board-build.sh`.
 - Configuration in one place, no change to what the boards run. Each board's facts live in `boards/<board>.conf`: U-Boot tree, defconfigs, output folder, staged modules and device trees.
 
   The build scripts read them there. `tools/check_board_confs.py` and `tools/check-tdm8-env.sh` run in local CI. The [configuration map](docs/build/config-map.md) lists the build knobs and the copies that stay.

@@ -43,7 +43,7 @@ application beside a linux OS more details:
 # Supported boards
 
 `build.sh` builds the bootloader chain; the argument picks the board and the
-`u-boot-official/out_<board>/` directory it lands in.
+output folder it lands in, the `UBOOT_BUILD` of its `boards/<board>.conf`.
 
 ```bash
 ./build.sh MYIR   # MYIR MYD-YM62X / MYC-YM6254  -> out_myir  (the default)
@@ -52,6 +52,8 @@ application beside a linux OS more details:
 ```
 
 If no parameter is passed, `build.sh` selects MYIR.
+
+The top-level `Makefile` names each step of the build: loaders, kernel, root file system, bundle and factory cards. `make help` lists them. Its release targets are the [release recipe](docs/build/reproducible-build.md#build-from-the-tag).
 
 ## Guides
 

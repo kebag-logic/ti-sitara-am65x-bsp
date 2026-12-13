@@ -86,7 +86,7 @@ Each variable is optional; the script's default applies when it is unset. The sc
 | `UB_VARIANT` | `build-tdm8-uac2-pb2.sh` | the variant the `bootloader` check expects; the SK script always takes its conf's |
 | `ROOTTAR`, `ROOT_OVERLAY`, `BR_HOST`, `RAUC_KEY`, `RAUC_CERT` | the PB2 and SK scripts | the bundle and card inputs: root archive, overlay, Buildroot host tools, signing key and certificate |
 | `AB_BOOT_MB`, `AB_SLOT_MB`, `AB_DATA_MB` | `build-tdm8-uac2-pb2.sh` | the sizes of the A/B card's boot, slot and data partitions |
-| `BR_SRC`, `BR_OUT` | `build-tdm8-uac2-sk.sh` | the Buildroot tree and its output directory |
+| `BR_SRC`, `BR_OUT` | `build-tdm8-uac2-sk.sh`, the `Makefile` | the Buildroot tree and its output directory |
 | `SK_LOADERS`, `FW` | `build-tdm8-uac2-sk.sh` | a directory of loaders for the card instead of building them; the TI firmware the `bootloader` check compares with |
 | `BASE_DTB` | `build-tdm8-uac2.sh` | the MYIR device tree the TDM8 tree is made from |
 | `DTB` | `build-am62-kernel.sh` | the MYIR device tree it builds and deploys |
@@ -103,6 +103,20 @@ Each variable is optional; the script's default applies when it is unset. The sc
 | `KL_MODDIR`, `KL_KERNEL_TREE`, `KL_MODDIR_OPTIONAL` | `post-build.sh` via [`install-kernel-modules.sh`](../../br2-external/board/common/install-kernel-modules.sh) | which staged modules go into the root file system, and whether a missing or stale stage stops the build |
 
 The Buildroot defconfig, `br2-external/configs/bb_pocketbeagle2_avb_defconfig`, sets the root file system's packages. It takes effect on the next Buildroot run.
+
+## Make variables
+
+The top-level [`Makefile`](../../Makefile) passes these to its targets. A script variable given on make's command line also reaches the scripts, but not the makes they start.
+
+| Variable | Default | What it changes |
+|---|---|---|
+| `BR_SRC`, `BR_OUT` | `../buildroot`, `../buildroot-pb2` | the Buildroot tree and its output directory, for `rootfs`, `bundle`, `sd` and `sd-sk` |
+| `BR_HOST` | `BR_OUT/host` | the Buildroot host tools; the scripts' own default is `../buildroot/output/host` |
+| `BR2_JLEVEL` | the defconfig's | Buildroot's parallel jobs, for `rootfs` |
+| `IMAGES` | `images` | where the bundle and the cards go |
+| `LOADERS` | none | the folder of pinned loaders `sd` and `sd-sk` require |
+| `PATCHED_KERNEL` | `linux` | the patched kernel tree `check` tests |
+| `BOARD` | `offline.invalid` for `kernel` and `kernel-myir` | the scripts' `BOARD`: a name that answers ssh gives the base configuration |
 
 ## The default boot label: /etc/avb
 

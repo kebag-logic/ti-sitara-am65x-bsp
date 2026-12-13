@@ -81,6 +81,7 @@ CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 # The BSP commit's date for the factory card, as in build-tdm8-uac2-pb2.sh.
 . "$HERE/res/build-date.sh"
 M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= "$@"; }
+. "$HERE/scripts/lib/board-build.sh"
 
 # Stage the boot artifacts into res/spare-sd-sk/boot/ so build-spare-sd.sh can
 # make a card out of them.  Non-destructive: anything already staged there is
@@ -89,83 +90,40 @@ M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= "$@"; }
 stage() {
 	local rel append existing
 	rel=$(M -s kernelrelease)
-	for d in $KERNEL_DTBS; do
-		[ -f "$OUTDIR/$d.dtb" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
-	done
-	[ -f "$KSRC/arch/arm64/boot/Image.gz" ] || { echo "run '$0 build' first" >&2; exit 1; }
-
-	mkdir -p "$BOOTDIR/ti" "$BOOTDIR/extlinux"
-	cp "$KSRC/arch/arm64/boot/Image.gz" "$BOOTDIR/Image-$rel.gz"
-	for d in $KERNEL_DTBS; do
-		cp "$OUTDIR/$d.dtb" "$BOOTDIR/ti/$d.dtb"
-	done
+	stage_boot_files "$rel"
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$BOOTDIR/ti/$DTB_USB_NAME.dtb" 1
 
 	# reuse whatever cmdline is already staged; otherwise the SK default:
 	# main_uart0 = ttyS2 @ 0x02800000, rootfs on the microSD (sdhci1 = mmcblk1)
-	# NB: grep -m1 stops per FILE, so two files yield two lines - head -1 after.
-	append=$(grep -h 'append' "$BOOTDIR/extlinux/extlinux.conf" \
-		"$BOOTDIR/extlinux/extlinux.conf.orig" 2>/dev/null |
-		head -1 | sed 's/^[[:space:]]*append //')
+	append=$(extlinux_append "$BOOTDIR/extlinux/extlinux.conf" "$BOOTDIR/extlinux/extlinux.conf.orig")
 	[ -n "$append" ] || append="$DEFAULT_APPEND"
-
-	# everything from the first "label" onward, minus labels we own
-	existing=$(awk '/^label /{ keep = ($2 != "tdm8" && $2 != "tdm8-ospi" && $2 != "tdm8-split" && $2 != "tdm8-j3" && $2 != "tdm8-j3-mcasp1" && $2 != "notdm8" && $2 != "usb") } keep' \
-		"$BOOTDIR/extlinux/extlinux.conf" 2>/dev/null || true)
+	existing=$(extlinux_kept "$BOOTDIR/extlinux/extlinux.conf" \
+		tdm8 tdm8-ospi tdm8-split tdm8-j3 tdm8-j3-mcasp1 notdm8 usb)
 
 	{
-		echo "menu title TI SK-AM62B-P1 microSD (TDM8 -> UAC2 / USB-to-Milan bridge)"
-		echo "timeout 30"
-		echo "prompt 1"
-		echo "default $SK_DEFAULT_LABEL"
-		echo "label tdm8"
-		echo "    menu label Linux $rel + TDM8 8x8 on McASP1"
-		echo "    kernel /Image-$rel.gz"
-		echo "    fdtdir /"
-		echo "    fdt /ti/$DTB_NAME.dtb"
-		echo "    append $append"
-		echo "label tdm8-ospi"
-		echo "    menu label Linux $rel + TDM8 8x8 on McASP1 (OSPI0 D5/D6/D7 + J3-15, flash off)"
-		echo "    kernel /Image-$rel.gz"
-		echo "    fdtdir /"
-		echo "    fdt /ti/$DTB_OSPI_NAME.dtb"
-		echo "    append $append"
-		echo "label tdm8-split"
-		echo "    menu label Linux $rel + TDM8 8x8 split: McASP1 TX (OSPI0 D6/D7 + J3-31) / McASP0 RX (J3-39/12/33)"
-		echo "    kernel /Image-$rel.gz"
-		echo "    fdtdir /"
-		echo "    fdt /ti/$DTB_SPLIT_NAME.dtb"
-		echo "    append $append"
-		echo "label tdm8-j3"
-		echo "    menu label Linux $rel + TDM8 8-in on McASP0 (J3-39/12/33, clashes with TIFS UART1)"
-		echo "    kernel /Image-$rel.gz"
-		echo "    fdtdir /"
-		echo "    fdt /ti/$DTB_J3_NAME.dtb"
-		echo "    append $append"
-		echo "label tdm8-j3-mcasp1"
-		echo "    menu label Linux $rel + TDM8 8-in on McASP1 (J3-22/5/15, no TIFS clash)"
-		echo "    kernel /Image-$rel.gz"
-		echo "    fdtdir /"
-		echo "    fdt /ti/$DTB_J3M1_NAME.dtb"
-		echo "    append $append"
+		extlinux_header "TI SK-AM62B-P1 microSD (TDM8 -> UAC2 / USB-to-Milan bridge)" "$SK_DEFAULT_LABEL"
+		extlinux_label "$rel" tdm8 "Linux $rel + TDM8 8x8 on McASP1" "$DTB_NAME" "$append"
+		extlinux_label "$rel" tdm8-ospi \
+			"Linux $rel + TDM8 8x8 on McASP1 (OSPI0 D5/D6/D7 + J3-15, flash off)" \
+			"$DTB_OSPI_NAME" "$append"
+		extlinux_label "$rel" tdm8-split \
+			"Linux $rel + TDM8 8x8 split: McASP1 TX (OSPI0 D6/D7 + J3-31) / McASP0 RX (J3-39/12/33)" \
+			"$DTB_SPLIT_NAME" "$append"
+		extlinux_label "$rel" tdm8-j3 \
+			"Linux $rel + TDM8 8-in on McASP0 (J3-39/12/33, clashes with TIFS UART1)" \
+			"$DTB_J3_NAME" "$append"
+		extlinux_label "$rel" tdm8-j3-mcasp1 \
+			"Linux $rel + TDM8 8-in on McASP1 (J3-22/5/15, no TIFS clash)" \
+			"$DTB_J3M1_NAME" "$append"
 		# same kernel, stock device tree: isolates a TDM8 DT problem from a
 		# kernel problem without reflashing
-		echo "label notdm8"
-		echo "    menu label Linux $rel, stock SK device tree (TDM8 off)"
-		echo "    kernel /Image-$rel.gz"
-		echo "    fdtdir /"
-		echo "    fdt /ti/$DTB_STOCK.dtb"
-		echo "    append $append"
+		extlinux_label "$rel" notdm8 "Linux $rel, stock SK device tree (TDM8 off)" \
+			"$DTB_STOCK" "$append"
 		# the PocketBeagle 2 "ethcap" label's bridge, on the SK's RGMII2
-		echo "label usb"
-		echo "    menu label Linux $rel + USB-to-Milan bridge (DP83867 on RGMII2, eth0)"
-		echo "    kernel /Image-$rel.gz"
-		echo "    fdtdir /"
-		echo "    fdt /ti/$DTB_USB_NAME.dtb"
-		echo "    append $append${SK_USB_APPEND:+ $SK_USB_APPEND}"
+		extlinux_label "$rel" usb "Linux $rel + USB-to-Milan bridge (DP83867 on RGMII2, eth0)" \
+			"$DTB_USB_NAME" "$append${SK_USB_APPEND:+ $SK_USB_APPEND}"
 		[ -n "$existing" ] && echo "$existing"
-	} > "$BOOTDIR/extlinux/extlinux.conf.new"
-	mv "$BOOTDIR/extlinux/extlinux.conf.new" "$BOOTDIR/extlinux/extlinux.conf"
+	} | extlinux_install "$BOOTDIR/extlinux/extlinux.conf"
 
 	echo "staged into $BOOTDIR:"
 	echo "  Image-$rel.gz"
@@ -180,12 +138,8 @@ stage() {
 
 deploy() {
 	local rel; rel=$(M -s kernelrelease)
-	for d in $KERNEL_DTBS; do
-		[ -f "$OUTDIR/$d.dtb" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
-	done
-	tar -C "$STAGE/lib/modules" -czf /tmp/kmods-"$rel".tgz "$rel"
-	scp "$KSRC/arch/arm64/boot/Image.gz" "$BOARD":/tmp/Image-"$rel".gz
-	scp /tmp/kmods-"$rel".tgz "$BOARD":/tmp/
+	require_dtbs
+	upload_kernel "$rel"
 	scp "$OUTDIR/$DTB_NAME.dtb" "$OUTDIR/$DTB_J3_NAME.dtb" "$OUTDIR/$DTB_STOCK.dtb" "$OUTDIR/$DTB_USB_NAME.dtb" "$BOARD":/tmp/
 	ssh "$BOARD" "rel='$rel' DTB='$DTB_NAME' DTB_J3='$DTB_J3_NAME' DTB_STOCK='$DTB_STOCK' \
 		DTB_USB='$DTB_USB_NAME' USB_APPEND='$SK_USB_APPEND' DEFAULT_LABEL='$SK_DEFAULT_LABEL' \

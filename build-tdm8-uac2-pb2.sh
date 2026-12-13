@@ -155,11 +155,7 @@ CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 # stamps. SOURCE_DATE_EPOCH also dates the bundle (its tar and squashfs) and
 # the SD card, as it dates the root file system (external.mk).
 . "$HERE/res/kernel-build-stamps.sh"
-
-fetch() {
-	[ -f "$KSRC/Makefile" ] || git clone --depth 1 --branch "$KVER" \
-		https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git "$KSRC"
-}
+. "$HERE/scripts/lib/board-build.sh"
 
 # The codec shim is board-independent - same file, same Kconfig/Makefile hooks
 # as the MYIR and SK builds.  Idempotent, so running all three is fine.
@@ -202,44 +198,27 @@ cmdline_slot() {
 config() {
 	# A live board's own config if there is one, otherwise plain arm64
 	# defconfig - which already carries the whole K3 base.
-	if ssh -o BatchMode=yes "$BOARD" 'zcat /proc/config.gz' > "$KSRC/.config" 2>/dev/null \
-	   && [ -s "$KSRC/.config" ]; then
-		echo "config: pulled /proc/config.gz from $BOARD"
-	else
+	if ! config_from_board; then
 		echo "config: $BOARD unreachable, starting from arm64 defconfig" >&2
 		rm -f "$KSRC/.config"
 		M defconfig
 	fi
-	( cd "$KSRC" && ARCH=arm64 ./scripts/kconfig/merge_config.sh -m -O . \
-		.config "$HERE/res/kl-tdm8-uac2.config" "$HERE/res/kl-pb2-am62.config" )
+	config_merge "$HERE/res/kl-tdm8-uac2.config" "$HERE/res/kl-pb2-am62.config"
 	cmdline_slot
-	M olddefconfig
-	# olddefconfig only rewrites .config; setlocalversion (and so
-	# `make kernelrelease`) reads include/config/auto.conf, which stays at the
-	# previous board's value until a build syncs it.  All three TDM8 scripts
-	# share ./linux, so refresh it here or `stage`/`deploy` name things wrongly.
-	M syncconfig
-	echo "kernelrelease=$(M -s kernelrelease)"
-	for s in CONFIG_SND_SOC_KL_TDM8_DUMMY CONFIG_SND_SIMPLE_CARD \
-	         CONFIG_SND_SOC_DAVINCI_MCASP CONFIG_USB_F_UAC2 CONFIG_USB_CONFIGFS \
-	         CONFIG_USB_DWC3_AM62; do
-		grep -q "^$s=[ym]" "$KSRC/.config" || { echo "$s did not survive olddefconfig" >&2; exit 1; }
-	done
+	config_sync
+	config_require '[ym]' 'did not survive olddefconfig' CONFIG_SND_SOC_KL_TDM8_DUMMY \
+		CONFIG_SND_SIMPLE_CARD CONFIG_SND_SOC_DAVINCI_MCASP CONFIG_USB_F_UAC2 CONFIG_USB_CONFIGFS \
+		CONFIG_USB_DWC3_AM62
 	# these decide whether the board can reach its own rootfs at all
-	for s in CONFIG_MMC_SDHCI_AM654 CONFIG_REGULATOR_GPIO CONFIG_MFD_TPS65219 \
-	         CONFIG_GPIO_DAVINCI; do
-		grep -q "^$s=y" "$KSRC/.config" || { echo "$s must be =y (microSD power path)" >&2; exit 1; }
-	done
+	config_require y 'must be =y (microSD power path)' CONFIG_MMC_SDHCI_AM654 \
+		CONFIG_REGULATOR_GPIO CONFIG_MFD_TPS65219 CONFIG_GPIO_DAVINCI
 	# the USB-to-Milan bridge needs a real-time kernel and an isolatable core
-	for s in CONFIG_PREEMPT_RT CONFIG_NO_HZ_FULL CONFIG_RCU_NOCB_CPU CONFIG_HZ_1000 \
-	         CONFIG_XDP_SOCKETS CONFIG_HUGETLBFS; do
-		grep -q "^$s=y" "$KSRC/.config" || { echo "$s must be =y (real-time bridge)" >&2; exit 1; }
-	done
+	config_require y 'must be =y (real-time bridge)' CONFIG_PREEMPT_RT CONFIG_NO_HZ_FULL \
+		CONFIG_RCU_NOCB_CPU CONFIG_HZ_1000 CONFIG_XDP_SOCKETS CONFIG_HUGETLBFS
 	# the Ethernet Cap: eth0, its PHY, and the PTP clock / TSN offloads
-	for s in CONFIG_TI_K3_AM65_CPSW_NUSS CONFIG_TI_DAVINCI_MDIO CONFIG_PHY_TI_GMII_SEL \
-	         CONFIG_DP83867_PHY CONFIG_TI_K3_AM65_CPTS CONFIG_TI_AM65_CPSW_QOS; do
-		grep -q "^$s=y" "$KSRC/.config" || { echo "$s must be =y (Ethernet Cap)" >&2; exit 1; }
-	done
+	config_require y 'must be =y (Ethernet Cap)' CONFIG_TI_K3_AM65_CPSW_NUSS \
+		CONFIG_TI_DAVINCI_MDIO CONFIG_PHY_TI_GMII_SEL CONFIG_DP83867_PHY CONFIG_TI_K3_AM65_CPTS \
+		CONFIG_TI_AM65_CPSW_QOS
 }
 
 # Build both TDM8 trees, the Ethernet Cap tree, and the stock tree used by the
@@ -266,13 +245,6 @@ dtb() {
 	ls -l "$SK_OUTDIR"/*.dtb
 }
 
-build() {
-	M -j"$JOBS" Image.gz modules
-	rm -rf "$STAGE"
-	M INSTALL_MOD_PATH="$STAGE" INSTALL_MOD_STRIP=1 modules_install
-	ls -l "$STAGE"/lib/modules/*/kernel/sound/soc/codecs/snd-soc-kl-tdm8-dummy.ko*
-}
-
 # Stage the boot artifacts into res/spare-sd-pb2/boot/ so build-spare-sd.sh can
 # make a card out of them.  Non-destructive: anything already staged there is
 # kept as a fallback entry, and re-running replaces our own labels rather than
@@ -280,16 +252,7 @@ build() {
 stage() {
 	local rel append existing
 	rel=$(M -s kernelrelease)
-	for d in $KERNEL_DTBS; do
-		[ -f "$OUTDIR/$d.dtb" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
-	done
-	[ -f "$KSRC/arch/arm64/boot/Image.gz" ] || { echo "run '$0 build' first" >&2; exit 1; }
-
-	mkdir -p "$BOOTDIR/ti" "$BOOTDIR/extlinux"
-	cp "$KSRC/arch/arm64/boot/Image.gz" "$BOOTDIR/Image-$rel.gz"
-	for d in $KERNEL_DTBS; do
-		cp "$OUTDIR/$d.dtb" "$BOOTDIR/ti/$d.dtb"
-	done
+	stage_boot_files "$rel"
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$BOOTDIR/ti/$DTB_ETHCAP_NAME.dtb"
 
 	# Inherit the cmdline ONLY from extlinux.conf.orig - a file that came off a
@@ -297,49 +260,27 @@ stage() {
 	# extlinux.conf: inheriting from the previous run means a wrong default
 	# survives every later fix, which is exactly how a stale root=/dev/mmcblk0p2
 	# outlived the change that corrected it.
-	append=$(grep -m1 'append' "$BOOTDIR/extlinux/extlinux.conf.orig" 2>/dev/null |
-		sed 's/^[[:space:]]*append //')
+	append=$(extlinux_append "$BOOTDIR/extlinux/extlinux.conf.orig")
 	[ -n "$append" ] || append="$DEFAULT_APPEND"
-
-	# everything from the first "label" onward, minus labels we own
-	existing=$(awk '/^label /{ keep = ($2 != "tdm8" && $2 != "tdm8-async" && $2 != "notdm8" && $2 != "ethcap") } keep' \
-		"$BOOTDIR/extlinux/extlinux.conf" 2>/dev/null || true)
+	existing=$(extlinux_kept "$BOOTDIR/extlinux/extlinux.conf" tdm8 tdm8-async notdm8 ethcap)
 
 	{
-		echo "menu title PocketBeagle 2 microSD (TDM8 -> UAC2 / Ethernet Cap)"
-		echo "timeout 30"
-		echo "prompt 1"
-		echo "default $PB2_DEFAULT_LABEL"
-		echo "label tdm8"
-		echo "    menu label Linux $rel + TDM8 8x8 on McASP0 (P2.01/P1.04/P1.02/P2.03)"
-		echo "    kernel /Image-$rel.gz"
-		echo "    fdtdir /"
-		echo "    fdt /ti/$DTB_NAME.dtb"
-		echo "    append $append"
-		echo "label tdm8-async"
-		echo "    menu label Linux $rel + TDM8 8x8 on McASP0, separate RX clocks (+P1.08/P1.06, UART1 off)"
-		echo "    kernel /Image-$rel.gz"
-		echo "    fdtdir /"
-		echo "    fdt /ti/$DTB_ASYNC_NAME.dtb"
-		echo "    append $append"
+		extlinux_header "PocketBeagle 2 microSD (TDM8 -> UAC2 / Ethernet Cap)" "$PB2_DEFAULT_LABEL"
+		extlinux_label "$rel" tdm8 "Linux $rel + TDM8 8x8 on McASP0 (P2.01/P1.04/P1.02/P2.03)" \
+			"$DTB_NAME" "$append"
+		extlinux_label "$rel" tdm8-async \
+			"Linux $rel + TDM8 8x8 on McASP0, separate RX clocks (+P1.08/P1.06, UART1 off)" \
+			"$DTB_ASYNC_NAME" "$append"
 		# same kernel, stock device tree: isolates a TDM8 DT problem from a
 		# kernel problem without reflashing
-		echo "label notdm8"
-		echo "    menu label Linux $rel, stock PocketBeagle 2 device tree (TDM8 off)"
-		echo "    kernel /Image-$rel.gz"
-		echo "    fdtdir /"
-		echo "    fdt /ti/$DTB_STOCK.dtb"
-		echo "    append $append"
+		extlinux_label "$rel" notdm8 "Linux $rel, stock PocketBeagle 2 device tree (TDM8 off)" \
+			"$DTB_STOCK" "$append"
 		# the cap's RGMII2/MDIO lines are the TDM8 pins: this one or a tdm8 one
-		echo "label ethcap"
-		echo "    menu label Linux $rel + Kebag-Logic Ethernet Cap rev B (DP83867 on RGMII2, eth0)"
-		echo "    kernel /Image-$rel.gz"
-		echo "    fdtdir /"
-		echo "    fdt /ti/$DTB_ETHCAP_NAME.dtb"
-		echo "    append $append${PB2_ETHCAP_APPEND:+ $PB2_ETHCAP_APPEND}"
+		extlinux_label "$rel" ethcap \
+			"Linux $rel + Kebag-Logic Ethernet Cap rev B (DP83867 on RGMII2, eth0)" \
+			"$DTB_ETHCAP_NAME" "$append${PB2_ETHCAP_APPEND:+ $PB2_ETHCAP_APPEND}"
 		[ -n "$existing" ] && echo "$existing"
-	} > "$BOOTDIR/extlinux/extlinux.conf.new"
-	mv "$BOOTDIR/extlinux/extlinux.conf.new" "$BOOTDIR/extlinux/extlinux.conf"
+	} | extlinux_install "$BOOTDIR/extlinux/extlinux.conf"
 
 	echo "staged into $BOOTDIR:"
 	echo "  Image-$rel.gz"
@@ -452,13 +393,9 @@ sdimage() {
 
 deploy() {
 	local rel; rel=$(M -s kernelrelease)
-	for d in $KERNEL_DTBS; do
-		[ -f "$OUTDIR/$d.dtb" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
-	done
+	require_dtbs
 	[ -d "$STAGE/lib/modules/$rel" ] || { echo "run '$0 build' first" >&2; exit 1; }
-	tar -C "$STAGE/lib/modules" -czf /tmp/kmods-"$rel".tgz "$rel"
-	scp "$KSRC/arch/arm64/boot/Image.gz" "$BOARD":/tmp/Image-"$rel".gz
-	scp /tmp/kmods-"$rel".tgz "$BOARD":/tmp/
+	upload_kernel "$rel"
 	local dtbs=()
 	for d in $KERNEL_DTBS; do dtbs+=("$OUTDIR/$d.dtb"); done
 	scp "${dtbs[@]}" "$BOARD":/tmp/
@@ -955,12 +892,12 @@ HOOK
 }
 
 case "${1:-all}" in
-fetch)  fetch ;;
-shim)   fetch; shim ;;
-dts)    fetch; dts ;;
-config) fetch; shim; dts; config ;;
+fetch)  kernel_fetch ;;
+shim)   kernel_fetch; shim ;;
+dts)    kernel_fetch; dts ;;
+config) kernel_fetch; shim; dts; config ;;
 dtb)    dtb ;;
-build)  shim; build ;;
+build)  shim; kernel_build ;;
 stage)  stage ;;
 deploy) deploy ;;
 probe)  probe ;;
@@ -970,7 +907,7 @@ abcard) shift 2>/dev/null; abcard "$@" ;;
 bundle) shift 2>/dev/null; bundle "$@" ;;
 bootbundle) shift 2>/dev/null; bootbundle "$@" ;;
 bootdir) shift 2>/dev/null; bootdir "$@" ;;
-all)    fetch; shim; dts; config; dtb; build; deploy ;;
-image)  fetch; shim; dts; config; dtb; build; stage ;;
+all)    kernel_fetch; shim; dts; config; dtb; kernel_build; deploy ;;
+image)  kernel_fetch; shim; dts; config; dtb; kernel_build; stage ;;
 *) echo "Usage: $0 {fetch|shim|dts|config|dtb|build|stage|deploy|probe|bootloader|sdimage|abcard|bundle|bootbundle|bootdir|all|image}"; exit 1 ;;
 esac

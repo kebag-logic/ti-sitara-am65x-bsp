@@ -84,7 +84,6 @@ Uppercase names in commands stand for values of your own setup; replace them bef
 | `NEWDIR` | a directory that does not exist yet, for test receipts |
 | `X.Y.Z` | the release version from the VERSION file |
 | `YOUR_KEY` | your RAUC signing key, a PEM file |
-| `OUT` | a directory of your own for the build outputs |
 
 ## Known gaps
 
