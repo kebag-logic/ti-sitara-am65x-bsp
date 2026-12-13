@@ -26,6 +26,7 @@ check invalid-rc 0x0000 'VERSION_ID="4.0.2-rc01"'
 check 4.0.2-rc0 0x4002 'VERSION_ID="4.0.2-rc0"'
 check 4.0.2-rc1 0x4002 'VERSION_ID="4.0.2-rc1"'
 check 4.0.2-rc3 0x4002 'VERSION_ID="4.0.2-rc3"'
+check 4.0.2-rc4 0x4002 'VERSION_ID="4.0.2-rc4"'
 check duplicate 0x0000 'VERSION_ID=3.96.28
 VERSION_ID=3.96.29'
 check 4.0.0 0x4000 'VERSION_ID="4.0.0"'

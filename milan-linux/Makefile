@@ -79,7 +79,8 @@ CTRLD_SRCS := src/identify.c src/identify_button.c src/milan_ctrld.c src/usb_con
 	src/cluster_names.c
 CTRLD_OBJS := $(addprefix $(O)/,$(notdir $(CTRLD_SRCS:.c=.o)))
 MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/servo.c src/talker_fifo.c src/cushion.c \
-	src/gptp_time.c src/audio_alsa.c src/audio_sim.c src/asrc.c src/datapath.c src/media.c src/shmblk.c src/media_clock.c
+	src/gptp_time.c src/alsa_port.c src/audio_alsa.c src/audio_sim.c src/asrc.c src/jack_in.c src/loopback.c src/datapath.c src/media.c \
+	src/shmblk.c src/media_clock.c
 MEDIAD_OBJS := $(addprefix $(O)/,$(notdir $(MEDIAD_SRCS:.c=.o)))
 DP_OBJS := $(addprefix $(O)/,milan_dp.o datapath.o media.o shmblk.o gptp_shm.o)
 
@@ -212,6 +213,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	tests/run-netns-tu.sh $(O)
 	tests/run-netns-clock.sh $(O)
 	tests/run-netns-loop.sh $(O)
+	tests/run-netns-usb-loopback.sh $(O)
 	tests/run-netns-roundtrip.sh $(O)
 	tests/run-netns-aecp-storm.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-aecp-mrp-storm.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
@@ -247,13 +249,47 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_cushion.c src/cushion.c src/servo.c src/talker_fifo.c -lm
 
 # the SK-AM62B-P1's headphone jack (config/sk-am62b): its model built into
-# $(O)/sk, its cluster names, maps and drift on two bridges (run-netns-jack.sh).
-# Its drift is timed against the host clock, so check runs it last, from the
-# end of its recipe, with no other test beside it.
+# $(O)/sk, its cluster names, maps and drift on two bridges (run-netns-jack.sh),
+# and its microphone mapped into a stream, a crystal fast and slow
+# (run-netns-jack-in.sh). Their drift is timed against the host clock, so check
+# runs them last, from the end of its recipe, with no other test beside them.
 .PHONY: check-sk-jack
 check-sk-jack:
 	$(MAKE) CFG=config/sk-am62b O=$(O)/sk all
 	tests/run-netns-jack.sh $(O)/sk
+	JPPM=150 tests/run-netns-jack-in.sh $(O)/sk
+	JPPM=-150 tests/run-netns-jack-in.sh $(O)/sk
+
+# the ALSA glue (alsa_port.h) on alsa-lib's null PCM, its xruns and suspends
+# injected; and no ALSA call outside it
+.PHONY: check-alsa-port
+check: check-alsa-port
+check-alsa-port: $(O)/test_alsa_port
+	$(O)/test_alsa_port
+	tests/check-alsa-glue.sh src
+$(O)/test_alsa_port: tests/test_alsa_port.c src/alsa_port.c src/alsa_port.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_alsa_port.c src/alsa_port.c \
+		-Wl,--wrap=snd_pcm_avail,--wrap=snd_pcm_readi,--wrap=snd_pcm_writei,--wrap=snd_pcm_start \
+		-Wl,--wrap=snd_pcm_prepare,--wrap=snd_pcm_resume,--wrap=snd_pcm_state -lasound -lpthread
+
+# the microphone tap (jack_in.h) on a fake codec, slot by slot: priming, drift, xruns
+.PHONY: check-jack-in
+check: check-jack-in
+check-jack-in: $(O)/test_jack_in
+	$(O)/test_jack_in
+$(O)/test_jack_in: tests/test_jack_in.c src/jack_in.c src/jack_in.h src/asrc.c src/asrc.h src/servo.c src/shmblk.c
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_jack_in.c src/jack_in.c src/asrc.c src/servo.c src/shmblk.c -lm
+
+# the USB loopback (loopback.h) into a playout ring placed by hand
+.PHONY: check-loopback
+check: check-loopback
+check-loopback: $(O)/test_loopback
+	$(O)/test_loopback
+$(O)/test_loopback: tests/test_loopback.c src/loopback.c src/loopback.h src/playout.c src/playout.h src/talker.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_loopback.c src/loopback.c src/playout.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
 
 # the headphone jack's rate converter (asrc.h) on a fake codec: its rate, response, delay and errors
 .PHONY: check-asrc
@@ -269,9 +305,9 @@ $(O)/test_audio_sim: tests/test_audio_sim.c src/audio_sim.c src/audio_src.h src/
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_audio_sim.c src/audio_sim.c -lm -lpthread
 
 # the gadget's pitch controls on alsa-lib's null PCM, their writes replaced by slow ones (the test's own)
-$(O)/test_audio_alsa: tests/test_audio_alsa.c src/audio_alsa.c src/audio_src.h
+$(O)/test_audio_alsa: tests/test_audio_alsa.c src/audio_alsa.c src/alsa_port.c src/alsa_port.h src/audio_src.h
 	@mkdir -p $(O)
-	$(CC) $(OWN_CFLAGS) -o $@ tests/test_audio_alsa.c src/audio_alsa.c -Wl,--wrap=snd_pcm_state,--wrap=snd_pcm_prepare -lasound -lpthread
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_audio_alsa.c src/audio_alsa.c src/alsa_port.c -Wl,--wrap=snd_pcm_state,--wrap=snd_pcm_prepare -lasound -lpthread
 
 $(O)/test_clock: tests/test_clock.c src/media_clock.c src/shmblk.c src/media_clock.h src/shmblk.h
 	@mkdir -p $(O)

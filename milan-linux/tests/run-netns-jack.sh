@@ -5,9 +5,9 @@
 
 # The SK-AM62B-P1's headphone jack on a running media path, between two bridges
 # of the SK model on a veth pair (tests/jack.py says what is graded):
-#   1. milan-ctrld's cluster names (-C, docs/usb-names.md): the SK model's 66,
+#   1. milan-ctrld's cluster names (-C, docs/usb-names.md): the SK model's 67,
 #      "Jack Out L" and "Jack Out R" after the 32 inputs' and before the 32
-#      outputs'
+#      outputs', "Jack In" after the outputs'
 #   2. bridge A (veth0) sends the 32-channel counting ramp of a simulated USB
 #      host as four AAF streams of 8 channels; bridge B (veth1), each
 #      STREAM_INPUT k bound to A's STREAM_OUTPUT k, plays the jack's clusters of
@@ -49,7 +49,7 @@ ip link set veth1 up
 sleep 0.2
 
 E="$HERE/../config/sk-am62b/entity.conf"
-grep -q '^entity_model_id=0x024B4C534B000101$' "$E" || { echo "jack: $E is not the SK model"; exit 1; }
+grep -q '^entity_model_id=0x024B4C534B000102$' "$E" || { echo "jack: $E is not the SK model"; exit 1; }
 fail=0
 check() { if [ "$2" = 0 ]; then echo "[PASS] $1: $3"; else echo "[FAIL] $1: $3"; fail=1; fi; }
 
@@ -64,10 +64,11 @@ PIDS="$PIDS $!"
 	n=1; while [ $n -le 32 ]; do printf 'AVB In %02u\n' $n; n=$((n + 1)); done
 	printf 'Jack Out L\nJack Out R\n'
 	n=1; while [ $n -le 32 ]; do printf 'AVB Out %02u\n' $n; n=$((n + 1)); done
+	printf 'Jack In\n'
 } > "$TMP/want"
 i=0
 while [ "$i" -lt 50 ] && ! cmp -s "$TMP/cluster-names" "$TMP/want"; do sleep 0.1; i=$((i + 1)); done
-check "1 the SK model's 66 cluster names, the jack's after the inputs'" "$(cmp -s "$TMP/cluster-names" "$TMP/want"; echo $?)" \
+check "1 the SK model's 67 cluster names, the jack's after the inputs' and the outputs'" "$(cmp -s "$TMP/cluster-names" "$TMP/want"; echo $?)" \
 	"$(wc -l < "$TMP/cluster-names" 2>/dev/null) lines; $(sed -n '32p;33p;34p;35p' "$TMP/cluster-names" 2>/dev/null | tr '\n' '|')"
 
 # as run-netns-maps.sh: a 50 ms PTO and loose bounds absorb the host's stalls

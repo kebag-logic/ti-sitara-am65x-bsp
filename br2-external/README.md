@@ -15,7 +15,7 @@ br2-external/
   external.mk                           # pulls in package/*/*.mk
   Config.in                             # sources package Config.in
   configs/myir_am62x_avb_defconfig      # MYIR MYD-YM62X / MYC-YM6254
-  configs/ti_sk_am62b_avb_defconfig     # TI SK-AM62B-P1
+  configs/bb_pocketbeagle2_avb_defconfig  # PocketBeagle 2 and TI SK-AM62B-P1, one image
   package/pipewire-milan/               # clean recipe for the Milan PipeWire fork
   package/pipewire-upstream/            # official master (module-avb)
   board/common/rootfs-overlay/          # BOARD-INDEPENDENT, applied to both
@@ -31,9 +31,9 @@ br2-external/
     rootfs-overlay/etc/rauc/, etc/fw_env.config   # safe-update A/B
     rootfs-overlay/etc/tdm8/tdm8.env    # TDM8 tunables for this board
   board/ti-sk-am62b/
-    post-build.sh                       # chmods + bakes .kstage-tdm8-sk modules in
-    rootfs-overlay/etc/tdm8/tdm8.env    # TDM8 tunables for this board
-    rootfs-overlay/etc/network/interfaces
+    post-build.sh                       # the SK's board files -> /usr/share/board/sk-am62b
+    board-data/etc/tdm8/tdm8.env        # TDM8 tunables for this board
+    rootfs-overlay/usr/sbin/sk-jack-mixer.sh
 ```
 
 `BR2_ROOTFS_OVERLAY` in each defconfig lists **two** directories — `common`
@@ -47,7 +47,7 @@ no `tdm8-uac2.sh`: re-run the defconfig target, do not just `make`.
 ```sh
 cd <buildroot>
 make BR2_EXTERNAL=/path/to/ti-sitara-am65x-bsp/br2-external myir_am62x_avb_defconfig
-# or:                                                       ti_sk_am62b_avb_defconfig
+# or:                                                       bb_pocketbeagle2_avb_defconfig (PB2 and SK)
 make
 ```
 

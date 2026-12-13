@@ -39,6 +39,9 @@
 # Usage: test-pb2-bootchooser.sh <ab.img>
 # Env:   SANDBOX_O (sandbox build dir), UBOUT_PB2 (the bootloaders the card
 #        was built with, as for build-tdm8-uac2-pb2.sh; default u-boot-pb/out_bp2)
+#        BOOT_BOARD=sk: the SK-AM62B-P1's card (build-tdm8-uac2-sk.sh card),
+#        its script pb2-boot.cmd.in through res/ab/sk-boot.sed, its device tree
+#        k3-am625-sk-usb.dtb, its bootloaders UBOUT_SK (default u-boot-pb/out_sk)
 # Exit 0 = pass.
 set -e
 
@@ -47,13 +50,24 @@ BSP=$(cd "$HERE/../.." && pwd)
 IMG=${1:?usage: $0 <ab.img>}
 UB_SRC="$BSP/u-boot-pb"
 O=${SANDBOX_O:-$BSP/u-boot-pb/out_sandbox}
-UBOUT=${UBOUT_PB2:-$UB_SRC/out_bp2}
-MKIMAGE="$UB_SRC/out_bp2/a53/tools/mkimage"
+case "${BOOT_BOARD:-pb2}" in
+pb2)
+	UBOUT=${UBOUT_PB2:-$UB_SRC/out_bp2}
+	DTB=k3-am62-pocketbeagle2-ethcap.dtb
+	CONSOLE=ttyS3 ;;
+sk)
+	UBOUT=${UBOUT_SK:-$UB_SRC/out_sk}
+	DTB=k3-am625-sk-usb.dtb
+	CONSOLE=ttyS2 ;;
+*)
+	echo "BOOT_BOARD=$BOOT_BOARD: pb2 or sk" >&2; exit 2 ;;
+esac
+MKIMAGE="$UBOUT/a53/tools/mkimage"
 
 BOARD_CONFIG="$UBOUT/a53/.config"
 
 [ -s "$IMG" ] || { echo "no image $IMG" >&2; exit 2; }
-[ -s "$BOARD_CONFIG" ] || { echo "no board U-Boot build ($BOARD_CONFIG): ./build.sh PB2" >&2; exit 2; }
+[ -s "$BOARD_CONFIG" ] || { echo "no board U-Boot build ($BOARD_CONFIG): ./build.sh PB2 (or SK)" >&2; exit 2; }
 
 # ---- the sandbox ----
 
@@ -99,12 +113,20 @@ fi
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 
-sed -e 's|@APPEND@|console=ttyS3 rootwait|' \
+# the board's script: the PocketBeagle 2's, or the SK's render of it
+if [ "${BOOT_BOARD:-pb2}" = sk ]; then
+	# as build-tdm8-uac2-sk.sh renders it: the dropped comments leave no blank runs
+	sed -f "$HERE/sk-boot.sed" "$HERE/pb2-boot.cmd.in" | cat -s > "$W/board.cmd.in"
+else
+	cp "$HERE/pb2-boot.cmd.in" "$W/board.cmd.in"
+fi
+
+sed -e "s|@APPEND@|console=$CONSOLE rootwait|" \
     -e 's|@BOOTVER@|sandbox|' \
     -e 's|mmc 1:|host 0:|g' \
     -e 's|^\treset$|\texit|' \
     -e 's|^reset$|exit|' \
-    "$HERE/pb2-boot.cmd.in" > "$W/boot.cmd"
+    "$W/board.cmd.in" > "$W/boot.cmd"
 
 # wrapped as the card's is
 "$HERE/pb2-mkscr.sh" "$MKIMAGE" "$W/boot.cmd" "$W/boot.scr"
@@ -168,11 +190,11 @@ fi
 # ab_boot_vfat also renders the placeholders in comments. Compare commands.
 script_body() { sed '/^#/d; /^setenv cargs /d' "$1"; }
 text_ok=0
-if diff -q <(script_body "$W/card.cmd") <(script_body "$HERE/pb2-boot.cmd.in") >/dev/null; then
+if diff -q <(script_body "$W/card.cmd") <(script_body "$W/board.cmd.in") >/dev/null; then
 	text_ok=1
 fi
 
-check B0 "the card's boot.scr is a FIT with a good hash ($format_ok) and holds pb2-boot.cmd.in ($text_ok)" \
+check B0 "the card's boot.scr is a FIT with a good hash ($format_ok) and holds the board's pb2-boot.cmd.in ($text_ok)" \
 	"$([ "$format_ok$text_ok" = 11 ] && echo 1 || echo 0)"
 
 # ---- B1, B2 ----
@@ -188,7 +210,7 @@ check B1 "A A A B B B, refill, A" "$([ "$slots" = "A A A B B B refill A " ] && e
 for slot in A B; do
 	case "$slot" in A) part=2 ;; B) part=3 ;; esac
 	files="host bind 0 $IMG"
-	for file in /boot/Image.gz /boot/k3-am62-pocketbeagle2-ethcap.dtb; do
+	for file in /boot/Image.gz "/boot/$DTB"; do
 		files="$files; if size host 0:$part $file; then echo SIZE=\${filesize}; fi"
 	done
 	mapfile -t sizes < <("$O/u-boot" -D -c "$files" 2>&1 |

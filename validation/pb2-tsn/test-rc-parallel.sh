@@ -12,6 +12,8 @@ relocate() {
 	chmod +x "$2"
 }
 relocate "$overlay/etc/init.d/rcS" "$t/rcS"
+# the real board step: no device tree here, so a PocketBeagle 2 (nothing mounted)
+relocate "$overlay/usr/sbin/board-detect.sh" "$t/usr/sbin/board-detect.sh"
 relocate "$overlay/etc/init.d/S10udevd" "$t/etc/init.d/S10udevd"
 mkdir -p "$t/data"
 touch "$t/data/.growrootfs.done"

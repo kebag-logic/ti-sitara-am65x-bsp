@@ -84,6 +84,9 @@ expect 0 "avb-irq.sh's usbprio step, on a procfs tree of its own" sh "$HERE/test
 expect 0 "avb-irq.sh's mmcprio step, on a procfs tree of its own" sh "$HERE/test-irq-mmcprio.sh"
 expect 0 "avb-irq.sh's napi, napi-verify and check steps, on procfs and sysfs trees of their own" sh "$HERE/test-irq-napi.sh"
 expect 0 "S95avb failing closed on an A/B card: not marked good, the deadline's reboot (the evidence saved to /data first), the chooser's other slot" sh "$HERE/test-boot-chain.sh"
+expect 0 "the same on the SK-AM62B-P1's card: its chooser, pb2-boot.cmd.in through res/ab/sk-boot.sed" env BOOT_BOARD=sk sh "$HERE/test-boot-chain.sh"
+expect 0 "the SK's boot script differs from the PocketBeagle 2's only in its LEDs, device tree and boot tag" sh "$HERE/../../res/ab/test-sk-boot-cmd.sh"
+expect 0 "board-detect.sh: the SK's board data from the device tree, nothing on a PocketBeagle 2" sh "$HERE/test-board-detect.sh"
 expect 0 "avb-management.sh over avb-irq.sh and avb-cgroup.sh: CPU 0 policy by queue, fail closed" $PY "$HERE/test-management.py"
 if unshare -rnm true 2>/dev/null && command -v cc > /dev/null; then
 	expect 0 "milan-napi against this host's kernel, on a veth" sh "$HERE/test-milan-napi.sh"

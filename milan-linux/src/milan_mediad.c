@@ -45,6 +45,7 @@
 #include "asrc.h"
 #include "audio_src.h"
 #include "cbs_qdisc.h"
+#include "jack_in.h"
 #include "datapath.h"
 #include "gptp_time.h"
 #include "crf_rx.h"
@@ -52,6 +53,7 @@
 #include "media.h"
 #include "media_clock.h"
 #include "listener.h"
+#include "loopback.h"
 #include "playout.h"
 #include "talker.h"
 
@@ -66,7 +68,7 @@ static struct {
 	const char *sim;                // simulated host's ppm, NULL for the gadget
 	const char *sim_wav;            // the simulated host's recording of the listener's stream
 	const char *playback;
-	const char *jack;               // -j: the headphone jack's PCM (asrc.h), NULL for none
+	const char *jack;               // -j: the headset jack's PCM (asrc.h, jack_in.h), NULL for none
 	int jack_port;                  // -p: its STREAM_PORT_INPUT, -1 for the last AAF input's
 	int64_t jack_queue_ns;          // -q: frames its playout keeps queued in the codec
 	bool talker, listener, crf, crf_out;
@@ -77,6 +79,7 @@ static struct {
 	int64_t guard_ns;
 	int64_t interrupt_ns;
 	unsigned channels;
+	unsigned loopback;               // -u: host playback channels looped back to its capture (loopback.h)
 	uint32_t pto_ns;
 	int64_t early_ns;               // -e: the listeners' window, 0 for the defaults below
 	uint32_t fixed_delay_ns;        // -F: added to every PDU's presentation time with its PTO
@@ -263,12 +266,15 @@ static void usage(FILE *to)
 		"  -T NS       no PDU for this long is STREAM_INTERRUPTED (10000000)\n"
 		"  -S PPM      instead of the gadget, a simulated USB host PPM off gPTP (tests)\n"
 		"  -W FILE     with -S, the WAV the simulated host records the listener's stream into\n"
-		"  -j PCM      a headphone jack's playback PCM (none): the clusters of the -p port past its\n"
-		"              input's run play into its 2 channels, through a software rate converter\n"
-		"              that follows the media clock; sim:PPM[:WAV] simulates a codec PPM off gPTP\n"
-		"              (tests), recording into WAV\n"
+		"  -j PCM      a headset jack's PCM (none), through software rate converters that follow\n"
+		"              the media clock: with -r listener, the clusters of the -p port past its\n"
+		"              input's run play into its 2 playback channels; with -r talker, its capture\n"
+		"              channel 0 is the cluster past the last output's run. sim:PPM[:WAV]\n"
+		"              simulates a codec PPM off gPTP (tests), recording into WAV, capturing the\n"
+		"              counting ramp shifted left by 4\n"
 		"  -p PORT     the jack's STREAM_PORT_INPUT (the last AAF input's)\n"
-		"  -q NS       frames the jack's playout keeps queued in the codec (4000000)\n"
+		"  -q NS       frames the jack keeps queued each way, in the codec and for the talker\n"
+		"              (4000000)\n"
 		"  -K          with -S, the simulated host plays back what it records (a looping peer)\n"
 		"  -k MS       with -K, the simulated host's own record-to-playback delay, as a real host's\n"
 		"              loopback has (0: none). The loop's only slack: -Q stays under the PTO\n"
@@ -279,6 +285,8 @@ static void usage(FILE *to)
 		"  -w NS       each slot's PDUs are sent this long before its time, so a wake up to\n"
 		"              that late still sends them on time (125000: one class A interval)\n"
 		"  -c N        the gadget's channels each way (8)\n"
+		"  -u N        USB loopback: the gadget's playback has N more channels, which carry its\n"
+		"              capture channels 1..N back to the host a constant -o later (0: none)\n"
 		"  -o NS       presentation time offset (2000000)\n"
 		"  -e NS       listeners: the farthest ahead a PDU may be stamped and still play (0: the AAF\n"
 		"              inputs 2126000, Milan v1.2 4.4.2.1; the CRF input max(4 x -o, 8000000))\n"
@@ -354,7 +362,7 @@ static int runs(const char *arg, unsigned out[MILAN_MEDIA_MAX_AAF])
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:J:T:S:W:j:p:q:Kk:G:B:w:c:o:e:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
+	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:J:T:S:W:j:p:q:Kk:G:B:w:c:u:o:e:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'I': opt.vlan_ifname = optarg; break;
@@ -390,6 +398,7 @@ static int parse(int argc, char **argv)
 			break;
 		case 'w': opt.lead_ns = strtoll(optarg, NULL, 0); break;
 		case 'c': opt.channels = (unsigned)strtoul(optarg, NULL, 0); break;
+		case 'u': opt.loopback = (unsigned)strtoul(optarg, NULL, 0); break;
 		case 'o': opt.pto_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
 		case 'e': opt.early_ns = strtoll(optarg, NULL, 0); break;
 		case 'F': opt.fixed_delay_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
@@ -542,6 +551,9 @@ static void follow_clock_source(struct media_clock *mc, const struct milan_dp *d
 // how far off the media clock the codec's crystal may run (asrc.h)
 #define JACK_RANGE_PPM 1000
 
+// sim:PPM[:WAV]: a simulated codec's capture ramp is the counting ramp shifted by this
+#define JACK_SIM_SHIFT 4u
+
 // -j: the jack's sink, the codec's PCM behind the rate converter; sim:PPM[:WAV]
 // a codec whose crystal runs PPM off gPTP, recording what it plays into WAV.
 // NULL when it cannot open
@@ -562,6 +574,69 @@ static struct audio_sink *jack_open(const char *spec)
 	return raw != NULL ? audio_asrc_open(raw, JACK_RANGE_PPM) : NULL;
 }
 
+// -j: the jack's microphone, the codec's capture behind the rate converter,
+// holding `target` frames for the talker; sim:PPM a codec whose crystal runs
+// PPM off gPTP, capturing the shifted ramp. NULL when it cannot open
+static struct jack_in *mic_open(const char *spec, unsigned target)
+{
+	struct audio_src *raw;
+	if (strncmp(spec, "sim:", 4) == 0) {
+		raw = audio_sim_codec_open(JACK_CHANNELS, 48000, strtod(spec + 4, NULL), JACK_SIM_SHIFT);
+	} else {
+		raw = audio_alsa_open(spec, NULL, JACK_CHANNELS, 48000);
+	}
+	return raw != NULL ? jack_in_open(raw, target, 2u * target) : NULL;
+}
+
+// The codec's driver may still be probing at boot: up to 10 s for a first PCM
+// of the jack. Once one direction opens the card is there, and a direction
+// that still does not open has no PCM (a device tree without the codec's
+// capture): the jack runs without it, as the rest runs without the jack.
+static void jack_wait(struct audio_sink **snk, struct jack_in **mic, bool want_snk, bool want_mic, unsigned target)
+{
+	for (int i = 0; !stop_requested; ++i) {
+		bool had = *snk != NULL || *mic != NULL;
+		if (want_snk && *snk == NULL) {
+			*snk = jack_open(opt.jack);
+		}
+		if (want_mic && *mic == NULL) {
+			*mic = mic_open(opt.jack, target);
+		}
+		bool done = (!want_snk || *snk != NULL) && (!want_mic || *mic != NULL);
+		if (done || had || i == 10) {
+			break;
+		}
+		if (*snk == NULL && *mic == NULL) {
+			sleep(1);
+		}
+	}
+	if (want_snk && *snk == NULL) {
+		say(LOG_ERR, "-j %s: the jack's playback PCM does not open; running without the jack's output", opt.jack);
+	}
+	if (want_mic && *mic == NULL) {
+		say(LOG_ERR, "-j %s: the jack's capture PCM does not open; running without the jack's microphone", opt.jack);
+	}
+}
+
+// The jack's microphone, when it changes state and every 10 s while it runs
+static void mic_report(struct jack_in *mic, bool every)
+{
+	static struct jack_in_counts last;
+	struct jack_in_counts n;
+	jack_in_report(mic, &n);
+	if (!every && n.running == last.running && n.locked == last.locked && n.underruns == last.underruns &&
+	    n.lost == last.lost && n.overruns == last.overruns) {
+		return;
+	}
+	last = n;
+	if (!every || n.running) {
+		say(LOG_INFO, "jack in %s%s | frames %llu primes %llu underruns %llu overruns %llu lost %llu | pitch %ld "
+		    "level %ld", n.running ? "running" : "priming", n.locked ? ", locked" : "",
+		    (unsigned long long)n.frames, (unsigned long long)n.primes, (unsigned long long)n.underruns,
+		    (unsigned long long)n.overruns, (unsigned long long)n.lost, n.pitch, n.level);
+	}
+}
+
 // The jack's playout, when it changes state and every 10 s while it plays: the
 // media block has no room for it
 static void jack_report(const struct playout *jack, bool every)
@@ -579,6 +654,23 @@ static void jack_report(const struct playout *jack, bool every)
 		    "presentation error avg %d ns", p.active ? "active" : "idle", p.locked ? ", locked" : "",
 		    (unsigned long long)p.frames, (unsigned long long)p.placements, (unsigned long long)p.jumps,
 		    (unsigned long long)p.underruns, p.pitch, p.queue_frames, p.err_avg_ns);
+	}
+}
+
+// The USB loopback, when the host starts or stops sending and every 10 s while
+// it sends: the media block has no room for it
+static void usb_loop_report(const struct loopback *l, bool every)
+{
+	static struct loopback_counts last;
+	struct loopback_counts n;
+	loopback_report(l, &n);
+	if (!every && n.active == last.active && n.late == last.late) {
+		return;
+	}
+	last = n;
+	if (!every || n.active) {
+		say(LOG_INFO, "usb loopback %s | frames %llu late %llu", n.active ? "active" : "idle",
+		    (unsigned long long)n.frames, (unsigned long long)n.late);
 	}
 }
 
@@ -612,9 +704,12 @@ int main(int argc, char **argv)
 		if (opt.jack_port < 0) {
 			opt.jack_port = nl - 1;
 		}
-		if (!opt.listener || opt.jack_port < 0 || opt.jack_port >= nl) {
-			say(LOG_ERR, "-j: the jack plays the clusters of one of the AAF inputs' ports (-r listener, -p 0..%d)",
-			    nl - 1);
+		if (!opt.listener && !opt.talker) {
+			say(LOG_ERR, "-j: the jack plays an input's clusters and captures an output's (-r listener, talker)");
+			return 2;
+		}
+		if (opt.listener && (opt.jack_port < 0 || opt.jack_port >= nl)) {
+			say(LOG_ERR, "-p: the jack plays the clusters of one of the AAF inputs' ports (0..%d)", nl - 1);
 			return 2;
 		}
 		if (opt.jack_queue_ns < 1000000 || opt.jack_queue_ns > 20000000) {
@@ -622,6 +717,13 @@ int main(int argc, char **argv)
 			return 2;
 		}
 	}
+	if (opt.loopback > 0 && (!opt.talker || !opt.listener || opt.loopback > opt.channels ||
+				 opt.channels + opt.loopback > PLAYOUT_MAX_CHANNELS || opt.sim_loop)) {
+		say(LOG_ERR, "-u: up to -c channels looped back, %u in all, with -r talker,listener and without -K",
+		    PLAYOUT_MAX_CHANNELS);
+		return 2;
+	}
+	const unsigned play_channels = opt.channels + opt.loopback;
 	struct gptp_time clk;
 	int rc = gptp_time_open(&clk, opt.ifname);
 	if (rc != 0) {
@@ -680,8 +782,8 @@ int main(int argc, char **argv)
 					      : audio_alsa_open(opt.pcm, opt.ctl, opt.channels, 48000);
 		}
 		if (opt.listener && snk == NULL) {
-			snk = opt.sim != NULL ? audio_sim_sink_open(opt.channels, 48000, strtod(opt.sim, NULL), opt.sim_wav)
-					      : audio_alsa_sink_open(opt.playback, opt.ctl, opt.channels, 48000);
+			snk = opt.sim != NULL ? audio_sim_sink_open(play_channels, 48000, strtod(opt.sim, NULL), opt.sim_wav)
+					      : audio_alsa_sink_open(opt.playback, opt.ctl, play_channels, 48000);
 		}
 		if ((need_src && src == NULL) || (opt.listener && snk == NULL)) {
 			if (i == 0) {
@@ -693,18 +795,10 @@ int main(int argc, char **argv)
 	if (stop_requested) {
 		return 0;
 	}
-	// the codec's driver may still be probing at boot: up to 10 s for its PCM,
-	// and without the jack after that, the rest runs as it would without -j
 	struct audio_sink *jack_snk = NULL;
-	for (int i = 0; opt.jack != NULL && jack_snk == NULL && !stop_requested; ++i) {
-		jack_snk = jack_open(opt.jack);
-		if (jack_snk == NULL && i == 10) {
-			say(LOG_ERR, "-j %s: the jack's PCM does not open; running without the jack", opt.jack);
-			break;
-		}
-		if (jack_snk == NULL) {
-			sleep(1);
-		}
+	struct jack_in *mic = NULL;
+	if (opt.jack != NULL) {
+		jack_wait(&jack_snk, &mic, opt.listener, opt.talker, (unsigned)(opt.jack_queue_ns * 48 / 1000000));
 	}
 	// frames past -M are dropped before they can fill the gadget's capture
 	// buffer, whose overrun would lose them uncounted (cushion.h)
@@ -785,16 +879,13 @@ int main(int argc, char **argv)
 		.mc = &mclock,
 	};
 	memcpy(tcfg.channels, tch, sizeof tch);
-	if (need_src) {
-		rc = talker_start(&tk, &tcfg);
-		if (rc != 0) {
-			say(LOG_ERR, "talker thread: %s", strerror(rc));
-			return 1;
-		}
-		say(LOG_INFO, "talker on %s: %u AAF outputs of %s channels%s, PTO %u ns, fixed delay %u ns, sent %lld ns ahead, "
-		    "level %u..%u frames, PHC %d", opt.vlan_ifname, tcfg.n_streams, opt.talker_runs ? opt.talker_runs : "all",
-		    opt.crf_out ? ", CRF output" : "", opt.pto_ns, opt.fixed_delay_ns, (long long)opt.lead_ns,
-		    opt.level_target, opt.level_max, clk.phc_index);
+	if (mic != NULL && tcfg.n_streams > 0) {
+		// the microphone: the cluster past the last output's run, as mapped
+		tcfg.taps[0] = &mic->tap;
+		tcfg.n_taps = 1;
+		tcfg.tap_port = tcfg.n_streams - 1u;
+		say(LOG_INFO, "jack in on %s: the cluster of STREAM_PORT_OUTPUT %u past its %u channels, as mapped; "
+		    "%u frames queued for the talker", opt.jack, tcfg.tap_port, tch[tcfg.tap_port], mic->target);
 	}
 	// The listeners' window is the remote talkers', not this talker's -o (PTO401).
 	// AAF inputs: Milan v1.2 4.4.2.1 has a Listener buffer received audio for up
@@ -808,7 +899,7 @@ int main(int argc, char **argv)
 			   : 4 * (int64_t)opt.pto_ns > 8000000 ? 4 * (int64_t)opt.pto_ns : 8000000;
 	static struct playout po;
 	struct playout_cfg pcfg = {
-		.channels = opt.channels,
+		.channels = play_channels,
 		.in_flight_ns = opt.sim != NULL ? 0 : opt.in_flight_ns,
 		.queue_ns = opt.queue_ns,
 		// whole frames, rounded up: no input writes closer to the writer than asked
@@ -911,6 +1002,33 @@ int main(int argc, char **argv)
 		// (counted LATE_TIMESTAMP): its talker's PTO must cover it plus the path
 		say(LOG_INFO, "listener: plays PDUs that arrive %lld ns or more before their presentation time, "
 		    "and up to %lld ns before it (-e)", (long long)playout_lead_ns(&pcfg), (long long)early);
+	}
+	// the host's first channels back to it, presented as a Milan listener would
+	// present them: -o after the talker takes them (loopback.h)
+	static struct loopback loop;
+	if (opt.loopback > 0) {
+		int64_t delay = ((int64_t)opt.pto_ns * 48 + 999999) / 1000000;
+		rc = loopback_init(&loop, &po, opt.loopback, opt.channels, delay);
+		if (rc != 0) {
+			say(LOG_ERR, "-u: a loopback of %u channels %lld frames ahead does not fit the playout",
+			    opt.loopback, (long long)delay);
+			return 1;
+		}
+		tcfg.loopback = &loop.hook;
+		say(LOG_INFO, "USB loopback: host channels 1..%u back on its capture channels %u..%u, %lld frames after "
+		    "the talker takes them and a constant %lld ns more", opt.loopback, opt.channels + 1, play_channels,
+		    (long long)delay, (long long)(pcfg.in_flight_ns + pcfg.queue_ns));
+	}
+	if (need_src) {
+		rc = talker_start(&tk, &tcfg);
+		if (rc != 0) {
+			say(LOG_ERR, "talker thread: %s", strerror(rc));
+			return 1;
+		}
+		say(LOG_INFO, "talker on %s: %u AAF outputs of %s channels%s, PTO %u ns, fixed delay %u ns, sent %lld ns ahead, "
+		    "level %u..%u frames, PHC %d", opt.vlan_ifname, tcfg.n_streams, opt.talker_runs ? opt.talker_runs : "all",
+		    opt.crf_out ? ", CRF output" : "", opt.pto_ns, opt.fixed_delay_ns, (long long)opt.lead_ns,
+		    opt.level_target, opt.level_max, clk.phc_index);
 	}
 
 	// every ring, umem and thread stack is allocated by now: lock them, and what
@@ -1030,6 +1148,12 @@ int main(int argc, char **argv)
 		if (lcfg.jack != NULL) {
 			jack_report(&jack, tick % 100u == 99u);
 		}
+		if (tcfg.n_taps > 0) {
+			mic_report(mic, tick % 100u == 99u);
+		}
+		if (tcfg.loopback != NULL) {
+			usb_loop_report(&loop, tick % 100u == 99u);
+		}
 	}
 	loop_report();
 	if (need_src && opt.pace_ns < 0 && !opt.link_mbps) {
@@ -1039,6 +1163,10 @@ int main(int argc, char **argv)
 	if (need_src) {
 		talker_stop(&tk);
 		talker_report(&tk, &m);
+	}
+	if (tcfg.loopback != NULL) {
+		loopback_close(&loop);
+		usb_loop_report(&loop, true);
 	}
 	if (opt.listener) {
 		listener_stop(&ls);
@@ -1066,6 +1194,10 @@ int main(int argc, char **argv)
 	if (jack_snk != NULL) {
 		jack_snk->close(jack_snk);
 	}
+	if (tcfg.n_taps > 0) {
+		mic_report(mic, true);
+	}
+	jack_in_close(mic);
 	gptp_time_close(&clk);
 	return 0;
 }

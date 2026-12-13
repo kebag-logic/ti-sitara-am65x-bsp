@@ -50,7 +50,7 @@ A refused admission never leaves the port open.
 
 The kernel command line isolates CPUs 1 to 3.
 
-See [`PB2_ETHCAP_APPEND`](../../build-tdm8-uac2-pb2.sh#L142).
+See [`PB2_ETHCAP_APPEND`](../../build-tdm8-uac2-pb2.sh#L148).
 
 ## References
 
