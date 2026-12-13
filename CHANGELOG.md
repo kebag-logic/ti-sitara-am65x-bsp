@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc5 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc4.
+VERSION reads 4.0.2-rc6 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc5.
 
+- Build reproducibility. The PocketBeagle 2 and SK loaders that `build.sh` makes are the same bytes for one commit, from fresh source trees; the card loaders stay the pinned ones.
+
+  A rerun of the root file system build on the same tree changes nothing. The MYIR kernel's version string carries the commit date and a fixed build user and host.
 - Build safety, no change to what the boards run. `build.sh` stops at the first failing command and builds each board's loaders in the tree it builds from.
 
   The root file system build stops on missing or stale staged kernel modules; `KL_MODDIR_OPTIONAL=1` turns that into a warning.
