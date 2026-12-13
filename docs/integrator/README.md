@@ -13,6 +13,19 @@ Start with the product page, then your task.
 | [Porting to SK-AM62B-P1](porting-sk-am62b.md) | plan a port to TI's starter kit |
 | [Bring-up checklist](bring-up-sk-am62b.md) | verify every rule on the new board |
 
+By task:
+
+| Task | Pages |
+|---|---|
+| Flash and provision a board | [Flashing the SD image](../FLASH.md), [Owner provisioning](../owner-provisioning.md), [Bosphorus bridge](../bosphorus-bridge.md), [USB audio names](../usb-names.md) |
+| Set up the build host | [Host prerequisites and source trees](../build/prerequisites.md), [Configuration map](../build/config-map.md) |
+| Build the loaders | [U-Boot build and recovery](../build/uboot.md), [Silicon variants](../boards/silicon.md), [Boot flow](../build/boot-flow.md) |
+| Build the kernel and root | [Kernel installation](../build/install-kernel.md), [Buildroot external tree](../build/buildroot.md), [SD card layout](../build/sd-card.md) |
+| Update and recover | [A/B updates and recovery design](../build/safe-update.md), [Manual kernel loading](../build/load-kernel.md), [Configfs mounting](../build/configfs.md) |
+| Audio per board | [PocketBeagle 2](../audio/tdm8-pb2.md), [SK-AM62B-P1](../audio/tdm8-sk-am62b.md), [MYIR](../audio/tdm8-uac2.md), [MYIR hardware facts](../boards/myir-am62x.md) |
+| Network | [Ethernet Cap](../network/pb2-ethcap.md), [AM62x AVB bring-up](../network/avb-am62x.md), [Traffic priority](../traffic-priority.md), [Link policy](../link-policy.md) |
+| Publish a release | [Versioning](../versioning.md), [Release notes template](../release-notes-template.md) |
+
 Other guides:
 
 | Guide | For |
