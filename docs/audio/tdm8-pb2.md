@@ -78,8 +78,8 @@ Three things about that list that are not obvious, each explained where it
 belongs below:
 
 * **5 must follow 4.** `post-build.sh` copies `.kstage-tdm8-pb2/lib/modules`
-  into the rootfs as Buildroot assembles it. Run 5 first and you get an image
-  with no TDM8 modules and no warning. (§5.5)
+  into the rootfs. Run 5 first and it stops: "NO staged kernel modules", or
+  "STALE kernel modules" after a kernel-only rebuild. (§5.5)
 * **`O=` in step 5 is not optional.** One Buildroot checkout serves three
   boards; building in `../buildroot` itself overwrites the MYIR `.config`.
   Images then land in `<O>/images/`, *not* `<O>/output/images/`. (§5.5)

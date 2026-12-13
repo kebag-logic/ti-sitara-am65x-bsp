@@ -1,7 +1,7 @@
 #!/bin/sh
 # Prepare the Buildroot target tree for boot and installed kernel modules.
 # Usage: post-build.sh TARGET_DIR (called by Buildroot).
-# Inputs: merged overlays and optional KL_MODDIR. Output: updated target files.
+# Inputs: merged overlays and staged kernel modules (KL_MODDIR). Output: updated target files.
 
 # Buildroot post-build: make the init scripts + gadget/ssh helpers executable,
 # lock down /root/.ssh, and bake the cross-built kernel modules into the rootfs
@@ -24,22 +24,8 @@ chmod 0644 "$TARGET_DIR/etc/tdm8/tdm8.env" 2>/dev/null || true
 chmod 0700 "$TARGET_DIR/root/.ssh" 2>/dev/null || true
 chmod 0600 "$TARGET_DIR/root/.ssh/authorized_keys" 2>/dev/null || true
 
-# Kernel modules. KL_MODDIR is a <...>/lib/modules directory holding one or more
-# <kernelrelease> trees produced by `make modules_install INSTALL_MOD_PATH=...`.
-# Default: the TDM8 kernel's staging dir, so `build-tdm8-uac2.sh build` followed
-# by a Buildroot `make` yields an image with the TDM8 stack already in it.
-# Set KL_MODDIR=none to skip, or point it at .kstage/lib/modules for the plain
-# kernel. Nothing fails if the directory is absent.
+# Kernel modules: the TDM8 kernel's (build-tdm8-uac2.sh build), or the plain
+# kernel's with KL_MODDIR=$BSP/.kstage/lib/modules. KL_MODDIR=none skips them;
+# see board/common/install-kernel-modules.sh for KL_MODDIR_OPTIONAL.
 KL_MODDIR="${KL_MODDIR:-$BSP/.kstage-tdm8/lib/modules}"
-if [ "$KL_MODDIR" != none ] && [ -d "$KL_MODDIR" ]; then
-	for rel in "$KL_MODDIR"/*; do
-		[ -d "$rel" ] || continue
-		name=$(basename "$rel")
-		mkdir -p "$TARGET_DIR/lib/modules/$name"
-		cp -a "$rel"/. "$TARGET_DIR/lib/modules/$name/"
-		# these point into the build host's kernel tree; dangling on target
-		rm -f "$TARGET_DIR/lib/modules/$name/build" \
-		      "$TARGET_DIR/lib/modules/$name/source"
-		echo "post-build: installed kernel modules for $name"
-	done
-fi
+sh "$HERE/../common/install-kernel-modules.sh" "$TARGET_DIR" "$KL_MODDIR" "$BSP/linux"

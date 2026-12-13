@@ -476,6 +476,9 @@ So the rootfs already carries the `7.1.0-tdm8` modules; nothing is `scp`'d after
 flashing. Override with `KL_MODDIR=/path/to/lib/modules`, or `KL_MODDIR=none` to
 skip module installation entirely.
 
+A missing or stale `$KL_MODDIR` stops the build with "NO staged kernel modules"
+or "STALE kernel modules"; `KL_MODDIR_OPTIONAL=1` turns either into a warning.
+
 Output: `output/images/rootfs.tar.gz` and `rootfs.ext4`.
 
 Confirm before moving on:
