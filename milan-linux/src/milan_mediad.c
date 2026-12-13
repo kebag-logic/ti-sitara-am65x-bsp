@@ -876,6 +876,7 @@ int main(int argc, char **argv)
 		.cpu = opt.cpu,
 		.src_mac = opt.self_loop ? SELF_LOOP_MAC : 0u,
 		.xsk_queue = opt.xsk_tx,
+		.say = say,
 		.src = src,
 		.clk = &clk,
 		.dp = dp,

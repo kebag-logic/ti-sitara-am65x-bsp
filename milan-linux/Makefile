@@ -202,6 +202,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	tests/run-netns-softfab.sh $(O)/test_softfab_order
 	tests/run-netns-talker.sh $(O)
 	tests/run-netns-talker-stop.sh $(O)
+	tests/run-netns-talker-ring.sh $(O)
 	tests/run-netns-listener.sh $(O)
 	tests/run-netns-nvm.sh $(O)
 	tests/run-netns-nvm-slow.sh $(O)

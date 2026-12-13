@@ -193,6 +193,10 @@ The new anchor preserves timing within half a frame, or three frames when return
 
   Otherwise a ring left full while the port was down would never be woken again, and the streams would stay silent after an `ip link set eth0 down/up` (`tests/test_xsk.c`).
 
+  What that ring holds was queued before the outputs stopped, and would go out seconds late, ahead of the new PDUs. The Ethernet Cap kernel's CPSW driver drops it as the port opens again, before anything can send it (the BSP's `res/tdm8-pb2/ethcap-patches/0039`); the kernel's copy mode sends it.
+
+  The talker keeps its socket while its outputs stop and start again, and logs the step that failed if AF_XDP cannot be opened, before it sends on the packet socket (`tests/run-netns-talker-ring.sh`).
+
   The host keeps that buffer at a steady level because of the **servo** (`src/servo.c`).
 
   A PI controller on the buffer level writes the gadget's asynchronous feedback, `Capture Pitch 1000000`, and the host's rate follows it, whatever the offset between the host's USB clock and gPTP.
@@ -537,6 +541,8 @@ Network tests then use a veth pair inside `unshare -rn`, needing neither root no
 
 `tests/run-netns-talker.sh` streams a simulated USB host running 80 ppm fast and records the far end.
 
+`tests/run-netns-talker-ring.sh` stops the AF_XDP talker's five outputs twice: its port down for a second, then its MAAP range taken. Each time the talker must keep its AF_XDP socket, and each output's new run must start at sequence number 0, skip none, and see no send error.
+
 The validation kit then grades the recording: `aaf-analyze.py` (no sequence gap, the 125 000 ns step, the AAF fields, VLAN 2 PCP 3) and `ramp-check.py` (the counting ramp bit for bit).
 
 The test also checks that the pitch cancels the host's offset and that the level holds.
@@ -665,7 +671,7 @@ Back on 0, the stamps step exactly as before.
 
 `tests/run-netns-tu.sh` (with `tests/tu.py`) plays flexptpd and changes its grandmaster under a running talker.
 
-Every AAF and CRF PDU carries tu from the change until gPTP has been stable for 2 s, then clear again.
+Every AAF and CRF PDU carries tu from the change for 0.25 s (Milan v1.2 Annex B.1.1), then clear again; after a step of the PHC, for 2 s.
 
 The streams run on, and each output's TIMESTAMP_UNCERTAIN moves (IEEE 1722-2016 4.4.4.7, Milan v1.2 4.3.5.2).
 

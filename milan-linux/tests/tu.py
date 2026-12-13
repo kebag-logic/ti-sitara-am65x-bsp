@@ -10,17 +10,18 @@ DUT end of the veth pair, and reads the PDUs they send on the other end:
 
   steady    once gPTP has been stable for longer than the 2 s hold, every
             AAF and CRF PDU has tu clear
-  change    the status block names another grandmaster: from the next
-            datapath reads on, every PDU of every output has tu set, the
-            streams running on (no STREAM_START or STREAM_STOP)
-  settled   2.5 s after the change, every PDU has tu clear again
+  change    the status block names another grandmaster: every output's
+            PDUs carry tu for 0.25 s (Milan v1.2 Annex B.1.1), in one run,
+            the streams running on (no STREAM_START or STREAM_STOP)
+  settled   1 s after the change, every PDU has tu clear again
   counted   each output's TIMESTAMP_UNCERTAIN (Milan v1.2 Table 5.4) counted
             each class A observation interval, 125 us (the owner's
-            definition, 11-30 11:31), of its 2 s of tu: about 16 000 for an
-            AAF output, a PDU every 125 us, and 1 000 for the CRF output
+            definition, 11-30 11:31), of its 0.25 s of tu: about 2 000 for an
+            AAF output, a PDU every 125 us, and 125 for the CRF output
   step      flexptpd counts a step of the PHC mid-stream: every PDU of every
             output sent for a slot after it carries tu, from the next slot
-            on, through the hold; 2.5 s later tu is clear again. The block
+            on, and still 1.4 s after it: a step keeps the 2 s hold; 2.4 s
+            after it tu is clear again. The block
             is flexptpd's own name for it, flexptpd.<interface>, which
             milan-mediad follows by default, as on the board
 
@@ -88,6 +89,18 @@ def since(t32: int, at: int) -> int:
     return d - (1 << 32) if d & 0x80000000 else d
 
 
+def tu_runs(pdus: list) -> dict:
+    """For each stream ID in `pdus` (sent_for's), the runs of PDUs with tu set and the time from the first such PDU
+    to the last, in s."""
+    out = {}
+    for sid in {p[0] for p in pdus}:
+        bits = [(t, tu) for s, tu, t in pdus if s == sid]
+        on = [t for t, tu in bits if tu]
+        runs = sum(1 for (_, x), (_, y) in zip([(0, 0)] + bits, bits) if y and not x)
+        out[sid] = (runs, since(on[-1], on[0]) / 1e9 if on else 0.0)
+    return out
+
+
 def uncertain_counts(view: dict) -> list:
     """Each output's TIMESTAMP_UNCERTAIN, as GET_COUNTERS serves it: milan-dp's milan_stream_output<k> line is
     "valid:V binds:B" then each counter, so the counter is its field 2 + TIMESTAMP_UNCERTAIN."""
@@ -114,13 +127,13 @@ def interface_mac(ifname: str) -> bytes:
     return mac
 
 
-def start_bridge(a, gptp: str, dp: str, block: str, log) -> list:
-    """milan-ctrld and milan-mediad's talkers on the DUT end. -n: a direct link, so every output with a MAAP address
-    streams; a 50 ms PTO absorbs the host's stalls."""
+def start_bridge(a, gptp: str, dp: str, block: str, log, mediad_args: tuple = ()) -> list:
+    """milan-ctrld and milan-mediad's talkers on the DUT end, milan-mediad with `mediad_args` too. -n: a direct
+    link, so every output with a MAAP address streams; a 50 ms PTO absorbs the host's stalls."""
     ctrld = [f"{a.build}/milan-ctrld", "-i", a.dut, "-e", a.entity, "-g", gptp, "-n", "-d", dp, "-m", block,
              "-N", "none"]
     mediad = [f"{a.build}/milan-mediad", "-i", a.dut, "-r", "talker,crfout", "-c", "32", "-t", "8,8,8,8", "-S", "80",
-              "-P", "0", "-o", "50000000", "-d", dp, "-m", block]
+              "-P", "0", "-o", "50000000", "-d", dp, "-m", block, *mediad_args]
     return [subprocess.Popen(cmd, stdout=log, stderr=log) for cmd in (ctrld, mediad)]
 
 
@@ -159,12 +172,18 @@ def grade(g, a, ptp, dut_mac: bytes, view) -> None:
     time.sleep(3.0)                    # past the hold after the first grandmaster
     check_tu(g, "gPTP stable: every output's PDUs carry tu clear", tu_bits(a.peer, dut_mac, 0.3), 0)
     before = view()
+    pdus: list = []
+    rec = threading.Thread(target=sent_for, args=(a.peer, dut_mac, 1.2, pdus))
+    rec.start()
+    time.sleep(0.2)
     ptp.gm = peer.GM_B
-    time.sleep(0.3)                    # flexptpd's block, milan-ctrld's 100 ms poll, the talker's 10 ms read
-    check_tu(g, "after a grandmaster change: every output's PDUs carry tu set (IEEE 1722-2016 4.4.4.7)",
-             tu_bits(a.peer, dut_mac, 0.5), 1)
-    time.sleep(2.0)
-    check_tu(g, "2 s of a stable grandmaster later: tu clear again", tu_bits(a.peer, dut_mac, 0.3), 0)
+    rec.join()
+    runs = tu_runs(pdus)
+    g.check("after a grandmaster change: every output's PDUs carry tu for 0.25 s, in one run (IEEE 1722-2016 "
+            "4.4.4.7, Milan v1.2 Annex B.1.1)", len(runs) == OUTPUTS and all(
+                n == 1 and 0.22 <= span <= 0.30 for n, span in runs.values()),
+            str({hex(k): f"{n} run(s), {span:.3f} s" for k, (n, span) in runs.items()}))
+    check_tu(g, "1 s after the change: tu clear again", tu_bits(a.peer, dut_mac, 0.3), 0)
     time.sleep(0.6)                    # the last observation interval closed
     after = view()
     g.check("the streams ran on through the change: no STREAM_START", starts(after) == starts(before),
@@ -173,9 +192,9 @@ def grade(g, a, ptp, dut_mac: bytes, view) -> None:
     counted = [n - w for w, n in zip(was, now)] if None not in was + now else []
     # PDUs a second each output sends: 8000 on each AAF output, 500 on the CRF output (the last)
     rates = [8000] * (OUTPUTS - 1) + [500]
-    g.check("each output's TIMESTAMP_UNCERTAIN counted each 125 us interval of its 2 s of tu: about 16 000 on an "
-            "AAF output, 1 000 on the CRF output (Milan v1.2 Table 5.4, the owner's observation interval)",
-            len(counted) == OUTPUTS and all(1.8 * r <= n <= 2.4 * r for n, r in zip(counted, rates)), f"{counted}")
+    g.check("each output's TIMESTAMP_UNCERTAIN counted each 125 us interval of its 0.25 s of tu: about 2 000 on an "
+            "AAF output, 125 on the CRF output (Milan v1.2 Table 5.4, the owner's observation interval)",
+            len(counted) == OUTPUTS and all(0.22 * r <= n <= 0.32 * r for n, r in zip(counted, rates)), f"{counted}")
     step(g, a, ptp, dut_mac)
 
 
@@ -210,7 +229,8 @@ def step(g, a, ptp, dut_mac: bytes) -> None:
     g.check("a step of the PHC flexptpd counts mid-stream: every output's PDUs sent for a slot after it carry tu, "
             "from the next slot on (IEEE 1722-2016 4.4.4.7)",
             len(late) == OUTPUTS and all(n > 0 and n_tu == n for n, n_tu, _ in late.values()), str(detail))
-    time.sleep(2.5)
+    check_tu(g, "1 s after the step: tu still set, a step's hold is 2 s", tu_bits(a.peer, dut_mac, 0.4), 1)
+    time.sleep(1.0)
     check_tu(g, "2 s of no step later: tu clear again", tu_bits(a.peer, dut_mac, 0.3), 0)
 
 
