@@ -1,27 +1,39 @@
 From: Kebag-Logic <noreply@kebag-logic.com>
 Subject: [PATCH] net: ethernet: ti: am65-cpsw: AF_XDP frames queued while the port was down are dropped when it opens
 
-While the port is down, an AF_XDP zero-copy socket's wakeups are refused
+While a port is down, an AF_XDP zero-copy socket's wakeups are refused
 (-ENETDOWN) and its TX ring keeps the frames posted meanwhile; the teardown
 at stop hands back only the frames the DMA held. The first wakeup after the
 port opens sent them, seconds late, ahead of the socket's new frames: a
-Listener counts each one late and the sequence numbers jump. The open now
-completes them unsent, before the TX NAPI that would send them is enabled.
+Listener counts each one late and the sequence numbers jump. Each port's
+open now completes its own sockets' frames unsent and counts them in
+tx_dropped, with the TX NAPI that would send them disabled: it is when no
+port is open, and is held off while another port keeps the channels
+running.
 ---
 --- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
 +++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
-@@ -1525,6 +1525,38 @@
+@@ -1525,6 +1525,61 @@
  	return skb;
  }
  
-+/* While the port is down an AF_XDP socket keeps queueing frames: their wakeup
++/* While a port is down its AF_XDP sockets keep queueing frames: their wakeup
 + * is refused (-ENETDOWN), and the teardown at stop completed only the frames
 + * the DMA held. Sent once the port is up, they would leave seconds late, ahead
-+ * of the socket's new frames. Complete them unsent while the TX NAPI, the only
-+ * other consumer of the socket's ring, is still disabled.
++ * of the sockets' new frames. Complete them unsent, counted as dropped, while
++ * the TX NAPI, the only other consumer of a socket's ring, is disabled: it
++ * still is when no port is open, and is held off here while another port
++ * keeps the channels running. Frames of another port's sockets stay.
++ *
++ * The drain stops early when a socket's completion ring is full or at an
++ * invalid descriptor; what is left then goes out late, as without this. A
++ * socket that reaps its completions before each send (milan-mediad's talker)
++ * has room for its whole TX ring.
 + */
-+static void am65_cpsw_xsk_tx_drop(struct am65_cpsw_common *common)
++static void am65_cpsw_xsk_tx_drop(struct am65_cpsw_common *common,
++				  struct net_device *ndev)
 +{
++	bool running = common->usage_count;
 +	struct xdp_desc desc;
 +	int id;
 +
@@ -30,31 +42,45 @@ completes them unsent, before the TX NAPI that would send them is enabled.
 +		struct xsk_buff_pool *pool = tx_chn->xsk_pool;
 +		u32 n = 0;
 +
-+		if (!pool)
++		if (!pool || tx_chn->xsk_ndev != ndev)
 +			continue;
++
++		if (running)
++			napi_disable(&tx_chn->napi_tx);
 +
 +		while (xsk_tx_peek_desc(pool, &desc))
 +			n++;
-+		if (!n)
-+			continue;
++		if (n) {
++			xsk_tx_release(pool);
++			xsk_tx_completed(pool, n);
++			ndev->stats.tx_dropped += n;
++			netdev_info(ndev,
++				    "AF_XDP: dropped %u frames queued on TX channel %d while the port was down\n",
++				    n, id);
++		}
 +
-+		xsk_tx_release(pool);
-+		xsk_tx_completed(pool, n);
-+		netdev_info(tx_chn->xsk_ndev,
-+			    "AF_XDP: dropped %u frames queued on TX channel %d while the port was down\n",
-+			    n, id);
++		if (running) {
++			napi_enable(&tx_chn->napi_tx);
++
++			/* an IRQ that fired while NAPI was off left itself disabled */
++			if (tx_chn->irq_disabled) {
++				local_bh_disable();
++				napi_schedule(&tx_chn->napi_tx);
++				local_bh_enable();
++			}
++		}
 +	}
 +}
 +
  static int am65_cpsw_nuss_common_open(struct am65_cpsw_common *common)
  {
  	struct am65_cpsw_host *host_p = am65_common_get_host(common);
-@@ -1603,6 +1635,8 @@
- 	if (ret)
- 		return ret;
+@@ -1842,6 +1897,8 @@
+ 		txq->tx_maxrate =  common->tx_chns[i].rate_mbps;
+ 	}
  
-+	am65_cpsw_xsk_tx_drop(common);
++	am65_cpsw_xsk_tx_drop(common, ndev);
 +
- 	ret = am65_cpsw_create_txqs(common);
+ 	ret = am65_cpsw_nuss_common_open(common);
  	if (ret)
- 		goto cleanup_rx;
+ 		goto runtime_put;

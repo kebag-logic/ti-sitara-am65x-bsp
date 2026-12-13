@@ -164,7 +164,7 @@ How to connect it from a controller, its latency and its clocking: [bring-up che
 
 | BSP piece | Why it stays | Source |
 |---|---|---|
-| CPSW patches `0001` to `0038` | same SoC, same driver | [ethcap patches](../../res/tdm8-pb2/ethcap-patches) |
+| CPSW patches `0001` to `0039` | same SoC, same driver | [ethcap patches](../../res/tdm8-pb2/ethcap-patches) |
 | NCM and UAC2 patches | same USB controller | [NCM](../../res/tdm8-pb2/ncm-patches), [UAC2](../../res/tdm8-pb2/uac2-patches) |
 | CPU plan and `isolcpus=1-3` | four A53 cores on both | [`PB2_ETHCAP_APPEND`](../../build-tdm8-uac2-pb2.sh#L144), [`avb.env`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L160) |
 | `S95avb` device tree path | the CPSW node is `bus@f0000/ethernet@8000000` on both | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L31), [upstream AM62 tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62-main.dtsi#L716) |

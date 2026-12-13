@@ -50,6 +50,10 @@
 #   0035  after a failed change whose restore failed too, ethtool -l shows no channel, so the counts asked for
 #         again reach the driver and rebuild (the ethtool core skips a request equal to the counts shown)
 #   0036  ethtool -L refused below an attached mqprio's traffic classes (class A's tc would be mapped to tc 0)
+#   0037  the strict port armed only after userspace placed NAPI and verified the live queue policy;
+#         CBS applied and read back before the MAC is enabled at link-up
+#   0038  DP83867 copper training started at probe (kebag-logic,boot-training)
+#   0039  AF_XDP frames queued while a port was down dropped as it opens, counted in tx_dropped
 #
 # Idempotent and all-or-nothing, from any prefix of the series: the patches
 # touch the same functions, so a tree is taken as carrying the first k
