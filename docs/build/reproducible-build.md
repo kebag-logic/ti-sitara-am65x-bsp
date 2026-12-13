@@ -57,7 +57,7 @@ No two MYIR builds have been compared yet: the MYIR row says what is set, not wh
 | MYIR loaders | `u-boot-official`'s binman certificates still date from now(), with a random serial | nothing: no release carries them |
 | OpenSSL below 3.4 | the loader certificates take their dates from `openssl req -not_before`, new in 3.4; without it they carry the build time | build the loaders with OpenSSL 3.4 or later; `build.sh` says so at its end |
 | PB2 loader sources | `fetch.sh` clones u-boot-pb, optee_os and ti-linux-firmware at branch heads, and `build.sh PB2` checks no commit | check them out at the commits in [`loaders.pin`](../../res/uboot/loaders.pin), which `build.sh SK` requires |
-| `config` with a reachable `BOARD` | `config` reads a live board's kernel configuration when `BOARD` answers ssh | set `BOARD` to an unreachable name |
+| `config` with a reachable `BOARD` | `config` reads a live board's kernel configuration when `BOARD` answers ssh | leave `BOARD` unset: `make kernel` then sets `BOARD=offline.invalid` |
 | A tree without git metadata | an archive download has no commit date, so every date is the build time; the build scripts say so | build from a clone of the tag |
 | A rebased or merged copy | another commit has another date and SHA, so other bytes | build from the tagged commit, not from a merge commit |
 
@@ -69,18 +69,14 @@ Run in a clean clone of the tag, with [uppercase placeholders](../README.md#plac
 git clone -b vX.Y.Z https://github.com/kebag-logic/ti-sitara-am65x-bsp.git bsp && cd bsp
 git clone -b 2026.08.x https://gitlab.com/buildroot.org/buildroot.git ../buildroot
 git -C ../buildroot checkout --detach "$(sed -n 's/^BUILDROOT_REV=//p' buildroot.pin)"
-BOARD=offline.invalid ./build-tdm8-uac2-pb2.sh config
-./build-tdm8-uac2-pb2.sh dtb && ./build-tdm8-uac2-pb2.sh build
-make -C ../buildroot O=$PWD/../buildroot-pb2 BR2_EXTERNAL=$PWD/br2-external bb_pocketbeagle2_avb_defconfig
-make -C ../buildroot O=$PWD/../buildroot-pb2
-make -C ../buildroot O=$PWD/../buildroot-pb2 host-rauc host-squashfs host-genimage host-dosfstools host-mtools
-BR_HOST=$PWD/../buildroot-pb2/host RAUC_KEY=YOUR_KEY ./build-tdm8-uac2-pb2.sh bundle OUT/bosphorus-X.Y.Z.raucb
-unsquashfs -d OUT/x OUT/bosphorus-X.Y.Z.raucb
-BR_HOST=$PWD/../buildroot-pb2/host ./build-tdm8-uac2-pb2.sh bootdir LOADERS OUT/boot
-fakeroot python3 res/sdcard/build-sdcard.py --genimage ../buildroot-pb2/host/bin/genimage \
-    --rootfs-tar OUT/x/rootfs.tar.gz --boot-dir OUT/boot --work-dir OUT/w --output-dir OUT/sd
-xz -T8 -2 -k OUT/sd/sdcard-X.Y.Z.img
+make kernel rootfs
+RAUC_KEY=YOUR_KEY make bundle
+make sd LOADERS=LOADERS
 ```
+
+The [`Makefile`](../../Makefile) holds the commands of each step, the one copy of this recipe; `make -n kernel rootfs bundle sd LOADERS=LOADERS` prints them.
+
+The outputs go to `images/`: the bundle `bosphorus-X.Y.Z.raucb`, and the card `sd/sdcard-X.Y.Z.img` with its `.xz`.
 
 `LOADERS` holds the release's `tiboot3.bin`, `tispl.bin` and `u-boot.img`. They are built outside this tree and pinned by hash only.
 
@@ -100,7 +96,7 @@ The system `mke2fs` and `mtools` must come first on `PATH` for the card step.
 
 `bundle` checks the version against `origin/main`, which a clone from GitHub has.
 
-The two Buildroot lines do what [`fetch.sh`](../../fetch.sh) does for Buildroot.
+The two Buildroot clone lines do what [`fetch.sh`](../../fetch.sh) does for Buildroot.
 
 The [board guide](../audio/tdm8-pb2.md) explains each kernel phase.
 
@@ -111,9 +107,9 @@ The release page lists four hashes. Compare yours:
 | File | Command |
 |---|---|
 | Bundle payload | `head -c N bosphorus-X.Y.Z.raucb \| sha256sum` |
-| Root archive | `sha256sum OUT/x/rootfs.tar.gz` |
-| Card image | `sha256sum OUT/sd/sdcard-X.Y.Z.img` |
-| Compressed card | `sha256sum OUT/sd/sdcard-X.Y.Z.img.xz` |
+| Root archive | `sha256sum images/work-X.Y.Z/raucb/rootfs.tar.gz` |
+| Card image | `sha256sum images/sd/sdcard-X.Y.Z.img` |
+| Compressed card | `sha256sum images/sd/sdcard-X.Y.Z.img.xz` |
 
 `N` is where the signature starts: the squashfs size, rounded up to 4 KiB.
 

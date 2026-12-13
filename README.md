@@ -53,7 +53,7 @@ output folder it lands in, the `UBOOT_BUILD` of its `boards/<board>.conf`.
 
 If no parameter is passed, `build.sh` selects MYIR.
 
-The top-level `Makefile` names each step of the build: loaders, kernel, root file system, bundle and factory cards. `make help` lists them in order; each runs the build scripts' own commands.
+The top-level `Makefile` names each step of the build: loaders, kernel, root file system, bundle and factory cards. `make help` lists them. Its release targets are the [release recipe](docs/build/reproducible-build.md#build-from-the-tag).
 
 ## Guides
 
