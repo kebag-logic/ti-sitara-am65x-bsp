@@ -18,6 +18,7 @@ class InstallKernelModulesTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
         self.target = self.tmp / 'target'
+        self.target.mkdir()
         self.moddir = self.tmp / 'stage/lib/modules'
         self.kernel = self.tmp / 'linux'
         image = self.kernel / 'arch/arm64/boot/Image.gz'
@@ -58,6 +59,11 @@ class InstallKernelModulesTests(unittest.TestCase):
 
     def assert_nothing_installed(self):
         self.assertFalse((self.target / 'lib/modules').exists())
+
+    def install_previous_run(self):
+        old = self.target / 'lib/modules/7.0.0-old/kernel/old.ko'
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b'old')
 
     def test_none_installs_nothing(self):
         self.stage()
@@ -105,6 +111,24 @@ class InstallKernelModulesTests(unittest.TestCase):
         self.stage(staged_after_image=False)
         self.set_tree_release('7.1.0-other')
         self.assert_installed(self.run_helper())
+
+    def test_rerun_drops_modules_no_longer_staged(self):
+        self.install_previous_run()
+        self.stage()
+        self.assert_installed(self.run_helper())
+        self.assertEqual(sorted(p.name for p in (self.target / 'lib/modules').iterdir()), [RELEASE])
+
+    def test_rerun_without_stage_optional_leaves_no_modules(self):
+        self.install_previous_run()
+        self.run_helper(KL_MODDIR_OPTIONAL='1')
+        self.assert_nothing_installed()
+
+    def test_missing_target_directory_stops(self):
+        self.stage()
+        self.target.rmdir()
+        result = self.run_helper()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('no target directory', result.stderr)
 
     def test_kl_moddir_overrides_the_default(self):
         self.stage()

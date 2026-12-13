@@ -13,7 +13,7 @@
 # the TDM8 and gadget modules, and one made after a kernel rebuild without
 # its modules_install would ship the previous modules.
 set -e
-TARGET_DIR="$1"
+TARGET_DIR="${1:?usage: install-kernel-modules.sh TARGET_DIR DEFAULT_MODDIR}"
 MODDIR="${KL_MODDIR:-$2}"
 BSP=$(cd "$(dirname "$0")/../../.." && pwd)
 KERNEL_TREE="${KL_KERNEL_TREE:-${KSRC:-$BSP/linux}}"
@@ -42,7 +42,11 @@ check_fresh() {
 			"stage them again (the kernel's build phase), or KL_MODDIR_OPTIONAL=1 if a copy reset the file dates"
 }
 
+[ -d "$TARGET_DIR" ] || { echo "post-build: no target directory $TARGET_DIR" >&2; exit 1; }
 [ "$MODDIR" != none ] || exit 0
+# A rerun on the same target tree starts from no modules, so a release or a
+# module no longer staged does not stay behind.
+rm -rf "$TARGET_DIR/lib/modules"
 if ! ls "$MODDIR"/*/modules.order >/dev/null 2>&1; then
 	stop_or_warn "NO staged kernel modules in $MODDIR" \
 		"build the kernel first (its build phase stages them), set KL_MODDIR, or KL_MODDIR=none"
