@@ -29,7 +29,7 @@ endif
 # KBUILD_BUILD_TIMESTAMP is (build-tdm8-uac2-pb2.sh), rather than Buildroot's
 # own commit date. One set in the environment wins.
 ifneq ($(origin SOURCE_DATE_EPOCH),environment)
-SOURCE_DATE_EPOCH := $(or $(shell git -C $(BR2_EXTERNAL_KL_AM62X_PATH) log -1 --format=%ct 2>/dev/null),$(SOURCE_DATE_EPOCH))
+SOURCE_DATE_EPOCH := $(or $(shell python3 $(BR2_EXTERNAL_KL_AM62X_PATH)/../tools/version.py epoch),$(SOURCE_DATE_EPOCH))
 endif
 # No directory of the output tree in the RPATH libtool links into a target
 # binary: fix-rpath would blank it, but its length would stay in the binary

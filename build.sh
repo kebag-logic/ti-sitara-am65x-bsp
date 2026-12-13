@@ -15,12 +15,9 @@ fi
 
 SCRIPT_DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 
-# Every date the loaders carry (U-Boot's version string, the FIT and binman's
-# certificates) is this commit's, so one commit builds the same bytes. Without
-# git metadata it stays unset: gcc refuses an empty SOURCE_DATE_EPOCH.
-if [ -z "${SOURCE_DATE_EPOCH:-}" ] && epoch=$(git -C "$SCRIPT_DIR" show -s --format=%ct HEAD 2>/dev/null); then
-	export SOURCE_DATE_EPOCH="$epoch"
-fi
+# The dates the loaders carry (U-Boot's version string, the FIT and binman's
+# certificates) are this commit's.
+. "$SCRIPT_DIR/res/build-date.sh"
 
 # override for a differently named 32-bit Arm toolchain, e.g. CC32=arm-linux-gnueabihf-
 CC32=${CC32:-arm-none-linux-gnueabihf-}

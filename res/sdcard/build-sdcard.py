@@ -9,6 +9,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import uuid
 import zlib
 
@@ -93,10 +94,13 @@ def main():
         raise SystemExit("run under fakeroot (or as root)")
     # Reproducible card: mtools and mke2fs date everything SOURCE_DATE_EPOCH,
     # by default the BSP commit's date (the kernel's KBUILD_BUILD_TIMESTAMP).
-    if "SOURCE_DATE_EPOCH" not in os.environ:
-        os.environ["SOURCE_DATE_EPOCH"] = subprocess.run(
-            ["git", "-C", HERE, "log", "-1", "--format=%ct"],
-            check=True, capture_output=True, text=True).stdout.strip()
+    if not os.environ.get("SOURCE_DATE_EPOCH"):
+        epoch = subprocess.run([sys.executable, HERE.parents[1] / "tools/version.py", "epoch"],
+                               capture_output=True, text=True)
+        if epoch.returncode == 0:
+            os.environ["SOURCE_DATE_EPOCH"] = epoch.stdout.strip()
+        else:
+            os.environ.pop("SOURCE_DATE_EPOCH", None)
     work = args.work_dir.resolve()
     out = args.output_dir.resolve()
     work.mkdir(parents=True, exist_ok=False)
