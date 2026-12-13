@@ -1,8 +1,7 @@
 # The steps the build-tdm8-uac2*.sh scripts share: the kernel's source,
 # configuration and build, and the pieces of a boot menu and a live update.
-# Sourced after the board's conf and res/kernel-build-stamps.sh; reads HERE,
-# KVER, KSRC, BOARD, JOBS, STAGE, and for the multi-tree boards OUTDIR,
-# BOOTDIR and KERNEL_DTBS.
+# The sourcing script defines KVER, KSRC, BOARD, JOBS, STAGE, OUTDIR,
+# BOOTDIR, KERNEL_DTBS, and M, the kernel's make.
 
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: MIT
@@ -12,18 +11,11 @@ kernel_fetch() {
 		https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git "$KSRC"
 }
 
-# config_base WHAT COMMAND...: a live board's own configuration, or when BOARD
-# does not answer, the one COMMAND writes (WHAT says which).
-config_base() {
-	local what=$1
-	shift
-	if ssh -o BatchMode=yes "$BOARD" 'zcat /proc/config.gz' > "$KSRC/.config" 2>/dev/null \
-	   && [ -s "$KSRC/.config" ]; then
-		echo "config: pulled /proc/config.gz from $BOARD"
-	else
-		echo "config: $BOARD unreachable, $what" >&2
-		"$@"
-	fi
+# config_from_board: the live board's own configuration, if BOARD answers.
+config_from_board() {
+	ssh -o BatchMode=yes "$BOARD" 'zcat /proc/config.gz' > "$KSRC/.config" 2>/dev/null \
+		&& [ -s "$KSRC/.config" ] || return 1
+	echo "config: pulled /proc/config.gz from $BOARD"
 }
 
 # config_merge FRAGMENT...: the fragments over the base configuration.
@@ -59,8 +51,8 @@ kernel_build() {
 	ls -l "$STAGE"/lib/modules/*/kernel/sound/soc/codecs/snd-soc-kl-tdm8-dummy.ko*
 }
 
-# Each of the board's trees, built by the dtb phase.
-dtbs_built() {
+# Each of the board's trees, built by the dtb phase, or the script stops.
+require_dtbs() {
 	local d
 	for d in $KERNEL_DTBS; do
 		[ -f "$OUTDIR/$d.dtb" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
@@ -70,11 +62,26 @@ dtbs_built() {
 # stage_boot_files REL: the kernel and the board's trees into BOOTDIR.
 stage_boot_files() {
 	local d
+	require_dtbs
+	[ -f "$KSRC/arch/arm64/boot/Image.gz" ] || { echo "run '$0 build' first" >&2; exit 1; }
 	mkdir -p "$BOOTDIR/ti" "$BOOTDIR/extlinux"
 	cp "$KSRC/arch/arm64/boot/Image.gz" "$BOOTDIR/Image-$1.gz"
 	for d in $KERNEL_DTBS; do
 		cp "$OUTDIR/$d.dtb" "$BOOTDIR/ti/$d.dtb"
 	done
+}
+
+# extlinux_append CONF...: the kernel arguments of the first entry in CONF...
+extlinux_append() {
+	grep -h 'append' "$@" 2>/dev/null | head -1 | sed 's/^[[:space:]]*append //'
+}
+
+# extlinux_header TITLE DEFAULT: the menu's first lines.
+extlinux_header() {
+	echo "menu title $1"
+	echo "timeout 30"
+	echo "prompt 1"
+	echo "default $2"
 }
 
 # extlinux_kept CONF LABEL...: CONF from its first label on, without the
@@ -93,6 +100,12 @@ extlinux_label() {
 	echo "    fdtdir /"
 	echo "    fdt /ti/$4.dtb"
 	echo "    append $5"
+}
+
+# extlinux_install CONF: standard input replaces CONF in one step.
+extlinux_install() {
+	cat > "$1.new"
+	mv "$1.new" "$1"
 }
 
 # upload_kernel REL: the kernel and its modules into the live board's /tmp.

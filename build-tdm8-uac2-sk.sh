@@ -90,28 +90,18 @@ M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= "$@"; }
 stage() {
 	local rel append existing
 	rel=$(M -s kernelrelease)
-	dtbs_built
-	[ -f "$KSRC/arch/arm64/boot/Image.gz" ] || { echo "run '$0 build' first" >&2; exit 1; }
 	stage_boot_files "$rel"
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$BOOTDIR/ti/$DTB_USB_NAME.dtb" 1
 
 	# reuse whatever cmdline is already staged; otherwise the SK default:
 	# main_uart0 = ttyS2 @ 0x02800000, rootfs on the microSD (sdhci1 = mmcblk1)
-	# NB: grep -m1 stops per FILE, so two files yield two lines - head -1 after.
-	append=$(grep -h 'append' "$BOOTDIR/extlinux/extlinux.conf" \
-		"$BOOTDIR/extlinux/extlinux.conf.orig" 2>/dev/null |
-		head -1 | sed 's/^[[:space:]]*append //')
+	append=$(extlinux_append "$BOOTDIR/extlinux/extlinux.conf" "$BOOTDIR/extlinux/extlinux.conf.orig")
 	[ -n "$append" ] || append="$DEFAULT_APPEND"
-
-	# everything from the first "label" onward, minus labels we own
 	existing=$(extlinux_kept "$BOOTDIR/extlinux/extlinux.conf" \
 		tdm8 tdm8-ospi tdm8-split tdm8-j3 tdm8-j3-mcasp1 notdm8 usb)
 
 	{
-		echo "menu title TI SK-AM62B-P1 microSD (TDM8 -> UAC2 / USB-to-Milan bridge)"
-		echo "timeout 30"
-		echo "prompt 1"
-		echo "default $SK_DEFAULT_LABEL"
+		extlinux_header "TI SK-AM62B-P1 microSD (TDM8 -> UAC2 / USB-to-Milan bridge)" "$SK_DEFAULT_LABEL"
 		extlinux_label "$rel" tdm8 "Linux $rel + TDM8 8x8 on McASP1" "$DTB_NAME" "$append"
 		extlinux_label "$rel" tdm8-ospi \
 			"Linux $rel + TDM8 8x8 on McASP1 (OSPI0 D5/D6/D7 + J3-15, flash off)" \
@@ -133,8 +123,7 @@ stage() {
 		extlinux_label "$rel" usb "Linux $rel + USB-to-Milan bridge (DP83867 on RGMII2, eth0)" \
 			"$DTB_USB_NAME" "$append${SK_USB_APPEND:+ $SK_USB_APPEND}"
 		[ -n "$existing" ] && echo "$existing"
-	} > "$BOOTDIR/extlinux/extlinux.conf.new"
-	mv "$BOOTDIR/extlinux/extlinux.conf.new" "$BOOTDIR/extlinux/extlinux.conf"
+	} | extlinux_install "$BOOTDIR/extlinux/extlinux.conf"
 
 	echo "staged into $BOOTDIR:"
 	echo "  Image-$rel.gz"
@@ -149,7 +138,7 @@ stage() {
 
 deploy() {
 	local rel; rel=$(M -s kernelrelease)
-	dtbs_built
+	require_dtbs
 	upload_kernel "$rel"
 	scp "$OUTDIR/$DTB_NAME.dtb" "$OUTDIR/$DTB_J3_NAME.dtb" "$OUTDIR/$DTB_STOCK.dtb" "$OUTDIR/$DTB_USB_NAME.dtb" "$BOARD":/tmp/
 	ssh "$BOARD" "rel='$rel' DTB='$DTB_NAME' DTB_J3='$DTB_J3_NAME' DTB_STOCK='$DTB_STOCK' \

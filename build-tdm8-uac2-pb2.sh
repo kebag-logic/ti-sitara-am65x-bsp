@@ -195,15 +195,14 @@ cmdline_slot() {
 	echo "config: command line forced for slot $PB2_CMDLINE_SLOT: $cl"
 }
 
-arm64_defconfig() {
-	rm -f "$KSRC/.config"
-	M defconfig
-}
-
 config() {
 	# A live board's own config if there is one, otherwise plain arm64
 	# defconfig - which already carries the whole K3 base.
-	config_base "starting from arm64 defconfig" arm64_defconfig
+	if ! config_from_board; then
+		echo "config: $BOARD unreachable, starting from arm64 defconfig" >&2
+		rm -f "$KSRC/.config"
+		M defconfig
+	fi
 	config_merge "$HERE/res/kl-tdm8-uac2.config" "$HERE/res/kl-pb2-am62.config"
 	cmdline_slot
 	config_sync
@@ -253,8 +252,6 @@ dtb() {
 stage() {
 	local rel append existing
 	rel=$(M -s kernelrelease)
-	dtbs_built
-	[ -f "$KSRC/arch/arm64/boot/Image.gz" ] || { echo "run '$0 build' first" >&2; exit 1; }
 	stage_boot_files "$rel"
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$BOOTDIR/ti/$DTB_ETHCAP_NAME.dtb"
 
@@ -263,18 +260,12 @@ stage() {
 	# extlinux.conf: inheriting from the previous run means a wrong default
 	# survives every later fix, which is exactly how a stale root=/dev/mmcblk0p2
 	# outlived the change that corrected it.
-	append=$(grep -m1 'append' "$BOOTDIR/extlinux/extlinux.conf.orig" 2>/dev/null |
-		sed 's/^[[:space:]]*append //')
+	append=$(extlinux_append "$BOOTDIR/extlinux/extlinux.conf.orig")
 	[ -n "$append" ] || append="$DEFAULT_APPEND"
-
-	# everything from the first "label" onward, minus labels we own
 	existing=$(extlinux_kept "$BOOTDIR/extlinux/extlinux.conf" tdm8 tdm8-async notdm8 ethcap)
 
 	{
-		echo "menu title PocketBeagle 2 microSD (TDM8 -> UAC2 / Ethernet Cap)"
-		echo "timeout 30"
-		echo "prompt 1"
-		echo "default $PB2_DEFAULT_LABEL"
+		extlinux_header "PocketBeagle 2 microSD (TDM8 -> UAC2 / Ethernet Cap)" "$PB2_DEFAULT_LABEL"
 		extlinux_label "$rel" tdm8 "Linux $rel + TDM8 8x8 on McASP0 (P2.01/P1.04/P1.02/P2.03)" \
 			"$DTB_NAME" "$append"
 		extlinux_label "$rel" tdm8-async \
@@ -289,8 +280,7 @@ stage() {
 			"Linux $rel + Kebag-Logic Ethernet Cap rev B (DP83867 on RGMII2, eth0)" \
 			"$DTB_ETHCAP_NAME" "$append${PB2_ETHCAP_APPEND:+ $PB2_ETHCAP_APPEND}"
 		[ -n "$existing" ] && echo "$existing"
-	} > "$BOOTDIR/extlinux/extlinux.conf.new"
-	mv "$BOOTDIR/extlinux/extlinux.conf.new" "$BOOTDIR/extlinux/extlinux.conf"
+	} | extlinux_install "$BOOTDIR/extlinux/extlinux.conf"
 
 	echo "staged into $BOOTDIR:"
 	echo "  Image-$rel.gz"
@@ -403,7 +393,7 @@ sdimage() {
 
 deploy() {
 	local rel; rel=$(M -s kernelrelease)
-	dtbs_built
+	require_dtbs
 	[ -d "$STAGE/lib/modules/$rel" ] || { echo "run '$0 build' first" >&2; exit 1; }
 	upload_kernel "$rel"
 	local dtbs=()

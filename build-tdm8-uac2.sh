@@ -20,8 +20,11 @@ KVER="${KVER:-v7.1}"
 BOARD="${BOARD:-$SSH_HOST}"        # ssh alias (ProxyJump via jump-host)
 JOBS="${JOBS:-$(nproc)}"
 KSRC="$HERE/linux"
-BASE_DTB="${BASE_DTB:-$HERE/$BOOT_DIR/ti/$DTB_BASE_NAME.dtb}"
-OUT_DTB="$HERE/$DTB_DIR/$DTB_NAME.dtb"
+OUTDIR="$HERE/$DTB_DIR"
+BOOTDIR="$HERE/$BOOT_DIR"
+KERNEL_DTBS=$DTB_NAME
+BASE_DTB="${BASE_DTB:-$BOOTDIR/ti/$DTB_BASE_NAME.dtb}"
+OUT_DTB="$OUTDIR/$DTB_NAME.dtb"
 STAGE="$HERE/$STAGE_DIR"
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 # The release is exactly 7.1.0-tdm8 on every rebuild, with the commit's stamps.
@@ -35,7 +38,10 @@ shim() { "$HERE/res/tdm8/apply-tdm8-kernel.sh" "$KSRC"; }
 config() {
 	# Reuse the board's running config, then add only what TDM8+UAC2 needs.
 	# Falls back to the snapshot in res/ when the board is not reachable.
-	config_base "using res/board-running.config" cp "$HERE/res/board-running.config" "$KSRC/.config"
+	if ! config_from_board; then
+		echo "config: $BOARD unreachable, using res/board-running.config" >&2
+		cp "$HERE/res/board-running.config" "$KSRC/.config"
+	fi
 	config_merge "$HERE/res/kl-tdm8-uac2.config"
 	config_sync
 	config_require '[ym]' 'did not survive olddefconfig' CONFIG_SND_SOC_KL_TDM8_DUMMY \
@@ -51,44 +57,29 @@ dtb() { python3 "$HERE/res/tdm8/mk-tdm8-dtb.py" "$BASE_DTB" "$OUT_DTB"; }
 # only add the TDM8 pair and make it the default. Re-running replaces our own
 # labels rather than stacking duplicates.
 stage() {
-	local rel boot append existing
+	local rel append existing
 	rel=$(M -s kernelrelease)
-	boot="$HERE/$BOOT_DIR"
-	[ -f "$OUT_DTB" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
-	[ -f "$KSRC/arch/arm64/boot/Image.gz" ] || { echo "run '$0 build' first" >&2; exit 1; }
-
-	mkdir -p "$boot/ti" "$boot/extlinux"
-	cp "$KSRC/arch/arm64/boot/Image.gz" "$boot/Image-$rel.gz"
-	cp "$OUT_DTB" "$boot/ti/$DTB_NAME.dtb"
+	stage_boot_files "$rel"
 
 	# reuse the cmdline the staged config already uses; fall back to the one the
 	# board actually boots with (see README.install-kernel.md)
-	# NB: grep -m1 stops per FILE, so two files yield two lines - head -1 after.
-	append=$(grep -h 'append' "$boot/extlinux/extlinux.conf" \
-		"$boot/extlinux/extlinux.conf.orig" 2>/dev/null |
-		head -1 | sed 's/^[[:space:]]*append //')
+	append=$(extlinux_append "$BOOTDIR/extlinux/extlinux.conf" "$BOOTDIR/extlinux/extlinux.conf.orig")
 	[ -n "$append" ] || append="console=ttyS2,115200n8 earlycon=ns16550a,mmio32,0x02800000 root=/dev/mmcblk1p2 ro rootfstype=ext4 rootwait net.ifnames=0"
-
-	# everything from the first "label" onward, minus labels we own
-	existing=$(extlinux_kept "$boot/extlinux/extlinux.conf" tdm8 notdm8)
+	existing=$(extlinux_kept "$BOOTDIR/extlinux/extlinux.conf" tdm8 notdm8)
 
 	{
-		echo "menu title MYIR AM62x microSD (TDM8 -> UAC2)"
-		echo "timeout 30"
-		echo "prompt 1"
-		echo "default tdm8"
+		extlinux_header "MYIR AM62x microSD (TDM8 -> UAC2)" tdm8
 		extlinux_label "$rel" tdm8 "Linux $rel + TDM8 on McASP1/J11" "$DTB_NAME" "$append"
 		# same kernel, stock device tree: isolates a TDM8 DT problem from a
 		# kernel problem without reflashing
-		if [ -f "$boot/ti/$DTB_BASE_NAME.dtb" ]; then
+		if [ -f "$BOOTDIR/ti/$DTB_BASE_NAME.dtb" ]; then
 			extlinux_label "$rel" notdm8 "Linux $rel, stock device tree (TDM8 off)" \
 				"$DTB_BASE_NAME" "$append"
 		fi
 		[ -n "$existing" ] && echo "$existing"
-	} > "$boot/extlinux/extlinux.conf.new"
-	mv "$boot/extlinux/extlinux.conf.new" "$boot/extlinux/extlinux.conf"
+	} | extlinux_install "$BOOTDIR/extlinux/extlinux.conf"
 
-	echo "staged into $boot:"
+	echo "staged into $BOOTDIR:"
 	echo "  Image-$rel.gz"
 	echo "  ti/$DTB_NAME.dtb"
 	echo "  extlinux/extlinux.conf  (default=tdm8; kept: $(echo "$existing" | grep -c '^label ') pre-existing label(s))"
@@ -97,7 +88,7 @@ stage() {
 
 deploy() {
 	local rel; rel=$(M -s kernelrelease)
-	[ -f "$OUT_DTB" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
+	require_dtbs
 	upload_kernel "$rel"
 	scp "$OUT_DTB" "$BOARD":/tmp/"$DTB_NAME".dtb
 	ssh "$BOARD" "rel='$rel' DTB='$DTB_NAME' DTB_BASE='$DTB_BASE_NAME' sh -s" <<'REMOTE'
