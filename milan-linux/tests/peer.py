@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import errno
 import mmap
 import os
 import signal
@@ -136,6 +137,11 @@ class Wire:
             try:
                 data, addr = self.sock.recvfrom(2048)
             except socket.timeout:
+                continue
+            except OSError as e:
+                # a socket bound to an interface is told once that it went down
+                if e.errno != errno.ENETDOWN:
+                    raise
                 continue
             if addr[2] == socket.PACKET_OUTGOING or len(data) < 16:
                 continue

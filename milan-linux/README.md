@@ -79,6 +79,7 @@ Every stream port's map is dynamic, the outputs' too (Milan v1.2 5.3.3.9): no AU
 | `0016-loop-mrp-first` | a host build that defines `CTRL_LOOP_MRP_FIRST`, as milan-ctrld's does, takes the board's traffic order in the control loop (`ctrl_loop.h`, MRP FIRST): each pass serves SRP's MSRP and MVRP records first, in the drain slice the tiers give it, then AECP's and the other ATDECC channels'; an owed MRPDU build is given whole after any pass; MRP's polls run first. An FPGA image cannot define it. `tests/test_loop_order.c` and `tests/run-netns-aecp-mrp-storm.sh` check it (docs/traffic-priority.md) |
 | `0019-adp-announce-at-link-up` | tsn-c-stack's ADP: a LINK_UP sends ENTITY_AVAILABLE at the transition (IEEE 1722.1-2021 Figure 6-3, LINK_STATE_CHANGE) rather than after a 0 to 4 s draw. Both that frame and the startup frame (still after its 0 to 2 s draw, Milan v1.2 5.6.3.5.2) start 13 frames 500 ms apart. When S95avb's start opened the port, milan-bridge.sh passes milan-ctrld `-A`: a link already up when ADP is enabled is then that link-up, announced at once, not a startup. The periodic 5 s + 0 to 4 s schedule then resumes unchanged, and available_index counts every frame (6.2.2.15). The local carrier can rise seconds before the far side passes frames (an inline tap, a media converter), so the far side sees an advertisement within 500 ms of its return for returns up to 6 s late. `tests/test_adp_link_return.c` checks it |
 | `0020-builder-cluster-names` | the builder takes whole AUDIO_CLUSTER object_names from `audio_interface.cluster_names` (`input`, `output`: one name per interface channel, 1 to 64 octets) instead of the role-derived "USB Out 0", and the CRF streams' names from `clocking.crf_sink_name` and `clocking.crf_output.name`. Without the keys the names are as before. The PocketBeagle 2 bridge config names clusters and streams "AVB In 01".."AVB Out 32", as its USB channels are named (docs/usb-names.md) |
+| `0022-maap-reprobe-held-range-after-link-return` | tsn-c-stack's MAAP: the range held when the link goes down is probed again when it returns, with the whole walk (four PROBEs 500 to 600 ms apart, then ANNOUNCE), instead of a new draw: a range supplied with PortOperational! replaces generate_address (IEEE 1722-2016 Table B.7 note a). Every Talker then keeps its destination, its MSRP FirstValue, and is declared again as soon as the range is valid, not after patch `0009`'s 29.5 s hold-off. A loss during those PROBEs keeps the range. A conflict draws a new one, whose Talkers wait out the hold-off as before; Begin! forgets the held range. `tests/run-netns-maap-reprobe.sh` and tsn-c-stack's `tests/test_maap.cpp` check it |
 
 `tools/gen-config.sh` generates every file milan-ctrld reads about the entity from it, through milan-fpga's own generators: `entity.conf` (the ADP fields, `adp_entity.py`), `aecp_entity_gen.h` (the AEM image, `aecp_entity.py`), `srp_entity_gen.h` (the shape header, `srp_entity.py`) and `nvm_shape_gen.h` (the store's shape).
 
@@ -695,6 +696,12 @@ The entity gives the range up, withdraws the Talker and takes another range.
 The same StreamID must reappear with its new destination 29-30 s after the wire Leave, despite the hold-off spread. PROBE_TX_COMMAND runs every nine seconds meanwhile.
 
 This stays within two maximum LeaveAll periods, 30 s, under the owner's #951 ruling (patch `0009`). IEEE 802.1Q-2018 35.2.2.8 requires at least 20 s.
+
+`tests/run-netns-maap-reprobe.sh` (with `tests/maap-reprobe.py`) probes every STREAM_OUTPUT, then takes the peer's end of the link down for a second.
+
+MAAP must send four PROBEs for the range it held and ANNOUNCE it again, and every Talker must be declared again on its old destination within 5 s of the link's return (patch `0022`).
+
+A second loss follows, and the peer DEFENDs the range against the first PROBE. MAAP must take a new range, and its Talkers wait out the hold-off: 20 to 31 s after the loss (patch `0009`).
 
 `tests/run-netns-shaper.sh` (with `tests/shaper.py`) checks `milan-ctrld -Q`.
 

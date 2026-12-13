@@ -192,6 +192,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	tests/run-netns-srp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-srp-unbound.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-srp-redeclare.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
+	tests/run-netns-maap-reprobe.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-srp-leaveall.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-acmp-bind-probe.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-shaper.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
@@ -399,8 +400,9 @@ $(O)/identify_evdev.so: tests/identify_evdev.c
 	$(CC) -std=gnu11 -Wall -Wextra -Werror -shared -fPIC -o $@ $< -ldl
 
 # A refreshed firmware patch must not leave objects with the old core layout.
-$(FW_OBJS) $(CTRLD_OBJS): $(CTRL)/aecp/aecp.h $(STACK)/include/adp.h
+$(FW_OBJS) $(CTRLD_OBJS): $(CTRL)/aecp/aecp.h $(STACK)/include/adp.h $(STACK)/include/maap.h
 $(O)/fw/adp.o: $(STACK)/src/adp.c
+$(O)/fw/maap.o: $(STACK)/src/maap.c
 $(O)/fw/aecp.o: $(CTRL)/aecp/aecp.c
 
 check-identify-integration: $(O)/milan-ctrld $(O)/identify_evdev.so
