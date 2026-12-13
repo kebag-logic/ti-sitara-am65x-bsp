@@ -32,7 +32,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 BSP=$(cd "$HERE/../.." && pwd)
-OUT=${1:-$BSP/u-boot-pb/out_bp2}
+OUT=${1:-$BSP/u-boot-pb/out_$(sh "$BSP/tools/board-conf.sh" pb2 UBOOT_OUT)}
 SOC=${SOC:-am62x}
 VARIANT=${VARIANT:-hs-fs}
 FW=${FW:-$BSP/ti-linux-firmware}

@@ -76,13 +76,13 @@ BOARD=${3:-pb2}
 case "$BOARD" in
 pb2)
 	NAME="PocketBeagle 2"
-	D="$UB/configs/am6232_pocketbeagle2_a53_defconfig"
+	D="$UB/configs/$(sh "$HERE/../../tools/board-conf.sh" pb2 UBOOT_A53_CONFIG)"
 	DT="$UB/arch/arm/dts/k3-am6232-pocketbeagle2-u-boot.dtsi"
 	E=""
 	;;
 sk)
 	NAME="SK-AM62B-P1"
-	D="$UB/configs/am62x_evm_a53_defconfig"
+	D="$UB/configs/$(sh "$HERE/../../tools/board-conf.sh" sk UBOOT_A53_CONFIG)"
 	DT="$UB/arch/arm/dts/k3-am625-sk-u-boot.dtsi"
 	E="$UB/board/ti/am62x/am62x.env"
 	;;

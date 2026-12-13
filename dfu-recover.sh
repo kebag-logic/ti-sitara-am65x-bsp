@@ -9,17 +9,19 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 DFU_HOST="${DFU_HOST:-serial-host}"          # host whose USB-C is wired to the board's OTG port
 DDIR="${DDIR:-dfu}"                     # staging dir under the host's $HOME
-R5D="$HERE/u-boot-official/out_myir_dfu/r5"; A53D="$HERE/u-boot-official/out_myir_dfu/a53"
+myir() { sh "$HERE/tools/board-conf.sh" myir "$1"; }
+UBOOT_TREE=$(myir UBOOT_TREE)
+R5D="$HERE/$UBOOT_TREE/out_$(myir UBOOT_OUT)_dfu/r5"; A53D="$HERE/$UBOOT_TREE/out_$(myir UBOOT_OUT)_dfu/a53"
 LFW="$HERE/ti-linux-firmware"
 BL31="$HERE/trusted-firmware-a/build/k3/lite/release/bl31.bin"
 TEE="$HERE/optee_os/out/arm-plat-k3/core/tee-raw.bin"
 
 build() {
 	# DFU-capable SPLs: the usbdfu fragments add SPL USB-gadget/DFU so each stage can be pushed over USB
-	make -C u-boot-official ARCH=arm CROSS_COMPILE=arm-none-eabi- myc_am62x_r5_defconfig am62x_r5_usbdfu.config O="$R5D"
-	make -C u-boot-official ARCH=arm CROSS_COMPILE=arm-none-eabi- O="$R5D" BINMAN_INDIRS="$LFW" -j"$(nproc)"
-	make -C u-boot-official ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- myc_am62x_a53_defconfig am62x_a53_usbdfu.config O="$A53D"
-	make -C u-boot-official ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- O="$A53D" BINMAN_INDIRS="$LFW" BL31="$BL31" TEE="$TEE" -j"$(nproc)"
+	make -C "$UBOOT_TREE" ARCH=arm CROSS_COMPILE=arm-none-eabi- $(myir UBOOT_R5_DFU_CONFIG) O="$R5D"
+	make -C "$UBOOT_TREE" ARCH=arm CROSS_COMPILE=arm-none-eabi- O="$R5D" BINMAN_INDIRS="$LFW" -j"$(nproc)"
+	make -C "$UBOOT_TREE" ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- "$(myir UBOOT_A53_CONFIG)" am62x_a53_usbdfu.config O="$A53D"
+	make -C "$UBOOT_TREE" ARCH=arm CROSS_COMPILE=aarch64-linux-gnu- O="$A53D" BINMAN_INDIRS="$LFW" BL31="$BL31" TEE="$TEE" -j"$(nproc)"
 	echo "built: $R5D/tiboot3-am62x-gp-myc-am62x.bin + $A53D/{tispl.bin,u-boot.img}"
 }
 

@@ -11,8 +11,9 @@ BOARD="${BOARD:-board}"          # ssh alias (ProxyJump via jump-host)
 MNT="${MNT:-/mnt/bootp}"             # board mountpoint for /dev/mmcblk1p1
 PART="${PART:-/dev/mmcblk1p1}"
 HOSTBK="$HERE/res/sd-boot-backup"    # off-board copy of the working blobs
-R5="$HERE/u-boot-official/out_myir/r5"
-A53="$HERE/u-boot-official/out_myir/a53"
+myir() { sh "$HERE/tools/board-conf.sh" myir "$1"; }
+R5="$HERE/$(myir UBOOT_TREE)/out_$(myir UBOOT_OUT)/r5"
+A53="$HERE/$(myir UBOOT_TREE)/out_$(myir UBOOT_OUT)/a53"
 # live SD name  ::  freshly-built source artifact
 MAP="tiboot3.bin::$R5/tiboot3-am62x-gp-myc-am62x.bin tispl.bin::$A53/tispl.bin u-boot.img::$A53/u-boot.img"
 

@@ -50,14 +50,15 @@ BSP=$(cd "$HERE/../.." && pwd)
 IMG=${1:?usage: $0 <ab.img>}
 UB_SRC="$BSP/u-boot-pb"
 O=${SANDBOX_O:-$BSP/u-boot-pb/out_sandbox}
+conf() { sh "$BSP/tools/board-conf.sh" "${BOOT_BOARD:-pb2}" "$1"; }
 case "${BOOT_BOARD:-pb2}" in
 pb2)
-	UBOUT=${UBOUT_PB2:-$UB_SRC/out_bp2}
-	DTB=k3-am62-pocketbeagle2-ethcap.dtb
+	UBOUT=${UBOUT_PB2:-$UB_SRC/out_$(conf UBOOT_OUT)}
+	DTB=$(conf DTB_ETHCAP_NAME).dtb
 	CONSOLE=ttyS3 ;;
 sk)
-	UBOUT=${UBOUT_SK:-$UB_SRC/out_sk}
-	DTB=k3-am625-sk-usb.dtb
+	UBOUT=${UBOUT_SK:-$UB_SRC/out_$(conf UBOOT_OUT)}
+	DTB=$(conf DTB_USB_NAME).dtb
 	CONSOLE=ttyS2 ;;
 *)
 	echo "BOOT_BOARD=$BOOT_BOARD: pb2 or sk" >&2; exit 2 ;;
