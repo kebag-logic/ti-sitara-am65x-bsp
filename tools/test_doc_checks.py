@@ -16,6 +16,7 @@ import tempfile
 import unittest
 
 import check_doc_links
+import check_doc_placeholders
 import check_doc_style
 from check_doc_links import anchors, check
 from check_doc_style import analyze
@@ -462,6 +463,72 @@ class CommandLine(unittest.TestCase):
                 status, output = run_main(module, self.root)
                 self.assertEqual(status, 1)
                 self.assertIn("docs/binary.md:1: not valid UTF-8", output)
+
+
+class PlaceholderChecks(unittest.TestCase):
+    """Findings of tools/check_doc_placeholders.py for a table in docs/README.md and one guide."""
+
+    TABLE = "# Docs\n\n## Placeholders\n\n| Placeholder | Stands for |\n|---|---|\n| `TARGET` | a host |\n\n## Next\n"
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        (self.root / "docs").mkdir()
+        (self.root / "docs" / "README.md").write_text(self.TABLE)
+
+    def run_guide(self, text):
+        (self.root / "docs" / "guide.md").write_text(text)
+        return run_main(check_doc_placeholders, self.root)
+
+    def test_listed_placeholder_and_literals_pass(self):
+        status, output = self.run_guide("```sh\nssh root@TARGET 'X=1 ./build.sh MYIR'\n./build.sh PB2\n```\n")
+        self.assertEqual(status, 0, output)
+
+    def test_unlisted_word_is_reported_with_its_line(self):
+        status, output = self.run_guide("# G\n\n```sh\nssh TARGET\nmake sd LOADERS=MY_DIR\n```\n")
+        self.assertEqual(status, 1)
+        self.assertIn("docs/guide.md:5: MY_DIR is not in the placeholders table", output)
+
+    def test_not_bare_words_pass(self):
+        status, output = self.run_guide("```bash\necho $HOME ${PATH} \"QUOTED\" {{FIELD}} TARGET  # COMMENT\n"
+                                        "VAR=1 ./x\n```\n")
+        self.assertEqual(status, 0, output)
+
+    def test_only_shell_blocks_are_read(self):
+        status, output = self.run_guide("```\nDIAGRAM BOX\n```\n\n```text\nLOG LINE\n```\n\n`TARGET`\n")
+        self.assertEqual(status, 0, output)
+
+    def test_unused_placeholder_is_reported(self):
+        status, output = self.run_guide("```sh\nls\n```\n")
+        self.assertEqual(status, 1)
+        self.assertIn("placeholder TARGET appears in no document's code", output)
+
+
+class PointerChecks(LinkFixture):
+    """A top-level README.<topic>.md is a pointer into docs/ (tools/check_doc_links.py)."""
+
+    def pointer(self, text):
+        path = self.root / "README.topic.md"
+        path.write_text(text)
+        return check(path, self.root)
+
+    def test_pointer_passes(self):
+        (self.root / "VERSION").write_text("1.0.0\n")
+        text = "# Topic\n\nSee the [current guide](docs/guide.md) and [version](VERSION).\n"
+        self.assertEqual(self.pointer(text), [])
+
+    def test_more_than_a_pointer_is_reported(self):
+        for text in ("# Topic\n\nSee the [guide](docs/guide.md).\n\nMore text.\n",
+                     "# Topic\n\nSee the [guide](docs/guide.md).\n\n- a list\n",
+                     "# Topic\n\nSee the [asset](asset%20(copy).png).\n",
+                     "# Topic\n\nNo link at all.\n"):
+            self.assertEqual(self.pointer(text), [(1, check_doc_links.POINTER_FINDING)], text)
+
+    def test_readme_and_nested_files_are_not_pointers(self):
+        (self.root / "README.md").write_text("# Repo\n\nOne.\n\nTwo.\n")
+        self.assertEqual(check(self.root / "README.md", self.root), [])
+        self.assertEqual(self.findings("# Index\n\nOne.\n\nTwo.\n"), [])
 
 
 if __name__ == "__main__":

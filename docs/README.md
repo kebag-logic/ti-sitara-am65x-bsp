@@ -84,6 +84,8 @@ Uppercase names in commands stand for values of your own setup; replace them bef
 | `NEWDIR` | a directory that does not exist yet, for test receipts |
 | `X.Y.Z` | the release version from the VERSION file |
 | `YOUR_KEY` | your RAUC signing key, a PEM file |
+| `LOADERS` | a directory holding the release's three pinned loaders, `tiboot3.bin`, `tispl.bin` and `u-boot.img` |
+| `PERSISTENT_DIR` | a directory on the board that survives a reboot, such as one under `/data` |
 
 ## Known gaps
 

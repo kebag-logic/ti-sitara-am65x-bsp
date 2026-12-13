@@ -6,6 +6,7 @@ Run these checks from the repository root with Python 3.10 or later. They need n
 python3 -m pip install --require-hashes -r tools/requirements.txt
 python3 tools/check_doc_links.py
 python3 tools/check_doc_style.py
+python3 tools/check_doc_placeholders.py
 python3 -m unittest discover -s tools -p 'test_doc_checks.py'
 ```
 
@@ -44,6 +45,7 @@ Out of scope, therefore:
 - Report rendered bracketed text followed at once by `(` or `[`. CommonMark shows such text literally, so an intended link was lost.
 - Report a setext heading written over several lines; its anchor is not computed. Write such a heading on one line.
 - Report a Markdown document that is not valid UTF-8.
+- Report a top-level `README.<topic>.md` that is more than a title and one paragraph linking into `docs/`, the one home of every guide.
 - Ignore external URLs. External availability needs separate verification.
 - Plain source paths and generated artifact names in code spans are documentation, not navigable links.
 
@@ -65,6 +67,14 @@ Paragraph boundaries are CommonMark's. For example:
 - Use one level-one title per document and subordinate section headings.
 - Preserve historical results and limitations. Flag uncertain or stale claims instead of treating them as current evidence.
 
+## Placeholders
+
+[`check_doc_placeholders.py`](../../tools/check_doc_placeholders.py) holds shell commands to the [placeholders table](../README.md#placeholders).
+
+- Each bare uppercase word in an `sh`, `bash`, `shell` or `console` code block is a listed placeholder, or a literal the script lists.
+- Not bare: `$NAME`, `${NAME}`, `NAME=`, `{{NAME}}`, quoted text and comments.
+- Each listed placeholder appears in some other document's code, so no row goes stale.
+
 ## Tests
 
 `tools/test_doc_checks.py` holds a regression test for each behaviour above.
@@ -73,6 +83,6 @@ It also covers each Markdown form that a review found hiding a link or words; fi
 
 ## CI
 
-CI must install `tools/requirements.txt` with `--require-hashes`, then run the three check commands above. Each check exits 1 when it prints a finding and 0 otherwise.
+CI must install `tools/requirements.txt` with `--require-hashes`, then run the four check commands above. Each check exits 1 when it prints a finding and 0 otherwise.
 
 Without markdown-it-py, each check prints the install command and exits 1.

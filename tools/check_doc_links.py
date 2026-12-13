@@ -16,6 +16,9 @@ image, every reference definition CommonMark keeps (the first of a repeated labe
 href/src attribute in raw HTML. A target must exist inside the repository; a fragment on a Markdown target must
 name one of its headings or HTML id/name anchors.
 
+A top-level README.<topic>.md must be a pointer: a title and one paragraph whose links lead into docs/ (or to
+VERSION), since docs/ is the one home of every guide; scripts and device trees still name these files.
+
 Also reported: rendered bracketed text followed at once by "(" or "[", a link CommonMark did not parse; a setext
 heading written over several lines, whose anchor is not computed; and a document that is not valid UTF-8.
 
@@ -41,6 +44,10 @@ LINK_SHAPED = re.compile(r"\[[^\0]*?\][(\[]")
 LINK_SHAPED_TEXT = "text looks like a link but is not rendered as one"
 # Finding for a setext heading written over several lines; its anchor is not computed (see headings()).
 MULTILINE_SETEXT = "setext heading spans several lines; write it on one line so its anchor can be checked"
+# A top-level README.<topic>.md, and the only blocks and link targets it may hold.
+POINTER = re.compile(r"README\..+\.md")
+POINTER_BLOCKS = {"heading_open", "heading_close", "paragraph_open", "paragraph_close", "inline"}
+POINTER_FINDING = "a top-level README.<topic>.md holds a title and one paragraph linking into docs/"
 
 
 def slug(title):
@@ -133,6 +140,16 @@ def local_target(target, source, root):
     return (source.parent / path).resolve()
 
 
+def pointer_problems(tokens, references):
+    """Findings for a top-level README.<topic>.md that is more than a pointer into docs/."""
+    paragraphs = sum(token.type == "paragraph_open" for token in tokens)
+    targets = [target for _, target, problem in link_sites(tokens, references) if not problem]
+    if (paragraphs != 1 or any(token.type not in POINTER_BLOCKS for token in tokens)
+            or not targets or any(not t.startswith("docs/") and t != "VERSION" for t in targets)):
+        return [(1, POINTER_FINDING)]
+    return []
+
+
 def check(path, root=ROOT):
     """Return a list of (line, reason) findings for the Markdown file at path; empty means every link resolves."""
     text = read_markdown(path)
@@ -140,6 +157,8 @@ def check(path, root=ROOT):
         return [(1, NOT_UTF8)]
     tokens, references = parse(text)
     failures = [(line, problem) for line, _, problem in headings(tokens) if problem]
+    if path.parent.resolve() == root.resolve() and POINTER.fullmatch(path.name):
+        failures += pointer_problems(tokens, references)
     for line, target, problem in link_sites(tokens, references):
         if problem:
             failures.append((line, problem))

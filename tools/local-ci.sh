@@ -38,6 +38,7 @@ as_root python3 tools/test_growrootfs.py
 python3 tools/test_doc_checks.py
 python3 tools/check_doc_links.py
 python3 tools/check_doc_style.py
+python3 tools/check_doc_placeholders.py
 python3 validation/pb2-tsn/test-linkpol-dt.py "$CI_OUTPUT_DIR/linkpol-dt"
 python3 validation/pb2-tsn/test-built-dtb.py "$CI_OUTPUT_DIR/built-dtb"
 sh validation/pb2-tsn/selftest.sh
