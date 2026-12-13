@@ -142,7 +142,7 @@ maap: probe the range held at a link loss again when the link returns
  	uint64_t mac;
  	uint64_t base;
  	uint64_t preferred;
-+	// IEEE 1722-2016 Table B.7
++	// IEEE 1722-2016 Table B.7 note a
 +	uint64_t held;
  	uint16_t count;
  	uint8_t interface;

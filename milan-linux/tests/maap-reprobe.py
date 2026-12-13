@@ -168,11 +168,11 @@ def main() -> int:
         mrp.stop = True
         wire.stop = True
         log.close()
-        for path in ("/dev/shm" + shm, ptp.path):
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
+        ptp.close()
+        try:
+            os.unlink("/dev/shm" + shm)
+        except OSError:
+            pass
     if g.failed:
         print(open(log_path).read()[-2000:], end="")
     print(f"maap-reprobe: {'FAIL (%d failed)' % g.failed if g.failed else 'PASS'}")

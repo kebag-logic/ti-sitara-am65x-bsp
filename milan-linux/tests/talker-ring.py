@@ -17,12 +17,13 @@ After each, graded:
   socket    the talker sends on the AF_XDP socket it had before (ss lists the same one): it opened none, and fell
             back to no packet socket (milan-dp's transport stays 1 copy or 2 zero copy)
   restart   each output's new run starts at sequence number 0 and skips none from there (IEEE 1722-2016 4.4.4.6);
-            its PDUs are told from any sent late by their presentation time, at most the PTO ahead of the arrival
+            its PDUs are told from any sent late by their presentation time, at most the PTO ahead of the arrival.
+            Arrivals are the kernel's receive times: a stall of this recorder delays no PDU
   errors    no send error from a second after the last output started again to the end of the capture
 
 What a port that is down leaves in the ring is not graded here: the kernel's copy mode, the only one a veth has,
 sends it when the port is up again. The board's driver drops it as the port opens (CPSW patch 0039); the count of
-PDUs sent late after the link step is printed.
+PDUs sent late, outside the PTO window of their arrival, is printed.
 
 usage (inside the namespace): talker-ring.py --dut veth0 --peer veth1 --build DIR --entity FILE --tmp DIR
 """
@@ -58,6 +59,7 @@ GAP_NS = 300_000_000                     # an output that stops is silent longer
 AHEAD_MAX_NS = tu.PTO_NS + 100_000_000   # a fresh PDU's presentation time is the PTO ahead of its sending, give
                                          # or take the host's scheduling
 WINNER = bytes.fromhex("020000000000")   # compare_MAC reverses the octets: wins against 02:00:00:00:00:01
+SO_TIMESTAMPNS = 35                      # asm-generic/socket.h, also SCM_TIMESTAMPNS: the receive time, CLOCK_REALTIME
 SEND_ERRORS = ("talker_send_errors", "talker1_send_errors", "talker2_send_errors", "talker3_send_errors",
                "crftx_send_errors")
 
@@ -72,27 +74,32 @@ def presented(pdu: bytes) -> int | None:
 
 
 def record(ifname: str, talker_mac: bytes, stop: threading.Event, out: list) -> None:
-    """Each AAF and CRF PDU from `talker_mac` until `stop`, as (monotonic arrival, stream ID, sequence number,
-    presentation time less the arrival on gPTP time, here CLOCK_TAI: no PHC on a veth). A link going down ends
-    no read: its one ENETDOWN is passed over."""
+    """Each AAF and CRF PDU from `talker_mac` until `stop`, as (arrival on CLOCK_REALTIME, stream ID, sequence
+    number, presentation time less the arrival on gPTP time, here CLOCK_TAI: no PHC on a veth). The arrival is
+    the kernel's receive time. A link going down ends no read: its one ENETDOWN is passed over."""
     s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(peer.ETH_P_ALL))
+    s.setsockopt(socket.SOL_SOCKET, SO_TIMESTAMPNS, 1)
     s.bind((ifname, peer.ETH_P_ALL))
     s.settimeout(0.05)
+    tai_offset = time.clock_gettime_ns(time.CLOCK_TAI) - time.time_ns()
     try:
         while not stop.is_set():
             try:
-                d = s.recv(2048)
+                d, cmsgs, _, _ = s.recvmsg(2048, socket.CMSG_SPACE(16))
             except socket.timeout:
                 continue
             except OSError as e:
                 if e.errno == errno.ENETDOWN:
                     continue
                 raise
-            tai, mono = time.clock_gettime_ns(time.CLOCK_TAI), time.monotonic_ns()
+            stamps = [c[2] for c in cmsgs if c[0] == socket.SOL_SOCKET and c[1] == SO_TIMESTAMPNS]
+            sec, nsec = struct.unpack("qq", stamps[0][:16]) if stamps else divmod(time.time_ns(), 10**9)
+            arrival = sec * 1_000_000_000 + nsec
             at = peer.avtp_at(d) if len(d) >= 34 and d[6:12] == talker_mac else None
             t = presented(d[at:]) if at is not None else None
             if t is not None:
-                out.append((mono, struct.unpack_from(">Q", d, at + 4)[0], d[at + 2], tu.since(t, tai)))
+                out.append((arrival, struct.unpack_from(">Q", d, at + 4)[0], d[at + 2],
+                            tu.since(t, arrival + tai_offset)))
     finally:
         s.close()
 
@@ -120,7 +127,7 @@ def restart(g, a, dut_mac: bytes, view, what: str, stop_outputs) -> None:
     rec.start()
     try:
         time.sleep(1.0)
-        since = time.monotonic_ns()
+        since = time.time_ns()
         stop_outputs()
         back = time.monotonic() + BACK_S
         while not streaming(view()) and time.monotonic() < back:
@@ -139,11 +146,11 @@ def restart(g, a, dut_mac: bytes, view, what: str, stop_outputs) -> None:
             f"sockets {sorted(sockets)} then {sorted(xdp_sockets())}, transport {current.get('talker_transport')}")
     fresh: dict = {}
     late: dict = {}
-    for mono, sid, seq, ahead in pdus:
-        if mono <= since:
+    for arrival, sid, seq, ahead in pdus:
+        if arrival <= since:
             continue
         if 0 < ahead <= AHEAD_MAX_NS:
-            fresh.setdefault(hex(sid), []).append((mono, seq))
+            fresh.setdefault(hex(sid), []).append((arrival, seq))
         else:
             late[hex(sid)] = late.get(hex(sid), 0) + 1
     # an output's new run: its PDUs after the silence between its stop and its start
