@@ -26,11 +26,7 @@ STAGE="$HERE/$STAGE_DIR"
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 # The release is exactly 7.1.0-tdm8 on every rebuild, with the commit's stamps.
 . "$HERE/res/kernel-build-stamps.sh"
-
-fetch() {
-	[ -f "$KSRC/Makefile" ] || git clone --depth 1 --branch "$KVER" \
-		https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git "$KSRC"
-}
+. "$HERE/scripts/lib/board-build.sh"
 
 # Copy the codec shim in and register it in Kconfig/Makefile. Idempotent, so it
 # survives a re-clone of ./linux and a kernel-version bump.
@@ -39,37 +35,15 @@ shim() { "$HERE/res/tdm8/apply-tdm8-kernel.sh" "$KSRC"; }
 config() {
 	# Reuse the board's running config, then add only what TDM8+UAC2 needs.
 	# Falls back to the snapshot in res/ when the board is not reachable.
-	if ssh -o BatchMode=yes "$BOARD" 'zcat /proc/config.gz' > "$KSRC/.config" 2>/dev/null \
-	   && [ -s "$KSRC/.config" ]; then
-		echo "config: pulled /proc/config.gz from $BOARD"
-	else
-		echo "config: $BOARD unreachable, using res/board-running.config" >&2
-		cp "$HERE/res/board-running.config" "$KSRC/.config"
-	fi
-	( cd "$KSRC" && ARCH=arm64 ./scripts/kconfig/merge_config.sh -m -O . \
-		.config "$HERE/res/kl-tdm8-uac2.config" )
-	M olddefconfig
-	# olddefconfig only rewrites .config; setlocalversion (and so
-	# `make kernelrelease`) reads include/config/auto.conf, which stays at the
-	# previous board's value until a build syncs it. Both TDM8 scripts share
-	# ./linux, so refresh it here or `stage`/`deploy` name things wrongly.
-	M syncconfig
-	echo "kernelrelease=$(M -s kernelrelease)"
-	for s in CONFIG_SND_SOC_KL_TDM8_DUMMY CONFIG_SND_SIMPLE_CARD \
-	         CONFIG_SND_SOC_DAVINCI_MCASP CONFIG_USB_F_UAC2 CONFIG_USB_CONFIGFS; do
-		grep -q "^$s=[ym]" "$KSRC/.config" || { echo "$s did not survive olddefconfig" >&2; exit 1; }
-	done
+	config_base "using res/board-running.config" cp "$HERE/res/board-running.config" "$KSRC/.config"
+	config_merge "$HERE/res/kl-tdm8-uac2.config"
+	config_sync
+	config_require '[ym]' 'did not survive olddefconfig' CONFIG_SND_SOC_KL_TDM8_DUMMY \
+		CONFIG_SND_SIMPLE_CARD CONFIG_SND_SOC_DAVINCI_MCASP CONFIG_USB_F_UAC2 CONFIG_USB_CONFIGFS
 }
 
 # Inject the TDM8 nodes into the vendor blob. Never edits the vendor DTB.
 dtb() { python3 "$HERE/res/tdm8/mk-tdm8-dtb.py" "$BASE_DTB" "$OUT_DTB"; }
-
-build() {
-	M -j"$JOBS" Image.gz modules
-	rm -rf "$STAGE"
-	M INSTALL_MOD_PATH="$STAGE" INSTALL_MOD_STRIP=1 modules_install
-	ls -l "$STAGE"/lib/modules/*/kernel/sound/soc/codecs/snd-soc-kl-tdm8-dummy.ko*
-}
 
 # Stage the boot artifacts into res/spare-sd/boot/ so the SD-image builders
 # (build-spare-sd.sh) pick up the TDM8 kernel + device tree. Non-destructive:
@@ -96,29 +70,19 @@ stage() {
 	[ -n "$append" ] || append="console=ttyS2,115200n8 earlycon=ns16550a,mmio32,0x02800000 root=/dev/mmcblk1p2 ro rootfstype=ext4 rootwait net.ifnames=0"
 
 	# everything from the first "label" onward, minus labels we own
-	existing=$(awk '/^label /{ keep = ($2 != "tdm8" && $2 != "notdm8") } keep' \
-		"$boot/extlinux/extlinux.conf" 2>/dev/null || true)
+	existing=$(extlinux_kept "$boot/extlinux/extlinux.conf" tdm8 notdm8)
 
 	{
 		echo "menu title MYIR AM62x microSD (TDM8 -> UAC2)"
 		echo "timeout 30"
 		echo "prompt 1"
 		echo "default tdm8"
-		echo "label tdm8"
-		echo "    menu label Linux $rel + TDM8 on McASP1/J11"
-		echo "    kernel /Image-$rel.gz"
-		echo "    fdtdir /"
-		echo "    fdt /ti/$DTB_NAME.dtb"
-		echo "    append $append"
+		extlinux_label "$rel" tdm8 "Linux $rel + TDM8 on McASP1/J11" "$DTB_NAME" "$append"
 		# same kernel, stock device tree: isolates a TDM8 DT problem from a
 		# kernel problem without reflashing
 		if [ -f "$boot/ti/$DTB_BASE_NAME.dtb" ]; then
-			echo "label notdm8"
-			echo "    menu label Linux $rel, stock device tree (TDM8 off)"
-			echo "    kernel /Image-$rel.gz"
-			echo "    fdtdir /"
-			echo "    fdt /ti/$DTB_BASE_NAME.dtb"
-			echo "    append $append"
+			extlinux_label "$rel" notdm8 "Linux $rel, stock device tree (TDM8 off)" \
+				"$DTB_BASE_NAME" "$append"
 		fi
 		[ -n "$existing" ] && echo "$existing"
 	} > "$boot/extlinux/extlinux.conf.new"
@@ -134,9 +98,7 @@ stage() {
 deploy() {
 	local rel; rel=$(M -s kernelrelease)
 	[ -f "$OUT_DTB" ] || { echo "run '$0 dtb' first" >&2; exit 1; }
-	tar -C "$STAGE/lib/modules" -czf /tmp/kmods-"$rel".tgz "$rel"
-	scp "$KSRC/arch/arm64/boot/Image.gz" "$BOARD":/tmp/Image-"$rel".gz
-	scp /tmp/kmods-"$rel".tgz "$BOARD":/tmp/
+	upload_kernel "$rel"
 	scp "$OUT_DTB" "$BOARD":/tmp/"$DTB_NAME".dtb
 	ssh "$BOARD" "rel='$rel' DTB='$DTB_NAME' DTB_BASE='$DTB_BASE_NAME' sh -s" <<'REMOTE'
 set -e
@@ -178,14 +140,14 @@ REMOTE
 }
 
 case "${1:-all}" in
-fetch)  fetch ;;
-shim)   fetch; shim ;;
-config) fetch; shim; config ;;
+fetch)  kernel_fetch ;;
+shim)   kernel_fetch; shim ;;
+config) kernel_fetch; shim; config ;;
 dtb)    dtb ;;
-build)  shim; build ;;
+build)  shim; kernel_build ;;
 stage)  stage ;;
 deploy) deploy ;;
-all)    fetch; shim; config; dtb; build; deploy ;;
-image)  fetch; shim; config; dtb; build; stage ;;
+all)    kernel_fetch; shim; config; dtb; kernel_build; deploy ;;
+image)  kernel_fetch; shim; config; dtb; kernel_build; stage ;;
 *) echo "Usage: $0 {fetch|shim|config|dtb|build|stage|deploy|all|image}"; exit 1 ;;
 esac
