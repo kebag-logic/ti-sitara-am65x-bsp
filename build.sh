@@ -3,8 +3,12 @@
 # Usage: build.sh [PB2|SK|MYIR]; another or absent argument selects MYIR.
 # Inputs: fetched source trees and ARM cross-compilers on PATH.
 # Outputs: bootloader binaries below each selected U-Boot output directory.
+# VERBOSE=1 traces every command.
 
-set -x
+set -euo pipefail
+if [ "${VERBOSE:-0}" = 1 ]; then
+	set -x
+fi
 # Most of the documentation is found here:
 # https://software-dl.ti.com/processor-sdk-linux/esd/AM62X/latest/exports/docs/linux/Foundational_Components/U-Boot/BG-Build-K3.html
 # https://docs.u-boot.org/en/stable/board/ti/k3.html
@@ -62,7 +66,7 @@ TEE_PATH=$OPTEE_PATH/out/arm-plat-k3/core/tee-raw.bin
 
 echo "Starting building/image creator"
 BUILD_BOARD=""
-case $1 in
+case ${1:-} in
 	'PB2')
 		DEFAULT_OUT_FOLDER="bp2"
 		UBOOT_SRC=$UBOOT_DIR_PB
@@ -121,10 +125,8 @@ UB_A53_PATH=${UBOOT_SRC}/out_${DEFAULT_OUT_FOLDER}/a53
 
 echo "Going to build the ${DEFAULT_OUT_FOLDER}"
 
-# Every tree must be a real checkout before anything runs: this script has no
-# `set -e`, so a missing tree made a `cd` fail and the next make ran in
-# whatever directory was left - U-Boot's A53 command inside optee_os, writing
-# OP-TEE objects into out_*/a53 with the 64-bit compiler on 32-bit code.
+# Every tree must be a real checkout before anything runs, so a missing one is
+# named here rather than by the first make that fails in it.
 nosrc=""
 for d in "$TFA_PATH" "$UBOOT_SRC" "$OPTEE_PATH"; do
 	[ -f "$d/Makefile" ] || nosrc="$nosrc $d"
@@ -145,7 +147,7 @@ if [ "$BUILD_BOARD" = SK ]; then
 	for p in "$UBOOT_SRC=$UBOOT_PB_REV" "$TFA_PATH=$TFA_REV" \
 	         "$OPTEE_PATH=$OPTEE_REV" "$LNX_FW_PATH=$TI_FW_REV"; do
 		d=${p%=*}
-		have=$(git -C "$d" rev-parse HEAD 2>/dev/null)
+		have=$(git -C "$d" rev-parse HEAD 2>/dev/null || true)
 		[ "$have" = "${p##*=}" ] || off="$off
   $d is at ${have:-no commit}, the pin is ${p##*=}"
 	done
@@ -203,7 +205,7 @@ fi
 
 # PocketBeagle 2 only. All three are no-ops on any other tree, but run them
 # just for PB2 so a MYIR/SK build cannot be surprised by them.
-if [ "$1" = "PB2" ]; then
+if [ "${1:-}" = "PB2" ]; then
 	# The A53 SPL's console pinmux group has no bootph-*, so fdtgrep drops it
 	# and the SPL prints into an unmuxed UART: boot goes silent right after
 	# "Entry point address = 0x80080000".
@@ -241,7 +243,7 @@ make ARCH=arm CROSS_COMPILE=$CC32 O=${UB_R5_PATH} BINMAN_INDIRS=${LNX_FW_PATH} -
 
 
 cd "$OPTEE_PATH" || exit 1
-make CROSS_COMPILE=$CC32 CROSS_COMPILE64=$CC64 CFG_ARM64_core=y $OPTEE_EXTRA_ARGS \
+make CROSS_COMPILE=$CC32 CROSS_COMPILE64=$CC64 CFG_ARM64_core=y ${OPTEE_EXTRA_ARGS:-} \
 	      PLATFORM=$OPTEE_PLATFORM -j$(nproc)
 #
 ##build A53 uboot
@@ -259,10 +261,8 @@ fi
 ##mkimage -A arm64 -O linux -T kernel -C none -a 0x80008000 -e 0x80008000 -n "Linux kernel" -d linux/arch/arm/boot/Image uImage
 #mkimage -r -f fitImage.its fitimage #-k $UBOOT_PATH/arch/arm/mach-k3/keys -K $UBOOT_PATH/build/$ARMV8/dts/dt.dtb fitImage
 
-# This script has no `set -e`, and a binman failure does not stop the make it
-# runs under - so a run that produced no bootloader at all still reaches here.
-# That is exactly how an "OK" build ends up with an empty output directory.
-# Check the artifacts before claiming success.
+# binman runs with missing blobs allowed, so a make that succeeds can still
+# leave out an image: check the artifacts before claiming success.
 missing=""
 ls ${UB_R5_PATH}/tiboot3*.bin >/dev/null 2>&1 || missing="$missing tiboot3*.bin"
 [ -s "${UB_A53_PATH}/tispl.bin" ]   || missing="$missing tispl.bin"
@@ -271,8 +271,7 @@ if [ -n "$missing" ]; then
 	set +x
 	echo "" >&2
 	echo "build.sh: BUILD INCOMPLETE for ${DEFAULT_OUT_FOLDER} - missing:$missing" >&2
-	echo "  Search the output above for 'Error' - binman and make sub-builds" >&2
-	echo "  fail without aborting this script." >&2
+	echo "  Search the output above for binman's 'missing' warnings." >&2
 	exit 1
 fi
 set +x
