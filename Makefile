@@ -1,79 +1,100 @@
-# Entry points over the build scripts. Each target runs the commands the docs
-# give (docs/build/reproducible-build.md, docs/integrator/image-build.md), so
-# the scripts stay the source of truth. Targets do not depend on each other:
-# run them in the order `make help` lists.
+# One target per build step. The release build is `make kernel rootfs bundle
+# sd`, the recipe docs/build/reproducible-build.md cites; tools/test_makefile.py
+# holds each target to its command lines.
 #
-# Make passes a variable set on its command line to the scripts too, so this
-# file names none that a script reads otherwise (BOARD, VERSION, OUT).
+# The scripts read their variables (BOARD, RAUC_KEY, KVER, ...) from the
+# environment; one given on make's command line gets there too.
 
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: MIT
 
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
+.NOTPARALLEL:
+# Command-line variables reach the scripts' environment but not the makes the
+# scripts start: U-Boot's BOARD and the kernel's VERSION are their own.
+MAKEOVERRIDES :=
 
 BR_SRC ?= $(abspath ../buildroot)
 BR_OUT ?= $(abspath ../buildroot-pb2)
 BR_HOST ?= $(BR_OUT)/host
 PATCHED_KERNEL ?= $(abspath linux)
 IMAGES ?= $(abspath images)
-BSP_VERSION = $(shell python3 tools/version.py version)
-RAUCB = $(IMAGES)/bosphorus-$(BSP_VERSION).raucb
+BSP_VERSION := $(shell python3 tools/version.py version)
+RAUCB := $(IMAGES)/bosphorus-$(BSP_VERSION).raucb
+SD_WORK := $(IMAGES)/work-$(BSP_VERSION)
 
-.PHONY: help build-pb2 build-sk build-myir rootfs bundle sd sd-sk check
+.PHONY: help kernel kernel-myir loaders-pb2 loaders-sk loaders-myir \
+	build-pb2 build-sk build-myir rootfs bundle sd sd-sk check
 
 help:
-	@echo 'make build-pb2   loaders (./build.sh PB2), then the one kernel and the'
-	@echo '                 device trees of the PocketBeagle 2 and the SK'
-	@echo 'make build-sk    loaders (./build.sh SK), then the same kernel and trees'
-	@echo 'make build-myir  loaders (./build.sh MYIR), then the MYIR kernel and tree'
-	@echo 'make rootfs      the root file system and its host tools, after the kernel'
-	@echo 'make bundle      the signed RAUC bundle, IMAGES/bosphorus-VERSION.raucb'
-	@echo 'make sd LOADERS=DIR     the PocketBeagle 2 factory card, from the bundle'
-	@echo 'make sd-sk LOADERS=DIR  the SK factory card, from the bundle'
-	@echo '                 DIR holds the pinned loaders (res/sdcard/*-loaders.sha256)'
-	@echo 'make check       the host checks, tools/local-ci.sh'
-	@echo 'Variables: BR_SRC BR_OUT BR_HOST IMAGES LOADERS PATCHED_KERNEL.'
-	@echo 'The scripts read their own: docs/build/config-map.md.'
+	@echo 'The release images, in this order (docs/build/reproducible-build.md):'
+	@echo '  make kernel            the kernel and device trees of the PocketBeagle 2 and the SK'
+	@echo '  make rootfs            the root file system and its host tools (BR2_JLEVEL=N)'
+	@echo '  make bundle            the signed bundle IMAGES/bosphorus-VERSION.raucb (RAUC_KEY=)'
+	@echo '  make sd LOADERS=DIR    the PocketBeagle 2 factory card, from the bundle'
+	@echo '  make sd-sk LOADERS=DIR the SK factory card, from the bundle'
+	@echo '    DIR holds the pinned loaders (res/sdcard/*-loaders.sha256)'
+	@echo 'The loaders, ./build.sh BOARD (the cards take the pinned ones):'
+	@echo '  make loaders-pb2, loaders-sk, loaders-myir'
+	@echo '  make build-pb2, build-sk, build-myir: the loaders, then the kernel'
+	@echo 'make kernel-myir  the MYIR kernel and tree, outside the image chain:'
+	@echo '                  it reconfigures ./linux, so run make kernel after it'
+	@echo 'make check        the host checks, tools/local-ci.sh, on the kernel'
+	@echo '                  make kernel patched, or PATCHED_KERNEL=DIR'
+	@echo 'kernel and kernel-myir set BOARD=offline.invalid unless BOARD is given:'
+	@echo 'a BOARD that answers ssh gives its own kernel configuration.'
+	@echo 'Variables: BR_SRC BR_OUT BR_HOST IMAGES LOADERS PATCHED_KERNEL;'
+	@echo 'the scripts read their own: docs/build/config-map.md.'
 
-build-pb2:
+define kernel_steps
+BOARD=$${BOARD:-offline.invalid} ./$(1) config
+./$(1) dtb
+./$(1) build
+endef
+
+kernel:
+	$(call kernel_steps,build-tdm8-uac2-pb2.sh)
+
+kernel-myir:
+	$(call kernel_steps,build-tdm8-uac2.sh)
+
+loaders-pb2:
 	./build.sh PB2
-	./build-tdm8-uac2-pb2.sh config
-	./build-tdm8-uac2-pb2.sh dtb
-	./build-tdm8-uac2-pb2.sh build
 
-build-sk:
+loaders-sk:
 	./build.sh SK
-	./build-tdm8-uac2-sk.sh config
-	./build-tdm8-uac2-sk.sh dtb
-	./build-tdm8-uac2-sk.sh build
 
-build-myir:
+loaders-myir:
 	./build.sh MYIR
-	./build-tdm8-uac2.sh config
-	./build-tdm8-uac2.sh dtb
-	./build-tdm8-uac2.sh build
+
+build-pb2: loaders-pb2 kernel
+build-sk: loaders-sk kernel
+build-myir: loaders-myir kernel-myir
 
 rootfs:
 	$(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/br2-external bb_pocketbeagle2_avb_defconfig
-	$(MAKE) -C $(BR_SRC) O=$(BR_OUT)
+	$(MAKE) -C $(BR_SRC) O=$(BR_OUT) $(if $(BR2_JLEVEL),BR2_JLEVEL=$(BR2_JLEVEL))
 	$(MAKE) -C $(BR_SRC) O=$(BR_OUT) host-rauc host-squashfs host-genimage host-dosfstools host-mtools
 
 bundle:
-	BR_HOST=$(BR_HOST) ./build-tdm8-uac2-pb2.sh bundle $(RAUCB)
+	BR_HOST=$(BR_HOST) ROOTTAR=$(BR_OUT)/images/rootfs.tar.gz ./build-tdm8-uac2-pb2.sh bundle $(RAUCB)
 
+# The work folders are cleared first, so a stopped run can be run again; the
+# card itself is never overwritten.
 sd:
 	@test -n "$(LOADERS)" || { echo 'usage: make sd LOADERS=DIR' >&2; exit 1; }
-	$(BR_HOST)/bin/unsquashfs -d $(IMAGES)/x $(RAUCB)
-	BR_HOST=$(BR_HOST) ./build-tdm8-uac2-pb2.sh bootdir $(LOADERS) $(IMAGES)/boot
+	rm -rf $(SD_WORK)
+	$(BR_HOST)/bin/unsquashfs -d $(SD_WORK)/raucb $(RAUCB)
+	BR_HOST=$(BR_HOST) ./build-tdm8-uac2-pb2.sh bootdir $(LOADERS) $(SD_WORK)/boot
 	fakeroot python3 res/sdcard/build-sdcard.py --genimage $(BR_HOST)/bin/genimage \
-		--rootfs-tar $(IMAGES)/x/rootfs.tar.gz --boot-dir $(IMAGES)/boot \
-		--work-dir $(IMAGES)/w --output-dir $(IMAGES)/sd
+		--rootfs-tar $(SD_WORK)/raucb/rootfs.tar.gz --boot-dir $(SD_WORK)/boot \
+		--work-dir $(SD_WORK)/card --output-dir $(IMAGES)/sd
 	xz -T8 -2 -k $(IMAGES)/sd/sdcard-$(BSP_VERSION).img
 
 sd-sk:
 	@test -n "$(LOADERS)" || { echo 'usage: make sd-sk LOADERS=DIR' >&2; exit 1; }
-	BR_SRC=$(BR_SRC) BR_OUT=$(BR_OUT) ./build-tdm8-uac2-sk.sh sdcard $(RAUCB) $(LOADERS) $(IMAGES)/sk
+	./build-tdm8-uac2-sk.sh sdcard $(RAUCB) $(LOADERS) $(IMAGES)/sk
 
 check:
 	PATCHED_KERNEL=$(PATCHED_KERNEL) tools/local-ci.sh
