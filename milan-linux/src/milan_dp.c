@@ -129,6 +129,7 @@ int main(int argc, char **argv)
 	for (unsigned k = 0; k < s.n_output_ports && k < MILAN_DP_MAX_PORTS; ++k) {
 		const struct milan_dp_out_map *m = &s.output_maps[k];
 		print_map("output_map", k, m->count, m->rows, MILAN_DP_OUT_MAP_ROWS);
+		printf("output_clusters%u=%u\n", k, m->clusters);
 	}
 
 	// milan-mediad's block, when it runs

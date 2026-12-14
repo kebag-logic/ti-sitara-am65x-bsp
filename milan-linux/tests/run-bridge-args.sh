@@ -79,6 +79,18 @@ check "ENTITY serial_number: the USB serial, $serial" " [-S] [$serial] " "$line"
 # the file tdm8-uac2.sh names the USB channels from: per model, as the journal
 model=$(sed -n 's/^entity_model_id=0[xX]//p' "$HERE/../config/entity.conf" | tr a-f A-F | sed 's/^0*//')
 check "cluster names for the USB gadget: per model, $model" " [-C] [/var/lib/milan/cluster-names-$model] " "$line"
+check "journal: AVB_JOURNAL as it is" " [-N] [$TMP/journal.bin] " "$line"
+
+# a provisioned board's fixed journal-soc-<id>.bin: each model its own file beside it
+for name in journal-soc-0a1b2c3d4e5f.bin "journal-soc-0a1b2c3d4e5f-$model.bin"; do
+	: > "$TMP/log"
+	sed -i "/^AVB_JOURNAL=/s|=.*|=$TMP/$name|" "$TMP/avb.env"
+	bridge start
+	bridge stop
+	check "provisioned journal $name: the model's own" " [-N] [$TMP/journal-soc-0a1b2c3d4e5f-$model.bin] " \
+		"$(grep '^milan-ctrld ' "$TMP/log")"
+done
+sed -i "/^AVB_JOURNAL=/s|=.*|=$TMP/journal.bin|" "$TMP/avb.env"
 
 # without a version file, or a serial, milan-ctrld keeps the generated image's
 : > "$TMP/log"

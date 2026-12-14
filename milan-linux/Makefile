@@ -188,6 +188,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	$(O)/test_listener_rx
 	tests/run-netns.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-aecp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
+	tests/run-netns-import-fail.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-entity-strings.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-srp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-srp-unbound.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
@@ -216,6 +217,8 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	tests/run-netns-clock.sh $(O)
 	tests/run-netns-loop.sh $(O)
 	tests/run-netns-usb-loopback.sh $(O)
+	tests/run-netns-loopback-map.sh $(O) pb2
+	tests/run-netns-loopback-map.sh $(O) pb2-mic
 	tests/run-netns-roundtrip.sh $(O)
 	tests/run-netns-aecp-storm.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-aecp-mrp-storm.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
@@ -255,12 +258,16 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 # and its microphone mapped into a stream, a crystal fast and slow
 # (run-netns-jack-in.sh). Their drift is timed against the host clock, so check
 # runs them last, from the end of its recipe, with no other test beside them.
+# The USB loopback's clusters mapped onto a stream on this model too, with and
+# without the microphone: they stay the port's last two (run-netns-loopback-map.sh).
 .PHONY: check-sk-jack
 check-sk-jack:
 	$(MAKE) CFG=config/sk-am62b O=$(O)/sk all
 	tests/run-netns-jack.sh $(O)/sk
 	JPPM=150 tests/run-netns-jack-in.sh $(O)/sk
 	JPPM=-150 tests/run-netns-jack-in.sh $(O)/sk
+	tests/run-netns-loopback-map.sh $(O)/sk sk
+	tests/run-netns-loopback-map.sh $(O)/sk sk-mic
 
 # the ALSA glue (alsa_port.h) on alsa-lib's null PCM, its xruns and suspends
 # injected; and no ALSA call outside it
@@ -289,6 +296,7 @@ $(O)/test_jack_in: tests/test_jack_in.c src/jack_in.c src/jack_in.h src/asrc.c s
 check: check-loopback
 check-loopback: $(O)/test_loopback
 	$(O)/test_loopback
+	python3 tests/loopback_map.py --selftest
 $(O)/test_loopback: tests/test_loopback.c src/loopback.c src/loopback.h src/playout.c src/playout.h src/talker.h
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_loopback.c src/loopback.c src/playout.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
@@ -439,8 +447,12 @@ $(O)/journal-removed/nvm_shape_gen.h: config/nvm_shape_gen.h
 $(O)/journal_driver_removed: tests/journal_driver.c src/model_update.c src/binding_log.c src/crc32.c $(NVM)/nvm_klj2.c src/model_update.h src/binding_log.h $(GEN) $(O)/journal-removed/nvm_shape_gen.h
 	$(CC) -I$(O)/journal-removed $(OWN_CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^) -lpthread
 
+# the 32-channel predecessors carried into each board's model (tests/journal_32.py)
 check-journal: $(O)/journal_driver $(O)/journal_driver_removed
 	python3 tests/journal_migration.py $(O)/journal_driver $(O)/journal_driver_removed
+	python3 tests/journal_32.py $(O)/journal_driver config
+	$(MAKE) CFG=config/sk-am62b O=$(O)/sk $(O)/sk/journal_driver
+	python3 tests/journal_32.py $(O)/sk/journal_driver config/sk-am62b
 	python3 tests/journal_init.py
 
 .PHONY: check-journal
