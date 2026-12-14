@@ -20,6 +20,7 @@ BR_SRC ?= $(abspath ../buildroot)
 BR_OUT ?= $(abspath ../buildroot-pb2)
 BR_HOST ?= $(BR_OUT)/host
 PATCHED_KERNEL ?= $(abspath linux)
+FLEXPTP_TREE ?= $(abspath ../flexptp)
 IMAGES ?= $(abspath images)
 BSP_VERSION := $(shell python3 tools/version.py version)
 RAUCB := $(IMAGES)/bosphorus-$(BSP_VERSION).raucb
@@ -46,10 +47,11 @@ help:
 	@echo '                  it reconfigures ./linux, so run make kernel after it;'
 	@echo '                  the tree needs the vendor tree MYIR ships (BASE_DTB)'
 	@echo 'make check        the host checks, tools/local-ci.sh, on the kernel'
-	@echo '                  make kernel patched, or PATCHED_KERNEL=DIR'
+	@echo '                  make kernel patched, or PATCHED_KERNEL=DIR,'
+	@echo '                  and a flexPTP fork clone, FLEXPTP_TREE=DIR'
 	@echo 'kernel and kernel-myir set BOARD=offline.invalid unless BOARD is given:'
 	@echo 'a BOARD that answers ssh gives its own kernel configuration.'
-	@echo 'Variables: BR_SRC BR_OUT BR_HOST IMAGES LOADERS SK_LOADERS PATCHED_KERNEL;'
+	@echo 'Variables: BR_SRC BR_OUT BR_HOST IMAGES LOADERS SK_LOADERS PATCHED_KERNEL FLEXPTP_TREE;'
 	@echo 'the scripts read their own: docs/build/config-map.md.'
 
 define kernel_steps
@@ -114,4 +116,4 @@ release:
 	$(MAKE) receipt LOADERS="$(strip $(LOADERS) $(SK_LOADERS))"
 
 check:
-	PATCHED_KERNEL=$(PATCHED_KERNEL) tools/local-ci.sh
+	PATCHED_KERNEL=$(PATCHED_KERNEL) FLEXPTP_TREE=$(FLEXPTP_TREE) tools/local-ci.sh

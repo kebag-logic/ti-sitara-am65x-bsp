@@ -20,7 +20,7 @@ See [Versioning](../versioning.md) and [Buildroot external tree](../build/buildr
 
 | Package | Installs | Pinned by |
 |---|---|---|
-| [`flexptp-gptp`](../../br2-external/package/flexptp-gptp/flexptp-gptp.mk) | `flexptpd`, `flexptpd-status` | [`flexptp.pin`](../../br2-external/package/flexptp-gptp/flexptp.pin), no local patches |
+| [`flexptp-gptp`](../../br2-external/package/flexptp-gptp/flexptp-gptp.mk) | `flexptpd`, `flexptpd-status` | [`flexptp.pin`](../../br2-external/package/flexptp-gptp/flexptp.pin), and the [patches](#flexptp-patches) beside it |
 | [`milan-bridge`](../../br2-external/package/milan-bridge/milan-bridge.mk) | `milan-ctrld`, `milan-mediad`, `milan-dp`, `milan-bridge.sh` | [`milan-fpga.pin`](../../milan-linux/milan-fpga.pin) |
 | [`milan-fpga-src`](../../br2-external/package/milan-fpga-src/milan-fpga-src.mk) | milan-fpga sources, tsn-c-stack, lwSRP | [`milan-fpga.pin`](../../milan-linux/milan-fpga.pin), sha256 checked |
 | [`milan-obs`](../../milan-obs/README.md) | PRU and M4F observer, off by default | this repository |
@@ -38,7 +38,16 @@ See the [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig) f
 | Moving the pin is a reviewed change | [`flexptp.pin`](../../br2-external/package/flexptp-gptp/flexptp.pin) comment |
 | Rerun the fork's conformance suite at the new pin | [`flexptp.pin`](../../br2-external/package/flexptp-gptp/flexptp.pin), [suite README](https://github.com/kebag-logic/flexPTP/blob/a5abe9d953ce4e17b974e1460eadcf5ea7ce7fe5/tests/conformance/README.md) |
 | A local tree: `FLEXPTP_GPTP_OVERRIDE_SRCDIR` in `local.mk` | [`flexptp-gptp.mk`](../../br2-external/package/flexptp-gptp/flexptp-gptp.mk) |
-| The pin is the fork's gptp head; no local patches | [`flexptp-gptp.mk`](../../br2-external/package/flexptp-gptp/flexptp-gptp.mk) |
+| Buildroot applies the package's patches on the pin, in name order; an override tree gets none | [`flexptp-gptp/`](../../br2-external/package/flexptp-gptp) |
+
+## flexPTP patches
+
+The numbers continue the series the fork took in when the pin moved to its gptp head (0001 to 0032).
+
+| Patch | What it changes |
+|---|---|
+| `0033-servo-skew-variance` | the Kalman servo's skew process variance is 1E-11, not 1E-12, so the servo follows the PHC's frequency as board power changes it. Four loaded cores moved it 135 to 195 ppb in 10 s; the time error peaked at 94 to 119 ns, past the 100 ns lock limit. Replayed, those five onsets peak at 51 to 66 ns and stay locked. [`test_flexptp.py`](../../tools/test_flexptp.py) checks it |
+| `0034-servo-variance-commands` | `ptp servo st`, `sg` and `stm` compare their argument with `default`; they appended to it, so any argument aborted flexptpd, also from its configuration file. `stm default` restores the start value. The fork's `tests/linux/test_servo_cli.c` checks it |
 
 ## Kernel patches
 
