@@ -80,7 +80,7 @@ class DryRunTests(unittest.TestCase):
             f'--work-dir {work}/card --output-dir {self.img}/sd',
             f'xz -T8 -2 -k {self.img}/sd/sdcard-{VERSION}.img'])
         self.assertEqual(self.lines('sd-sk', 'LOADERS=/L')[1:], [
-            f'./build-tdm8-uac2-sk.sh sdcard {raucb} /L {self.img}/sk'])
+            f'BR_HOST={host} ./build-tdm8-uac2-sk.sh sdcard {raucb} /L {self.img}/sk'])
         for target in ('sd', 'sd-sk'):
             run = subprocess.run(['make', '-s', target], cwd=ROOT, capture_output=True, text=True)
             self.assertNotEqual(run.returncode, 0)
@@ -88,7 +88,7 @@ class DryRunTests(unittest.TestCase):
 
     def test_receipt(self):
         base = (f'python3 tools/build-receipt.py --version "{VERSION}" --images {self.img} '
-                f'--br-src {self.br} --br-host {self.out}/host --loaders')
+                f'--kernel {ROOT}/linux --br-src {self.br} --br-host {self.out}/host --loaders')
         self.assertEqual(self.lines('receipt'), [base])
         self.assertEqual(self.lines('receipt', 'LOADERS=/L /M'), [f'{base} /L /M'])
 
@@ -108,6 +108,19 @@ class DryRunTests(unittest.TestCase):
     def test_check(self):
         self.assertEqual(self.lines('check', 'PATCHED_KERNEL=/K', 'FLEXPTP_TREE=/F'),
                          ['PATCHED_KERNEL=/K FLEXPTP_TREE=/F tools/local-ci.sh'])
+
+    def test_bridge_kernel_selection(self):
+        for kernel, extra in [(ROOT / 'linux-embedded-bridge', []), ('/K', ['PATCHED_KERNEL=/K'])]:
+            self.assertIn(f'PATCHED_KERNEL={kernel} ', make('-n', 'check', 'EMBEDDED_BRIDGE=1', *extra))
+            self.assertIn(f'--kernel {kernel} ', make('-n', 'receipt', 'EMBEDDED_BRIDGE=1', *extra))
+
+    def test_bridge_packaging_refused(self):
+        for target in ('bundle', 'sd', 'sd-sk', 'release'):
+            with self.subTest(target=target):
+                result = subprocess.run(['make', '-n', target, 'EMBEDDED_BRIDGE=1', f'BR_SRC={self.br}'],
+                                        cwd=ROOT, text=True, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('release images require EMBEDDED_BRIDGE=0', result.stderr)
 
 
 class EnvironmentTests(unittest.TestCase):

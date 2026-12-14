@@ -79,9 +79,9 @@ SK_DTB_USB_NAME=$(sh "$HERE/tools/board-conf.sh" sk DTB_USB_NAME)
 # All writable paths follow the variant, including in separate phase invocations.
 . "$HERE/scripts/lib/embedded-bridge.sh"
 bridge_paths "$HERE"
-ROOTFS_BUILD=$HERE/../buildroot-pb2
+KSRC=$KERNEL_TREE
+bridge_check_phase "${1:-all}"
 if bridge_enabled; then
-	ROOTFS_BUILD=$BUILD_ROOT/buildroot
 	BR_HOST=${BR_HOST:-$ROOTFS_BUILD/host}
 fi
 SK_OUTDIR="$BUILD_ROOT/$(sh "$HERE/tools/board-conf.sh" sk DTB_DIR)"

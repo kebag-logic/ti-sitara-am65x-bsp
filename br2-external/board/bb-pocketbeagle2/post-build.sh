@@ -90,7 +90,7 @@ fi
 
 . "$BSP/scripts/lib/embedded-bridge.sh"
 bridge_paths "$BSP"
-export KSRC
+export KSRC="$KERNEL_TREE"
 STAGE_DIR=$(sh "$BSP/tools/board-conf.sh" pb2 STAGE_DIR)
 sh "$HERE/../common/install-kernel-modules.sh" "$TARGET_DIR" "$BUILD_ROOT/$STAGE_DIR/lib/modules"
 

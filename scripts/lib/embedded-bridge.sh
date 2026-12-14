@@ -22,11 +22,23 @@ bridge_enabled() {
 # $1 is the BSP root. An explicit KSRC also gets a private sibling tree.
 bridge_paths() {
 	BUILD_ROOT=$1
-	KSRC=${KSRC:-$1/linux}
+	KERNEL_TREE=${KSRC:-$1/linux}
+	ROOTFS_BUILD=$1/../buildroot-pb2
 	if bridge_enabled; then
 		BUILD_ROOT=$1/.embedded-bridge
-		KSRC=${KSRC%/}-embedded-bridge
+		KERNEL_TREE=${KERNEL_TREE%/}-embedded-bridge
+		ROOTFS_BUILD=$BUILD_ROOT/buildroot
 	fi
+}
+
+# The experimental kernel and rootfs have no field-installable identity.
+bridge_check_phase() {
+	bridge_enabled || return 0
+	case "$1" in
+	bundle|bootbundle|abcard|sdimage|sdcard|card)
+		echo "$1: release images require EMBEDDED_BRIDGE=0" >&2
+		exit 1 ;;
+	esac
 }
 
 # bridge_dts: the SK's bridge tree into the kernel source, after the SK's own.
