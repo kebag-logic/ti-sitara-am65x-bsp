@@ -188,6 +188,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	$(O)/test_listener_rx
 	tests/run-netns.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-aecp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
+	tests/run-netns-import-fail.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-entity-strings.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-srp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-srp-unbound.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf

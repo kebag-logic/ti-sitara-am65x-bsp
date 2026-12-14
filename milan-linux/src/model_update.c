@@ -359,13 +359,17 @@ static int migrate(const char *journal, const char *from, const struct predecess
 	if (rc == -ENOENT) { rc = 0; goto done; }
 	if (rc != 0) goto done;
 	bool a = source_valid(image,src), b = source_valid(image+NVM_SLOT_BYTES,src);
-	if (!a && !b) {
+	// A predecessor that ran but was never edited saved no container: both
+	// slots erased. That is an empty saved state, not a damaged one: its
+	// records are all absent, and its binding log alone may hold bindings.
+	const bool blank = !a && !b && nvm_all_erased(image,NVM_JOURNAL_SIZE);
+	if (!a && !b && !blank) {
 		report(t,"saved state: predecessor %s has no valid container for this entity",from);
 		rc = -EINVAL;
 		goto done;
 	}
 	const uint8_t *chosen = image;
-	if (!a || (b && (int32_t)(nvm_klj2_seq(image+NVM_SLOT_BYTES)-nvm_klj2_seq(image)) > 0))
+	if (!blank && (!a || (b && (int32_t)(nvm_klj2_seq(image+NVM_SLOT_BYTES)-nvm_klj2_seq(image)) > 0)))
 		chosen += NVM_SLOT_BYTES;
 
 	char logpath[PATH_BYTES];
@@ -557,6 +561,43 @@ static int unknown_predecessor(const char *parent, uint64_t model, const struct 
 	return rc;
 }
 
+// The model a predecessor journal's containers carry: either slot's header
+// for this entity, or 0 (none, an erased file included)
+static uint64_t journal_model(const char *path)
+{
+	int fd = open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
+	if (fd < 0) return 0;
+	uint64_t found = 0;
+	for (unsigned slot=0; slot<2 && found == 0; ++slot) {
+		uint8_t header[NVM_KLJ_HDR];
+		if (pread(fd,header,sizeof header,(off_t)slot*NVM_SLOT_BYTES) == (ssize_t)sizeof header &&
+		    nvm_rd32le(header) == NVM_KLJ3_MAGIC && le64(header+20) == NVM_ENTITY_ID) found = le64(header+28);
+	}
+	close(fd);
+	return found;
+}
+
+// A provisioned board's journal has a fixed name, journal-soc-<id>.bin
+// (bridge-provision.sh), which milan-bridge.sh gives each model its own copy
+// of: journal-soc-<id>-<model>.bin. Its predecessor is then the fixed name
+// itself, whatever model wrote it: the file's own header says which. legacy
+// gets that path, or "" when the journal's name is not of that form.
+static int legacy_journal(const char *journal, uint64_t model, char *legacy, size_t size)
+{
+	legacy[0] = '\0';
+	char suffix[32];
+	snprintf(suffix,sizeof suffix,"-%" PRIX64 ".bin",model);
+	const char *base = strrchr(journal,'/');
+	base = base != NULL ? base+1 : journal;
+	size_t n = strlen(base), k = strlen(suffix);
+	if (strncmp(base,"journal-soc-",12) != 0 || n <= 12+k || strcmp(base+n-k,suffix) != 0) return 0;
+	size_t keep = strlen(journal)-k;
+	if (keep+4 >= size) return -ENAMETOOLONG;
+	memcpy(legacy,journal,keep);
+	strcpy(legacy+keep,".bin");
+	return 0;
+}
+
 int model_update_import(const char *journal, uint64_t model, const struct model_update_target *t)
 {
 	if (journal == NULL || model == MODEL_UPDATE_FROM) return 0;
@@ -582,6 +623,27 @@ if (snprintf(logpath,sizeof logpath,"%s.bindings",journal) >= (int)sizeof logpat
 	else if (rc == 0 && errno != ENOENT) rc=-errno;
 	// predecessors[] is in chronological order, newest first, not a numeric
 	// comparison of model IDs. A new shape adds its own frozen schema there.
+	char legacy[PATH_BYTES];
+	if (rc == 0) rc=legacy_journal(journal,model,legacy,sizeof legacy);
+	if (rc == 0 && legacy[0] != '\0' && lstat(legacy,&st) == 0) {
+		// the fixed name's model: its header's, or for an erased file (never
+		// edited) this board's newest predecessor, for its binding log alone
+		const uint64_t was = journal_model(legacy);
+		const struct predecessor *found = NULL;
+		for (size_t i=0; i<sizeof predecessors/sizeof predecessors[0] && found == NULL; ++i) {
+			const struct predecessor *p = &predecessors[i];
+			if (model == p->model || (p->board != 0 && model >> 16 != p->board)) continue;
+			if (was == p->model || (was == 0 && p->board != 0)) found = p;
+		}
+		if (found != NULL) {
+			rc=migrate(journal,legacy,found,dir,t);
+		} else if (was != 0 && was != model) {
+			report(t,"saved state: predecessor %s requires a registered source schema",legacy);
+			rc=-ENOTSUP;
+		}
+	} else if (rc == 0 && legacy[0] != '\0' && errno != ENOENT) {
+		rc=-errno;
+	}
 	for (size_t i=0; rc == 0 && i<sizeof predecessors/sizeof predecessors[0]; ++i) {
 		const struct predecessor *p = &predecessors[i];
 		if (model == p->model || (p->board != 0 && model >> 16 != p->board)) continue;

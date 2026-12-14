@@ -18,6 +18,10 @@ from model_update.c, so a wrong frozen table there fails here:
   - a ...0202 journal without the input maps' receipt (its binary never
     widened its legacy four-row input maps) has them widened as it would
     have; with the receipt, in the attributes or beside it, they stay;
+  - a predecessor never edited (both slots erased) carries as an empty state;
+    a damaged one fails the import and stays as it was;
+  - a provisioned board's fixed journal-soc-<id>.bin is the predecessor of
+    journal-soc-<id>-<model>.bin, by the model its header names;
   - another board's journal is not carried: its clusters are other channels,
     and the import stops as for any unknown predecessor.
 
@@ -201,6 +205,65 @@ class Predecessor32(unittest.TestCase):
                 got, rows, saved = self.legacy_inputs(receipt)
                 for port in (2, 3):
                     self.assertEqual(got[158 + port], saved[158 + port], f"a deliberate four-row map ({receipt})")
+
+    def test_never_edited_predecessor_carries(self):
+        """a predecessor that ran but saved nothing (both slots erased) is an
+        empty saved state: the import goes through, the daemon can start"""
+        for m in self.mine():
+            with self.subTest(model=f"{m:X}"):
+                self.setUp()
+                old = self.d / f"journal-{m:X}.bin"
+                old.write_bytes(b"\xff" * (2 * SLOT))
+                p = self.run_import()
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                self.assertIn("import=1", p.stdout)
+                self.assertEqual(decode(self.new.read_bytes(), self.gen), {}, "nothing saved, nothing carried")
+                self.assertTrue((self.d / f"{old.name}.migrated").exists())
+                self.assertEqual(old.read_bytes(), b"\xff" * (2 * SLOT), "the fallback's journal as it left it")
+
+    def test_damaged_predecessor_fails_untouched(self):
+        """a truncated predecessor is reported, and left as it is for a later try"""
+        m = self.mine()[0]
+        old = self.d / f"journal-{m:X}.bin"
+        old.write_bytes(container(m, {222: name("cut short")})[:4096])
+        p = self.run_import()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse(self.new.exists())
+        self.assertEqual(old.read_bytes(), container(m, {222: name("cut short")})[:4096])
+        self.assertFalse((self.d / f"{old.name}.migrated").exists())
+
+    def provisioned(self, old_model, content):
+        """a provisioned board: its journal at the fixed journal-soc-<id>.bin, the
+        new model's at journal-soc-<id>-<model>.bin (milan-bridge.sh)"""
+        legacy = self.d / "journal-soc-0123456789ab.bin"
+        legacy.write_bytes(content)
+        self.new = self.d / f"journal-soc-0123456789ab-{self.model:X}.bin"
+        p = self.run_import()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("import=1", p.stdout)
+        self.assertEqual(legacy.read_bytes(), content, "the fixed path keeps the previous model's journal")
+        self.assertTrue((self.d / f"{legacy.name}.migrated").exists())
+        return decode(self.new.read_bytes(), self.gen)
+
+    def test_provisioned_journal_carries(self):
+        for m in self.mine():
+            with self.subTest(model=f"{m:X}"):
+                self.setUp()
+                saved = {222: name("Provisioned bridge"), 125 + 3: struct.pack(">I", 7654321)}
+                got = self.provisioned(m, container(m, saved) + b"\xff" * SLOT)
+                self.assertEqual(got, saved)
+
+    def test_provisioned_never_edited_carries(self):
+        self.assertEqual(self.provisioned(None, b"\xff" * (2 * SLOT)), {})
+
+    def test_provisioned_other_board_refused(self):
+        other = next(m for m in OLD if self.model >> 16 != OLD[m]["board"])
+        legacy = self.d / "journal-soc-0123456789ab.bin"
+        legacy.write_bytes(container(other, {222: name("other board")}) + b"\xff" * SLOT)
+        self.new = self.d / f"journal-soc-0123456789ab-{self.model:X}.bin"
+        p = self.run_import()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertFalse(self.new.exists())
 
     def test_newest_predecessor_first(self):
         mine = self.mine()
