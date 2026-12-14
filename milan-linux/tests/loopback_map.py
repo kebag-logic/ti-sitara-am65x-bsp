@@ -18,9 +18,12 @@ after the talker took them (the loopback's constant latency, the PTO in frames).
                         to the host, then silence: no stale frame, from the stop to the restart and after it;
   after the restart     the same relations again, on fresh frames.
 
-Each relation holds over the last SECONDS before the stop and the last SECONDS of the recording.
+Each relation holds over the last SECONDS before the stop and the last SECONDS of the recording. And frame by
+frame, from SECONDS before the stop to the end, through the stop and the restart: each mapped channel is the
+loopback's own channel PTO frames earlier, silence included, so no frame comes early, late or twice.
 
 usage: loopback_map.py WAV NET MAPPED REF DELAY PTO SECONDS
+       loopback_map.py --selftest   (a clean synthetic recording passes, one replaying fresh frames early fails)
 Exit 0 = pass, 1 = fail, 2 = usage.
 """
 
@@ -45,8 +48,8 @@ def read_wav(path):
 
 
 class Recording:
-    def __init__(self, path, net):
-        self.ch, self.rate, self.s = read_wav(path)
+    def __init__(self, path, net, made=None):
+        self.ch, self.rate, self.s = made if made is not None else read_wav(path)
         self.net = net
         self.frames = len(self.s) // self.ch
 
@@ -101,12 +104,17 @@ def relations(rec, first, last, a, label, results):
 
 
 def main():
+    if sys.argv[1:] == ["--selftest"]:
+        return selftest()
     ap = argparse.ArgumentParser()
     ap.add_argument("wav")
     for name in ("net", "mapped", "ref", "delay", "pto", "seconds"):
         ap.add_argument(name, type=int)
     a = ap.parse_args()
-    rec = Recording(a.wav, a.net)
+    return grade(Recording(a.wav, a.net), a)
+
+
+def grade(rec, a, quiet_print=False):
     results = []
     if rec.ch != a.net + LOOP:
         print(f"[FAIL] the recording has {rec.ch} channels, not {a.net} + {LOOP}")
@@ -161,11 +169,61 @@ def main():
                     f"{silent} silent frames for {restart - stop} silent on the loopback's channels"))
     results.append((stale == 0, "no stale frame on the mapped channels after the stop, nor anything not the host's",
                     f"{stale} frames"))
+    # frame by frame through the stop and the restart: the mapped channels are the loopback's PTO frames earlier
+    wrong, first_wrong = 0, None
+    for m in range(max(stop - window, a.pto), rec.frames):
+        for c in range(LOOP):
+            if rec.raw(m, a.mapped + c) != rec.raw(m - a.pto, a.net + c):
+                wrong += 1
+                first_wrong = m if first_wrong is None else first_wrong
+    results.append((wrong == 0, f"every frame from {a.seconds} s before the stop to the end: each mapped channel is "
+                                f"the loopback's own {a.pto} frames earlier, silence included",
+                    f"{wrong} samples differ, the first at recorded frame {first_wrong}"))
     fail = 0
     for ok, what, detail in results:
-        print(f"[{'PASS' if ok else 'FAIL'}] {what}: {detail}")
+        if not quiet_print:
+            print(f"[{'PASS' if ok else 'FAIL'}] {what}: {detail}")
         fail |= not ok
     return fail
+
+
+def synthetic(replay_early):
+    """A recording as run-netns-loopback-map.sh makes one, at 1000 frames a second: the host stops sending from
+    frame 3000 to 4500; the loopback returns its channels 0, 1 L frames after it sends them, the mapped channels
+    carry them PTO frames later. replay_early: the restart's first 6 fresh frames also come out PTO frames early."""
+    net, rate, n, L, pto, t1, t2 = 4, 1000, 9000, 50, 200, 3000, 4500
+    mapped, ref = 2, 0
+    ch = net + LOOP
+
+    def host(t):  # the host frame sent at time t, None while it pauses
+        if t < 0 or t1 <= t < t2:
+            return None
+        return 1000 + (t if t < t1 else t - (t2 - t1))
+
+    s = array("i", bytes(4 * n * ch))
+    for m in range(n):
+        for c in range(net):
+            k = host(m - L)
+            s[m * ch + c] = 0 if k is None else k * net + c
+        for c in range(LOOP):
+            k = host(m - L)
+            s[m * ch + net + c] = 0 if k is None else k * net + c
+            k = host(m - L - pto)
+            s[m * ch + mapped + c] = 0 if k is None else k * net + c
+    if replay_early:
+        for m in range(t2 + L + pto, t2 + L + pto + 6):
+            for c in range(LOOP):
+                s[(m - pto) * ch + mapped + c] = s[m * ch + mapped + c]
+    a = argparse.Namespace(net=net, mapped=mapped, ref=ref, delay=pto, pto=pto, seconds=2)
+    return Recording(None, net, (ch, rate, s)), a
+
+
+def selftest():
+    clean = grade(*synthetic(False), quiet_print=True)
+    early = grade(*synthetic(True), quiet_print=True)
+    print(f"[{'PASS' if clean == 0 else 'FAIL'}] selftest: a clean recording passes")
+    print(f"[{'PASS' if early else 'FAIL'}] selftest: fresh frames replayed one PTO early fail")
+    return 0 if clean == 0 and early else 1
 
 
 if __name__ == "__main__":

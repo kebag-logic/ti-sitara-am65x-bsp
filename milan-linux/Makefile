@@ -296,6 +296,7 @@ $(O)/test_jack_in: tests/test_jack_in.c src/jack_in.c src/jack_in.h src/asrc.c s
 check: check-loopback
 check-loopback: $(O)/test_loopback
 	$(O)/test_loopback
+	python3 tests/loopback_map.py --selftest
 $(O)/test_loopback: tests/test_loopback.c src/loopback.c src/loopback.h src/playout.c src/playout.h src/talker.h
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_loopback.c src/loopback.c src/playout.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
