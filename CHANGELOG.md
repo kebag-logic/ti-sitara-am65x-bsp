@@ -2,8 +2,17 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc14 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc13.
+VERSION reads 4.0.2-rc15 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc14.
 
+- The SK-AM62B-P1's 3.5 mm jack plays: its playout no longer jumps forever on the codec's 1.1 ms fixed latency.
+
+  The codec's path holds frames past its PCM buffer, so the first presentation error after a placement was 1.1 ms.
+
+  That is over the 1 ms that places a playout again: the jack's playout was placed again every 100 ms, and the jack stayed silent.
+
+  The jack's playout now measures that latency after each placement and skips as many frames. Any later error past 1 ms still places it again.
+
+  milan-mediad logs the latency it measured, once per placement, at most once every 10 s. The USB gadget's playout does not measure and is unchanged.
 - Continuous integration, no change to what the boards run. Each pull request runs `make check` and a privacy scan on GitHub Actions, with no secret and no board ([continuous integration](docs/developer/ci.md)).
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 

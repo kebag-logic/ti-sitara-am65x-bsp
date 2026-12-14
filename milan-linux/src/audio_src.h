@@ -71,6 +71,11 @@ struct audio_sink *audio_alsa_sink_open(const char *pcm, const char *ctl, unsign
 // the order it reaches the host, for ramp-check.py.
 struct audio_sink *audio_sim_sink_open(unsigned channels, unsigned rate, double host_ppm, const char *wav);
 
+// A simulated sink of audio_sim_sink_open whose delay counts `frames` more
+// than it holds while it runs: the fixed latency of a real codec's path past
+// its PCM buffer, which the sink reports and the playout's servo takes out.
+void audio_sim_sink_latency(struct audio_sink *snk, unsigned frames);
+
 // The simulated host plays back what it records: every frame written to a
 // simulated sink of `channels` channels is what its simulated source gives
 // later, in order. For a peer that loops the streams it receives back to the
