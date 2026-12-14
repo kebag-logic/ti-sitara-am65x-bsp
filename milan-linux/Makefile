@@ -269,7 +269,7 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 # the other slot would: this directory at PREVIOUS_REV, from this clone's
 # history, built with the same milan-fpga tree, which its pin and patches
 # must match (checked).
-PREVIOUS_REV ?= dcac3a551304c967e079c0594ec915eb4128efbd
+PREVIOUS_REV ?= fc9bb492e5b2a56194aa34537bb360451f008d5f
 PREVIOUS := $(O)/previous-$(PREVIOUS_REV)
 $(PREVIOUS)/config/entity.conf:
 	@git cat-file -e $(PREVIOUS_REV)^{commit} || \
