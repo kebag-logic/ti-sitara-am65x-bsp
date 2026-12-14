@@ -111,7 +111,9 @@ bool msrp_map_boundary(const struct msrp_map *map, uint8_t port);
 // A stream's entry on a port; MSRP_MAP_NO_ENTRY for an unknown stream.
 enum msrp_map_entry msrp_map_entry(const struct msrp_map *map, uint8_t port, const struct msrp_stream_id *stream);
 
-// Indications dropped because MSRP_MAP_MAX_STREAMS streams were known already.
+// Count streams placed on the waiting list and indications refused at the
+// record limit. The map admits up to MSRP_MAP_MAX_STREAMS and retains up to
+// twice that many IDs including waiting streams and FirstValues in hold-down.
 unsigned msrp_map_refused(const struct msrp_map *map);
 
 // The tables, as functions of their two inputs. A Listener declaration type

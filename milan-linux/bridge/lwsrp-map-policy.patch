@@ -1,0 +1,54 @@
+--- a/include/shish_lan/msrp.h
++++ b/include/shish_lan/msrp.h
+@@ -94,6 +94,11 @@
+ };
+
+ struct mrp_app *msrp_app_create(uint8_t n_ports, struct msrp_ctx *ctx);
++/* A bridge that supplies its own MAP still uses the MSRP codecs and MAD. */
++struct mrp_app *msrp_app_create_external_map(uint8_t n_ports, struct msrp_ctx *ctx);
++int msrp_join_listener(struct mrp_app *app, uint8_t port_id,
++                       const struct msrp_stream_id *stream_id,
++                       enum msrp_listener_decl decl, bool is_new);
+ void        msrp_app_destroy(struct mrp_app *app);
+
+ int msrp_declare_talker(struct mrp_app *app, uint8_t port_id,
+--- a/modules/msrp.c
++++ b/modules/msrp.c
+@@ -426,6 +426,16 @@
+     return mrp_app_create(&ops, n_ports);
+ }
+
++struct mrp_app *msrp_app_create_external_map(uint8_t n_ports, struct msrp_ctx *ctx)
++{
++    struct mrp_app_ops ops = msrp_ops_tmpl;
++    ops.ctx = ctx;
++    ops.map_join = NULL;
++    ops.map_leave = NULL;
++    ops.milan_rapid_leave = false;
++    return mrp_app_create(&ops, n_ports);
++}
++
+ void msrp_app_destroy(struct mrp_app *app)
+ {
+     mrp_app_destroy(app);
+@@ -441,12 +451,19 @@
+ int msrp_declare_listener(struct mrp_app *app, uint8_t port_id,
+                           const struct msrp_stream_id *stream_id,
+                           enum msrp_listener_decl decl)
++{
++    return msrp_join_listener(app, port_id, stream_id, decl, true);
++}
++
++int msrp_join_listener(struct mrp_app *app, uint8_t port_id,
++                       const struct msrp_stream_id *stream_id,
++                       enum msrp_listener_decl decl, bool is_new)
+ {
+     /* Pack stream_id + decl byte into a 9-byte attr value */
+     uint8_t val[9];
+     memcpy(val, stream_id->bytes, 8);
+     val[8] = (uint8_t)decl;
+-    return mrp_mad_join(app, port_id, MSRP_ATTR_TYPE_LISTENER, val, true);
++    return mrp_mad_join(app, port_id, MSRP_ATTR_TYPE_LISTENER, val, is_new);
+ }
+
+ int msrp_withdraw_talker(struct mrp_app *app, uint8_t port_id,

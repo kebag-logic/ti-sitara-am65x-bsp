@@ -758,27 +758,50 @@ check-adp-ready: $(O)/milan-ctrld
 # on lwSRP at the pin without its Milan build. Groundwork: neither in all nor installed. Its tables and rules against
 # three modelled neighbours (tests/test_msrp_map.c), then the daemon on three veth ports, two of them members of a
 # Linux bridge (tests/run-netns-bridge.sh)
-BRIDGE_LWSRP_SRCS := $(addprefix $(LWSRP)/src/,core/mrp_mad.c core/mrp_pdu.c ports/timer.c ports/alloc.c modules/msrp.c)
-BRIDGE_LWSRP_OBJS := $(addprefix $(O)/bridge/lwsrp/,$(notdir $(BRIDGE_LWSRP_SRCS:.c=.o)))
-BRIDGE_INC := -I$(LWSRP)/src/include -I$(LWSRP)/src -Ibridge
-BRIDGE_CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Werror $(BRIDGE_INC) $(CFLAGS)
+# Apply the small MSRP constructor/API extension only to the host bridge copy.
+# The pinned source tree can be read-only and the end station uses it directly.
+BRIDGE_SRC := $(O)/bridge/src
+BRIDGE_MSRP := $(BRIDGE_SRC)/modules/msrp.c
+BRIDGE_HEADER := $(BRIDGE_SRC)/include/shish_lan/msrp.h
+BRIDGE_CORE := $(LWSRP)/src/core
+BRIDGE_PORTS := $(LWSRP)/src/ports
+BRIDGE_OBJ := $(O)/bridge/lwsrp
+BRIDGE_LWSRP_OBJS := $(addprefix $(BRIDGE_OBJ)/,mrp_mad.o mrp_pdu.o timer.o alloc.o msrp.o)
+BRIDGE_INC := -I$(BRIDGE_SRC)/include -I$(LWSRP)/src/include/shish_lan -I$(LWSRP)/src/include -I$(LWSRP)/src -Ibridge
+BRIDGE_CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Werror $(BRIDGE_INC) $(CPPFLAGS) $(CFLAGS)
+BRIDGE_OBJS := $(O)/bridge/msrp_map.o $(BRIDGE_LWSRP_OBJS)
 
-$(O)/bridge/lwsrp/%.o: | $(CTRL)/mbx/mbx.c
+$(BRIDGE_MSRP) $(BRIDGE_HEADER) $(BRIDGE_SRC)/.patched &: $(LWSRP)/src/modules/msrp.c $(LWSRP)/src/include/shish_lan/msrp.h bridge/lwsrp-map-policy.patch
+	@mkdir -p $(dir $(BRIDGE_MSRP)) $(dir $(BRIDGE_HEADER))
+	cp $< $(BRIDGE_MSRP)
+	cp $(word 2,$^) $(BRIDGE_HEADER)
+	patch -d $(BRIDGE_SRC) -p1 -F0 < bridge/lwsrp-map-policy.patch
+	@touch $(BRIDGE_SRC)/.patched
+
+$(BRIDGE_OBJ)/mrp_mad.o $(BRIDGE_OBJ)/mrp_pdu.o: $(BRIDGE_OBJ)/%.o: $(BRIDGE_CORE)/%.c
+$(BRIDGE_OBJ)/timer.o $(BRIDGE_OBJ)/alloc.o: $(BRIDGE_OBJ)/%.o: $(BRIDGE_PORTS)/%.c
+$(BRIDGE_OBJ)/msrp.o: $(BRIDGE_MSRP)
+# The generated header must exist before the first compile. Include dependencies
+# below make subsequent builds follow the actual headers each object used.
+$(BRIDGE_LWSRP_OBJS): | $(BRIDGE_HEADER) $(BRIDGE_SRC)/.patched
 	@mkdir -p $(dir $@)
-	$(CC) -std=c11 -O2 -Wall -Wextra -Wpedantic $(BRIDGE_INC) -c $(filter %/$(notdir $(@:.o=.c)),$(BRIDGE_LWSRP_SRCS)) -o $@
+	$(CC) $(BRIDGE_CFLAGS) -MMD -MP -c $(filter %.c,$^) -o $@
 
-$(O)/bridge/msrp_map.o: bridge/msrp_map.c bridge/msrp_map.h | $(CTRL)/mbx/mbx.c
+$(O)/bridge/msrp_map.o: bridge/msrp_map.c $(BRIDGE_HEADER) | $(BRIDGE_SRC)/.patched
 	@mkdir -p $(dir $@)
-	$(CC) $(BRIDGE_CFLAGS) -c $< -o $@
+	$(CC) $(BRIDGE_CFLAGS) -MMD -MP -c $< -o $@
 
-$(O)/msrp-bridged: bridge/msrp_bridged.c bridge/msrp_map.h $(O)/bridge/msrp_map.o $(BRIDGE_LWSRP_OBJS)
-	$(CC) $(BRIDGE_CFLAGS) -o $@ $< $(O)/bridge/msrp_map.o $(BRIDGE_LWSRP_OBJS)
+$(O)/msrp-bridged: bridge/msrp_bridged.c $(BRIDGE_OBJS)
+	$(CC) $(BRIDGE_CFLAGS) -MMD -MP $(LDFLAGS) -o $@ $< $(BRIDGE_OBJS) $(LDLIBS)
 
-$(O)/test_msrp_map: tests/test_msrp_map.c bridge/msrp_map.h $(O)/bridge/msrp_map.o $(BRIDGE_LWSRP_OBJS)
-	$(CC) $(BRIDGE_CFLAGS) -o $@ $< $(O)/bridge/msrp_map.o $(BRIDGE_LWSRP_OBJS)
+$(O)/test_msrp_map $(O)/test_msrp_socket: $(O)/%: tests/%.c $(BRIDGE_OBJS)
+	$(CC) $(BRIDGE_CFLAGS) -MMD -MP $(LDFLAGS) -o $@ $< $(BRIDGE_OBJS) $(LDLIBS)
+
+-include $(BRIDGE_OBJS:.o=.d) $(O)/msrp-bridged.d $(O)/test_msrp_map.d $(O)/test_msrp_socket.d
 
 .PHONY: check-bridge
 check: check-bridge
-check-bridge: $(O)/test_msrp_map $(O)/msrp-bridged
+check-bridge: $(O)/test_msrp_map $(O)/test_msrp_socket $(O)/msrp-bridged
+	$(O)/test_msrp_socket
 	$(O)/test_msrp_map
 	tests/run-netns-bridge.sh $(O)/msrp-bridged

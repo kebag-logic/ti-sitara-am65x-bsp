@@ -148,7 +148,7 @@ def parse_msrp(pdu: bytes) -> list[dict]:
                     v["failure"] = first[25:34]
                 if attr == DOMAIN:
                     v["class_id"], v["priority"], v["vid"] = first[0] + k, first[1] + k, \
-                        struct.unpack_from(">H", first, 2)[0] + k
+                        struct.unpack_from(">H", first, 2)[0]
                 out.append(v)
         p = end
     return out

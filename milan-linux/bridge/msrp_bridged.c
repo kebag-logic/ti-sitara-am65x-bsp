@@ -39,18 +39,20 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "shish_lan/error.h"
 #include "shish_lan/mrp.h"
 
 #define ETH_HEADER 14u
 #define ETH_MIN 60u
 #define TICK_NS 10000000ll  // lwSRP's timers count centiseconds
 
-// IEEE 802.1Q-2018 35.2.2.1, Table 8-1: the Nearest Bridge group address
-static const uint8_t MSRP_DA[6] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x0e };
+#define RX_BUDGET 16u  // frames per port before timers and other ports run
 
 struct port {
 	char name[IFNAMSIZ];
 	int fd;
+	unsigned ifindex;
+	bool tx_blocked;
 	uint8_t mac[6];
 	// One frame, the MRPDU after the header's room. lwSRP keeps an MRPDU
 	// here until the socket takes it.
@@ -66,16 +68,15 @@ static void on_signal(int sig)
 	stop = 1;
 }
 
-static int port_open(struct port *p, const char *name)
+static int port_open(struct port *p, const uint8_t *group_addr)
 {
 	struct ifreq ifr = { 0 };
 	struct sockaddr_ll addr = { .sll_family = AF_PACKET, .sll_protocol = htons(MRP_ETHERTYPE_MSRP) };
 	struct packet_mreq group = { .mr_type = PACKET_MR_MULTICAST, .mr_alen = 6 };
 
-	snprintf(p->name, sizeof p->name, "%s", name);
-	snprintf(ifr.ifr_name, sizeof ifr.ifr_name, "%s", name);
-	addr.sll_ifindex = group.mr_ifindex = (int)if_nametoindex(name);
-	memcpy(group.mr_address, MSRP_DA, 6);
+	memcpy(ifr.ifr_name, p->name, sizeof ifr.ifr_name);
+	addr.sll_ifindex = group.mr_ifindex = (int)p->ifindex;
+	memcpy(group.mr_address, group_addr, 6);
 	p->fd = socket(AF_PACKET, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, htons(MRP_ETHERTYPE_MSRP));
 	if (p->fd < 0 || addr.sll_ifindex == 0 || ioctl(p->fd, SIOCGIFHWADDR, &ifr) < 0 ||
 	    bind(p->fd, (struct sockaddr *)&addr, sizeof addr) < 0 ||
@@ -90,9 +91,9 @@ static int port_send(void *ctx, uint8_t port_id, const uint8_t *pdu, size_t len)
 {
 	struct port *p = &ports[port_id];
 	size_t n = ETH_HEADER + len;
-	(void)ctx, (void)pdu;  // the MRPDU is in p->frame, where msrp_map_transmit was told to build it
+	(void)pdu;  // the MRPDU is in p->frame, where msrp_map_transmit was told to build it
 
-	memcpy(p->frame, MSRP_DA, 6);
+	memcpy(p->frame, msrp_map_app(ctx)->ops->group_addr, 6);
 	memcpy(p->frame + 6, p->mac, 6);
 	p->frame[12] = MRP_ETHERTYPE_MSRP >> 8;
 	p->frame[13] = MRP_ETHERTYPE_MSRP & 0xff;
@@ -100,22 +101,34 @@ static int port_send(void *ctx, uint8_t port_id, const uint8_t *pdu, size_t len)
 		memset(p->frame + n, 0, ETH_MIN - n);
 		n = ETH_MIN;
 	}
-	return send(p->fd, p->frame, n, 0) == (ssize_t)n ? 0 : -1;
+	ssize_t sent = send(p->fd, p->frame, n, 0);
+	p->tx_blocked = sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS || errno == EINTR);
+	if (sent < 0)
+		return -errno;
+	return sent == (ssize_t)n ? 0 : -EIO;
 }
 
-static void port_receive(struct msrp_map *map, uint8_t port_id)
+static int port_receive(struct msrp_map *map, uint8_t port_id)
 {
 	uint8_t frame[1514];
-	struct sockaddr_ll from;
-	for (;;) {
+	struct sockaddr_ll from = { 0 };
+	// lwSRP rejects RX while a prepared TX awaits retry. Leave the frames
+	// in the socket queue, including any one-shot Leave.
+	if (ports[port_id].tx_blocked)
+		return 0;
+	for (unsigned i = 0; i < RX_BUDGET; i++) {
 		socklen_t from_len = sizeof from;
 		ssize_t n = recvfrom(ports[port_id].fd, frame, sizeof frame, 0, (struct sockaddr *)&from, &from_len);
 		if (n < 0)
-			return;  // drained, or the netdev went down: the Registrars' timers do the rest
-		if (from.sll_pkttype == PACKET_OUTGOING || n <= (ssize_t)ETH_HEADER || memcmp(frame, MSRP_DA, 6) != 0)
+			return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? 0 : -errno;
+		if (from.sll_pkttype == PACKET_OUTGOING || n <= (ssize_t)ETH_HEADER || memcmp(frame, msrp_map_app(map)->ops->group_addr, 6) != 0)
 			continue;
-		(void)msrp_map_rx(map, port_id, frame + ETH_HEADER, (size_t)n - ETH_HEADER);
+		// A malformed frame is local to this datagram.
+		int r = msrp_map_rx(map, port_id, frame + ETH_HEADER, (size_t)n - ETH_HEADER);
+		if (r == -SHLAN_ERROR_NO_MEMORY)
+			return -ENOMEM;
 	}
+	return 0;
 }
 
 static void on_entry(void *ctx, uint8_t port, const struct msrp_stream_id *stream,
@@ -178,16 +191,31 @@ int main(int argc, char **argv)
 			fprintf(stderr, "msrp-bridged: %s: not IFACE:LATENCY-NS\n", argv[3 + p]);
 			return 2;
 		}
-		if (port_open(&ports[p], head) < 0) {
-			fprintf(stderr, "msrp-bridged: %s: %s\n", head, strerror(errno));
-			return 1;
+		ports[p].ifindex = if_nametoindex(head);
+		if (!ports[p].ifindex) {
+			fprintf(stderr, "msrp-bridged: unknown interface %s\n", head);
+			return 2;
 		}
+		for (uint8_t i = 0; i < p; i++) {
+			if (ports[i].ifindex == ports[p].ifindex) {
+				fprintf(stderr, "msrp-bridged: duplicate interface %s\n", head);
+				return 2;
+			}
+		}
+		snprintf(ports[p].name, sizeof ports[p].name, "%s", head);
 		config.latency_ns[p] = (uint32_t)latency;
 	}
 	struct msrp_map *map = msrp_map_create(&config);
 	if (!map) {
 		fprintf(stderr, "msrp-bridged: no memory\n");
 		return 1;
+	}
+	for (uint8_t p = 0; p < config.n_ports; p++) {
+		if (port_open(&ports[p], msrp_map_app(map)->ops->group_addr) < 0) {
+			fprintf(stderr, "msrp-bridged: %s: %s\n", ports[p].name, strerror(errno));
+			msrp_map_destroy(map);
+			return 1;
+		}
 	}
 	sigaction(SIGINT, &sa, NULL);
 	sigaction(SIGTERM, &sa, NULL);
@@ -201,17 +229,43 @@ int main(int argc, char **argv)
 		for (; now_ns() >= next_tick; next_tick += TICK_NS)
 			msrp_map_tick(map);
 		for (uint8_t p = 0; p < config.n_ports; p++) {
-			(void)msrp_map_transmit(map, p, ports[p].frame + ETH_HEADER, sizeof ports[p].frame - ETH_HEADER,
-				port_send, NULL);
-			fds[p] = (struct pollfd){ .fd = ports[p].fd, .events = POLLIN };
+			int r = msrp_map_transmit(map, p, ports[p].frame + ETH_HEADER, sizeof ports[p].frame - ETH_HEADER,
+				port_send, map);
+			if (r < 0 && !ports[p].tx_blocked) {
+				fprintf(stderr, "msrp-bridged: transmit %s: %s\n", ports[p].name, strerror(-r));
+				goto failed;
+			}
+			// Retry on the next timer tick. ENOBUFS can occur on a writable socket.
+			fds[p] = (struct pollfd){ .fd = ports[p].fd, .events = ports[p].tx_blocked ? 0 : POLLIN };
 		}
 		int64_t wait_ns = next_tick - now_ns();
-		if (poll(fds, config.n_ports, wait_ns > 0 ? (int)(wait_ns / 1000000) + 1 : 0) <= 0)
+		int ready = poll(fds, config.n_ports, wait_ns > 0 ? (int)(wait_ns / 1000000) + 1 : 0);
+		if (ready < 0 && errno != EINTR) {
+			perror("msrp-bridged: poll");
+			goto failed;
+		}
+		if (ready <= 0)
 			continue;
-		for (uint8_t p = 0; p < config.n_ports; p++)
-			if (fds[p].revents & (POLLIN | POLLERR))  // reading also takes a netdev-down error off the socket
-				port_receive(map, p);
+		for (uint8_t p = 0; p < config.n_ports; p++) {
+			if (fds[p].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+				fprintf(stderr, "msrp-bridged: lost socket on %s\n", ports[p].name);
+				goto failed;
+			}
+			if (fds[p].revents & POLLIN) {
+				int r = port_receive(map, p);
+				if (r < 0) {
+					fprintf(stderr, "msrp-bridged: receive %s: %s\n", ports[p].name, strerror(-r));
+					goto failed;
+				}
+			}
+		}
 	}
 	msrp_map_destroy(map);
 	return 0;
+
+failed:
+	// This host skeleton has no hardware entries to undo. A new process
+	// opens fresh participants after the link or socket is restored.
+	msrp_map_destroy(map);
+	return 1;
 }

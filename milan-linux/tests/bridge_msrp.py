@@ -3,34 +3,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: Apache-2.0
 
-"""msrp-bridged between an end station (es0, on its internal port) and two neighbours (n1 and n2, on its
-external ports, which a Linux bridge joins): tests/run-netns-bridge.sh. Each participant sends its
-declarations again every 0.3 s. The checks, in order:
+"""Observe the bridge's wire declarations from two external peers and an integrated endpoint.
 
-the bridge declares its SR class A Domain on es0
-the bridge declares its SR class A Domain on n1
-the bridge declares its SR class A Domain on n2
-a neighbour's Domain is not propagated
-at the SRP domain boundary es0 gets Talker Failed, code 8, the Bridge Identifier
-at the SRP domain boundary n2 gets Talker Failed, code 8, the Bridge Identifier
-in the domain es0 gets Talker Advertise, the port's latency added
-in the domain n2 gets Talker Advertise, the port's latency added
-no Talker is declared back on its own port
-no MSRPDU of a neighbour is forwarded
-another group address is forwarded between the external ports, not to the internal port
-a Listener Ready is declared on the Talker's port only
-its port's entry forwards
-Ready and Asking Failed merge into Ready Failed
-two Ready merge into Ready
-the internal port's entry forwards
-a registered Talker Failed reaches es0 with its FailureInformation
-a registered Talker Failed reaches n2 with its FailureInformation
-its Listeners are declared as Asking Failed
-and its ports' entries filter
-the Talker's Leave withdraws the Talker and Listener declarations
-a Talker registered after its Listeners gets their Listener Ready
-the end station's Talker is declared on n1
-the end station's Talker is declared on n2
+The namespace harness supplies one veth pair per peer. A Linux bridge joins the two external ports.
 """
 
 import argparse
@@ -49,8 +24,13 @@ import srp
 
 BRIDGE_ID = bytes.fromhex("8000020000000010")
 # the bridge port facing each peer
-BRIDGE_MAC = {"es0": "020000000100", "n1": "020000000101", "n2": "020000000102"}
-PEER_MAC = {"es0": "020000000200", "n1": "020000000201", "n2": "020000000202"}
+NAMES = ("es0", "n1", "n2")
+
+
+def fixture_mac(role: int, index: int) -> bytes:
+    return bytes((2, 0, 0, 0, role, index))
+
+
 LATENCY = {"es0": 30000, "n1": 100000, "n2": 250000}
 PORT_NAME = {"es0": "int0", "n1": "ext1", "n2": "ext2"}
 STREAM, STREAM_DA = 0x0200000000AA0001, 0x91E0F000FE01
@@ -67,7 +47,7 @@ class Peer:
 
     def __init__(self, ifname: str) -> None:
         self.ifname = ifname
-        self.mrp = srp.Mrp(ifname, bytes.fromhex(BRIDGE_MAC[ifname]))
+        self.mrp = srp.Mrp(ifname, fixture_mac(1, NAMES.index(ifname)))
         self.declarations: dict[str, bytes] = {}
         self.lock = threading.Lock()
         threading.Thread(target=self._run, daemon=True).start()
@@ -171,7 +151,7 @@ def is_other(frame: bytes, payload: bytes) -> bool:
 
 def entry(name: str, state: str) -> str:
     """The daemon's line for STREAM's entry on the port facing a participant."""
-    return f"entry port={PORT_NAME[name]} stream={STREAM:016x} da=91:e0:f0:00:fe:01 vid=2 {state}"
+    return f"entry port={PORT_NAME[name]} stream={STREAM:016x} da={STREAM_DA.to_bytes(6, 'big').hex(':')} vid=2 {state}"
 
 
 def log_lines(path: str) -> list[str]:
@@ -197,7 +177,10 @@ def main() -> int:
     ap.add_argument("--log", required=True, help="the daemon's stdout log")
     args = ap.parse_args()
     g = peer.Grader()
-    names = ("es0", "n1", "n2")
+    packed = srp.msrp_message(srp.DOMAIN, 4, srp.vector(CLASS_B, [srp.JOIN_IN, srp.JOIN_IN]))
+    domains = [(d["class_id"], d["priority"], d["vid"]) for d in srp.parse_msrp(srp.msrpdu(packed))]
+    g.check("packed Domain vector retains the VID", domains == [(5, 2, 2), (6, 3, 2)], str(domains))
+    names = NAMES
     peers = {name: Peer(name) for name in names}
     sniffers = {name: Sniffer(name) for name in names}
 
@@ -245,7 +228,7 @@ def main() -> int:
 
     # 5. forwarding
     t0 = time.monotonic()
-    src = bytes.fromhex(PEER_MAC["n1"])
+    src = fixture_mac(2, NAMES.index("n1"))
     leak = [name for name in ("es0", "n2") for f in sniffers[name].frames(0.0)
             if struct.unpack_from(">H", f, 12)[0] == srp.MSRP and f[6:12] == src]
     g.check("no MSRPDU of a neighbour is forwarded", not leak, f"{len(leak)} MSRPDUs of n1 seen on es0 and n2")

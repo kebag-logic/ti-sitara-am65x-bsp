@@ -25,10 +25,13 @@
 
 #include "msrp_map.h"
 
+#undef NDEBUG
+#include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "shish_lan/mrp.h"
+#include "shish_lan/mrp_pdu.h"
 
 enum { INTERNAL, EXT1, EXT2, PORTS };
 static const char *const PORT_NAME[PORTS] = { "internal", "external 1", "external 2" };
@@ -60,6 +63,7 @@ static void check(const char *what, int ok, const char *detail)
 #define SEEN_STREAMS 80u
 
 struct seen {
+	unsigned talker_new, listener_new;
 	bool used;
 	struct msrp_stream_id id;
 	enum msrp_map_talker talker;
@@ -93,6 +97,7 @@ static struct seen *seen_of(struct neighbour *n, const struct msrp_stream_id *id
 		if (!n->streams[i].used && !spare)
 			spare = &n->streams[i];
 	}
+	assert(spare);
 	spare->used = true;
 	spare->id = *id;
 	return spare;
@@ -101,7 +106,8 @@ static struct seen *seen_of(struct neighbour *n, const struct msrp_stream_id *id
 static void nb_talker_advertise(struct msrp_ctx *ctx, uint8_t port, const struct msrp_talker_adv *attr, bool is_new)
 {
 	struct seen *s = seen_of((struct neighbour *)ctx, &attr->stream_id);
-	(void)port, (void)is_new;
+	(void)port;
+	s->talker_new += is_new;
 	s->talker = ADVERTISE;
 	s->attr.talker = *attr;
 }
@@ -117,8 +123,10 @@ static void nb_talker_failed(struct msrp_ctx *ctx, uint8_t port, const struct ms
 static void nb_listener(struct msrp_ctx *ctx, uint8_t port, const struct msrp_stream_id *id,
 	enum msrp_listener_decl decl, bool is_new)
 {
-	(void)port, (void)is_new;
-	seen_of((struct neighbour *)ctx, id)->listener = decl;
+	(void)port;
+	struct seen *s = seen_of((struct neighbour *)ctx, id);
+	s->listener_new += is_new;
+	s->listener = decl;
 }
 
 static void nb_domain(struct msrp_ctx *ctx, uint8_t port, const struct msrp_domain *domain, bool is_new)
@@ -158,13 +166,25 @@ static int to_wire(void *ctx, uint8_t port, const uint8_t *pdu, size_t len)
 	return 0;
 }
 
+static int refuse_port = -1;
+static unsigned refusals;
+
+static int bridge_send(void *ctx, uint8_t port, const uint8_t *pdu, size_t len)
+{
+	if (port == refuse_port) {
+		refusals++;
+		return -1;
+	}
+	return to_wire(ctx, port, pdu, len);
+}
+
 // Modelled time: every centisecond each port and its neighbour may send one MRPDU.
 static void run(unsigned centiseconds)
 {
 	for (unsigned t = 0; t < centiseconds; t++) {
 		msrp_map_tick(map);  // the neighbours' centisecond too: lwSRP has one timer list
 		for (uint8_t p = 0; p < PORTS; p++) {
-			if (msrp_map_transmit(map, p, bridge_pdu[p], sizeof bridge_pdu[p], to_wire, NULL) == 1)
+			if (msrp_map_transmit(map, p, bridge_pdu[p], sizeof bridge_pdu[p], bridge_send, NULL) == 1)
 				(void)mrp_rx(nb[p].app, 0, wire, wire_len);
 			if (mrp_transmit(nb[p].app, 0, nb[p].pdu, sizeof nb[p].pdu, to_wire, NULL) == 1)
 				(void)msrp_map_rx(map, p, wire, wire_len);
@@ -346,9 +366,9 @@ static void tables(void)
 static void domain(int port, const struct msrp_domain *d, bool declare)
 {
 	if (declare)
-		(void)mrp_mad_join(nb[port].app, 0, MSRP_ATTR_TYPE_DOMAIN, d, true);
+		assert(mrp_mad_join(nb[port].app, 0, MSRP_ATTR_TYPE_DOMAIN, d, true) == 0);
 	else
-		(void)mrp_mad_leave(nb[port].app, 0, MSRP_ATTR_TYPE_DOMAIN, d);
+		assert(mrp_mad_leave(nb[port].app, 0, MSRP_ATTR_TYPE_DOMAIN, d) == 0);
 }
 
 static bool only_class_a(int port)
@@ -356,13 +376,11 @@ static bool only_class_a(int port)
 	return nb[port].n_domains == 1 && memcmp(&nb[port].domains[0], &CLASS_A, sizeof CLASS_A) == 0;
 }
 
-int main(void)
+static void open_fixture(void)
 {
 	struct msrp_map_config config = { .n_ports = PORTS, .domain = CLASS_A, .on_entry = on_entry };
-	char d[200];
+	memset(nb, 0, sizeof nb);
 
-	setvbuf(stdout, NULL, _IOLBF, 0);
-	tables();
 
 	memcpy(config.bridge_id, BRIDGE_ID, 8);
 	memcpy(config.latency_ns, LATENCY, sizeof LATENCY);
@@ -375,11 +393,204 @@ int main(void)
 		nb[p].ctx.on_leave = nb_leave;
 		nb[p].app = msrp_app_create(1, &nb[p].ctx);
 	}
-	if (!map || !nb[INTERNAL].app || !nb[EXT1].app || !nb[EXT2].app) {
-		printf("FAIL: no bridge or no neighbour\n");
-		return 1;
-	}
+	assert(map && nb[INTERNAL].app && nb[EXT1].app && nb[EXT2].app);
+}
 
+static void close_fixture(void)
+{
+	for (int p = 0; p < PORTS; p++)
+		msrp_app_destroy(nb[p].app);
+	msrp_map_destroy(map);
+}
+
+// Inject one event without starting a periodic declaration on a neighbour.
+// lwSRP supplies the host-to-wire conversion and vector encoding.
+static void indicate(uint8_t port, uint8_t type, const void *value, enum mrp_attr_event event)
+{
+	uint8_t pdu[80] = { 0, type }, first[40];
+	int len = msrp_map_app(map)->ops->encode_attr(type, value, first, sizeof first);
+	assert(len > 0);
+	pdu[2] = (uint8_t)len;
+	int vector = mrpdu_encode_vector(pdu + 5, sizeof pdu - 5, 0, event, first, (uint8_t)len);
+	assert(vector > 0);
+	if (type == MSRP_ATTR_TYPE_LISTENER)
+		pdu[5 + vector++] = ((const uint8_t *)value)[8] << 6;
+	pdu[4] = (uint8_t)(vector + 2);  // vector and AttributeList EndMark
+	assert(msrp_map_rx(map, port, pdu, (size_t)vector + 9) == 0);
+}
+
+static void core_fixture(void)
+{
+	open_fixture();
+	for (uint8_t p = 0; p < PORTS; p++)
+		domain(p, &CLASS_A, true);
+	run(100);
+}
+
+static void registration_identity(void)
+{
+	core_fixture();
+	struct msrp_talker_adv t = stream(1, 3, 10), changed = t;
+	assert(msrp_declare_listener(nb[EXT2].app, 0, &t.stream_id, READY) == 0);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_NEW);
+	run(80);
+	changed.max_frame_size++;
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &changed, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("changed TSpec fails an active reservation", failure_is(EXT2, &changed, BRIDGE_ID, 16) &&
+	      at(EXT2, &t)->talker == FAILED && hook_entry[EXT2] == MSRP_MAP_FILTERING, view(&t));
+	changed = t;
+	changed.dest_mac[5]++;
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &changed, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("changed destination fails", failure_is(EXT2, &changed, BRIDGE_ID, 16) &&
+	      at(EXT2, &t)->talker == FAILED, view(&t));
+
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &changed, MRP_ATTR_EVENT_LV);
+	run(MRP_LEAVE_TIME_CS + 20);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &changed, MRP_ATTR_EVENT_NEW);
+	run(60);
+	check("premature reuse fails after teardown", at(EXT2, &t)->talker == FAILED &&
+	      failure_is(EXT2, &t, BRIDGE_ID, 16), view(&t));
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &changed, MRP_ATTR_EVENT_LV);
+	run(MRP_LEAVE_TIME_CS + 2 * MRP_LEAVEALL_TIME_CS + 1);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &changed, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("changed FirstValue allowed after two LeaveAllTimes", talker_is(EXT2, &changed, ADVERTISE), view(&t));
+
+	indicate(INTERNAL, MSRP_ATTR_TYPE_TALKER_ADV, &changed, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("overlapping paths for one ID fail closed", at(EXT2, &t)->talker == FAILED &&
+	      failure_is(EXT2, &t, BRIDGE_ID, 4), view(&t));
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &changed, MRP_ATTR_EVENT_LV);
+	run(100);
+	check("withdrawal of old path transfers ownership", talker_is(EXT2, &changed, ADVERTISE) &&
+	      at(INTERNAL, &t)->listener == READY, view(&t));
+
+	struct msrp_talker_adv collision = changed;
+	collision.stream_id.bytes[7]++;
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &collision, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("two stream IDs claiming the same DA filter", at(EXT2, &t)->talker == FAILED &&
+	      failure_is(EXT2, &t, BRIDGE_ID, 5) && at(EXT2, &collision)->talker == FAILED &&
+	      failure_is(EXT2, &collision, BRIDGE_ID, 5), view(&collision));
+	close_fixture();
+}
+
+static void failed_precedence(bool failed_first)
+{
+	core_fixture();
+	struct msrp_talker_adv t = stream(1, 3, 10);
+	struct msrp_talker_failed failed = { .talker = t, .failure_info = { [8] = 1 } };
+	if (failed_first)
+		indicate(EXT1, MSRP_ATTR_TYPE_TALKER_FAILED, &failed, MRP_ATTR_EVENT_NEW);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_NEW);
+	if (!failed_first)
+		indicate(EXT1, MSRP_ATTR_TYPE_TALKER_FAILED, &failed, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check(failed_first ? "Failed then Advertise New" : "Advertise then Failed New",
+	      talker_is(EXT2, &t, FAILED) && at(EXT2, &t)->attr.failure_info[8] == 1, view(&t));
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+	run(80);
+	check("ordinary Join replaces Failed", talker_is(EXT2, &t, ADVERTISE), view(&t));
+	close_fixture();
+}
+
+static void receive_new(void)
+{
+	core_fixture();
+	struct msrp_talker_adv t = stream(1, 3, 10);
+	struct { struct msrp_stream_id id; uint8_t decl; } listener = { t.stream_id, READY };
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+	indicate(EXT2, MSRP_ATTR_TYPE_LISTENER, &listener, MRP_ATTR_EVENT_JOININ);
+	run(100);
+	check("ordinary Join is advertised without New", talker_is(EXT2, &t, ADVERTISE) &&
+	      !at(EXT2, &t)->talker_new && at(EXT1, &t)->listener == READY && !at(EXT1, &t)->listener_new, view(&t));
+
+	// Retain a prepared Domain TX on EXT2. The other egress can transmit
+	// immediately. A retry must reach EXT2 without repeating the event there
+	// on every subsequent tick.
+	assert(mrp_mad_join(msrp_map_app(map), EXT2, MSRP_ATTR_TYPE_DOMAIN, &CLASS_A, true) == 0);
+	refuse_port = EXT2;
+	run(25);
+	assert(refusals);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_NEW);
+	run(50);
+	check("an unblocked egress receives the equal-valued New", at(INTERNAL, &t)->talker_new > 0 &&
+	      !at(EXT2, &t)->talker_new, view(&t));
+	refuse_port = -1;
+	run(80);
+	check("refused egress retries the Talker's New independently", at(EXT2, &t)->talker_new > 0 &&
+	      !at(EXT1, &t)->listener_new, view(&t));
+	unsigned before = at(EXT2, &t)->talker_new;
+	indicate(EXT2, MSRP_ATTR_TYPE_LISTENER, &listener, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("equal Listener New leaves Talker events alone", at(EXT1, &t)->listener_new > 0 &&
+	      at(EXT2, &t)->talker_new == before, view(&t));
+
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_LV);
+	check("bridge Leave enters LV", state_of(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t.stream_id).reg == MRP_REG_STATE_LV,
+	      view(&t));
+	run(MRP_LEAVE_TIME_CS - 1);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+	run(2);
+	check("timely redeclaration cancels the Leave", state_of(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t.stream_id).reg ==
+	      MRP_REG_STATE_IN && talker_is(EXT2, &t, ADVERTISE), view(&t));
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_LV);
+	run(MRP_LEAVE_TIME_CS + 80);
+	check("expired Leave withdraws and reclaims the registration", !state_of(EXT1, MSRP_ATTR_TYPE_TALKER_ADV,
+	      &t.stream_id).found && at(EXT2, &t)->talker == NO_TALKER, view(&t));
+	close_fixture();
+}
+
+static void domain_capacity(void)
+{
+	core_fixture();
+	for (uint16_t vid = 3; vid <= 5; vid++) {
+		struct msrp_domain d = CLASS_A;
+		d.vid = vid;
+		domain(EXT2, &d, true);
+	}
+	run(80);
+	struct msrp_domain conflict = CLASS_A;
+	conflict.priority = 2;
+	domain(EXT2, &conflict, true);
+	run(80);
+	check("fifth Domain can put the port at the boundary", msrp_map_boundary(map, EXT2), "conflicting priority");
+	domain(EXT2, &conflict, false);
+	run(120);
+	check("Domain Leave restores the core port", !msrp_map_boundary(map, EXT2), "matching registrations remain");
+	close_fixture();
+}
+
+
+// Churn with observer-only attributes. Every ID costs a participant record
+// until reclaim runs, even though no Join indication reaches the MAP.
+static void observer_churn(void)
+{
+	core_fixture();
+	bool bounded = true;
+	for (unsigned round = 0; round < 3; round++) {
+		for (unsigned i = 1; i <= 160; i++) {
+			struct msrp_talker_adv t = stream((uint8_t)i, 3, 10);
+			indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_IN);
+		}
+		bounded &= mrp_attr_visit(msrp_map_app(map), EXT1, NULL, NULL) <= 2 * (int)MSRP_MAP_MAX_STREAMS + 1;
+		run(5);
+		bounded &= mrp_attr_visit(msrp_map_app(map), EXT1, NULL, NULL) == 1;
+	}
+	check("observer churn is bounded and reclaimed", bounded, "three bursts above the record limit");
+	struct msrp_talker_adv t = stream(160, 3, 10);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("a previously filtered ID can register after reclaim", talker_is(EXT2, &t, ADVERTISE), view(&t));
+	close_fixture();
+}
+
+static void reservation_lifecycle(void)
+{
+	char d[200];
+	open_fixture();
 	// Domain
 	run(100);
 	snprintf(d, sizeof d, "Domains registered by the neighbours: %u, %u, %u", nb[0].n_domains, nb[1].n_domains,
@@ -398,7 +609,7 @@ int main(void)
 
 	// Talker, at the boundary and in the domain
 	struct msrp_talker_adv s1 = stream(1, 3, 1000);
-	(void)msrp_declare_talker(nb[EXT1].app, 0, &s1, true);
+	assert(msrp_declare_talker(nb[EXT1].app, 0, &s1, true) == 0);
 	run(100);
 	check("at the boundary a Talker Advertise is declared as Talker Failed, code 8, the Bridge Identifier",
 		talker_is(INTERNAL, &s1, FAILED) && failure_is(INTERNAL, &s1, BRIDGE_ID, 8) && talker_is(EXT2, &s1, FAILED) &&
@@ -424,7 +635,7 @@ int main(void)
 		talker_is(EXT2, &s1, ADVERTISE), view(&s1));
 
 	// Listener
-	(void)msrp_declare_listener(nb[EXT2].app, 0, &s1.stream_id, READY);
+	assert(msrp_declare_listener(nb[EXT2].app, 0, &s1.stream_id, READY) == 0);
 	run(100);
 	check("a Listener Ready is declared on the Talker's port only", at(EXT1, &s1)->listener == READY &&
 		at(INTERNAL, &s1)->listener == NO_LISTENER && at(EXT2, &s1)->listener == NO_LISTENER, view(&s1));
@@ -444,11 +655,11 @@ int main(void)
 		talker_in.reg == MRP_REG_STATE_IN && !declaring(&talker_in) && declaring(&listener_out) &&
 		listener_out.reg == MRP_REG_STATE_MT && declaring(&talker_out) && talker_out.reg == MRP_REG_STATE_MT &&
 		listener_in.reg == MRP_REG_STATE_IN && !declaring(&listener_in), d);
-	(void)msrp_declare_listener(nb[INTERNAL].app, 0, &s1.stream_id, ASKING_FAILED);
+	assert(msrp_declare_listener(nb[INTERNAL].app, 0, &s1.stream_id, ASKING_FAILED) == 0);
 	run(100);
 	check("Ready and Asking Failed from two ports merge into Ready Failed", at(EXT1, &s1)->listener == READY_FAILED &&
 		entries_are(&s1, MSRP_MAP_FILTERING, MSRP_MAP_NO_ENTRY, MSRP_MAP_FORWARDING), view(&s1));
-	(void)msrp_declare_listener(nb[INTERNAL].app, 0, &s1.stream_id, READY);
+	assert(msrp_declare_listener(nb[INTERNAL].app, 0, &s1.stream_id, READY) == 0);
 	run(100);
 	check("two Ready merge into Ready, and both ports forward", at(EXT1, &s1)->listener == READY &&
 		entries_are(&s1, MSRP_MAP_FORWARDING, MSRP_MAP_NO_ENTRY, MSRP_MAP_FORWARDING), view(&s1));
@@ -469,8 +680,8 @@ int main(void)
 	struct msrp_talker_failed s1_failed = { .talker = s1 };
 	memcpy(s1_failed.failure_info, UPSTREAM, 8);
 	s1_failed.failure_info[8] = 1;
-	(void)msrp_withdraw_talker(nb[EXT1].app, 0, &s1.stream_id);
-	(void)mrp_mad_join(nb[EXT1].app, 0, MSRP_ATTR_TYPE_TALKER_FAILED, &s1_failed, true);
+	assert(msrp_withdraw_talker(nb[EXT1].app, 0, &s1.stream_id) == 0);
+	assert(mrp_mad_join(nb[EXT1].app, 0, MSRP_ATTR_TYPE_TALKER_FAILED, &s1_failed, true) == 0);
 	run(300);
 	check("a registered Talker Failed is declared as Talker Failed, its FailureInformation kept",
 		talker_is(INTERNAL, &s1, FAILED) && failure_is(INTERNAL, &s1, UPSTREAM, 1) && talker_is(EXT2, &s1, FAILED) &&
@@ -479,12 +690,12 @@ int main(void)
 		ASKING_FAILED && entries_are(&s1, MSRP_MAP_FILTERING, MSRP_MAP_NO_ENTRY, MSRP_MAP_FILTERING), view(&s1));
 
 	// the Talker leaves, and comes back after its Listeners
-	(void)mrp_mad_leave(nb[EXT1].app, 0, MSRP_ATTR_TYPE_TALKER_FAILED, &s1_failed);
+	assert(mrp_mad_leave(nb[EXT1].app, 0, MSRP_ATTR_TYPE_TALKER_FAILED, &s1_failed) == 0);
 	run(300);
 	check("the Talker's Leave withdraws the Talker and the Listener declarations", at(INTERNAL, &s1)->talker == NO_TALKER &&
 		at(EXT2, &s1)->talker == NO_TALKER && at(EXT1, &s1)->listener == NO_LISTENER &&
 		entries_are(&s1, MSRP_MAP_FILTERING, MSRP_MAP_NO_ENTRY, MSRP_MAP_FILTERING), view(&s1));
-	(void)msrp_declare_talker(nb[EXT1].app, 0, &s1, true);
+	assert(msrp_declare_talker(nb[EXT1].app, 0, &s1, true) == 0);
 	run(100);
 	check("a Talker registered after its Listeners: they are declared to it", talker_is(INTERNAL, &s1, ADVERTISE) &&
 		talker_is(EXT2, &s1, ADVERTISE) && at(EXT1, &s1)->listener == READY &&
@@ -492,15 +703,15 @@ int main(void)
 
 	// a stream of another SR class
 	struct msrp_talker_adv s2 = stream(2, 2, 1000);
-	(void)msrp_declare_talker(nb[EXT1].app, 0, &s2, true);
+	assert(msrp_declare_talker(nb[EXT1].app, 0, &s2, true) == 0);
 	run(100);
 	check("a Talker of a priority that is not the bridge's SR class is not declared", at(INTERNAL, &s2)->talker ==
 		NO_TALKER && at(EXT2, &s2)->talker == NO_TALKER, view(&s2));
 
 	// the end station talks
 	struct msrp_talker_adv s3 = stream(3, 3, 0);
-	(void)msrp_declare_talker(nb[INTERNAL].app, 0, &s3, true);
-	(void)msrp_declare_listener(nb[EXT1].app, 0, &s3.stream_id, READY);
+	assert(msrp_declare_talker(nb[INTERNAL].app, 0, &s3, true) == 0);
+	assert(msrp_declare_listener(nb[EXT1].app, 0, &s3.stream_id, READY) == 0);
 	run(100);
 	check("the end station's Talker is declared on both external ports, a Listener Ready back to it",
 		talker_is(EXT1, &s3, ADVERTISE) && talker_is(EXT2, &s3, ADVERTISE) && at(INTERNAL, &s3)->listener == READY &&
@@ -508,12 +719,12 @@ int main(void)
 		MSRP_MAP_FILTERING), view(&s3));
 
 	// everything leaves
-	(void)msrp_withdraw_listener(nb[EXT2].app, 0, &s1.stream_id);
-	(void)msrp_withdraw_listener(nb[INTERNAL].app, 0, &s1.stream_id);
-	(void)msrp_withdraw_listener(nb[EXT1].app, 0, &s3.stream_id);
-	(void)msrp_withdraw_talker(nb[EXT1].app, 0, &s1.stream_id);
-	(void)msrp_withdraw_talker(nb[EXT1].app, 0, &s2.stream_id);
-	(void)msrp_withdraw_talker(nb[INTERNAL].app, 0, &s3.stream_id);
+	assert(msrp_withdraw_listener(nb[EXT2].app, 0, &s1.stream_id) == 0);
+	assert(msrp_withdraw_listener(nb[INTERNAL].app, 0, &s1.stream_id) == 0);
+	assert(msrp_withdraw_listener(nb[EXT1].app, 0, &s3.stream_id) == 0);
+	assert(msrp_withdraw_talker(nb[EXT1].app, 0, &s1.stream_id) == 0);
+	assert(msrp_withdraw_talker(nb[EXT1].app, 0, &s2.stream_id) == 0);
+	assert(msrp_withdraw_talker(nb[INTERNAL].app, 0, &s3.stream_id) == 0);
 	run(400);
 	check("after every Leave nothing is declared and no entry is left", at(INTERNAL, &s1)->talker == NO_TALKER &&
 		at(EXT2, &s1)->talker == NO_TALKER && at(EXT1, &s3)->talker == NO_TALKER && at(EXT2, &s3)->talker == NO_TALKER &&
@@ -521,11 +732,17 @@ int main(void)
 		entries_are(&s1, MSRP_MAP_NO_ENTRY, MSRP_MAP_NO_ENTRY, MSRP_MAP_NO_ENTRY) &&
 		entries_are(&s3, MSRP_MAP_NO_ENTRY, MSRP_MAP_NO_ENTRY, MSRP_MAP_NO_ENTRY), view(&s1));
 
-	// the streams table
+	close_fixture();
+}
+
+static void stream_capacity(void)
+{
+	char d[200];
+	core_fixture();
 	unsigned declared_elsewhere = 0;
 	for (unsigned n = 0; n <= MSRP_MAP_MAX_STREAMS; n++) {
 		struct msrp_talker_adv t = stream((uint8_t)(10 + n), 3, 0);
-		(void)msrp_declare_talker(nb[EXT1].app, 0, &t, true);
+		assert(msrp_declare_talker(nb[EXT1].app, 0, &t, true) == 0);
 	}
 	run(400);
 	for (unsigned n = 0; n <= MSRP_MAP_MAX_STREAMS; n++) {
@@ -537,9 +754,39 @@ int main(void)
 	check("one stream more than the table holds is refused and counted, the others declared",
 		declared_elsewhere == MSRP_MAP_MAX_STREAMS && msrp_map_refused(map) >= 1, d);
 
-	for (int p = 0; p < PORTS; p++)
-		msrp_app_destroy(nb[p].app);
-	msrp_map_destroy(map);
+	struct msrp_talker_adv admitted, waiting;
+	bool found_admitted = false, found_waiting = false;
+	for (unsigned n = 0; n <= MSRP_MAP_MAX_STREAMS; n++) {
+		struct msrp_talker_adv t = stream((uint8_t)(10 + n), 3, 0);
+		if (talker_is(EXT2, &t, ADVERTISE)) {
+			admitted = t;
+			found_admitted = true;
+		} else if (talker_is(EXT2, &t, FAILED) && failure_is(EXT2, &t, BRIDGE_ID, 10)) {
+			waiting = t;
+			found_waiting = true;
+		}
+	}
+	check("overflow registration announces resource failure", found_waiting, "code 10");
+	if (found_waiting && found_admitted) {
+		assert(msrp_withdraw_talker(nb[EXT1].app, 0, &admitted.stream_id) == 0);
+		run(140);
+		check("capacity returns to a still-live waiting Talker", talker_is(EXT2, &waiting, ADVERTISE), view(&waiting));
+	}
+	close_fixture();
+}
+
+int main(void)
+{
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	tables();
+	registration_identity();
+	failed_precedence(true);
+	failed_precedence(false);
+	receive_new();
+	domain_capacity();
+	observer_churn();
+	reservation_lifecycle();
+	stream_capacity();
 	printf("%s\n", failures ? "FAIL" : "PASS");
 	return failures ? 1 : 0;
 }

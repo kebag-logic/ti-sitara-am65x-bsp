@@ -23,9 +23,13 @@ PID=
 trap '[ -z "$PID" ] || { kill "$PID" 2>/dev/null; wait "$PID" 2>/dev/null; }; rm -rf "$TMP"' EXIT
 
 ip link set lo up
-ip link add int0 address 02:00:00:00:01:00 type veth peer name es0 address 02:00:00:00:02:00
-ip link add ext1 address 02:00:00:00:01:01 type veth peer name n1 address 02:00:00:00:02:01
-ip link add ext2 address 02:00:00:00:01:02 type veth peer name n2 address 02:00:00:00:02:02
+add_pair() {
+	ip link add "$1" address "$(printf '02:00:00:00:01:%02x' "$3")" type veth \
+		peer name "$2" address "$(printf '02:00:00:00:02:%02x' "$3")"
+}
+add_pair int0 es0 0
+add_pair ext1 n1 1
+add_pair ext2 n2 2
 ip link add br0 type bridge
 ip link set ext1 master br0
 ip link set ext2 master br0
@@ -34,6 +38,11 @@ for link in int0 es0 ext1 n1 ext2 n2 br0; do
 done
 # veth reports carrier once both ends are up
 sleep 0.3
+if timeout 3 "$BRIDGED" 8000020000000010 3:2 ext1:0 ext1:0 2>"$TMP/duplicate.log"; then
+	echo "duplicate interface accepted" >&2
+	exit 1
+fi
+grep -q 'duplicate interface' "$TMP/duplicate.log"
 "$BRIDGED" 8000020000000010 3:2 int0:30000 ext1:100000 ext2:250000 >"$TMP/bridged.log" &
 PID=$!
 python3 -I "$HERE/bridge_msrp.py" --log "$TMP/bridged.log"
