@@ -16,21 +16,30 @@
 #   - Low Power Idle seen in MMD 3.1 (latched or now): FAIL, EEE active;
 #   - ethtool --show-eee enabled: FAIL;
 #   - a PAUSE frame counted either way: FAIL;
-#   - none of the PHY's registers readable (the SK at boot, 12-14), the port
-#     open and no link: read again for AVB_LINK_PHY_WAIT_S, then PENDING, exit
-#     3, kept, a warning in syslog and the kernel log, no error;
+#   - no PHY attached yet (SIOCGMIIPHY: EINVAL, EOPNOTSUPP; the SK at boot,
+#     12-14), the port open and no link: read again for AVB_LINK_PHY_WAIT_S,
+#     then PENDING, exit 3, kept, a warning in syslog alone (none in the
+#     kernel log, which the qual reads), no error;
+#   - that wait once per boot: a second check, or a check after train, goes
+#     on at once;
 #   - the same with the port closed: PENDING at once, said so, no wait;
-#   - the PHY readable after a few reads: PASS;
-#   - the PHY unreadable and a violation elsewhere (PAUSE frames): FAIL;
+#   - the PHY attached after a few reads: PASS;
+#   - no PHY attached and a violation elsewhere (PAUSE frames): FAIL;
+#   - any other milan-phyreg failure (none installed, SIOCGMIIPHY refused
+#     otherwise, a register read failing): FAIL, as before, on the
+#     PocketBeagle 2 too, and train refuses;
 #   - one register read and another not: FAIL;
 #   - the link down: the partner's registers not read, the rest graded;
 #   - no interface: exit 2, nothing kept;
 #   - a FAIL goes to syslog (daemon.err) and the kernel log; status keeps and
 #     logs nothing;
-#   - train with the PHY unreadable: no training check, exit 0;
-#   - verify-pending: PASS once the PHY reads, kept; a violation once it
-#     reads: the port refused (AVB_LINK_REFUSE); never readable, or the port
-#     closed throughout: exit 3 after AVB_LINK_VERIFY_S, an error logged.
+#   - train with no PHY attached: no training check, exit 0;
+#   - verify-pending OPEN_ID: PASS once the PHY reads, kept; a violation once
+#     it reads: the port refused (AVB_LINK_REFUSE OPEN_ID); MMD 3.1's latched
+#     LPI bits read by the check that decides, so LPI seen once is a FAIL;
+#     never attached: exit 3 after AVB_LINK_VERIFY_S, an error logged; the
+#     port closed, or opened again under another ID: its check ends, exit 0,
+#     nothing read or refused.
 #
 # usage: test-link-check.sh [path to avb-link.sh]
 # Exit 0 = pass, 1 = fail.
@@ -71,8 +80,10 @@ FAKE
 cat > "$T/bin/milan-phyreg" <<'FAKE'
 #!/bin/sh
 echo "milan-phyreg $*" >> "$FAKE_LOG"
+# phyreg-fail: fails with the error in it, by default no PHY attached
 if [ -e "$FAKE_STATE/phyreg-fail" ]; then
-	echo "milan-phyreg: $1 4: Invalid argument" >&2
+	msg=$(cat "$FAKE_STATE/phyreg-fail")
+	echo "milan-phyreg: $1${msg:-: SIOCGMIIPHY: Invalid argument (no PHY, or the interface is down)}" >&2
 	exit 1
 fi
 n=$(cat "$FAKE_STATE/phyreg-fail-n" 2>/dev/null)
@@ -84,6 +95,11 @@ fi
 i=$1; shift
 for r in "$@"; do
 	awk -v r="$r" '$1 == r' "$FAKE_STATE/regs"
+	# MMD 3.1's LPI received bits (11, 10) clear when read
+	if [ "$r" = 3.1 ]; then
+		v=$(awk '$1 == "3.1" { print $2 }' "$FAKE_STATE/regs")
+		sed -i "s/^3\.1 .*/3.1 $(printf '0x%04x' $((v & ~0x0c00)))/" "$FAKE_STATE/regs"
+	fi
 done
 FAKE
 printf '#!/bin/sh\necho "logger $*" >> "$FAKE_LOG"\n' > "$T/bin/logger"
@@ -111,12 +127,13 @@ board() {
 	echo "$9" > "$T/sys/class/net/eth0/carrier"; echo 1000 > "$T/sys/class/net/eth0/speed"
 	# IFF_UP set: the port open, its PHY attached
 	echo "${FLAGS:-0x1003}" > "$T/sys/class/net/eth0/flags"
+	echo 7 > "$T/sys/class/net/eth0/avb_open_id"
 	echo full > "$T/sys/class/net/eth0/duplex"
 }
-go() { # <check|status> [interface]
+go() { # <check|status|train|verify-pending> [argument]; IFACE the interface (eth0)
 	env PATH="$T/bin:$PATH" FAKE_STATE="$T/state" FAKE_LOG="$T/log" AVB_ENV=/nonexistent AVB_SYSFS="$T/sys" \
-		AVB_RUN_DIR="$T/run" AVB_KMSG="$T/kmsg" AVB_INTERFACE="${2:-eth0}" AVB_LINK_REFUSE="$T/bin/refuse" \
-		sh "$CHECK" "$1" > "$T/out" 2>&1
+		AVB_RUN_DIR="$T/run" AVB_KMSG="$T/kmsg" AVB_INTERFACE="${IFACE:-eth0}" AVB_LINK_REFUSE="$T/bin/refuse" \
+		sh "$CHECK" "$@" > "$T/out" 2>&1
 }
 # <name> <want exit> <want: a line of the output, fixed string> [<another>...]
 want() {
@@ -212,23 +229,58 @@ board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "netlink error: Input/out
 go check; r=$?
 want "unknown EEE state and missing port counter" 1 "ethtool --show-eee: unreadable" "incomplete port counters" "RESULT: FAIL (2)"
 
-# The SK at boot, 12-14: no register reads, no link, nothing else wrong.
+# The SK at boot, 12-14: no PHY attached, no link, nothing else wrong.
 board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
 touch "$T/state/phyreg-fail"
 AVB_LINK_PHY_WAIT_S=1 go check; r=$?
-want "the PHY unreadable, the port open, no link: PENDING" 3 "link: down: the partner's registers are not read: INFO" \
-	"PHY registers 4, 7.60, 3.1: not readable yet: PENDING" \
-	"RESULT: PENDING: PHY registers 4, 7.60, 3.1 not readable (milan-phyreg: eth0 4: Invalid argument)"
+want "no PHY attached, the port open, no link: PENDING" 3 "link: down: the partner's registers are not read: INFO" \
+	"PHY registers 4, 7.60, 3.1: no PHY attached yet: PENDING" \
+	"RESULT: PENDING: no PHY attached to eth0 yet (milan-phyreg: eth0: SIOCGMIIPHY: Invalid argument (no PHY, or the interface is down))"
 also "PENDING: read again for 1 s (5 waits of 0.2 s, 6 reads)" \
 	"[ \$(grep -c '^usleep 200000' '$T/log') = 5 ] && [ \$(grep -c '^milan-phyreg' '$T/log') = 6 ]"
-also "PENDING: kept, a warning in syslog and the kernel log, no error" \
-	"grep -q 'RESULT: PENDING' '$T/run/link-check' && grep -q 'daemon.warning avb-link: RESULT: PENDING' '$T/log' && grep -q '^<4>avb-link: RESULT: PENDING' '$T/kmsg' && ! grep -q 'daemon.err' '$T/log' && ! grep -q '^<3>' '$T/kmsg'"
+also "PENDING: kept, a warning in syslog, nothing in the kernel log, no error" \
+	"grep -q 'RESULT: PENDING' '$T/run/link-check' && grep -q 'daemon.warning avb-link: RESULT: PENDING' '$T/log' && [ ! -s '$T/kmsg' ] && ! grep -q 'daemon.err' '$T/log'"
+# the wait spent, the next check of this boot goes on at once
+: > "$T/log"
+AVB_LINK_PHY_WAIT_S=1 go check; r=$?
+want "no PHY attached, checked again in the same boot: PENDING" 3 "RESULT: PENDING: no PHY attached to eth0 yet"
+also "the wait once per boot: no wait the second time, one read" \
+	"! grep -q '^usleep' '$T/log' && [ \$(grep -c '^milan-phyreg' '$T/log') = 1 ]"
+# S05: train, then check, one wait between them
+board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
+echo 'held 0' > "$T/sys/class/net/eth0/avb_policy"
+touch "$T/state/phyreg-fail"
+AVB_LINK_PHY_WAIT_S=1 go train; r=$?
+want "train, no PHY attached: no training check" 0 "no PHY attached yet"
+AVB_LINK_PHY_WAIT_S=1 go check; r=$?
+want "check after train: PENDING" 3 "RESULT: PENDING"
+also "train then check: one wait of 1 s in all (5 waits)" "[ \$(grep -c '^usleep 200000' '$T/log') = 5 ]"
+rm -f "$T/sys/class/net/eth0/avb_policy"
+
+board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
+echo ': SIOCGMIIPHY: Operation not supported (no PHY, or the interface is down)' > "$T/state/phyreg-fail"
+AVB_LINK_PHY_WAIT_S=0 go check; r=$?
+want "SIOCGMIIPHY EOPNOTSUPP, the port open: no PHY attached: PENDING" 3 "RESULT: PENDING: no PHY attached to eth0 yet"
+
+# anything else milan-phyreg fails with is a FAIL: the PocketBeagle 2 fails closed
+for err in ': SIOCGMIIPHY: Operation not permitted (no PHY, or the interface is down)' ' 4: Input/output error' \
+	' 3.1: the MMD access was disturbed on every try'; do
+	board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
+	echo "$err" > "$T/state/phyreg-fail"
+	AVB_LINK_PHY_WAIT_S=1 go check; r=$?
+	want "milan-phyreg fails otherwise (${err# }): FAIL, no wait" 1 "PHY register 4: unreadable (milan-phyreg: eth0$err)" "RESULT: FAIL (3)"
+	also "milan-phyreg fails otherwise (${err# }): no wait, an error in the kernel log" "! grep -q '^usleep' '$T/log' && grep -q '^<3>avb-link: RESULT: FAIL' '$T/kmsg'"
+done
+board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
+env PATH="$T/bin:$PATH" FAKE_STATE="$T/state" FAKE_LOG="$T/log" AVB_ENV=/nonexistent AVB_SYSFS="$T/sys" \
+	AVB_RUN_DIR="$T/run" AVB_KMSG="$T/kmsg" AVB_PHYREG="$T/none/milan-phyreg" sh "$CHECK" check > "$T/out" 2>&1; r=$?
+want "no milan-phyreg installed: FAIL" 1 "PHY register 4: unreadable" "RESULT: FAIL (3)"
 
 FLAGS=0x1002 board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
 echo 9 > "$T/state/phyreg-fail-n"
 go check; r=$?
 want "the port closed: PENDING at once" 3 "link: eth0 is down (closed): its PHY is not attached and cannot be read: INFO" \
-	"RESULT: PENDING: PHY registers 4, 7.60, 3.1 not readable (milan-phyreg: eth0: SIOCGMIIPHY: Invalid argument (no PHY, or the interface is down))"
+	"RESULT: PENDING: no PHY attached to eth0 yet (milan-phyreg: eth0: SIOCGMIIPHY: Invalid argument (no PHY, or the interface is down)); the rest passed"
 also "the port closed: one read, no wait" "[ \$(grep -c '^milan-phyreg' '$T/log') = 1 ] && ! grep -q '^usleep' '$T/log'"
 
 board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
@@ -241,7 +293,7 @@ board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "rx_paus
 tx_pause_frames: 3" 0
 touch "$T/state/phyreg-fail"
 AVB_LINK_PHY_WAIT_S=0 go check; r=$?
-want "the PHY unreadable and PAUSE frames sent: FAIL" 1 "PHY registers 4, 7.60, 3.1: not readable yet: PENDING" \
+want "no PHY attached and PAUSE frames sent: FAIL" 1 "PHY registers 4, 7.60, 3.1: no PHY attached yet: PENDING" \
 	"PAUSE frames: rx_pause_frames=0 tx_pause_frames=3" "RESULT: FAIL (1)"
 
 board "off off off" No 0x0101 bad "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
@@ -254,7 +306,7 @@ want "the link down: graded without the partner" 0 "link: down: the partner's re
 also "the link down: only 4, 7.60 and 3.1 read" "grep -qx 'milan-phyreg eth0 4 7.60 3.1' '$T/log'"
 
 board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 1
-go check eth9; r=$?
+IFACE=eth9 go check; r=$?
 want "no such interface" 2 "no eth9 (not the ethcap label?): nothing to check"
 also "no such interface: nothing kept or logged" "[ ! -e '$T/run/link-check' ] && ! grep -q logger '$T/log'"
 
@@ -305,33 +357,52 @@ echo 'held 0' > "$T/sys/class/net/eth0/avb_policy"
 rm -f "$T/state/restart-stuck"
 touch "$T/state/phyreg-fail"; : > "$T/log"
 AVB_LINK_PHY_WAIT_S=0 go train; r=$?
-want "the PHY unreadable: no training check, the boot goes on" 0 "PHY not readable yet (milan-phyreg: eth0 4: Invalid argument)"
-also "the PHY unreadable: no AN restart" "! grep -qx restart '$T/log'"
+want "no PHY attached: no training check, the boot goes on" 0 "no PHY attached yet (milan-phyreg: eth0: SIOCGMIIPHY: Invalid argument"
+also "no PHY attached: no AN restart" "! grep -qx restart '$T/log'"
+echo ' 4: Input/output error' > "$T/state/phyreg-fail"
+AVB_LINK_PHY_WAIT_S=0 go train; r=$?
+want "a register read failing: training refused" 1 "invalid local training registers"
 
-# verify-pending: once a second while the port is open, the verdict once the PHY reads
+# verify-pending: one check a second for its open, the verdict once the PHY reads
 board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
 echo 2 > "$T/state/phyreg-fail-n"
-AVB_LINK_VERIFY_S=10 go verify-pending; r=$?
+AVB_LINK_VERIFY_S=10 go verify-pending 7; r=$?
 want "verify-pending: the PHY reads at the third second: PASS" 0
-also "verify-pending PASS: kept, two waits, nothing refused" \
-	"grep -q 'RESULT: PASS' '$T/run/link-check' && [ \$(grep -c '^sleep 1' '$T/log') = 2 ] && ! grep -q '^refused' '$T/log'"
+also "verify-pending PASS: kept, two waits, nothing refused, three reads" \
+	"grep -q 'RESULT: PASS' '$T/run/link-check' && [ \$(grep -c '^sleep 1' '$T/log') = 2 ] && ! grep -q '^refused' '$T/log' && [ \$(grep -c '^milan-phyreg' '$T/log') = 3 ]"
 
 board "off off off" No 0x0101 0x0004 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
 echo 1 > "$T/state/phyreg-fail-n"
-AVB_LINK_VERIFY_S=10 go verify-pending; r=$?
+AVB_LINK_VERIFY_S=10 go verify-pending 7; r=$?
 want "verify-pending: EEE advertised once the PHY reads: refused" 1
-also "verify-pending FAIL: the port refused, the verdict kept and logged as an error" \
-	"grep -q '^refused' '$T/log' && grep -q 'RESULT: FAIL' '$T/run/link-check' && grep -q '^<3>avb-link: PHY MMD 7.60' '$T/kmsg'"
+also "verify-pending FAIL: its open refused, the verdict kept and logged as an error" \
+	"grep -q '^refused 7\$' '$T/log' && grep -q 'RESULT: FAIL' '$T/run/link-check' && grep -q '^<3>avb-link: PHY MMD 7.60' '$T/kmsg'"
+
+# LPI received while the PHY was not attached: latched in MMD 3.1 until read
+PCS=0x0c40 board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
+echo 1 > "$T/state/phyreg-fail-n"
+AVB_LINK_VERIFY_S=10 go verify-pending 7; r=$?
+want "verify-pending: LPI latched in MMD 3.1, read once by the check that decides: FAIL" 1
+# two calls: the first finds no PHY, the second reads MMD 3.1 and decides
+also "verify-pending, LPI latched: MMD 3.1 read once after the PHY attached, refused" \
+	"[ \$(grep -c '^milan-phyreg eth0 .*3\.1' '$T/log') = 2 ] && grep -q '^refused 7\$' '$T/log' && grep -q 'PHY MMD 3.1: 0x0c40: Low Power Idle' '$T/run/link-check'"
 
 board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
 touch "$T/state/phyreg-fail"
-AVB_LINK_VERIFY_S=3 go verify-pending; r=$?
-want "verify-pending: the PHY never reads: exit 3 after 3 s" 3
-also "verify-pending never readable: an error logged, nothing refused, no PENDING flood" \
+AVB_LINK_VERIFY_S=3 go verify-pending 7; r=$?
+want "verify-pending: no PHY attached ever: exit 3 after 3 s" 3
+also "verify-pending never attached: an error logged, nothing refused, no PENDING flood" \
 	"[ \$(grep -c '^sleep 1' '$T/log') = 3 ] && grep -q '^<3>avb-link: RESULT: PENDING for 3 s' '$T/kmsg' && ! grep -q '^refused' '$T/log' && ! grep -q 'daemon.warning' '$T/log'"
 
 FLAGS=0x1002 board "off off off" No 0x0101 0x0000 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
-AVB_LINK_VERIFY_S=2 go verify-pending; r=$?
-want "verify-pending: the port closed throughout: not read, exit 3" 3
-also "verify-pending, port closed: no read" "! grep -q '^milan-phyreg' '$T/log'"
+AVB_LINK_VERIFY_S=2 go verify-pending 7; r=$?
+want "verify-pending: the port closed: its open's check ends, exit 0" 0
+also "verify-pending, port closed: nothing read, refused or logged as an error" \
+	"! grep -q '^milan-phyreg' '$T/log' && ! grep -q '^refused' '$T/log' && [ ! -s '$T/kmsg' ]"
+
+board "off off off" No 0x0101 0x0004 "$GOOD_LP" 0x0006 "$NOT_SUPPORTED" "$OK_STATS" 0
+echo 8 > "$T/sys/class/net/eth0/avb_open_id"
+AVB_LINK_VERIFY_S=5 go verify-pending 7; r=$?
+want "verify-pending: the port opened again (open 8): open 7's check ends, exit 0" 0
+also "verify-pending, another open: nothing read or refused" "! grep -q '^milan-phyreg' '$T/log' && ! grep -q '^refused' '$T/log'"
 exit "$rc"

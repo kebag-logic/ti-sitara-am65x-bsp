@@ -39,30 +39,38 @@
 # the attached PHY. S07 checks before admitting the MAC and S95 checks again.
 # No link is needed: the PHY's own registers read the same without a cable.
 #
-# A PHY that cannot be read yet (the port closed, or open with its PHY not
-# answering) shows no policy, right or wrong. It is read again for
-# AVB_LINK_PHY_WAIT_S seconds (3) while the port is open; still unreadable, and
-# nothing else failing, the verdict is PENDING: the boot goes on, and
-# verify-pending reads the PHY again once the port is open. The settings
-# themselves are made before any check (avb-shaper.sh attach, the DP83867's
-# boot training), so PENDING leaves the policy set but not yet shown.
+# A PHY not attached to the port yet shows no policy, right or wrong:
+# milan-phyreg's SIOCGMIIPHY fails with EINVAL (the port closed), EOPNOTSUPP or
+# ENODEV (open, its PHY not connected). It is read again every 0.2 s for
+# AVB_LINK_PHY_WAIT_S seconds (3) while the port is open, once per boot: the
+# first wait leaves AVB_RUN_DIR/link-phy-waited, and later checks go on at
+# once. Still not attached, and nothing else failing, the verdict is PENDING:
+# the boot goes on, and verify-pending reads the PHY once it is attached. The
+# settings themselves are made before any check (avb-shaper.sh attach, the
+# DP83867's boot training), so PENDING leaves the policy set but not yet shown.
+# Any other error of milan-phyreg (none installed, a register read failing) is
+# a FAIL: the port is not admitted on a PHY nobody can read.
 #
 # check   prints the lines and "avb-link: RESULT: PASS", "... FAIL (n)" or
 #         "... PENDING", keeps them in AVB_RUN_DIR/link-check
 #         (/run/avb/link-check), and on a FAIL logs each failed item to syslog
 #         (daemon.err, tag avb-link) and to the kernel log (/dev/kmsg), where
-#         dmesg, the install proof and the qual find it; a PENDING goes there
-#         as a warning. Exit 0 = PASS, 1 = FAIL (a policy item read and wrong,
-#         or one register read and another not), 2 = no such interface,
+#         dmesg, the install proof and the qual find it; a PENDING goes to
+#         syslog alone, as a warning (the kernel log keeps what failed). Exit
+#         0 = PASS, 1 = FAIL (a policy item read and wrong, or a register not
+#         read for any reason but a PHY not attached), 2 = no such interface,
 #         3 = PENDING.
 # status  the same lines and verdict, nothing kept or logged; exit as check.
-# verify-pending
-#         after a PENDING: check again every second while the port is open,
-#         for AVB_LINK_VERIFY_S seconds (300) at most. PASS: kept and logged as
-#         check does. FAIL: the port is refused (S95avb link-refused: taken
-#         down, the stack kept). Still not readable: logged, the port left.
+# verify-pending [OPEN_ID]
+#         after a PENDING, for the open OPEN_ID of the port (avb_open_id;
+#         S95avb starts it after admitting the port): check again every second,
+#         for AVB_LINK_VERIFY_S seconds (300) at most, one check each time.
+#         PASS: kept and logged as check does. FAIL: kept and logged, and the
+#         port refused (S95avb link-refused OPEN_ID: taken down, the stack
+#         kept). The port closed or opened again since: nothing more to show
+#         for that open, exit 0. Still not attached: an error, the port left.
 #
-# usage: avb-link.sh [train|check|status|verify-pending]
+# usage: avb-link.sh [train|check|status|verify-pending [OPEN_ID]]
 
 ENV_FILE=${AVB_ENV:-/etc/avb/avb.env}
 if [ -r "$ENV_FILE" ]; then . "$ENV_FILE"; fi
@@ -73,6 +81,7 @@ PHYREG=${AVB_PHYREG:-milan-phyreg}
 KMSG=${AVB_KMSG:-/dev/kmsg}
 RESULT_FILE=${AVB_RUN_DIR:-/run/avb}/link-check
 PHY_WAIT_S=${AVB_LINK_PHY_WAIT_S:-3}
+WAITED=${AVB_RUN_DIR:-/run/avb}/link-phy-waited
 VERIFY_S=${AVB_LINK_VERIFY_S:-300}
 REFUSE=${AVB_LINK_REFUSE:-/etc/init.d/S95avb link-refused}
 
@@ -108,20 +117,29 @@ port_open() {
 
 nap() { usleep 200000 2>/dev/null || sleep 0.2; }
 
-# milan-phyreg's output for the registers $@; while the port is open and none
-# of the local policy registers reads, again every 0.2 s for PHY_WAIT_S s
+# milan-phyreg's output for the registers $@, in out; unattached=1 when it
+# found no PHY attached to the port (above). Then, while the port is open,
+# read again every 0.2 s for PHY_WAIT_S s, once per boot (WAITED).
 read_regs() {
-	tries=$((PHY_WAIT_S * 5))
+	tries=0
+	[ -e "$WAITED" ] || tries=$((PHY_WAIT_S * 5))
+	budget=$tries
 	while :; do
-		out=$("$PHYREG" "$IF" "$@" 2>&1)
-		if [ -n "$(reg 4 "$out")$(reg 7.60 "$out")$(reg 3.1 "$out")" ] ||
-		   [ "$tries" -le 0 ] || ! port_open; then
-			echo "$out"
-			return
+		out=$("$PHYREG" "$IF" "$@" 2>&1); prc=$?
+		unattached=
+		if [ "$prc" -eq 1 ]; then
+			case "$out" in
+			*"SIOCGMIIPHY: Invalid argument"*|*"SIOCGMIIPHY: Operation not supported"*|*"SIOCGMIIPHY: No such device"*)
+				unattached=1 ;;
+			esac
 		fi
+		[ -n "$unattached" ] && [ "$tries" -gt 0 ] && port_open || break
 		tries=$((tries - 1))
 		nap
 	done
+	if [ -n "$unattached" ] && [ "$budget" -gt 0 ] && [ "$tries" -eq 0 ]; then
+		mkdir -p "${WAITED%/*}" && : > "$WAITED"
+	fi
 }
 
 run() {
@@ -157,13 +175,12 @@ run() {
 	regs="4 7.60 3.1"
 	[ "$carrier" = 1 ] && regs="$regs 5 7.61"
 	# shellcheck disable=SC2086 # the register list is meant to split
-	out=$(read_regs $regs)
+	read_regs $regs
 	r4=$(reg 4 "$out"); r760=$(reg 7.60 "$out"); r31=$(reg 3.1 "$out")
-	if [ -z "$r4$r760$r31" ]; then
-		# none read: no policy shown either way (not attached yet, or the
-		# port closed), so no failure; one read and another not fails below
-		pending="PHY registers 4, 7.60, 3.1 not readable ($(echo "$out" | tail -n 1))"
-		say "PHY registers 4, 7.60, 3.1: not readable yet: PENDING"
+	if [ -n "$unattached" ]; then
+		# no PHY attached yet: no policy shown either way, so no failure
+		pending="no PHY attached to $IF yet ($(echo "$out" | tail -n 1))"
+		say "PHY registers 4, 7.60, 3.1: no PHY attached yet: PENDING"
 	else
 		if [ -z "$r4" ]; then
 			fail "PHY register 4" "unreadable ($(echo "$out" | tail -n 1))"
@@ -233,7 +250,7 @@ run() {
 		return 1
 	fi
 	if [ -n "$pending" ]; then
-		say "RESULT: PENDING: $pending; the rest passed, the PHY to be read once $IF is open (verify-pending)"
+		say "RESULT: PENDING: $pending; the rest passed, the PHY to be read once it is attached (verify-pending)"
 		return 3
 	fi
 	say "RESULT: PASS"
@@ -259,14 +276,14 @@ train() {
 		say "full-duplex boot profile requires PHY autonegotiation"; return 1 ;;
 	*) say "cannot read PHY autonegotiation setting"; return 1 ;;
 	esac
-	out=$(read_regs 0 4 9 7.60)
+	read_regs 0 4 9 7.60
 	bmcr=$(reg 0 "$out"); adv=$(reg 4 "$out")
 	gig=$(reg 9 "$out"); eee=$(reg 7.60 "$out")
-	# A PHY not readable yet is no reason to hold the boot: it trained from
+	# A PHY not attached yet is no reason to hold the boot: it trained from
 	# probe on its own (kebag-logic,boot-training), and phylink trains it at
-	# admission. Its registers are checked when they read (check).
-	if [ -z "$bmcr$adv$gig$eee" ]; then
-		say "PHY not readable yet ($(echo "$out" | tail -n 1)): no early training check, phylink trains at admission"
+	# admission. Its registers are checked once it is attached (check).
+	if [ -n "$unattached" ]; then
+		say "no PHY attached yet ($(echo "$out" | tail -n 1)): no early training check, phylink trains at admission"
 		return 0
 	fi
 	if [ -z "$bmcr" ] || [ -z "$adv" ] || [ -z "$gig" ] || [ -z "$eee" ] ||
@@ -291,9 +308,9 @@ train() {
 	say "k$uptime PHY training enabled, MAC held (BMCR $(hex "$bmcr"), ANAR $(hex "$adv"), 1000CTL $(hex "$gig"), EEE $(hex "$eee"))"
 }
 
-check() {
-	out=$(run); rc=$?
-	echo "$out"
+# keep run's output $1 and log its verdict, exit code $2
+record() {
+	out=$1 rc=$2
 	if [ "$rc" -ne 2 ]; then
 		mkdir -p "$(dirname "$RESULT_FILE")"
 		{ date -u '+%Y-%m-%dT%H:%M:%SZ'; echo "$out"; } > "$RESULT_FILE.tmp" && mv "$RESULT_FILE.tmp" "$RESULT_FILE"
@@ -304,27 +321,45 @@ check() {
 			{ echo "<3>$l" >> "$KMSG"; } 2>/dev/null
 		done
 	elif [ "$rc" -eq 3 ]; then
-		l=$(echo "$out" | grep RESULT)
-		logger -t avb-link -p daemon.warning "$l" 2>/dev/null
-		{ echo "<4>$l" >> "$KMSG"; } 2>/dev/null
+		logger -t avb-link -p daemon.warning "$(echo "$out" | grep RESULT)" 2>/dev/null
 	elif [ "$rc" -eq 0 ]; then
 		logger -t avb-link -p daemon.info "RESULT: PASS (no flow control, no EEE on $IF)" 2>/dev/null
 	fi
+}
+
+check() {
+	out=$(run); rc=$?
+	echo "$out"
+	record "$out" "$rc"
 	return "$rc"
 }
 
+# the port is open, and (given an open ID) still by the open $1
+open_is() {
+	port_open || return 1
+	[ -n "$1" ] || return 0
+	IFS= read -r now < "$SYS/class/net/$IF/avb_open_id" 2>/dev/null && [ "$now" = "$1" ]
+}
+
+# One check a second: MMD 3.1's LPI bits clear when read, so the check that
+# reads them is the one that decides. PENDING is kept quiet; the first other
+# verdict is kept and logged.
 verify_pending() {
 	PHY_WAIT_S=0 # polled here, once a second
 	i=0
 	while [ "$i" -lt "$VERIFY_S" ]; do
-		# quietly until the PHY reads; then the verdict kept and logged
-		if port_open && { (run) > /dev/null; [ $? -ne 3 ]; }; then
-			check > /dev/null; rc=$?
+		if ! open_is "$1"; then
+			logger -t avb-link -p daemon.info "$IF closed or opened again since: its open's link policy check ends" 2>/dev/null
+			return 0
+		fi
+		out=$(run); rc=$?
+		if [ "$rc" -ne 3 ]; then
+			record "$out" "$rc"
 			case "$rc" in
 			0) return 0 ;;
 			# shellcheck disable=SC2086 # a command and its argument
-			1) $REFUSE; return 1 ;;
-			2) return 2 ;;
+			1) $REFUSE ${1:+"$1"}; return 1 ;;
+			*) return "$rc" ;;
 			esac
 		fi
 		sleep 1
@@ -343,9 +378,9 @@ status)
 	run
 	exit $?
 	;;
-verify-pending) verify_pending; exit $? ;;
+verify-pending) verify_pending "${2:-}"; exit $? ;;
 *)
-	echo "usage: $0 [train|check|status|verify-pending]" >&2
+	echo "usage: $0 [train|check|status|verify-pending [OPEN_ID]]" >&2
 	exit 2
 	;;
 esac
