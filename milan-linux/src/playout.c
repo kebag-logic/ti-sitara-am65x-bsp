@@ -245,6 +245,17 @@ static bool take(struct playout *p, int64_t from, int64_t to, struct milan_media
 	return ok;
 }
 
+// Drop frames [from, to) unplayed: claimed and left silent as take() leaves them
+static void skip(struct playout *p, int64_t from, int64_t to)
+{
+	const unsigned ch = p->cfg.channels;
+	atomic_store_explicit(&p->next, to, memory_order_seq_cst);
+	atomic_thread_fence(memory_order_seq_cst);
+	for (int64_t g = from; g < to; ++g) {
+		memset(&p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch], 0, sizeof(int32_t) * ch);
+	}
+}
+
 static void *playout_main(void *arg)
 {
 	struct playout *p = arg;
@@ -270,6 +281,7 @@ static void *playout_main(void *arg)
 	unsigned err_n = 0;
 	int64_t next_servo = 0;
 	int64_t hold_until = 0;         // no placement before this gPTP time
+	bool measure = false;           // the next measurement takes the sink's latency
 
 	struct timespec tick;
 	media_tick_align(&tick, PLAYOUT_TICK_PHASE_NS);
@@ -337,6 +349,7 @@ static void *playout_main(void *arg)
 			running = true;
 			rep.placements++;
 			rep.active = 1;
+			measure = c->measure_latency && snk != NULL;
 			next_servo = now + SERVO_NS;
 			err_sum = 0;
 			err_n = 0;
@@ -354,6 +367,23 @@ static void *playout_main(void *arg)
 		int64_t err_lo = snk != NULL ? sample_start + offset : 0;
 		int64_t err_hi = snk != NULL ? now + offset : 0;
 		int64_t err = err_lo + (err_hi - err_lo) / 2;
+		if (measure) {
+			// the sink's own latency (playout.h): as many frames as it
+			// is surely late are skipped, up to half the queue, which
+			// the PCM keeps. The next measurement is against 1 ms again
+			measure = false;
+			int64_t late = now < sample_start ? 0 : err_lo * FS / 1000000000;
+			int64_t most = c->queue_ns * FS / 2000000000;
+			late = late < 0 ? 0 : late < most ? late : most;
+			atomic_store_explicit(&p->latency_ns, err_lo, memory_order_relaxed);
+			atomic_store_explicit(&p->latency_skipped, (unsigned)late, memory_order_relaxed);
+			atomic_fetch_add_explicit(&p->latency_n, 1, memory_order_release);
+			if (late > 0) {
+				skip(p, w, w + late);
+				w += late;
+				continue;
+			}
+		}
 		if (now < sample_start || err_lo > RESET_NS || err_hi < -RESET_NS) {
 			rep.jumps++;
 			// No more frames are written during backoff. Stop the PCM now:

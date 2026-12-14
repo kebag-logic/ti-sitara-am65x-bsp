@@ -272,8 +272,9 @@ static void usage(FILE *to)
 		"  -j PCM      a headset jack's PCM (none), through software rate converters that follow\n"
 		"              the media clock: with -r listener, the clusters of the -p port past its\n"
 		"              input's run play into its 2 playback channels; with -r talker, its capture\n"
-		"              channel 0 is the cluster past the last output's run. sim:PPM[:WAV]\n"
-		"              simulates a codec PPM off gPTP (tests), recording into WAV, capturing the\n"
+		"              channel 0 is the cluster past the last output's run. sim:PPM[+US][:WAV]\n"
+		"              simulates a codec PPM off gPTP (tests), its path US microseconds of\n"
+		"              fixed latency past its buffer, recording into WAV, capturing the\n"
 		"              counting ramp shifted left by 4\n"
 		"  -p PORT     the jack's STREAM_PORT_INPUT (the last AAF input's)\n"
 		"  -q NS       frames the jack keeps queued each way, in the codec and for the talker\n"
@@ -557,8 +558,9 @@ static void follow_clock_source(struct media_clock *mc, const struct milan_dp *d
 // sim:PPM[:WAV]: a simulated codec's capture ramp is the counting ramp shifted by this
 #define JACK_SIM_SHIFT 4u
 
-// -j: the jack's sink, the codec's PCM behind the rate converter; sim:PPM[:WAV]
-// a codec whose crystal runs PPM off gPTP, recording what it plays into WAV.
+// -j: the jack's sink, the codec's PCM behind the rate converter;
+// sim:PPM[+US][:WAV] a codec whose crystal runs PPM off gPTP and whose path
+// holds US microseconds past its buffer, recording what it plays into WAV.
 // NULL when it cannot open
 static struct audio_sink *jack_open(const char *spec)
 {
@@ -566,10 +568,12 @@ static struct audio_sink *jack_open(const char *spec)
 	if (strncmp(spec, "sim:", 4) == 0) {
 		char *end;
 		double ppm = strtod(spec + 4, &end);
+		unsigned long us = *end == '+' ? strtoul(end + 1, &end, 10) : 0;
 		raw = audio_sim_sink_open(JACK_CHANNELS, 48000, ppm, *end == ':' ? end + 1 : NULL);
 		if (raw != NULL) {
 			// a crystal, not a USB host: it takes no pitch
 			raw->pitch_min = raw->pitch_max = 1000000;
+			audio_sim_sink_latency(raw, (unsigned)(us * 48u / 1000u));
 		}
 	} else {
 		raw = audio_alsa_sink_open(spec, NULL, JACK_CHANNELS, 48000);
@@ -658,6 +662,24 @@ static void jack_report(const struct playout *jack, bool every)
 		    (unsigned long long)p.frames, (unsigned long long)p.placements, (unsigned long long)p.jumps,
 		    (unsigned long long)p.underruns, p.pitch, p.queue_frames, p.err_avg_ns);
 	}
+}
+
+// The jack's latency, as its playout measured it after a placement (playout.h):
+// the latest measurement, at most every 10 s (100 ticks), so that a playout
+// placed again every backoff does not flood the log
+static void jack_latency_report(struct playout *jack, unsigned tick)
+{
+	static unsigned long long last_n;
+	static unsigned last_tick;
+	unsigned long long n = atomic_load_explicit(&jack->latency_n, memory_order_acquire);
+	if (n == last_n || (last_n != 0 && tick - last_tick < 100u)) {
+		return;
+	}
+	say(LOG_INFO, "jack latency %lld us measured after placement %llu (%llu since the last line), %u frames skipped",
+	    (long long)(atomic_load_explicit(&jack->latency_ns, memory_order_relaxed) / 1000), n, n - last_n,
+	    atomic_load_explicit(&jack->latency_skipped, memory_order_relaxed));
+	last_n = n;
+	last_tick = tick;
 }
 
 // The USB loopback, when the host starts or stops sending and every 10 s while
@@ -919,12 +941,15 @@ int main(int argc, char **argv)
 	// the codec through the rate converter, whose pitch its servo steers as it
 	// steers the gadget's. Audio leaves the jack -q (and the codec's own
 	// filters) after its presentation time: nothing lies before the codec's
-	// queue, so no in-flight time
+	// queue, so no in-flight time. The codec's path holds frames past its PCM
+	// buffer (the rate converter's taps, the serial port's FIFO; 1.1 ms on the
+	// SK-AM62B-P1) that its delay counts: measured after each placement
 	static struct playout jack;
 	struct playout_cfg jcfg = pcfg;
 	jcfg.channels = JACK_CHANNELS;
 	jcfg.in_flight_ns = 0;
 	jcfg.queue_ns = opt.jack_queue_ns;
+	jcfg.measure_latency = true;
 	jcfg.snk = jack_snk;
 	static struct listener ls;
 	// the CRF input's PDUs in another subtype that the listener receives (crf_rx.h)
@@ -1151,6 +1176,7 @@ int main(int argc, char **argv)
 		}
 		if (lcfg.jack != NULL) {
 			jack_report(&jack, tick % 100u == 99u);
+			jack_latency_report(&jack, tick);
 		}
 		if (tcfg.n_taps > 0) {
 			mic_report(mic, tick % 100u == 99u);

@@ -12,8 +12,9 @@
 #      host as four AAF streams of 8 channels; bridge B (veth1), each
 #      STREAM_INPUT k bound to A's STREAM_OUTPUT k, plays the jack's clusters of
 #      its STREAM_PORT_INPUT 3 into a simulated codec whose crystal runs JPPM
-#      off gPTP (milan-mediad -j sim:JPPM:WAV); jack.py maps two stream
-#      channels to the jack, grades the codec's recording, and unmaps them
+#      off gPTP and whose path holds JLAT us past its buffer (milan-mediad
+#      -j sim:JPPM+JLAT:WAV); jack.py maps two stream channels to the jack,
+#      grades the codec's recording, and unmaps them
 #
 # Runs in a private user and network namespace (unshare -rn); no SCHED_FIFO.
 #
@@ -23,6 +24,10 @@
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 JPPM=${JPPM:-150}                       # the simulated codec's crystal against gPTP
+# the codec path's fixed latency past its PCM buffer: the SK-AM62B-P1's
+# reports about 1.1 ms, more than the 1 ms presentation error that places a
+# playout again
+JLAT=${JLAT:-1100}
 
 if [ "${1:-}" != --inside ]; then
 	B=$(realpath "${1:?usage: run-netns-jack.sh <build dir>}")
@@ -76,7 +81,7 @@ check "1 the SK model's 67 cluster names, the jack's after the inputs' and the o
 	-d "$DPA" -m "$MDA" > "$TMP/mediad-a.log" 2>&1 &
 PIDS="$PIDS $!"
 "$B/milan-mediad" -i veth1 -r listener,crf -c 32 -l 8,8,8,8 -S -50 -P 0 -o 50000000 -e 200000000 -Q 20000000 \
-	-T 100000000 -j "sim:$JPPM:$TMP/jack.wav" -d "$DPB" -m "$MDB" > "$TMP/mediad-b.log" 2>&1 &
+	-T 100000000 -j "sim:$JPPM+$JLAT:$TMP/jack.wav" -d "$DPB" -m "$MDB" > "$TMP/mediad-b.log" 2>&1 &
 MEDIAD_B=$!
 PIDS="$PIDS $MEDIAD_B"
 
@@ -96,7 +101,7 @@ done
 echo "[INFO] B's inputs locked: $(b_locked) after ${i} s"
 
 if ! python3 -I "$HERE/jack.py" --b-mac 02:00:00:00:00:02 --wav "$TMP/jack.wav" --log "$TMP/mediad-b.log" \
-	--mediad-b "$MEDIAD_B" --ppm "$JPPM"; then
+	--mediad-b "$MEDIAD_B" --ppm "$JPPM" --latency-us "$JLAT"; then
 	fail=1
 fi
 if [ "$fail" != 0 ]; then

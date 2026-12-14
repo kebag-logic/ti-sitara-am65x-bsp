@@ -23,6 +23,12 @@
 // the same at every placement, not aligned with other listeners' outputs. An error past 1 ms is not steered: the playout is placed
 // again. A frame no input wrote is silence. A frame that arrives after the
 // writer took it is not played (the input counts it late).
+//
+// A codec's delay also counts what its path holds past its PCM buffer (a rate
+// converter's taps, the serial port's FIFO): a constant the frames written do
+// not show, that would be a presentation error from the placement on. With
+// measure_latency, the first measurement after a placement takes it: that
+// many frames are skipped, and the 1 ms reset applies from there.
 
 #ifndef MILAN_PLAYOUT_H
 #define MILAN_PLAYOUT_H
@@ -52,6 +58,8 @@ struct playout_cfg {
 	int64_t in_flight_ns;           // the USB IN requests already filled
 	int64_t queue_ns;               // frames kept queued in the gadget beyond them
 	unsigned guard_frames;          // PLAYOUT_GUARD when 0
+	bool measure_latency;           // the sink's delay counts frames past those written (a
+					// codec's path): measured after each placement and skipped
 	int64_t post_ns;                // set by playout_start: in_flight_ns + queue_ns, the
 					// constant latency from the presentation time to the host
 	int64_t ahead_ns;               // how far ahead of its presentation a frame may arrive (milan-mediad -e)
@@ -124,6 +132,9 @@ struct playout {
 	atomic_llong next;              // the next frame the writer takes
 	atomic_llong drained;           // gPTP time the listener's last drain began, 0 for none (playout_drained)
 	atomic_int err_ns;              // its presentation error at the last servo update
+	atomic_llong latency_ns;        // measure_latency: the sink's latency at the last measurement,
+	atomic_uint latency_skipped;    // the frames skipped for it,
+	atomic_ullong latency_n;        // and the measurements so far (one a placement)
 	int32_t *ring;                  // ring frames x channels
 	unsigned ring_frames;           // a power of two: ahead_ns and the queue, and room
 					// Diagnostic frame tags only: never consulted to decide audio output.
