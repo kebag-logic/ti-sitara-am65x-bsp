@@ -12,6 +12,8 @@ Nothing is mixed, converted or resampled. The stream then adds its own presentat
 
 When the computer plays nothing, or USB is unplugged, the mapped channels carry silence, never old samples.
 
+A frame the USB return never plays, such as one it is too late for, is silent on the mapped channel too.
+
 ## Clusters per board
 
 | Board | Model ID | STREAM_PORT_OUTPUT 3 clusters | Loopback 01 | Loopback 02 |
@@ -67,6 +69,10 @@ The clusters change the entity model, so the model ID changes.
 
 At its first start on the new model, milan-ctrld finds the previous model's journal and carries its settings over. Nothing is deleted by hand.
 
+This holds for a journal never edited by a controller, and for a provisioned bridge's `journal-soc-<id>.bin`, which becomes `journal-soc-<id>-<model>.bin`.
+
+If a journal cannot be carried, milan-ctrld still starts, with default settings kept in memory only. The old journal stays as it was, and the next boot tries again.
+
 Names, bindings, stream formats, presentation time offsets and maps are kept. The previous journal is archived.
 
 The first boot after the update has no names file for the new model, so USB shows the default names once. Saved names reach USB from the next boot.
@@ -92,6 +98,8 @@ Tested on a host:
 | Target | Checks |
 |---|---|
 | `make check` | [`run-netns-loopback-map.sh`](../milan-linux/tests/run-netns-loopback-map.sh) `pb2`: a ramp on output channels 1 and 2, mapped onto a Talker stream; the Listener's samples bit-exact at a constant latency; silence once the computer stops, with no old sample |
+| `make check` | `run-netns-loopback-map.sh` `pb2-mic`: a PocketBeagle 2 with a microphone tap configured; the loopback keeps offsets 8 and 9 |
+| `make check` | [`run-netns-import-fail.sh`](../milan-linux/tests/run-netns-import-fail.sh): an unedited journal carried; a cut, foreign or other-model journal left untouched while milan-ctrld answers AECP |
 | `make check-sk-jack` | the same on the SK model, without and with the "Jack In" tap; the loopback's offsets stay 9 and 10 |
 | `make check` | [`aecp.py`](../milan-linux/tests/aecp.py): the cluster counts and names, `SET_NAME` and `GET_NAME`, the map, an offset past the last cluster refused; [`journal_32.py`](../milan-linux/tests/journal_32.py): a 4.0.2-rc12 journal carried over |
 

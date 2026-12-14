@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc14 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc13.
+VERSION reads 4.0.2-rc15 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc14.
 
 - The USB loopback is a Talker source: a controller can map "Loopback 01" and "Loopback 02" onto any Talker stream's channels ([the USB loopback as a Talker source](docs/usb-loopback-map.md)).
 
@@ -17,6 +17,14 @@ VERSION reads 4.0.2-rc14 for board tests: not a release, no tag. Hosts see USB d
   The model IDs change to `0x024B4C4250420203` and `0x024B4C534B000103`. milan-ctrld carries the 4.0.2-rc12 journal over: names, bindings, formats, presentation time offsets and maps.
 
   A PocketBeagle 2 journal whose legacy four-row input maps were never widened gets them widened on the way, as 4.0.2-rc12 would have.
+
+  A journal no controller ever edited is carried too, and so is a provisioned bridge's `journal-soc-<id>.bin`, renamed `journal-soc-<id>-<model>.bin`.
+
+  If a journal cannot be carried, milan-ctrld starts anyway with default settings in memory, leaves the journal untouched and tries again at the next boot.
+
+  A 24-channel journal's output names land on this model's output clusters, not on the SK-AM62B-P1's jack clusters.
+
+  A PocketBeagle 2 microphone tap never takes the loopback's offsets. A frame the USB return never plays is silent on the mapped channel.
 
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 
