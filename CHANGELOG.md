@@ -55,6 +55,8 @@ VERSION reads 4.0.2-rc19 for board tests: not a release, no tag. Hosts see USB d
 
   milan-mediad logs the latency it measured, once per placement, at most once every 10 s. The USB gadget's playout does not measure and is unchanged.
 - Continuous integration, no change to what the boards run. Each pull request runs `make check` and a privacy scan on GitHub Actions, with no secret and no board ([continuous integration](docs/developer/ci.md)).
+  A PocketBeagle 2 journal whose legacy four-row input maps were never widened gets them widened on the way, as 4.0.2-rc12 would have.
+
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 
   Four loaded cores move that frequency 135 to 195 ppb within 10 s.
