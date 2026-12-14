@@ -28,6 +28,7 @@ struct talker {
 
 struct registration {
 	struct talker value;
+	uint64_t withdrawal;  // start of the current Registrar Leave, in centiseconds
 	unsigned new_to;  // destinations still owed this New indication
 };
 
@@ -37,10 +38,10 @@ struct stream {
 	// registered on each port, as lwSRP indicated
 	struct registration advertise[MSRP_MAP_MAX_PORTS];
 	struct registration failed[MSRP_MAP_MAX_PORTS];
-	int owner;  // first ingress, until both its Talker Registrars withdraw
+	uint64_t claim_order;  // arrival order among live Talkers, independent of record reuse
 	struct msrp_talker_adv first;
 	bool has_first;
-	unsigned reuse_ticks;
+	uint64_t reuse_after;
 	bool admitted;
 	bool waiting;
 	bool retired;  // eligible for recycling after lwSRP releases its last record
@@ -61,6 +62,8 @@ struct msrp_map {
 	bool core[MSRP_MAP_MAX_PORTS];
 	struct stream streams[STREAM_RECORDS];
 	unsigned refused;
+	uint64_t next_claim;
+	uint64_t now;  // starts at one so zero means no withdrawal
 	// A registration, a Domain or asCapable changed, or lwSRP refused a
 	// declaration: propagate() has work.
 	bool dirty;
@@ -114,7 +117,6 @@ static struct stream *stream_of(struct msrp_map *map, const struct msrp_stream_i
 	}
 	memset(spare, 0, sizeof *spare);
 	spare->used = true;
-	spare->owner = -1;
 	map->dirty = true;
 	spare->id = *id;
 	return spare;
@@ -147,7 +149,7 @@ static struct registration *registered(struct stream *s, uint8_t p)
 	return s->failed[p].value.type ? &s->failed[p] : &s->advertise[p];
 }
 
-static int remaining_talker_port(struct msrp_map *map, struct stream *s)
+static int talker_port(struct msrp_map *map, struct stream *s)
 {
 	for (uint8_t p = 0; p < map->config.n_ports; p++)
 		if (registered(s, p)->value.type)
@@ -162,17 +164,22 @@ static void talker_registered(struct msrp_map *map, uint8_t port, enum msrp_map_
 	if (!s)
 		return;
 	struct registration *reg = type == MSRP_MAP_TALKER_FAILED ? &s->failed[port] : &s->advertise[port];
-	if (s->owner < 0)
-		s->owner = port;
+	if (!s->claim_order)
+		s->claim_order = ++map->next_claim;
 	reg->value.type = type;
 	memcpy(&reg->value.attr, attr, attr_len);
+	reg->value.attr.talker.priority_and_rank &= 0xf0;  // low four bits are reserved
+	// Failed takes precedence when both types are registered. Forward
+	// New with the effective declaration and retire any superseded event.
+	if (s->failed[port].value.type)
+		s->advertise[port].new_to = 0;
 	if (is_new)
-		reg->new_to |= other_ports(map, port);
+		registered(s, port)->new_to |= other_ports(map, port);
 	if (!s->has_first) {
 		s->first = reg->value.attr.talker;
 		s->has_first = true;
 	}
-	s->reuse_ticks = 0;
+	s->reuse_after = 0;
 	map->dirty = true;
 }
 
@@ -208,6 +215,23 @@ static void on_domain(struct msrp_ctx *ctx, uint8_t port, const struct msrp_doma
 	map->dirty = true;
 }
 
+// lwSRP indicates removal only after LeaveTime. Observe the transition to
+// LV so this grace period counts towards the two LeaveAllTimes. A refresh
+// returning this Registrar to IN cancels its pending withdrawal.
+static void observe_withdrawal(void *ctx, const struct mrp_transition *t)
+{
+	if (t->reg_from == t->reg_to || (t->attr_type != MSRP_ATTR_TYPE_TALKER_ADV &&
+	    t->attr_type != MSRP_ATTR_TYPE_TALKER_FAILED))
+		return;
+	struct msrp_map *map = ctx;
+	struct stream *s = stream_of(map, t->attr_val, false);
+	if (s) {
+		struct registration *reg = t->attr_type == MSRP_ATTR_TYPE_TALKER_ADV ?
+		                           &s->advertise[t->port_id] : &s->failed[t->port_id];
+		reg->withdrawal = t->reg_to == MRP_REG_STATE_LV ? map->now : 0;
+	}
+}
+
 static void on_leave(struct msrp_ctx *ctx, uint8_t port, uint8_t attr_type, const void *attr)
 {
 	struct msrp_map *map = (struct msrp_map *)ctx;
@@ -226,11 +250,10 @@ static void on_leave(struct msrp_ctx *ctx, uint8_t port, uint8_t attr_type, cons
 	case MSRP_ATTR_TYPE_TALKER_ADV:
 	case MSRP_ATTR_TYPE_TALKER_FAILED: {
 		struct registration *reg = attr_type == MSRP_ATTR_TYPE_TALKER_ADV ? &s->advertise[port] : &s->failed[port];
+		uint64_t withdrawal = reg->withdrawal ? reg->withdrawal : map->now;
 		*reg = (struct registration){ 0 };
-		if (port == s->owner && !registered(s, port)->value.type)
-			s->owner = remaining_talker_port(map, s);
-		if (s->owner < 0)
-			s->reuse_ticks = REUSE_DELAY;
+		if (talker_port(map, s) < 0)
+			s->reuse_after = withdrawal + REUSE_DELAY;
 		break;
 	}
 	}
@@ -266,11 +289,10 @@ static bool same_first(const struct msrp_talker_adv *a, const struct msrp_talker
 {
 	return memcmp(a->dest_mac, b->dest_mac, sizeof a->dest_mac) == 0 && a->vlan_id == b->vlan_id &&
 	       a->max_frame_size == b->max_frame_size && a->max_interval_frames == b->max_interval_frames &&
-	       a->priority_and_rank == b->priority_and_rank && a->accumulated_latency == b->accumulated_latency;
+	       a->priority_and_rank == b->priority_and_rank;
 }
 
-// A conflict closes every path for the stream. Once an old path withdraws,
-// the remaining registration is the owner, regardless of its port number.
+// Simultaneous ingresses fail closed. Only a sole ingress can forward.
 static unsigned failure_code(struct msrp_map *map, struct stream *s, int from)
 {
 	if (!s->admitted)
@@ -285,9 +307,9 @@ static unsigned failure_code(struct msrp_map *map, struct stream *s, int from)
 			return 16;  // changed FirstValue
 	for (unsigned i = 0; i < STREAM_RECORDS; i++) {
 		struct stream *other = &map->streams[i];
-		if (other != s && other->used && other->has_first && other->owner >= 0 &&
+		if (other->admitted && other->claim_order < s->claim_order && other->first.vlan_id == s->first.vlan_id &&
 		    memcmp(s->first.dest_mac, other->first.dest_mac, sizeof s->first.dest_mac) == 0)
-			return 5;  // another stream claims the DA
+			return 5;  // an earlier admitted stream holds this DA/VID
 	}
 	return 0;
 }
@@ -306,7 +328,7 @@ static struct talker talker_for(const struct msrp_map *map, struct stream *s, in
 	*latency = *latency > UINT32_MAX - hop ? UINT32_MAX : *latency + hop;
 	if (!failure && out.type == MSRP_MAP_TALKER_ADVERTISE && msrp_map_boundary(map, port))
 		failure = MSRP_FAILURE_EGRESS_NOT_AVB_CAPABLE;
-	if (failure) {
+	if (failure && out.type == MSRP_MAP_TALKER_ADVERTISE) {
 		out.type = MSRP_MAP_TALKER_FAILED;
 		memcpy(out.attr.failure_info, map->config.bridge_id, 8);
 		out.attr.failure_info[8] = (uint8_t)failure;
@@ -323,7 +345,7 @@ static bool talker_equal(const struct talker *a, const struct talker *b)
 		return true;
 	if (a->type == MSRP_MAP_TALKER_FAILED && memcmp(a->attr.failure_info, b->attr.failure_info, 9) != 0)
 		return false;
-	return same_first(x, y);
+	return same_first(x, y) && x->accumulated_latency == y->accumulated_latency;
 }
 
 static uint8_t talker_attr_type(enum msrp_map_talker type)
@@ -336,15 +358,16 @@ static uint8_t talker_attr_type(enum msrp_map_talker type)
 static int declare_talker(struct msrp_map *map, struct stream *s, uint8_t port, const struct talker *want, bool is_new)
 {
 	struct talker *out = &s->talker_out[port];
-	bool changed = out->type != MSRP_MAP_TALKER_NONE;
-	if (changed && out->type != want->type) {
+	// Leave followed immediately by ordinary Join moves even a quiet
+	// Applicant to an active state so a changed value goes on the wire.
+	if (out->type && (out->type != want->type || (!is_new && !talker_equal(out, want)))) {
 		if (mrp_mad_leave(map->app, port, talker_attr_type(out->type), &out->attr) < 0)
 			return -1;
 		out->type = MSRP_MAP_TALKER_NONE;
 	}
 	if (want->type == MSRP_MAP_TALKER_NONE)
 		return 0;
-	if (mrp_mad_join(map->app, port, talker_attr_type(want->type), &want->attr, is_new || changed) < 0)
+	if (mrp_mad_join(map->app, port, talker_attr_type(want->type), &want->attr, is_new) < 0)
 		return -1;
 	*out = *want;
 	return 0;
@@ -352,6 +375,9 @@ static int declare_talker(struct msrp_map *map, struct stream *s, uint8_t port, 
 
 static int declare_listener(struct msrp_map *map, struct stream *s, uint8_t port, enum msrp_listener_decl want, bool is_new)
 {
+	if (want && s->listener_out[port] && !is_new &&
+	    msrp_withdraw_listener(map->app, port, &s->id) < 0)
+		return -1;
 	int r = want == MSRP_LISTENER_DECL_IGNORE ? msrp_withdraw_listener(map->app, port, &s->id)
 	                                          : msrp_join_listener(map->app, port, &s->id, want, is_new);
 	if (r < 0)
@@ -370,7 +396,7 @@ static bool has_registration(const struct msrp_map *map, struct stream *s)
 
 static bool propagate_stream(struct msrp_map *map, struct stream *s)
 {
-	int from = s->owner;
+	int from = talker_port(map, s);
 	struct registration *source = from < 0 ? NULL : registered(s, from);
 	const struct msrp_talker_adv *talker = source ? &source->value.attr.talker : NULL;
 	unsigned failure = source ? failure_code(map, s, from) : 0;
@@ -404,7 +430,7 @@ static bool propagate_stream(struct msrp_map *map, struct stream *s)
 	for (uint8_t p = 0; p < map->config.n_ports; p++) {
 		enum msrp_listener_decl want = p == from ? merged : MSRP_LISTENER_DECL_IGNORE;
 		if (want != s->listener_out[p] || (want && (listener_new & (1u << p)))) {
-			if (declare_listener(map, s, p, want, (listener_new & (1u << p)) || s->listener_out[p]) < 0)
+			if (declare_listener(map, s, p, want, listener_new & (1u << p)) < 0)
 				done = false;
 			else
 				for (uint8_t ingress = 0; ingress < map->config.n_ports; ingress++)
@@ -430,7 +456,9 @@ static void propagate(struct msrp_map *map)
 	unsigned admitted = 0;
 	for (unsigned i = 0; i < STREAM_RECORDS; i++) {
 		struct stream *s = &map->streams[i];
-		if (s->admitted && !has_registration(map, s))
+		if (talker_port(map, s) < 0)
+			s->claim_order = 0;
+		if (!s->claim_order)
 			s->admitted = false;
 		admitted += s->admitted;
 	}
@@ -438,8 +466,7 @@ static void propagate(struct msrp_map *map)
 		struct stream *s = &map->streams[i];
 		if (!s->used)
 			continue;
-		bool active = has_registration(map, s);
-		if (active && !s->admitted) {
+		if (s->claim_order && s->first.priority_and_rank >> 5 == map->config.domain.priority && !s->admitted) {
 			if (admitted < MSRP_MAP_MAX_STREAMS) {
 				s->admitted = true;
 				s->waiting = false;
@@ -449,11 +476,17 @@ static void propagate(struct msrp_map *map)
 				map->refused++;
 			}
 		}
+	}
+	// All admitted DA/VID claims must be visible before declaring any stream.
+	for (unsigned i = 0; i < STREAM_RECORDS; i++) {
+		struct stream *s = &map->streams[i];
+		if (!s->used)
+			continue;
 		if (!propagate_stream(map, s)) {
 			map->dirty = true;
 			continue;
 		}
-		s->retired = !active && !s->has_first;
+		s->retired = !s->has_first && !has_registration(map, s);
 	}
 }
 
@@ -511,6 +544,8 @@ struct msrp_map *msrp_map_create(const struct msrp_map_config *config)
 		free(map);
 		return NULL;
 	}
+	map->now = 1;
+	mrp_set_observer(map->app, observe_withdrawal, map);
 	mrp_set_rx_filter(map->app, interested, map);
 	for (uint8_t p = 0; p < config->n_ports; p++) {
 		map->as_capable[p] = true;
@@ -549,9 +584,11 @@ int msrp_map_rx(struct msrp_map *map, uint8_t port, const uint8_t *pdu, size_t l
 
 void msrp_map_tick(struct msrp_map *map)
 {
+	map->now++;
 	for (unsigned i = 0; i < STREAM_RECORDS; i++) {
 		struct stream *s = &map->streams[i];
-		if (s->used && s->reuse_ticks && --s->reuse_ticks == 0) {
+		if (s->used && s->reuse_after && map->now >= s->reuse_after) {
+			s->reuse_after = 0;
 			s->has_first = false;
 			map->dirty = true;
 		}

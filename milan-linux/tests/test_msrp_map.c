@@ -471,9 +471,120 @@ static void registration_identity(void)
 	collision.stream_id.bytes[7]++;
 	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &collision, MRP_ATTR_EVENT_NEW);
 	run(80);
-	check("two stream IDs claiming the same DA filter", at(EXT2, &t)->talker == FAILED &&
-	      failure_is(EXT2, &t, BRIDGE_ID, 5) && at(EXT2, &collision)->talker == FAILED &&
-	      failure_is(EXT2, &collision, BRIDGE_ID, 5), view(&collision));
+	check("later DA/VID claimant fails without disturbing the incumbent", talker_is(EXT2, &changed, ADVERTISE) &&
+	      at(EXT2, &collision)->talker == FAILED && failure_is(EXT2, &collision, BRIDGE_ID, 5), view(&collision));
+	indicate(INTERNAL, MSRP_ATTR_TYPE_TALKER_ADV, &changed, MRP_ATTR_EVENT_LV);
+	run(100);
+	check("waiting DA/VID claimant takes over after withdrawal", talker_is(EXT2, &collision, ADVERTISE),
+	      view(&collision));
+	close_fixture();
+}
+
+// Each trial starts from the same wire Leave. The peer observes the result
+// after transmission, while the registration itself arrives at the exact tick.
+static void reuse_deadline(unsigned gap, bool refresh)
+{
+	core_fixture();
+	struct msrp_talker_adv t = stream(1, 3, 10);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_NEW);
+	run(80);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_LV);
+	if (refresh) {
+		run(MRP_LEAVE_TIME_CS - 1);
+		indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+		// Keep the original value registered across LeaveAll.
+		for (unsigned elapsed = MRP_LEAVE_TIME_CS - 1; elapsed < gap; elapsed++) {
+			run(1);
+			if (elapsed % 40 == 0)
+				indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+		}
+	} else {
+		run(gap);
+	}
+	t.max_frame_size++;
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+	run(80);
+	if (refresh || gap < 2 * MRP_LEAVEALL_TIME_CS)
+		check(refresh ? "refresh cancels withdrawal" : "one tick too early for reuse",
+		      talker_is(EXT2, &t, FAILED) && failure_is(EXT2, &t, BRIDGE_ID, 16), view(&t));
+	else
+		check("reuse at and after the withdrawal deadline", talker_is(EXT2, &t, ADVERTISE), view(&t));
+	close_fixture();
+}
+
+static void active_refresh(void)
+{
+	core_fixture();
+	struct msrp_talker_adv t = stream(1, 3, 10);
+	assert(msrp_declare_listener(nb[EXT2].app, 0, &t.stream_id, READY) == 0);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+	run(80);
+	for (unsigned i = 0; i < 2; i++) {
+		t.accumulated_latency = i ? 5 : 5000;
+		indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+		run(80);
+		check("changed latency propagates while forwarding", talker_is(EXT2, &t, ADVERTISE) &&
+		      at(EXT1, &t)->listener == READY && hook_entry[EXT2] == MSRP_MAP_FORWARDING, view(&t));
+	}
+	struct msrp_talker_adv reserved = t;
+	reserved.priority_and_rank |= 15;
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &reserved, MRP_ATTR_EVENT_JOININ);
+	run(80);
+	check("reserved priority bits are ignored and cleared", talker_is(EXT2, &t, ADVERTISE) &&
+	      hook_entry[EXT2] == MSRP_MAP_FORWARDING, view(&t));
+	struct msrp_talker_adv other = t;
+	other.stream_id.bytes[7]++;
+	other.vlan_id++;
+	indicate(INTERNAL, MSRP_ATTR_TYPE_TALKER_ADV, &other, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("different VIDs may use the same DA", talker_is(EXT2, &other, ADVERTISE) &&
+	      talker_is(EXT2, &t, ADVERTISE), view(&t));
+	other.stream_id.bytes[7]++;
+	other.vlan_id = t.vlan_id;
+	other.priority_and_rank = 2 << 5;
+	indicate(INTERNAL, MSRP_ATTR_TYPE_TALKER_ADV, &other, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("unsupported priority cannot claim the incumbent DA/VID", talker_is(EXT2, &t, ADVERTISE), view(&t));
+	close_fixture();
+}
+
+static void mixed_capacity(void)
+{
+	core_fixture();
+	for (unsigned i = 1; i <= MSRP_MAP_MAX_STREAMS; i++) {
+		struct msrp_talker_adv t = stream(i, 2, 0);
+		indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_NEW);
+	}
+	for (unsigned i = 1; i <= MSRP_MAP_MAX_STREAMS; i++) {
+		struct msrp_talker_adv t = stream(MSRP_MAP_MAX_STREAMS + i, 3, 0);
+		indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_NEW);
+	}
+	run(100);
+	struct msrp_talker_adv last = stream(2 * MSRP_MAP_MAX_STREAMS, 3, 0);
+	check("supported Talkers can use their full admission budget", talker_is(EXT2, &last, ADVERTISE), view(&last));
+	last = stream(2 * MSRP_MAP_MAX_STREAMS + 1, 3, 0);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &last, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("both classes count toward the hard ID limit", at(EXT2, &last)->talker == NO_TALKER, view(&last));
+	close_fixture();
+}
+
+static void upstream_failure(bool full)
+{
+	core_fixture();
+	struct msrp_talker_adv t = stream(1, 3, 10);
+	unsigned count = full ? MSRP_MAP_MAX_STREAMS : 1;
+	for (unsigned i = 1; i <= count; i++) {
+		struct msrp_talker_adv other = stream(i + 1, 3, 10);
+		if (!full)
+			memcpy(other.dest_mac, t.dest_mac, sizeof t.dest_mac);
+		indicate(INTERNAL, MSRP_ATTR_TYPE_TALKER_ADV, &other, MRP_ATTR_EVENT_NEW);
+	}
+	struct msrp_talker_failed failed = { .talker = t, .failure_info = { [7] = 33, [8] = 1 } };
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_FAILED, &failed, MRP_ATTR_EVENT_NEW);
+	run(100);
+	check(full ? "resource pressure preserves upstream failure" : "DA collision preserves upstream failure",
+	      talker_is(EXT2, &t, FAILED) && failure_is(EXT2, &t, failed.failure_info, 1), view(&t));
 	close_fixture();
 }
 
@@ -491,8 +602,18 @@ static void failed_precedence(bool failed_first)
 	check(failed_first ? "Failed then Advertise New" : "Advertise then Failed New",
 	      talker_is(EXT2, &t, FAILED) && at(EXT2, &t)->attr.failure_info[8] == 1, view(&t));
 	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
-	run(80);
-	check("ordinary Join replaces Failed", talker_is(EXT2, &t, ADVERTISE), view(&t));
+	unsigned before = at(EXT2, &t)->talker_new;
+	struct state adv = { .type = MSRP_ATTR_TYPE_TALKER_ADV, .id = &t.stream_id };
+	for (unsigned i = 0; i < 80; i++) {
+		run(1);
+		mrp_attr_visit(nb[EXT2].app, 0, visit, &adv);
+		if (adv.found && adv.reg == MRP_REG_STATE_IN)
+			break;
+	}
+	struct state old = { .type = MSRP_ATTR_TYPE_TALKER_FAILED, .id = &t.stream_id };
+	mrp_attr_visit(nb[EXT2].app, 0, visit, &old);
+	check("ordinary Join replaces Failed on the first Advertise PDU", talker_is(EXT2, &t, ADVERTISE) &&
+	      (!old.found || old.reg == MRP_REG_STATE_MT) && at(EXT2, &t)->talker_new == before, view(&t));
 	close_fixture();
 }
 
@@ -506,6 +627,12 @@ static void receive_new(void)
 	run(100);
 	check("ordinary Join is advertised without New", talker_is(EXT2, &t, ADVERTISE) &&
 	      !at(EXT2, &t)->talker_new && at(EXT1, &t)->listener == READY && !at(EXT1, &t)->listener_new, view(&t));
+
+	listener.decl = ASKING_FAILED;
+	indicate(EXT2, MSRP_ATTR_TYPE_LISTENER, &listener, MRP_ATTR_EVENT_JOININ);
+	run(80);
+	check("ordinary Listener change sends Join", at(EXT1, &t)->listener == ASKING_FAILED &&
+	      !at(EXT1, &t)->listener_new, view(&t));
 
 	// Retain a prepared Domain TX on EXT2. The other egress can transmit
 	// immediately. A retry must reach EXT2 without repeating the event there
@@ -780,6 +907,14 @@ int main(void)
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	tables();
 	registration_identity();
+	reuse_deadline(2 * MRP_LEAVEALL_TIME_CS - 1, false);
+	reuse_deadline(2 * MRP_LEAVEALL_TIME_CS, false);
+	reuse_deadline(2 * MRP_LEAVEALL_TIME_CS + 1, false);
+	reuse_deadline(2 * MRP_LEAVEALL_TIME_CS, true);
+	active_refresh();
+	mixed_capacity();
+	upstream_failure(false);
+	upstream_failure(true);
 	failed_precedence(true);
 	failed_precedence(false);
 	receive_new();
