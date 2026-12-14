@@ -218,6 +218,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	tests/run-netns-loop.sh $(O)
 	tests/run-netns-usb-loopback.sh $(O)
 	tests/run-netns-loopback-map.sh $(O) pb2
+	tests/run-netns-loopback-map.sh $(O) pb2-mic
 	tests/run-netns-roundtrip.sh $(O)
 	tests/run-netns-aecp-storm.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-aecp-mrp-storm.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
