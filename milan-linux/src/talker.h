@@ -31,10 +31,14 @@
 // map, each output carries its own run.
 //
 // A port's map may also name clusters past its run (talker_tap below): the
-// SK-AM62B-P1's microphone, then the USB loopback's two (loopback.h). A row
-// {s, j, c, 0} of port tap_port with c past the port's run sends tap channel
-// c - channels[tap_port] instead, the taps' channels counted one after the
-// other in the model's order. The default map names none of them.
+// SK-AM62B-P1's microphone, then the USB loopback's two (loopback.h). Their
+// descriptor offsets are fixed by the model, whatever runs: on the SK, Jack In
+// is cluster 8 and the loopback 9 and 10, microphone or none. The tap channels
+// in the talker's buffer are packed by the taps present, in the model's order,
+// so a cluster is not found by subtracting the run: with no microphone the
+// loopback's cluster 9 reads the buffer's channel 0, and cluster 8, which no tap
+// feeds, is silent. Each tap's place among the clusters is its from_end
+// (talker_tap below). The default map names none of them.
 //
 // With a loopback (talker_loopback below), the host's frames also go back to
 // the host: the slots run while the host sends, whether or not an output
