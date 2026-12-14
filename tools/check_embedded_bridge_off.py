@@ -69,8 +69,44 @@ def slot_manifest(repo, slot, recipes):
     return files
 
 
+def archive_target(repo, target, slot):
+    """Check the stamps from this hook run before normalizing the comparison."""
+    version = (repo / 'VERSION').read_text().strip()
+    identity = run('python3', repo / 'tools/version.py', 'build-id').strip()
+    stamp = target / 'etc/bsp-version'
+    if stamp.read_text() != version + '\n':
+        raise ValueError(f'{stamp}: expected {version}')
+    stamp.write_text('<VERSION>\n')
+    release = target / 'etc/os-release'
+    fields = {'VERSION_ID': version, 'VERSION': identity, 'BUILD_ID': identity}
+    lines = release.read_text().splitlines()
+    for key, value in fields.items():
+        lines[lines.index(f'{key}="{value}"')] = f'{key}="<identity>"'
+    release.write_text('\n'.join(lines) + '\n')
+    run('tar', '-czf', str(slot) + '.tar.gz', '-C', target, '.')
+
+
+def release_recipes(repo, env):
+    # Intercept the production fetch on an empty tree. Keep every argument
+    # (including the upstream URL and effective tag) at a common checkout path.
+    env = dict(env, EMBEDDED_BRIDGE='0')
+    for key in ('KVER', 'KSRC', 'PATCHED_KERNEL', 'BR_OUT', 'BR_HOST', 'IMAGES'):
+        env.pop(key, None)
+    fetch = r'git() { printf "%s\n" "$@"; }; set -- fetch; source "$0"'
+    recipe = run('bash', '-c', fetch, repo / SCRIPT, env=env, cwd=repo)
+    # SK delegates fetch to PB2. Stub it in the child shell as well.
+    sk = ('git() { :; }; export -f git; set -- fetch; source "$0"; '
+          r'printf "%s\n" "$STAGE" "$BOOTDIR" "$OUTDIR" "$BR_OUT" "$BR_HOST"')
+    sk_dirs = run('bash', '-c', sk, repo / 'build-tdm8-uac2-sk.sh', env=env, cwd=repo)
+    target = r'fixture-dirs: ; @printf "%s\n" "$(BR_OUT)" "$(BR_HOST)" "$(IMAGES)" "$(PATCHED_KERNEL)"'
+    dirs = run('make', '--no-print-directory', '--eval', target, 'fixture-dirs', env=env, cwd=repo)
+    return {key: value.replace(str(repo), '<bsp>').replace(str(repo.parent), '<work>')
+            for key, value in [('kernel fetch', recipe), ('SK staging', sk_dirs), ('make directories', dirs)]}
+
+
 def snapshots(repo, work, firmware, switch):
     env = dict(os.environ, SOURCE_DATE_EPOCH='1', KSRC=str(repo / 'kernel'))
+    recipes = release_recipes(repo, env)
     for name in ('kernel', 'kernel-embedded-bridge'):
         (repo / name).mkdir()
         (repo / name / 'Makefile').touch()
@@ -91,7 +127,7 @@ def snapshots(repo, work, firmware, switch):
         source = overlay.replace('$(BR2_EXTERNAL_KL_AM62X_PATH)', str(external))
         shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True)
     # Verify both recipes including the set of linked and installed binaries.
-    manifests = {'defconfig': config, 'kernel revision': run('git', 'rev-parse', 'HEAD:linux', cwd=repo)}
+    manifests = {**recipes, 'defconfig': config, 'kernel revision': run('git', 'rev-parse', 'HEAD:linux', cwd=repo)}
     for directory in ('res/tdm8/patches', 'res/tdm8-pb2/ethcap-patches', 'res/tdm8-pb2/uac2-patches',
                       'res/tdm8-pb2/ncm-patches'):
         for patch in (repo / directory).glob('*.patch'):
@@ -118,22 +154,13 @@ def snapshots(repo, work, firmware, switch):
     (target / 'etc/fstab').touch()
     (target / 'etc/hosts').touch()
     hooks = next(line for line in config.splitlines() if line.startswith('BR2_ROOTFS_POST_BUILD_SCRIPT='))
-    for hook in hooks.split('"')[1].split():
-        path = hook.replace('$(BR2_EXTERNAL_KL_AM62X_PATH)', str(external))
-        run('sh', path, target, env=dict(env, EMBEDDED_BRIDGE='0'))
-    version = (repo / 'VERSION').read_text().strip()
-    identity = run('python3', repo / 'tools/version.py', 'build-id').strip()
-    stamp = target / 'etc/bsp-version'
-    if stamp.read_text() != version + '\n':
-        raise ValueError(f'{stamp}: expected {version}')
-    stamp.write_text('<VERSION>\n')
-    release = target / 'etc/os-release'
-    fields = {'VERSION_ID': version, 'VERSION': identity, 'BUILD_ID': identity}
-    lines = release.read_text().splitlines()
-    for key, value in fields.items():
-        lines[lines.index(f'{key}="{value}"')] = f'{key}="<identity>"'
-    release.write_text('\n'.join(lines) + '\n')
-    run('tar', '-czf', str(slot) + '.tar.gz', '-C', target, '.')
+    def post_build(option):
+        for hook in hooks.split('"')[1].split():
+            path = hook.replace('$(BR2_EXTERNAL_KL_AM62X_PATH)', str(external))
+            run('sh', path, target, env=dict(env, EMBEDDED_BRIDGE=option))
+
+    post_build('0')
+    archive_target(repo, target, slot)
 
     phase('0', 'assemble', 'release')
     yield 'clean off build', slot_manifest(repo, slot, manifests)
@@ -142,14 +169,13 @@ def snapshots(repo, work, firmware, switch):
         # Repeat the module installation from the real post-build entry point
         # on one target directory while the two kernel builds coexist.
         for option, label in [('1', 'bridge'), ('0', 'release')]:
-            hook = external / 'board/bb-pocketbeagle2/post-build.sh'
-            run('sh', hook, target, env=dict(env, EMBEDDED_BRIDGE=option))
+            post_build(option)
             module = target / 'lib/modules/fixture/driver.ko'
             if module.read_text().strip() != label:
                 raise ValueError(f'option {option} selected the wrong rootfs module')
         slot = work / 'after-switch'
         slot.mkdir()
-        shutil.copyfile(work / 'slot.tar.gz', slot.with_suffix('.tar.gz'))
+        archive_target(repo, target, slot)
         phase('0', 'assemble', 'release')
         yield 'on -> off build', slot_manifest(repo, slot, manifests)
 
@@ -183,4 +209,7 @@ def main():
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        raise SystemExit(f'FAIL: {error}')
