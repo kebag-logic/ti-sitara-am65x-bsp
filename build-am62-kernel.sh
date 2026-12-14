@@ -14,11 +14,7 @@ DTB="${DTB:-$(sh "$HERE/tools/board-conf.sh" myir DTB_BASE_NAME)}"
 KSRC="$HERE/linux"
 M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- "$@"; }
 
-fetch() {
-	# Mainline has no MYIR DTS; clone the kernel into ./linux (the .gitmodules url is a self-ref placeholder)
-	[ -f "$KSRC/Makefile" ] || git clone --depth 1 --branch "$KVER" \
-		https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git "$KSRC"
-}
+. "$HERE/scripts/lib/board-build.sh"
 
 # res/tdm8/patches/ carries the SoC-level kernel fixes this BSP needs on any
 # AM62x - the BCDMA cyclic-RX one in particular - and the same script stages
@@ -77,11 +73,11 @@ REMOTE
 }
 
 case "${1:-all}" in
-	fetch)  fetch ;;
-	shim)   fetch; shim ;;
-	config) fetch; shim; config ;;
-	build)  shim; build ;;
+	fetch)  kernel_fetch ;;
+	shim)   kernel_fetch; shim ;;
+	config) kernel_fetch; shim; config ;;
+	build)  kernel_fetch; shim; build ;;
 	deploy) deploy ;;
-	all)    fetch; shim; config; build; deploy ;;
+	all)    kernel_fetch; shim; config; build; deploy ;;
 	*) echo "Usage: $0 {fetch|shim|config|build|deploy|all}"; exit 1 ;;
 esac

@@ -135,7 +135,7 @@ fetch)  kernel_fetch ;;
 shim)   kernel_fetch; shim ;;
 config) kernel_fetch; shim; config ;;
 dtb)    dtb ;;
-build)  shim; kernel_build ;;
+build)  kernel_fetch; shim; kernel_build ;;
 stage)  stage ;;
 deploy) deploy ;;
 all)    kernel_fetch; shim; config; dtb; kernel_build; deploy ;;

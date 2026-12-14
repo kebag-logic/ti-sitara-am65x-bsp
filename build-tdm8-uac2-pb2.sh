@@ -901,7 +901,7 @@ shim)   kernel_fetch; shim ;;
 dts)    kernel_fetch; dts ;;
 config) kernel_fetch; shim; dts; config ;;
 dtb)    dtb ;;
-build)  shim; kernel_build ;;
+build)  kernel_fetch; shim; kernel_build ;;
 stage)  stage ;;
 deploy) deploy ;;
 probe)  probe ;;

@@ -32,6 +32,7 @@ sh tools/check-tdm8-env.sh
 python3 tools/test_version.py
 python3 tools/test_provision.py
 python3 tools/test_runtime_cleanup.py
+python3 tools/test_kernel_fetch.py
 python3 tools/test_install_kernel_modules.py
 python3 validation/pb2-tsn/test-board-findings.py
 python3 tools/test_boot_tree.py
