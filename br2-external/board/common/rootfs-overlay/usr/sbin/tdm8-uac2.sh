@@ -101,8 +101,12 @@ TDM8_OUT_TERMINAL_TYPE=${TDM8_OUT_TERMINAL_TYPE:-}
 # TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS output clusters after them (its microphone: 1).
 # TDM8_LOOPBACK_CHANNELS board -> host channels follow the TDM8_CHANNELS: the
 # USB loopback (milan-mediad -u), which carries back what the host plays on its
-# first channels, named "<TDM8_LOOPBACK_CHANNEL_PREFIX> nn". It needs
+# first channels, a constant latency later. It needs
 # TDM8_NON_PREDEFINED_CHANNELS=yes and TDM8_DIRECTION=duplex; 0 has none.
+# The model names them with TDM8_CHANNEL_NAMES_LOOPBACK output clusters, the
+# file's last lines ("Loopback 01", "Loopback 02", which a controller may
+# rename and map onto a talker stream); a loopback channel the file does not
+# name is "<TDM8_LOOPBACK_CHANNEL_PREFIX> nn".
 TDM8_IN_NAME=${TDM8_IN_NAME:-}
 TDM8_OUT_NAME=${TDM8_OUT_NAME:-}
 TDM8_IN_SOURCE_NAME=${TDM8_IN_SOURCE_NAME:-"$TDM8_IN_NAME Source"}
@@ -115,6 +119,7 @@ TDM8_CHANNEL_NAMES_EXTRA_INPUTS=${TDM8_CHANNEL_NAMES_EXTRA_INPUTS:-0}
 TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS=${TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS:-0}
 TDM8_LOOPBACK_CHANNELS=${TDM8_LOOPBACK_CHANNELS:-0}
 TDM8_LOOPBACK_CHANNEL_PREFIX=${TDM8_LOOPBACK_CHANNEL_PREFIX:-Loopback}
+TDM8_CHANNEL_NAMES_LOOPBACK=${TDM8_CHANNEL_NAMES_LOOPBACK:-0}
 # TDM8_ECM and its address variables remain the provisioned network policy.
 # Only the USB-to-Milan profile selects NCM; other board profiles keep ECM.
 TDM8_NET_FUNCTION=${TDM8_NET_FUNCTION:-ecm}
@@ -298,12 +303,19 @@ cluster_names_file() {
 	fi
 	[ -r "$cf" ] || return 0
 	lines=$(($(wc -l < "$cf")))
-	want=$((2 * TDM8_CHANNELS + TDM8_CHANNEL_NAMES_EXTRA_INPUTS + TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS))
+	want=$((2 * TDM8_CHANNELS + TDM8_CHANNEL_NAMES_EXTRA_INPUTS + TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS + TDM8_CHANNEL_NAMES_LOOPBACK))
 	if [ "$lines" != "$want" ]; then
 		echo "tdm8-uac2: $cf names $lines clusters, not $want: default channel names" >&2
 		return 0
 	fi
 	echo "$cf"
+}
+
+# loopback_names_file: the names file when it names the loopback's clusters.
+# Past the file's last line a loopback channel has its default name.
+loopback_names_file() {
+	[ "$TDM8_CHANNEL_NAMES_LOOPBACK" != 0 ] && echo "$names_file"
+	return 0
 }
 
 # popcount MASK: the bits set in MASK (0x3 -> 2), the channels it locates
@@ -362,20 +374,25 @@ uac2_names() {
 		located=$(popcount "$mask")
 		n=$((n - located))
 		[ "$n" -gt 0 ] || continue
-		# the file's input names first, then any extra input clusters', then its output names;
-		# the loopback's channels follow the inputs, named here
+		# the file's input names first, then any extra input clusters', then its output names,
+		# any extra output clusters' and last the loopback clusters', whose names the loopback's
+		# channels take after the inputs
 		if [ "$dir" = p ]; then prefix=$TDM8_IN_CHANNEL_PREFIX; first=1; extra=$loop
 		else prefix=$TDM8_OUT_CHANNEL_PREFIX; first=$((TDM8_CHANNELS + TDM8_CHANNEL_NAMES_EXTRA_INPUTS + 1)); extra=0; fi
 		first=$((first + located))
 		n=$((n - extra))
 		names=$(channel_names "$prefix" "$n" "$names_file" "$first" $((located + 1)))
 		tail=""
-		if [ "$extra" != 0 ]; then tail=$(channel_names "$TDM8_LOOPBACK_CHANNEL_PREFIX" "$extra"); fi
+		if [ "$extra" != 0 ]; then
+			tail=$(channel_names "$TDM8_LOOPBACK_CHANNEL_PREFIX" "$extra" "$(loopback_names_file)" \
+				$((2 * TDM8_CHANNELS + TDM8_CHANNEL_NAMES_EXTRA_INPUTS + TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS + 1)))
+		fi
 		if set_channel_names "$1/${dir}_ch_names" "$names${tail:+
 $tail}"; then continue; fi
 		# a name f_uac2 refuses must not cost the host its audio
 		[ -n "$names_file" ] || die "${dir}_ch_names: f_uac2 refused the names"
 		echo "tdm8-uac2: ${dir}_ch_names: f_uac2 refused names from $names_file: default channel names" >&2
+		if [ "$extra" != 0 ]; then tail=$(channel_names "$TDM8_LOOPBACK_CHANNEL_PREFIX" "$extra"); fi
 		set_channel_names "$1/${dir}_ch_names" "$(channel_names "$prefix" "$n" "" 1 $((located + 1)))${tail:+
 $tail}" ||
 			die "${dir}_ch_names: f_uac2 refused the names"

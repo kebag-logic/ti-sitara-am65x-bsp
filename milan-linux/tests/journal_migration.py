@@ -16,6 +16,11 @@ DRIVER = REMOVED_DRIVER = ""
 ROOT = None
 OLD = 0x001BC5BBEE031383  # frozen predecessor fixture
 NEW = int(dict(line.split("=", 1) for line in (Path(__file__).resolve().parents[1] / "config/entity.conf").read_text().splitlines() if line and not line.startswith("#"))["entity_model_id"], 0)
+# The current model's name records, from its generated shape: the last is
+# CLOCK_DOMAIN 0's (the name runs end with it)
+NAMES = int(next(l.split()[2] for l in (Path(__file__).resolve().parents[1] / "config/nvm_shape_gen.h").read_text().splitlines()
+                 if l.startswith("#define MILAN_NVM3_N_NAME ")).rstrip("u"), 16)
+CLOCK_DOMAIN_NAME = 222 + NAMES - 1
 ENTITY = 0x020000FFFE000002
 SLOT = 327680
 # Frozen shipping ...383 layout; includes deliberately erased SUID and MCR.
@@ -31,7 +36,7 @@ SAVED = {0:b"\0\0", 2:struct.pack(">I",48000), 10:b"\0\0",
          222:b"Saved controller name".ljust(64,b"\0"),
          292:b"Clock domain name".ljust(64,b"\0")}
 EXPECTED = dict(SAVED)
-EXPECTED[308] = EXPECTED.pop(292)
+EXPECTED[CLOCK_DOMAIN_NAME] = EXPECTED.pop(292)
 
 def frame(i,p):
     h=struct.pack(">HBBHH",0x1722,3,0,i,len(p))
@@ -52,7 +57,7 @@ def decode(blob):
     pos=40; out={}
     for base, sizes in GROUPS:
         if base == 158: sizes = [64]*4
-        if base == 222: sizes = [64]*87
+        if base == 222: sizes = [64]*NAMES
         for offset,n in enumerate(sizes):
             i = base+offset
             r=blob[pos:pos+10+n]; pos+=10+n

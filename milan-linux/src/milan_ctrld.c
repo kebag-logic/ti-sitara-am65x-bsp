@@ -746,6 +746,20 @@ static uint16_t copy_rows(const struct aecp_map *m, struct milan_dp_mapping *row
 	return (uint16_t)n;
 }
 
+// A STREAM_PORT_OUTPUT's number_of_clusters in the current configuration
+// (IEEE 1722.1-2021 7.2.13), 0 for none: where the talker's taps sit
+static uint16_t output_port_clusters(unsigned index)
+{
+	for (size_t k = 0; k < AECP_ENTITY_DESCRIPTORS; ++k) {
+		const struct aecp_descriptor *d = &descriptors[k];
+		if (d->configuration == aecp.core.configuration && d->type == STREAM_PORT_OUTPUT && d->index == index &&
+		    d->length >= 14u) {
+			return (uint16_t)(d->value[12] << 8 | d->value[13]);
+		}
+	}
+	return 0;
+}
+
 // AECP's dynamic maps (the core's own rows) into the datapath block, each
 // STREAM_PORT_INPUT's and STREAM_PORT_OUTPUT's at its index: at start, after
 // the saved state is applied, and after each finished edit
@@ -767,6 +781,7 @@ static void copy_maps(void)
 			struct milan_dp_out_map *out = &dp->output_maps[m->index];
 			memset(out, 0, sizeof *out);
 			out->count = copy_rows(m, out->rows, MILAN_DP_OUT_MAP_ROWS);
+			out->clusters = output_port_clusters(m->index);
 			dp->n_output_ports = m->index + 1u > dp->n_output_ports ? m->index + 1u : dp->n_output_ports;
 		}
 	}
@@ -1256,6 +1271,8 @@ static enum nvm_apply restore_apply(void *ctx, unsigned group, unsigned index, c
 
 // The AUDIO_CLUSTERs' object_names as AECP serves them, saved names restored,
 // to the file the USB gadget names its channels from (cluster_names.h).
+// Every writable name fitting, every AUDIO_CLUSTER's does: none is cut.
+_Static_assert(AECP_ENTITY_NAMES <= CLUSTER_NAMES_MAX, "the cluster-names file would cut this model's clusters");
 static void post_cluster_names(void)
 {
 	static uint8_t now[CLUSTER_NAMES_MAX][CLUSTER_NAME_BYTES];

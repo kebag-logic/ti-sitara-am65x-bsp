@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+# SPDX-License-Identifier: Apache-2.0
+"""The 32-channel predecessors (model_update.c predecessors[]) carried into the
+current model: the PocketBeagle 2's ...0202, the SK-AM62B-P1's ...0102 and
+...0101, as 3.96.29 to 4.0.2-rc12 left them.
+
+Each predecessor's framing is restated here from its own generated shape, not
+from model_update.c, so a wrong frozen table there fails here:
+
+  - every group carries: a binding, formats, a PTO, an input and an output map,
+    the entity's name, a cluster's name and CLOCK_DOMAIN 0's name, the last two
+    at their new ordinals; the clusters the model added (the loopback's) have
+    no record, so they take the model's defaults;
+  - the predecessor is archived: the original inode beside, a copy in its place
+    with the input maps' receipt, so the 4.0.2-rc12 fallback finds its journal
+    as it left it; a second boot imports nothing;
+  - another board's journal is not carried: its clusters are other channels,
+    and the import stops as for any unknown predecessor.
+
+usage: journal_32.py <journal_driver> <config dir>   (config or config/sk-am62b)
+"""
+import binascii
+import os
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+import zlib
+
+DRIVER = CONF = None
+ENTITY = 0x020000FFFE000002          # journal_driver's entity
+SLOT = 327680
+RECEIPT = "user.milan.input-maps-39627"
+PB2, SK = 0x024B4C4250420202, 0x024B4C534B000102
+SK_JACK_OUT = 0x024B4C534B000101
+
+# frozen predecessors: names, input map octets per port, the AUDIO_CLUSTER run
+# (count) and the ordinals of IDENTIFY's CONTROL and CLOCK_DOMAIN 0's names
+OLD = {
+    PB2: dict(names=87, mapin=[64, 64, 64, 64], clusters=64, board=0x024B4C425042),
+    SK: dict(names=90, mapin=[64, 64, 64, 80], clusters=67, board=0x024B4C534B00),
+    SK_JACK_OUT: dict(names=89, mapin=[64, 64, 64, 80], clusters=66, board=0x024B4C534B00),
+}
+
+
+def shape(model):
+    o = OLD[model]
+    return [(0, [2]), (1, [8]), (2, [4]), (10, [2]), (18, [66]), (26, [20] * 5), (59, [8] * 5), (92, [8] * 5),
+            (125, [4] * 5), (158, o["mapin"]), (190, [320] * 4), (222, [64] * o["names"])]
+
+
+def current():
+    conf = dict(l.split("=", 1) for l in (CONF / "entity.conf").read_text().splitlines() if l and not l.startswith("#"))
+    gen = {l.split()[1]: int(l.split()[2].rstrip("u"), 16) for l in (CONF / "nvm_shape_gen.h").read_text().splitlines()
+           if l.startswith("#define MILAN_NVM3_")}
+    return int(conf["entity_model_id"], 0), gen
+
+
+def frame(i, p):
+    h = struct.pack(">HBBHH", 0x1722, 3, 0, i, len(p))
+    return h + struct.pack(">H", binascii.crc_hqx(h + p, 0xffff)) + p
+
+
+def container(model, saved, seq=7):
+    records = [(base + i, n) for base, sizes in shape(model) for i, n in enumerate(sizes)]
+    area = b"".join(frame(i, saved[i]) if i in saved else b"\xff" * (10 + n) for i, n in records)
+    area += b"\0" * (-len(area) % 4)
+    h = struct.pack("<5IQQI", 0x334a4c4b, 0x30000, seq, len(records), 44 + len(area), ENTITY, model, 3)
+    return (h + area + struct.pack("<I", zlib.crc32(h + area))).ljust(SLOT, b"\xff")
+
+
+def decode(blob, gen):
+    length = struct.unpack_from("<I", blob, 16)[0]
+    assert zlib.crc32(blob[:length - 4]) == struct.unpack_from("<I", blob, length - 4)[0]
+    mapin = [gen[f"MILAN_NVM3_MAPIN_ENTRIES_{k}"] * 8 for k in range(4)]
+    groups = [(0, [2]), (1, [8]), (2, [4]), (10, [2]), (18, [66]), (26, [20] * 5), (59, [8] * 5), (92, [8] * 5),
+              (125, [4] * 5), (158, mapin), (190, [320] * 4), (222, [64] * gen["MILAN_NVM3_N_NAME"])]
+    pos, out = 40, {}
+    for base, sizes in groups:
+        for k, n in enumerate(sizes):
+            r = blob[pos:pos + 10 + n]
+            pos += 10 + n
+            if r != b"\xff" * len(r):
+                assert struct.unpack_from(">H", r, 4)[0] == base + k
+                out[base + k] = r[10:]
+    return out
+
+
+def name(text):
+    return text.encode().ljust(64, b"\0")
+
+
+class Predecessor32(unittest.TestCase):
+    def setUp(self):
+        self.model, self.gen = current()
+        self.d = Path(tempfile.mkdtemp(prefix=self._testMethodName + "-", dir=ROOT))
+        self.new = self.d / f"journal-{self.model:X}.bin"
+
+    def run_import(self):
+        import subprocess
+        p = subprocess.run([DRIVER, str(self.new)], capture_output=True, text=True)
+        (self.d / "import.log").write_text(p.stdout + p.stderr)
+        return p
+
+    def mine(self):
+        return [m for m in OLD if self.model >> 16 == OLD[m]["board"]]
+
+    def carry(self, old_model):
+        o = OLD[old_model]
+        names = self.gen["MILAN_NVM3_N_NAME"]
+        out_01 = 32 if o["clusters"] == 64 else 34          # "AVB Out 01": after the SK's jack outputs
+        row = struct.pack(">4H", 3, 0, 7, 0)                 # stream 3 channel 0 <- cluster 7
+        saved = {
+            26: struct.pack(">BBHQQ", 3, 0, 1, 0x020000FFFE000001, 0x0200C0FFEE000001),
+            59 + 3: bytes.fromhex("0205022002006000"), 92 + 3: bytes.fromhex("0205022002006000"),
+            125 + 3: struct.pack(">I", 1234567),
+            158 + 3: row.ljust(o["mapin"][3], b"\xff"), 190 + 3: row.ljust(320, b"\xff"),
+            222: name("Saved controller name"),
+            222 + 21 + out_01: name("Renamed out 01"),
+            222 + o["names"] - 1: name("Clock domain name"),
+        }
+        if o["clusters"] == 67:
+            saved[222 + 21 + 66] = name("Renamed mic")         # "Jack In"
+        old = self.d / f"journal-{old_model:X}.bin"
+        old.write_bytes(container(old_model, saved) + b"\xff" * SLOT)
+        receipt = True
+        try:
+            os.setxattr(old, RECEIPT, b"1")
+        except OSError:
+            receipt = False                                  # a filesystem without user attributes
+        inode = old.stat().st_ino
+        p = self.run_import()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        got = decode(self.new.read_bytes(), self.gen)
+        want = dict(saved)
+        want[158 + 3] = row.ljust(self.gen["MILAN_NVM3_MAPIN_ENTRIES_3"] * 8, b"\xff")
+        del want[222 + o["names"] - 1]
+        want[222 + names - 1] = name("Clock domain name")
+        self.assertEqual(got, want, f"from {old_model:X}")
+        # the clusters' run, 21 names in, before IDENTIFY's and CLOCK_DOMAIN 0's:
+        # the ones past the predecessor's (the loopback's, and on ...0101 "Jack In") are new
+        clusters = names - 23
+        self.assertGreaterEqual(clusters, o["clusters"] + 2)
+        for k in range(o["clusters"], clusters):
+            self.assertNotIn(222 + 21 + k, got, "an added cluster takes the model's default name")
+        self.assertEqual((self.d / f"{old.name}.migrated").stat().st_ino, inode)
+        self.assertNotEqual(old.stat().st_ino, inode)
+        self.assertEqual(old.read_bytes()[:SLOT], container(old_model, saved))
+        if receipt:
+            self.assertEqual(os.getxattr(old, RECEIPT), b"1", "the copy keeps the input maps' receipt")
+        again = self.new.read_bytes()
+        self.assertEqual(self.run_import().returncode, 0)
+        self.assertEqual(self.new.read_bytes(), again)
+
+    def test_own_board_predecessors_carry(self):
+        mine = self.mine()
+        self.assertTrue(mine, f"no 32-channel predecessor for {self.model:X}")
+        for m in mine:
+            with self.subTest(model=f"{m:X}"):
+                self.setUp()
+                self.carry(m)
+
+    def test_newest_predecessor_first(self):
+        mine = self.mine()
+        if len(mine) < 2:
+            self.skipTest("one predecessor")
+        for m in mine[1:]:
+            (self.d / f"journal-{m:X}.bin").write_bytes(container(m, {222: name("older")}) + b"\xff" * SLOT)
+        (self.d / f"journal-{mine[0]:X}.bin").write_bytes(container(mine[0], {222: name("newer")}) + b"\xff" * SLOT)
+        self.assertEqual(self.run_import().returncode, 0)
+        self.assertEqual(decode(self.new.read_bytes(), self.gen)[222], name("newer"))
+
+    def test_other_board_is_not_carried(self):
+        other = next(m for m in OLD if self.model >> 16 != OLD[m]["board"])
+        (self.d / f"journal-{other:X}.bin").write_bytes(container(other, {222: name("other board")}) + b"\xff" * SLOT)
+        p = self.run_import()
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("requires a registered source schema", p.stdout + p.stderr)
+        self.assertFalse(self.new.exists())
+
+
+if __name__ == "__main__":
+    DRIVER = str(Path(sys.argv.pop(1)).resolve())
+    CONF = Path(sys.argv.pop(1)).resolve()
+    ROOT = Path(tempfile.mkdtemp(prefix="journal-32-", dir=os.environ.get("JOURNAL_TEST_DIR")))
+    print("fixtures:", ROOT)
+    unittest.main()

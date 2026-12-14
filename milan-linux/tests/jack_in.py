@@ -6,7 +6,8 @@
 """The SK-AM62B-P1's microphone, "Jack In", graded on a running bridge (run-netns-jack-in.sh).
 
 Bridge A runs the SK model, whose STREAM_PORT_OUTPUT 3 has the microphone's
-AUDIO_CLUSTER after the eight of its run (cluster 8 of the port), and
+AUDIO_CLUSTER after the eight of its run (cluster 8 of the port; the USB
+loopback's two follow it, clusters 9 and 10), and
 milan-mediad -j sim:PPM: a simulated codec whose crystal runs PPM off gPTP,
 capturing a ramp of 32 a frame on its left channel. A's simulated USB host
 plays the counting ramp, USB channel c of frame n carrying n * 32 + c, as four
@@ -14,8 +15,8 @@ plays the counting ramp, USB channel c of frame n carrying n * 32 + c, as four
 Stream 3 channel 0 reaches B's USB channel 25 (index 24).
 
 1. The default map of STREAM_PORT_OUTPUT 3 (IEEE 1722.1-2021 7.4.44): its
-   run's 8 clusters, the microphone unmapped. ADD_AUDIO_MAPPINGS of cluster 9,
-   past the port's clusters, and of cluster 8 on port 0, which has 8:
+   run's 8 clusters, the microphone unmapped. ADD_AUDIO_MAPPINGS of cluster 11,
+   past the port's 11 clusters, and of cluster 8 on port 0, which has 8:
    BAD_ARGUMENTS (Milan v1.2 5.4.2.26).
 2. REMOVE_AUDIO_MAPPINGS of stream 3 channel 0's row (7.4.46, 5.4.2.27): that
    channel is silent (5.3.9.1: a channel no row names carries silence).
@@ -89,8 +90,8 @@ def main() -> int:
         rows = aecp.audio_map(ctl, out, PORT)
         g.check("1 the default map of STREAM_PORT_OUTPUT 3: its run's 8 clusters, Jack In unmapped",
                 rows is not None and sorted(r[2] for r in rows) == list(range(RUN)), str(rows))
-        st = aecp.map_edit(ctl, aecp.ADD_AUDIO_MAPPINGS, out, PORT, [(3, 1, RUN + 1, 0)])
-        g.check("1 ADD_AUDIO_MAPPINGS of cluster 9 of port 3, past its clusters: BAD_ARGUMENTS",
+        st = aecp.map_edit(ctl, aecp.ADD_AUDIO_MAPPINGS, out, PORT, [(3, 1, RUN + 3, 0)])
+        g.check("1 ADD_AUDIO_MAPPINGS of cluster 11 of port 3, past its 11 clusters: BAD_ARGUMENTS",
                 st == aecp.BAD_ARGUMENTS, str(st))
         st = aecp.map_edit(ctl, aecp.ADD_AUDIO_MAPPINGS, out, 0, [(0, 0, RUN, 0)])
         g.check("1 ADD_AUDIO_MAPPINGS of cluster 8 of port 0, which has 8: BAD_ARGUMENTS",
