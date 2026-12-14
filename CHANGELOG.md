@@ -43,7 +43,7 @@ VERSION reads 4.0.2-rc19 for board tests: not a release, no tag. Hosts see USB d
 
   `SET_NAME` renames them; input channels 33 and 34 take the name at the next boot.
 
-  The model IDs change to `0x024B4C4250420203` and `0x024B4C534B000103`. milan-ctrld carries the 4.0.2-rc12 journal over: names, bindings, formats, presentation time offsets and maps.
+  The model IDs change to `0x024B4C4250420203` and `0x024B4C534B000103`.
 
 - The SK-AM62B-P1's 3.5 mm jack plays: its playout no longer jumps forever on the codec's 1.1 ms fixed latency.
 
@@ -56,16 +56,9 @@ VERSION reads 4.0.2-rc19 for board tests: not a release, no tag. Hosts see USB d
   milan-mediad logs the latency it measured, once per placement, at most once every 10 s. The USB gadget's playout does not measure and is unchanged.
 - Continuous integration, no change to what the boards run. Each pull request runs `make check` and a privacy scan on GitHub Actions, with no secret and no board ([continuous integration](docs/developer/ci.md)).
   A PocketBeagle 2 journal whose legacy four-row input maps were never widened gets them widened on the way, as 4.0.2-rc12 would have.
+  Updating to 4.0.3 resets the controller settings (names, bindings, formats, maps) once because the entity model changes; the previous settings stay on the other slot for a rollback.
 
-  A journal no controller ever edited is carried too, and so is a provisioned bridge's `journal-soc-<id>.bin`, renamed `journal-soc-<id>-<model>.bin`.
-
-  If a journal cannot be carried, milan-ctrld starts anyway with default settings in memory, leaves the journal untouched and tries again at the next boot.
-
-  `milan-bridge.sh status` then reports that settings are not saved. MAAP keeps its saved address.
-
-  A provisioned journal this model already wrote is copied, not replaced by defaults. A journal that went through a model change carries its newest slot.
-
-  A 24-channel journal's output names land on this model's output clusters, not on the SK-AM62B-P1's jack clusters.
+  milan-ctrld logs one warning naming the previous model's journal and never changes, renames or deletes it. A provisioned bridge's fixed `journal-soc-<id>.bin` stays too: the new model saves beside it, to `journal-soc-<id>-<model>.bin`.
 
   A PocketBeagle 2 microphone tap never takes the loopback's offsets, with or without the loopback running. A frame the USB return never plays is silent on the mapped channel.
 

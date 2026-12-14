@@ -121,13 +121,9 @@ The jack changes the entity model, so the model ID changes (`0x024B4C4250420202`
 
 The journal in `/var/lib/milan` is named after the model ID, so the new model starts a new one.
 
-`milan-ctrld` carries the newest earlier SK journal it finds, `0x024B4C534B000102` (4.0.2-rc12) or `0x024B4C534B000101`, over to `0x024B4C534B000103`. The old journal is archived, not deleted.
+`milan-ctrld` does not carry the earlier SK journals' settings: `0x024B4C534B000103` starts on its defaults ([updating to 4.0.3](../usb-loopback-map.md#updating-to-403)).
 
-Names, bindings, stream formats, presentation time offsets and maps are kept ([updating from 4.0.2-rc12](../usb-loopback-map.md#updating-from-402-rc12)).
-
-Given the journal of a model it does not know for the same entity, it leaves that journal untouched and starts with default settings in memory only.
-
-`milan-bridge.sh status` then reports that settings are not saved.
+It logs a warning naming each earlier journal, and leaves them as they are for a rollback to the other slot.
 
 ### What is not validated
 

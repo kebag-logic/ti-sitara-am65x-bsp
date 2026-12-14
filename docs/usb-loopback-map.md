@@ -58,28 +58,24 @@ AVDECC controllers see the new name at once. Input channels 33 and 34 take it on
 | PocketBeagle 2 | 66 | 32 input names, 32 output names, the loopback's two |
 | SK-AM62B-P1 | 69 | 32 input names, "Jack Out L", "Jack Out R", 32 output names, "Jack In", the loopback's two |
 
-## Updating from 4.0.2-rc12
+## Updating to 4.0.3
+
+Updating to 4.0.3 resets the controller settings (names, bindings, formats, maps) once because the entity model changes; the previous settings stay on the other slot for a rollback.
 
 The clusters change the entity model, so the model ID changes.
 
-| Board | 4.0.2-rc12 | Now |
+| Board | 4.0.2-rc12 | 4.0.3 |
 |---|---|---|
 | PocketBeagle 2 | `0x024B4C4250420202` | `0x024B4C4250420203` |
 | SK-AM62B-P1 | `0x024B4C534B000102` | `0x024B4C534B000103` |
 
-At its first start on the new model, milan-ctrld finds the previous model's journal and carries its settings over. Nothing is deleted by hand.
+At its first start on the new model, milan-ctrld starts on the model's defaults in a new journal of its own, and saves as usual from then on.
 
-This holds for a journal never edited by a controller, and for a provisioned bridge's `journal-soc-<id>.bin`, which becomes `journal-soc-<id>-<model>.bin`.
+It logs one warning naming the previous model's journal. It never changes, renames or deletes that file, so a rollback to the other slot finds its settings.
 
-A provisioned journal that this model already wrote is copied as it is. A journal that went through a model change carries its newest settings.
+A provisioned bridge's fixed `journal-soc-<id>.bin` is treated the same way: the new model saves to `journal-soc-<id>-<model>.bin` beside it.
 
-If a journal cannot be carried, milan-ctrld still starts, with default settings kept in memory only. The old journal stays as it was, and the next boot tries again.
-
-Until then, edits are lost at each reboot. `milan-bridge.sh status` says so, from the file `<journal>.unsaved`.
-
-Names, bindings, stream formats, presentation time offsets and maps are kept. The previous journal is archived.
-
-The first boot after the update has no names file for the new model, so USB shows the default names once. Saved names reach USB from the next boot.
+The first boot after the update has no names file for the new model, so USB shows the default names until a controller renames them.
 
 ## What does not change
 
@@ -95,7 +91,7 @@ The first boot after the update has no names file for the new model, so USB show
 | Placement | a talker tap anchored at its port's last two clusters; milan-ctrld publishes each STREAM_PORT_OUTPUT's cluster count in the datapath block | [`talker.h`](../milan-linux/src/talker.h) `from_end`, [`datapath.h`](../milan-linux/src/datapath.h) |
 | Data path | a delay line the loopback fills every talker slot, as long as the USB return's delay; the tap reads it without waiting | [`loopback.h`](../milan-linux/src/loopback.h) |
 | CPU | about 25 ns per 125 us talker slot, measured offline on an x86 build host, not on a board | |
-| Journal | the 4.0.2-rc12 models are registered predecessors, each for its own board | [`model_update.c`](../milan-linux/src/model_update.c) |
+| Journal | a new model starts on its defaults; the previous model's journal is named in a warning and left as it is | [`model_update.c`](../milan-linux/src/model_update.c) |
 
 Tested on a host:
 
@@ -103,8 +99,8 @@ Tested on a host:
 |---|---|
 | `make check` | [`run-netns-loopback-map.sh`](../milan-linux/tests/run-netns-loopback-map.sh) `pb2`: a ramp on output channels 1 and 2, mapped onto a Talker stream; the Listener's samples bit-exact at a constant latency; silence once the computer stops, with no old sample |
 | `make check` | `run-netns-loopback-map.sh` `pb2-mic`: a PocketBeagle 2 with a microphone tap configured; the loopback keeps offsets 8 and 9 |
-| `make check` | [`run-netns-import-fail.sh`](../milan-linux/tests/run-netns-import-fail.sh): an unedited journal carried; a cut, foreign or other-model journal left untouched while milan-ctrld answers AECP |
+| `make check` | [`run-netns-model-change.sh`](../milan-linux/tests/run-netns-model-change.sh): beside the previous model's journal, milan-ctrld starts on defaults, warns once, saves a renamed entity across a restart, and leaves the previous files byte for byte |
 | `make check-sk-jack` | the same on the SK model, without and with the "Jack In" tap; the loopback's offsets stay 9 and 10 |
-| `make check` | [`aecp.py`](../milan-linux/tests/aecp.py): the cluster counts and names, `SET_NAME` and `GET_NAME`, the map, an offset past the last cluster refused; [`journal_32.py`](../milan-linux/tests/journal_32.py): a 4.0.2-rc12 journal carried over |
+| `make check` | [`aecp.py`](../milan-linux/tests/aecp.py): the cluster counts and names, `SET_NAME` and `GET_NAME`, the map, an offset past the last cluster refused |
 
 Not measured on a board: the tap's CPU on the Cortex-A53, and whether macOS and Windows read the new names after a bridge reboot.
