@@ -473,6 +473,17 @@ $(O)/test_talker_recovery: tests/test_talker_recovery.c src/talker.c src/talker.
 check-talker-recovery: $(O)/test_talker_recovery
 	$(O)/test_talker_recovery
 
+# which cluster each tap takes on both models, with and without the loopback (talker.c cluster_source)
+$(O)/test_talker_taps: tests/test_talker_taps.c src/talker.c src/talker.h $(addprefix src/,aaf.c crf.c servo.c talker_fifo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c gptp_shm.c xsk.c)
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(filter-out src/talker.c src/talker.h,$^) -lpthread -lm -lrt
+
+.PHONY: check-talker-taps
+check-talker-taps: $(O)/test_talker_taps
+	$(O)/test_talker_taps
+
+check: check-talker-taps
+
 check: check-talker-recovery
 check: check-crf-handoff
 .PHONY: check-crf-handoff

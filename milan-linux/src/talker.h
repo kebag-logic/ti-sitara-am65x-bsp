@@ -189,6 +189,10 @@ struct talker_cfg {
 	struct talker_tap *taps[TALKER_MAX_TAPS];
 	unsigned n_taps;
 	unsigned tap_port;
+	// the last clusters of port tap_port the model gives an end-anchored tap
+	// (the loopback's two), reserved whether or not that tap runs: no tap
+	// placed after the run ever takes them
+	unsigned tap_end_reserved;
 	struct talker_loopback *loopback; // NULL for none
 };
 

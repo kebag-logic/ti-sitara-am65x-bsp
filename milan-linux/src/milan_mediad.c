@@ -910,6 +910,9 @@ int main(int argc, char **argv)
 	// after the run, and the loopback's two (-u, added with the loopback
 	// below), the port's last two on every model
 	tcfg.tap_port = tcfg.n_streams > 0 ? tcfg.n_streams - 1u : 0u;
+	// the loopback's two are the model's, run or not: without -u (a profile
+	// with no loopback) they stay its own, silent, never the microphone's
+	tcfg.tap_end_reserved = LOOPBACK_CLUSTERS;
 	if (mic != NULL && tcfg.n_streams > 0) {
 		tcfg.taps[tcfg.n_taps++] = &mic->tap;
 		say(LOG_INFO, "jack in on %s: the cluster of STREAM_PORT_OUTPUT %u past its %u channels, as mapped; "
