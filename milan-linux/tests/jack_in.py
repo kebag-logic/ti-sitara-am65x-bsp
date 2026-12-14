@@ -19,8 +19,8 @@ Stream 3 channel 0 reaches B's USB channel 25 (index 24).
    ADD_AUDIO_MAPPINGS of cluster 11 into it, past the port's 11 clusters:
    BAD_ARGUMENTS and the map unchanged; of cluster 10, the port's last:
    SUCCESS; then the default row back. Cluster 8 on port 0, which has 8:
-   BAD_ARGUMENTS (Milan v1.2 5.4.2.26).
-2. REMOVE_AUDIO_MAPPINGS of stream 3 channel 0's row (7.4.46, 5.4.2.27): that
+   BAD_ARGUMENTS (Milan v1.2 5.4.2.27).
+2. REMOVE_AUDIO_MAPPINGS of stream 3 channel 0's row (7.4.46, 5.4.2.28): that
    channel is silent (5.3.9.1: a channel no row names carries silence).
 3. ADD_AUDIO_MAPPINGS of cluster 8 (Jack In) into stream 3 channel 0 (7.4.45):
    it carries the microphone from within 0.5 s, every step 32 x (1 + PPM) of

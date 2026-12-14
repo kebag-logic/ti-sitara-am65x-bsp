@@ -436,9 +436,12 @@ So a binding, a name, a format or a map is restored before any channel opens, an
   complete predecessor container for the same entity, using its frozen source
   schema. Supported predecessor model IDs are registered in `src/model_update.c`
   and share a record layout; a different source shape
-  needs its own schema. An unregistered predecessor stops boot with a log,
-  rather than silently creating blank state. An existing current journal is
-  never replaced, even if it is empty or invalid.
+  needs its own schema. Another model's journal with no schema here (the
+  32-channel models before the loopback's clusters) is not carried: the new
+  model starts on its defaults, names that file in one warning and never
+  changes it, so a fallback image finds it; a 24-channel journal beside it is
+  older and is not carried either. An existing current journal is never
+  replaced, even if it is empty or invalid.
 
   Each surviving record is validated by the new model's AECP/ACMP restore
   owner. Names are mapped by descriptor type/index/name field, not by their
