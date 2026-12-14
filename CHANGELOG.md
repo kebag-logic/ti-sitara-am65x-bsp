@@ -2,7 +2,19 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc12 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc11.
+VERSION reads 4.0.2-rc13 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc12.
+
+- The USB loopback is a Talker source: a controller can map "Loopback 01" and "Loopback 02" onto any Talker stream's channels ([the USB loopback as a Talker source](docs/usb-loopback-map.md)).
+
+  They are mono AUDIO_CLUSTERs of STREAM_PORT_OUTPUT 3. The PocketBeagle 2 has them at offsets 8 and 9 (64, 65), the SK-AM62B-P1 at 9 and 10 (67, 68).
+
+  A mapped channel carries what USB input channels 33 and 34 return: output channels 1 and 2, delayed by the loopback latency, bit for bit.
+
+  It is silent when the computer plays nothing.
+
+  `SET_NAME` renames them; input channels 33 and 34 take the name at the next boot.
+
+  The model IDs change to `0x024B4C4250420203` and `0x024B4C534B000103`. milan-ctrld carries the 4.0.2-rc12 journal over: names, bindings, formats, presentation time offsets and maps.
 
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 
