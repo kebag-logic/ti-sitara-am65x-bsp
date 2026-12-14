@@ -1,0 +1,131 @@
+Subject: [PATCH] servo: the variance commands compare their argument, and default restores the start value
+
+strcat("default", arg) appended the argument to a string literal. The
+fortified build aborts there (an unfortified one writes to read-only memory),
+so a "ptp servo sg" line in flexptpd's configuration stopped the daemon at
+start. Compare instead, bounded by the literal. "stm default" now restores
+0.5 * SIGMA_CT_SQUARED, the value kalman_filter_init() sets.
+
+--- a/src/flexptp/servo/kalman_filter.c
++++ b/src/flexptp/servo/kalman_filter.c
+@@ -170,7 +170,7 @@ static int32_t dt_prev; // previous time error
+ 
+ static CMD_FUNCTION(sts) {
+     if (argc > 0) {
+-        if (!strcat("default", ppArgs[0])) {
++        if (!strncmp(ppArgs[0], "default", sizeof("default"))) {
+             sigma_theta_squared = SIGMA_THETA_SQUARED;
+         } else {
+             sigma_theta_squared = atof(ppArgs[0]);
+@@ -184,7 +184,7 @@ static CMD_FUNCTION(sts) {
+ 
+ static CMD_FUNCTION(sgs) {
+     if (argc > 0) {
+-        if (!strcat("default", ppArgs[0])) {
++        if (!strncmp(ppArgs[0], "default", sizeof("default"))) {
+             sigma_gamma_squared = SIGMA_GAMMA_SQUARED;
+         } else {
+             sigma_gamma_squared = atof(ppArgs[0]);
+@@ -198,8 +198,8 @@ static CMD_FUNCTION(sgs) {
+ 
+ static CMD_FUNCTION(stms) {
+     if (argc > 0) {
+-        if (!strcat("default", ppArgs[0])) {
+-            sigma_theta_m_squared = SIGMA_CT_SQUARED;
++        if (!strncmp(ppArgs[0], "default", sizeof("default"))) {
++            sigma_theta_m_squared = 0.5 * SIGMA_CT_SQUARED;
+         } else {
+             sigma_theta_m_squared = atof(ppArgs[0]);
+         }
+--- a/tests/linux/Makefile
++++ b/tests/linux/Makefile
+@@ -30,7 +30,7 @@ all: check
+ 
+ check: unit netns
+ 
+-unit: $(O)/test_txts $(O)/test_pdelay_negative $(O)/test_gmchange $(O)/test_servo_transient $(O)/test_servo_boot $(O)/test_lock_phase $(O)/test_lock_gm_change
++unit: $(O)/test_txts $(O)/test_pdelay_negative $(O)/test_gmchange $(O)/test_servo_transient $(O)/test_servo_boot $(O)/test_lock_phase $(O)/test_lock_gm_change $(O)/test_servo_cli
+ 	$(O)/test_txts
+ 	$(O)/test_pdelay_negative
+ 	$(O)/test_gmchange
+@@ -43,6 +43,8 @@ unit: $(O)/test_txts $(O)/test_pdelay_negative $(O)/test_gmchange $(O)/test_serv
+ 
+ 	$(O)/test_lock_gm_change
+ 
++	$(O)/test_servo_cli
++
+ $(O)/test_lock_gm_change: test_lock_gm_change.c $(TOP)/src/flexptp/stats.c $(wildcard $(TOP)/src/flexptp/*.[ch])
+ 	@mkdir -p $(O)
+ 	$(CC) $(PDELAY_FLAGS) -I$(TOP)/src/flexptp -ffunction-sections -fdata-sections \
+@@ -53,6 +55,10 @@ $(O)/test_lock_phase: test_lock_phase.c $(TOP)/src/flexptp/stats.c $(TOP)/linux/
+ 	@mkdir -p $(O)
+ 	$(CC) $(PDELAY_FLAGS) -o $@ $^ -lm
+ 
++$(O)/test_servo_cli: test_servo_cli.c $(TOP)/src/flexptp/servo/kalman_filter.c $(TOP)/linux/cli/cli.c $(TOP)/linux/flexptpd_print.c
++	@mkdir -p $(O)
++	$(CC) $(PDELAY_FLAGS) -o $@ $^ -lm
++
+ $(O)/test_servo_boot: test_servo_boot.c $(TOP)/src/flexptp/servo/kalman_filter.c $(TOP)/linux/cli/cli.c $(TOP)/linux/flexptpd_print.c
+ 	@mkdir -p $(O)
+ 	$(CC) $(PDELAY_FLAGS) -o $@ $^ -lm
+--- /dev/null
++++ b/tests/linux/test_servo_cli.c
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: MIT
++#include <cli/cli.h>
++#include <flexptp/servo/kalman_filter.h>
++#include <math.h>
++#include <stdio.h>
++
++// The servo's variance commands, as a flexptpd configuration file gives them:
++// a value changes the servo's response, "default" restores the start value.
++// The response is the peak filtered phase error over a 10 ppb/s frequency
++// ramp at 8 Sync/s, as in test_servo_transient.
++static double ramp_peak(void)
++{
++    PtpServoAuxInput sync = {.measSyncPeriodNs = 125000000};
++    double phase = 0, correction = 0, filtered = 0, worst = 0;
++    kalman_filter_reset();
++    for (unsigned i = 0; i < 800; i++) {
++        double rate = 10 * fmin(20, fmax(0, i / 8.0 - 40));
++        correction += kalman_filter_run((int32_t)llround(phase), &sync);
++        filtered += (1 - exp(-2 * M_PI * .1 / 8)) * (phase - filtered);
++        worst = fmax(worst, fabs(filtered));
++        phase += .125 * (rate + correction);
++    }
++    return worst;
++}
++
++static int run(char *line)
++{
++    printf("%s: ", line);
++    fflush(stdout);
++    return process_cli_line(line);
++}
++
++static int check(const char *command, const char *value, double start)
++{
++    char set[64], reset[64];
++    snprintf(set, sizeof set, "ptp servo %s %s", command, value);
++    snprintf(reset, sizeof reset, "ptp servo %s default", command);
++    int failed = run(set) != 0;
++    double changed = ramp_peak();
++    failed |= run(reset) != 0;
++    double restored = ramp_peak();
++    failed |= changed == start || restored != start;
++    printf("[%s] ptp servo %s: peak %.2f ns at %s, %.2f ns after default (start %.2f ns)\n",
++           failed ? "FAIL" : "PASS", command, changed, value, restored, start);
++    return failed;
++}
++
++int main(void)
++{
++    cli_init();
++    kalman_filter_init();
++    double start = ramp_peak();
++    int failed = check("st", "1e-14", start);
++    failed |= check("sg", "1e-10", start);
++    failed |= check("stm", "1e-8", start);
++    printf("test_servo_cli: %s\n", failed ? "FAIL" : "PASS");
++    return failed;
++}
