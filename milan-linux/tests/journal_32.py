@@ -15,6 +15,9 @@ from model_update.c, so a wrong frozen table there fails here:
   - the predecessor is archived: the original inode beside, a copy in its place
     with the input maps' receipt, so the 4.0.2-rc12 fallback finds its journal
     as it left it; a second boot imports nothing;
+  - a ...0202 journal without the input maps' receipt (its binary never
+    widened its legacy four-row input maps) has them widened as it would
+    have; with the receipt, in the attributes or beside it, they stay;
   - another board's journal is not carried: its clusters are other channels,
     and the import stops as for any unknown predecessor.
 
@@ -161,6 +164,43 @@ class Predecessor32(unittest.TestCase):
             with self.subTest(model=f"{m:X}"):
                 self.setUp()
                 self.carry(m)
+
+    def legacy_inputs(self, receipt):
+        """A ...0202 journal with input ports 2 and 3 at the four legacy identity
+        rows, port 2 under the eight-channel format, port 3 under none saved"""
+        rows = lambda port, n: b"".join(struct.pack(">4H", port, ch, ch, 0) for ch in range(n))
+        saved = {59 + 2: bytes.fromhex("0205022002006000"), 158 + 2: rows(2, 4).ljust(64, b"\xff"),
+                 158 + 3: rows(3, 4).ljust(64, b"\xff")}
+        old = self.d / f"journal-{PB2:X}.bin"
+        old.write_bytes(container(PB2, saved) + b"\xff" * SLOT)
+        if receipt == "xattr":
+            try:
+                os.setxattr(old, RECEIPT, b"1")
+            except OSError:
+                self.skipTest("no user attributes here")
+        elif receipt == "sidecar":
+            (self.d / f"{old.name}.maps-39627").write_bytes(b"1")
+        p = self.run_import()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        got = decode(self.new.read_bytes(), self.gen)
+        return got, rows, saved
+
+    def test_unrepaired_legacy_inputs_widen(self):
+        if self.model >> 16 != OLD[PB2]["board"]:
+            self.skipTest("a PocketBeagle 2 journal")
+        got, rows, saved = self.legacy_inputs(None)
+        for port in (2, 3):
+            self.assertEqual(got[158 + port], rows(port, 8), f"input port {port}: channels 4 to 7 mapped as ...0202 would")
+
+    def test_repaired_inputs_stay(self):
+        if self.model >> 16 != OLD[PB2]["board"]:
+            self.skipTest("a PocketBeagle 2 journal")
+        for receipt in ("xattr", "sidecar"):
+            with self.subTest(receipt=receipt):
+                self.setUp()
+                got, rows, saved = self.legacy_inputs(receipt)
+                for port in (2, 3):
+                    self.assertEqual(got[158 + port], saved[158 + port], f"a deliberate four-row map ({receipt})")
 
     def test_newest_predecessor_first(self):
         mine = self.mine()

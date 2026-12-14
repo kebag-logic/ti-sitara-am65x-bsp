@@ -84,6 +84,7 @@ static const struct schema schema_sk_jack_in = {
 };
 
 #define MODEL_24_CHANNEL UINT64_C(0x024B4C4250420101)
+#define MODEL_PB2_32 UINT64_C(0x024B4C4250420202)       // 3.96.29 to 4.0.2-rc12 on the PocketBeagle 2
 #define BOARD_PB2 UINT64_C(0x024B4C425042)      // a model's first six octets: whose board's it is
 #define BOARD_SK UINT64_C(0x024B4C534B00)
 #define OLD_SINKS 5u
@@ -100,7 +101,7 @@ static const struct predecessor {
 	uint64_t board;                 // 0: any model's
 	bool archive;
 } predecessors[] = {
-	{UINT64_C(0x024B4C4250420202), &schema_pb2_32, BOARD_PB2, true},
+	{MODEL_PB2_32, &schema_pb2_32, BOARD_PB2, true},
 	{UINT64_C(0x024B4C534B000102), &schema_sk_jack_in, BOARD_SK, true},
 	{UINT64_C(0x024B4C534B000101), &schema_sk_jack_out, BOARD_SK, true},
 	{MODEL_24_CHANNEL, &schema_24, 0, false},
@@ -178,6 +179,26 @@ static int name_index(const struct model_update_target *t, const struct schema *
 	return -1;
 }
 
+// The exact four legacy identity rows of input port 2 or 3 (and nothing past
+// them) under the eight-channel format, or none saved (format: the record with
+// its header): its rows 4 to 7 become identity too. Anything else, a controller's
+// own map included, stays as it is.
+static bool widen_legacy_inputs(uint8_t *rows, unsigned size, unsigned port, const uint8_t *format, unsigned format_len)
+{
+	const uint8_t wide[] = {2,5,2,32,2,0,96,0};
+	if (port < 2 || port > 3 || size < 64 || format_len != sizeof wide) return false;
+	if (!nvm_all_erased(format, NVM_REC_HDR + format_len) && memcmp(format + NVM_REC_HDR, wide, sizeof wide) != 0)
+		return false;
+	uint8_t identity[64];
+	for (unsigned ch = 0; ch < 8; ++ch) {
+		uint8_t row[] = {0, (uint8_t)port, 0, (uint8_t)ch, 0, (uint8_t)ch, 0, 0};
+		memcpy(identity + ch * 8, row, sizeof row);
+	}
+	if (memcmp(rows, identity, 32) || !nvm_all_erased(rows + 32, size - 32)) return false;
+	memcpy(rows + 32, identity + 32, 32);
+	return true;
+}
+
 // Keep edited rows on each port. Newly added clusters start with the
 // identity mapping if the restored AAF format carries their channel.
 static void extend_map(uint8_t *rows, unsigned size, unsigned port,
@@ -203,7 +224,7 @@ static void extend_map(uint8_t *rows, unsigned size, unsigned port,
 }
 
 static void carry(const struct model_update_target *t, const struct schema *from, uint8_t *out, unsigned group,
-		  unsigned index, const uint8_t *p, unsigned len)
+		  unsigned index, const uint8_t *p, unsigned len, bool widen_inputs)
 {
 	unsigned id = from->groups[group].base+index;
 	int dest = group == NVM_G_NAME ? name_index(t,from,index) : (int)index;
@@ -232,6 +253,12 @@ static void carry(const struct model_update_target *t, const struct schema *from
 			payload[4] = 2;
 	}
 	if (from->ports_24 && (group == NVM_G_MAPI || group == NVM_G_MAPO)) extend_map(payload,r.plen,index,group,out);
+	// Before apply, so the settled value is the widened one. The formats are
+	// carried before the maps (group order), so out holds this port's already.
+	if (widen_inputs && group == NVM_G_MAPI) {
+		struct nvm_rec fmt = nvm_rec_of(NVM_G_FMTI, r.index);
+		if (fmt.ok) widen_legacy_inputs(payload, r.plen, r.index, out + NVM_KLJ_HDR + fmt.off, fmt.plen);
+	}
 	if (t->state->apply(t->state->ctx, group, r.index, payload, r.plen) != NVM_APPLIED) {
 		why = "value invalid in new model";
 		goto drop;
@@ -283,6 +310,16 @@ static int publish(const char *path, const uint8_t *p, size_t n, int dir)
 // model_update_input_maps' receipt that a ...0202 journal's maps were widened,
 // kept with the journal's inode on ext4
 #define INPUT_MAPS_RECEIPT "user.milan.input-maps-39627"
+
+// Whether model_update_input_maps already ran on this journal: its receipt, in
+// the inode's attributes or, where the filesystem has none, beside it
+static bool input_maps_repaired(const char *path)
+{
+	if (getxattr(path, INPUT_MAPS_RECEIPT, NULL, 0) >= 0) return true;
+	char receipt[PATH_BYTES];
+	struct stat st;
+	return snprintf(receipt, sizeof receipt, "%s.maps-39627", path) < (int)sizeof receipt && lstat(receipt, &st) == 0;
+}
 
 static int archive(const char *path, const uint8_t *p, size_t n, int dir)
 {
@@ -343,6 +380,11 @@ static int migrate(const char *journal, const char *from, const struct predecess
 		log.fd = open(logpath,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
 		if (log.fd < 0) { rc=-errno; goto done; }
 	}
+	// A ...0202 journal its own binary never repaired still has the legacy
+	// four-row input maps of ports 2 and 3. The current model has no repair
+	// of its own (model_update_input_maps acts on ...0202 alone), so widen them
+	// here, as that binary would have, or their channels 4 to 7 stay unmapped.
+	const bool widen = source_model == MODEL_PB2_32 && !input_maps_repaired(from);
 	memset(out,NVM_ERASED,NVM_JOURNAL_SIZE);
 	nvm_klj2_blank(out);
 	unsigned at = NVM_KLJ_HDR;
@@ -351,8 +393,8 @@ static int migrate(const char *journal, const char *from, const struct predecess
 			unsigned len = old_length(src->schema,g,k);
 			const uint8_t *record = chosen+at;
 			uint8_t latest[BINDING_LOG_PAYLOAD];
-			if (g == NVM_G_BIND && binding_log_latest(&log,k,latest)) carry(t,src->schema,out,g,k,latest,sizeof latest);
-			else if (!nvm_all_erased(record,NVM_REC_HDR+len)) carry(t,src->schema,out,g,k,record+NVM_REC_HDR,len);
+			if (g == NVM_G_BIND && binding_log_latest(&log,k,latest)) carry(t,src->schema,out,g,k,latest,sizeof latest,widen);
+			else if (!nvm_all_erased(record,NVM_REC_HDR+len)) carry(t,src->schema,out,g,k,record+NVM_REC_HDR,len,widen);
 			at += NVM_REC_HDR+len;
 		}
 	}
@@ -405,19 +447,8 @@ static bool repair_wide_inputs(uint8_t *slot)
 		struct nvm_rec fmt = nvm_rec_of(NVM_G_FMTI, port);
 		struct nvm_rec map = nvm_rec_of(NVM_G_MAPI, port);
 		if (!fmt.ok || !map.ok || fmt.plen != 8 || map.plen != 64) continue;
-		uint8_t *format = slot + NVM_KLJ_HDR + fmt.off;
-		const uint8_t wide[] = {2,5,2,32,2,0,96,0};
-		if (!nvm_all_erased(format, NVM_REC_HDR + fmt.plen) &&
-		    memcmp(format + NVM_REC_HDR, wide, sizeof wide) != 0) continue;
 		uint8_t *record = slot + NVM_KLJ_HDR + map.off;
-		uint8_t *rows = record + NVM_REC_HDR;
-		uint8_t identity[64];
-		for (unsigned ch = 0; ch < 8; ++ch) {
-			uint8_t row[] = {0, port, 0, ch, 0, ch, 0, 0};
-			memcpy(identity + ch * 8, row, sizeof row);
-		}
-		if (memcmp(rows, identity, 32) || !nvm_all_erased(rows + 32, 32)) continue;
-		memcpy(rows + 32, identity + 32, 32);
+		if (!widen_legacy_inputs(record + NVM_REC_HDR, map.plen, port, slot + NVM_KLJ_HDR + fmt.off, fmt.plen)) continue;
 		nvm_rec_frame(record, map);
 		changed = true;
 	}
@@ -426,7 +457,7 @@ static bool repair_wide_inputs(uint8_t *slot)
 
 int model_update_input_maps(const char *path, uint64_t model)
 {
-	if (!path || model != UINT64_C(0x024B4C4250420202)) return 0;
+	if (!path || model != MODEL_PB2_32) return 0;
 	const char marker[] = INPUT_MAPS_RECEIPT;
 	int fd = open(path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
 	if (fd < 0) return -errno;
