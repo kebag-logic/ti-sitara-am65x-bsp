@@ -61,9 +61,13 @@ VERSION reads 4.0.2-rc19 for board tests: not a release, no tag. Hosts see USB d
 
   If a journal cannot be carried, milan-ctrld starts anyway with default settings in memory, leaves the journal untouched and tries again at the next boot.
 
+  `milan-bridge.sh status` then reports that settings are not saved. MAAP keeps its saved address.
+
+  A provisioned journal this model already wrote is copied, not replaced by defaults. A journal that went through a model change carries its newest slot.
+
   A 24-channel journal's output names land on this model's output clusters, not on the SK-AM62B-P1's jack clusters.
 
-  A PocketBeagle 2 microphone tap never takes the loopback's offsets. A frame the USB return never plays is silent on the mapped channel.
+  A PocketBeagle 2 microphone tap never takes the loopback's offsets, with or without the loopback running. A frame the USB return never plays is silent on the mapped channel.
 
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 

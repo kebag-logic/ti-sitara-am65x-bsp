@@ -71,7 +71,11 @@ At its first start on the new model, milan-ctrld finds the previous model's jour
 
 This holds for a journal never edited by a controller, and for a provisioned bridge's `journal-soc-<id>.bin`, which becomes `journal-soc-<id>-<model>.bin`.
 
+A provisioned journal that this model already wrote is copied as it is. A journal that went through a model change carries its newest settings.
+
 If a journal cannot be carried, milan-ctrld still starts, with default settings kept in memory only. The old journal stays as it was, and the next boot tries again.
+
+Until then, edits are lost at each reboot. `milan-bridge.sh status` says so, from the file `<journal>.unsaved`.
 
 Names, bindings, stream formats, presentation time offsets and maps are kept. The previous journal is archived.
 
@@ -81,7 +85,7 @@ The first boot after the update has no names file for the new model, so USB show
 
 - The streams, their formats and their default maps.
 - Stream priority and class A traffic, USB visibility without an Ethernet link, and the usb0 rate cap.
-- The `ios` USB profile and `TDM8_LOOPBACK_CHANNELS=0` have no loopback. The loopback clusters stay in the model; mapped, they carry silence.
+- The `ios` USB profile and `TDM8_LOOPBACK_CHANNELS=0` have no loopback. The loopback clusters stay in the model; mapped, they carry silence, never the microphone.
 
 ## For integrators
 

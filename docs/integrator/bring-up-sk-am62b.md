@@ -127,6 +127,8 @@ Names, bindings, stream formats, presentation time offsets and maps are kept ([u
 
 Given the journal of a model it does not know for the same entity, it leaves that journal untouched and starts with default settings in memory only.
 
+`milan-bridge.sh status` then reports that settings are not saved.
+
 ### What is not validated
 
 - Anything on a board: the codec's card probing with the headphone and microphone routes, the FET lines and the mixer controls taking.
