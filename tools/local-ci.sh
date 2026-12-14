@@ -58,6 +58,7 @@ python3 validation/pb2-tsn/test-cpsw-strict.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-cpsw-lifecycle.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-management.py
 python3 tools/test_flexptp.py "$FLEXPTP_TREE" "$CI_OUTPUT_DIR/flexptp"
+python3 tools/test_embedded_bridge_gptp.py "$FLEXPTP_TREE" "$CI_OUTPUT_DIR/embedded-bridge-gptp"
 sh validation/usb-ncm/selftest.sh "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/usb-ncm"
 cc -std=c11 -O2 -Wall -Wextra -Werror -I"$PATCHED_KERNEL/drivers/usb/gadget/function" \
     validation/pb2-tsn/test-uac-diag.c -o "$CI_OUTPUT_DIR/test-uac-diag"

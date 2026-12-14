@@ -209,6 +209,8 @@ IEEE 802.1AS-2020 7.3.3 names the cost of cascaded servos: slow, and prone to ga
 
 The end station must not notice: one PHC, one status block, the same names.
 
+The [gPTP relay plan](embedded-bridge-gptp.md) names each one-port assumption in `flexptpd`, proposes the interface a second port needs, and orders the work.
+
 ## MSRP and MVRP: a bridge on lwSRP
 
 The bridge daemon is new code beside `milan-ctrld`. It uses lwSRP at the revision the image already pins.
@@ -349,6 +351,7 @@ All three need an SK between two PocketBeagle 2 boards, and an inline tap.
 | Piece | Where | Offline test |
 |---|---|---|
 | The SK's two-port tree and the build option | [`k3-am625-sk-bridge.dts`](../../res/tdm8-sk/k3-am625-sk-bridge.dts), [`embedded-bridge.sh`](../../scripts/lib/embedded-bridge.sh) | [`test_embedded_bridge.py`](../../tools/test_embedded_bridge.py) |
+| The gPTP relay interface, as a stub on the flexPTP fork | [`0001-gptp-relay-interface-stub.patch`](../../br2-external/package/flexptp-gptp/embedded-bridge/0001-gptp-relay-interface-stub.patch), [plan](embedded-bridge-gptp.md) | [`test_embedded_bridge_gptp.py`](../../tools/test_embedded_bridge_gptp.py) |
 | MSRP attribute propagation on lwSRP, and a daemon skeleton | [`msrp_map.h`](../../milan-linux/bridge/msrp_map.h), [`msrp_bridged.c`](../../milan-linux/bridge/msrp_bridged.c) | [`test_msrp_map.c`](../../milan-linux/tests/test_msrp_map.c), [`run-netns-bridge.sh`](../../milan-linux/tests/run-netns-bridge.sh) |
 
 ### The build option
