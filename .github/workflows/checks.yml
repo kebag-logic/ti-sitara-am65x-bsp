@@ -36,3 +36,10 @@ jobs:
           git -C ../flexptp checkout -q "$FLEXPTP_REV"
       - name: make check
         run: make check
+      - name: Bridge propagation and variant isolation with pinned firmware
+        run: |
+          firmware="$RUNNER_TEMP/bridge-firmware"
+          milan-linux/tools/fetch-milan-fpga.sh "$firmware"
+          make -C milan-linux -j8 MILAN_FPGA="$firmware" check-bridge
+          # Each revision must reproduce its own clean release after switching variants.
+          python3 tools/check_embedded_bridge_off.py HEAD "$firmware" "$RUNNER_TEMP/bridge-off"
