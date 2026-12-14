@@ -20,15 +20,21 @@ Its steady-state advertisement must have both PAUSE bits clear and EEE disabled.
 
 S95avb checks the local PHY registers before starting the stack.
 
-A failed policy check takes eth0 down: PAUSE or EEE read back from the PHY, or one register read and another not.
+A failed policy check takes eth0 down: PAUSE or EEE read back from the PHY, or a register `milan-phyreg` cannot read.
 
-A PHY that reads no register at all shows no policy. While eth0 is open, the check reads it again for 3 s, then reports `PENDING` (exit 3).
+Only a PHY not attached to eth0 yet shows no policy: `SIOCGMIIPHY` fails with `EINVAL`, `EOPNOTSUPP` or `ENODEV`. Any other error is a failure.
+
+While eth0 is open, the check reads such a PHY again for 3 s, then reports `PENDING` (exit 3). The boot spends that wait once; later checks go on at once.
 
 `PENDING` stops neither the boot nor the stack, and does not fail the boot gate. The policy is already set: PAUSE off at attach, EEE off in the device tree.
 
-After admission, `avb-link.sh verify-pending` reads the PHY every second, for 300 s at most.
+`PENDING` goes to syslog as a warning, not to the kernel log.
 
-A violation it reads then takes eth0 down and keeps the stack. A PHY that never reads is logged as an error.
+After each admission with a `PENDING` check, `avb-link.sh verify-pending` checks that open of eth0 again every second, for 300 s at most.
+
+One verifier runs at a time; the next admission's replaces it, and `S95avb stop` ends it. It ends too when eth0 closes or opens again.
+
+A violation it reads then takes eth0 down and keeps the stack, if that open is still current. A PHY never attached is logged as an error.
 
 A port closed between S05 and admission is opened again before admission.
 

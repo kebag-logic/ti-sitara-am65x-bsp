@@ -50,7 +50,7 @@ None. The counter gate is the method itself.
 
 | Source |
 |---|
-| [Link check fixture: the counter name](../../validation/pb2-tsn/test-link-check.sh#L100) |
+| [Link check fixture: the counter name](../../validation/pb2-tsn/test-link-check.sh#L116) |
 | [Upstream driver statistics](https://github.com/torvalds/linux/blob/v7.1/drivers/net/ethernet/ti/am65-cpsw-ethtool.c#L280) |
 | [Validation guide](../testing/tdm8-validation.md) |
 | [Findings index](README.md) |
