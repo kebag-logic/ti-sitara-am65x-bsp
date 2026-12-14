@@ -93,6 +93,65 @@ for failure in 'avb-gptp.sh start' 'milan-bridge.sh start'; do
 done
 echo "PASS early/late admission, failed ifup, service unwind and management port"
 
+# The SK at boot, 12-14: no PHY attached when S05 checks it, and no link.
+# PENDING is no failure: the port is admitted, the stack starts, and the
+# policy is checked again in the background, for this open, once it reads.
+reset_boot; export PENDING_CALL='avb-link.sh check'
+s05; [ "$(cat "$t/run/avb.boot")" = prepared ]
+# S05 admits nothing: its PENDING starts no verifier, the admission's check does
+! grep -q 'verify-pending' "$TRACE"
+s07; [ "$(cat "$t/run/avb.boot")" = started ]
+grep -qx 'milan-bridge.sh start' "$TRACE"
+[ "$(cat "$TRACE.gate")" = armed ]
+! grep -qx 'ip link set eth0 down' "$TRACE"
+traced_soon 'avb-link.sh verify-pending 1'
+[ "$(cut -d' ' -f2 "$t/run/avb/link-verify")" = 1 ]
+echo "PASS no PHY attached at boot: admitted, stack started, its open (1) checked again later"
+# the late start, admitted and locked: its PENDING check starts a verifier of
+# its own, outside the lock (link-refused takes it)
+sh "$t/hook"; s95
+[ "$(cat "$TRACE.gate")" = armed ]
+i=0; until [ "$(grep -cx 'avb-link.sh verify-pending 1' "$TRACE")" -ge 2 ]; do
+	i=$((i + 1)); [ "$i" -le 50 ] || exit 1; sleep 0.1
+done
+! grep -q '^verifier locked=1$' "$TRACE"
+echo "PASS PENDING on an admitted port (the late start): a verifier, never with the admission lock"
+# One verifier: a second replaces the first, stop ends the last.
+reset_boot; export PENDING_CALL='avb-link.sh check' VERIFIER_RUNS=1
+s05; s07; traced_soon 'avb-link.sh verify-pending 1'; verifier
+read -r first _ < "$t/run/avb/link-verify"
+sh "$t/hook"; s95
+i=0; until [ "$(grep -cx 'avb-link.sh verify-pending 1' "$TRACE")" -ge 2 ]; do
+	i=$((i + 1)); [ "$i" -le 50 ] || exit 1; sleep 0.1
+done
+read -r second _ < "$t/run/avb/link-verify"
+[ "$first" != "$second" ] && verifier
+i=0; while [ -e "/proc/$first" ]; do i=$((i + 1)); [ "$i" -le 50 ] || exit 1; sleep 0.1; done
+"$t/etc/init.d/S95avb" stop
+[ ! -e "$t/run/avb/link-verify" ]
+i=0; while [ -e "/proc/$second" ]; do i=$((i + 1)); [ "$i" -le 50 ] || exit 1; sleep 0.1; done
+echo "PASS one verifier: the next one replaces it, stop ends it"
+# A violation the PHY shows, read late, refuses the port of the open checked
+# and keeps the stack; an earlier open's, or one after a stop, refuses nothing.
+reset_boot; s05; s07
+"$t/etc/init.d/S95avb" link-refused 0
+[ "$(cat "$TRACE.gate")" = armed ] && ! grep -qx 'ip link set eth0 down' "$TRACE"
+reject "$t/etc/init.d/S95avb" link-refused 1
+[ "$(cat "$TRACE.gate")" = held ] && grep -qx 'ip link set eth0 down' "$TRACE"
+! grep -qx 'milan-bridge.sh stop' "$TRACE"
+reset_boot; s05; s07; : > "$t/run/avb.stopped"
+"$t/etc/init.d/S95avb" link-refused 1
+[ "$(cat "$TRACE.gate")" = armed ] && ! grep -qx 'ip link set eth0 down' "$TRACE"
+echo "PASS a violation shown late: its open refused, the stack kept; another open's or one after a stop refuses nothing"
+# The port closed after S05 prepared it: opened again, then admitted.
+reset_boot; s05; echo 0x1002 > "$NETFLAGS"
+s07; [ "$(cat "$t/run/avb.boot")" = started ]
+[ "$(grep -cx 'avb-shaper.sh attach' "$TRACE")" -eq 2 ]
+awk '/avb-shaper.sh attach/ {n++} /avb-shaper.sh admit$/ {if (n != 2) exit 1}' "$TRACE"
+grep -qx 'milan-bridge.sh start' "$TRACE"
+echo "PASS the port closed after S05: opened again and admitted"
+# A verified violation at S05 still blocks, as before (the loop above).
+
 
 # Revalidate the queue IDs of this PM open. Ignore a delayed event from
 # the prior open and keep a refused placement closed.
@@ -104,12 +163,12 @@ AVB_OPEN_ID=1 "$t/etc/init.d/S95avb" resume-port
 grep -qx 'avb-shaper.sh resume-phy' "$TRACE"
 grep -qx 'avb-irq.sh napi' "$TRACE"
 [ "$(cat "$TRACE.gate")" = armed ]
-reset_boot
+reset_boot; echo 0x1003 > "$t/sys/class/net/eth0/flags"
 export AVB_OPEN_ID=1 FAIL_CALL='avb-irq.sh napi'
 reject "$t/etc/init.d/S95avb" resume-port
 [ "$(cat "$TRACE.gate")" = held ]
 # S95avb stop closed the port on purpose, or the port is down again.
-reset_boot
+reset_boot; echo 0x1003 > "$t/sys/class/net/eth0/flags"
 : > "$t/run/avb.stopped"
 "$t/etc/init.d/S95avb" resume-port
 [ ! -s "$TRACE" ] && [ "$(cat "$TRACE.gate")" = held ]

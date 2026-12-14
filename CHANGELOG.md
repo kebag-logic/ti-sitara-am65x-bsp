@@ -2,8 +2,37 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc15 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc14.
+VERSION reads 4.0.2-rc19 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc18.
 
+- A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
+
+  The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
+
+  A PHY not attached to eth0 yet (`SIOCGMIIPHY`: `EINVAL`, `EOPNOTSUPP`, `ENODEV`) is read again for up to 3 s, once per boot, then reported `PENDING` (exit 3).
+
+  Any other read error is still a failure, so the PocketBeagle 2 fails closed as before. `PENDING` goes to syslog, not the kernel log.
+
+  PAUSE and EEE are still set off before the check. A PHY that reads and shows either on still takes eth0 down.
+
+  After each admission with a `PENDING` check, one verifier checks that open again every second, up to 300 s ([link policy](docs/link-policy.md)).
+
+  It runs outside the admission lock, ends with a stop, a close or a new open, and refuses only the open it checked.
+
+  A port closed between preparation and admission is opened again before admission. The PocketBeagle 2's boot is unchanged when its PHY reads.
+- The USB control relay attaches to usb0 again by itself when usb0 comes back, so the entity stays visible to the USB host's controller.
+
+  After the host's USB network dropped and returned, the relay's copies kept failing (`tc mirred to Houston: device usb0 is down`) until a relay restart.
+
+  A watcher on CPU 0 reads usb0 every second. When usb0 is back after a drop, or as a new device, it stops and starts the relay ([USB control bridge](docs/control-relay.md)).
+
+  It never changes the gadget or usb0's link. Both boards run the same relay.
+- The SK-AM62B-P1's jack plays at 0 dB from every boot, not at the codec driver's -23.5 dB.
+
+  The sound modules load after the AVB stack starts, so the mixer script found no card, waited 10 s in the boot and gave up unseen.
+
+  A udev rule now sets the mixer when the codec's card registers, after the driver's defaults ([SK bring-up](docs/integrator/bring-up-sk-am62b.md)).
+
+  The stack's start no longer waits for the card. The script logs to syslog. The headset microphone (Jack In) is set as before.
 - The SK-AM62B-P1's 3.5 mm jack plays: its playout no longer jumps forever on the codec's 1.1 ms fixed latency.
 
   The codec's path holds frames past its PCM buffer, so the first presentation error after a placement was 1.1 ms.

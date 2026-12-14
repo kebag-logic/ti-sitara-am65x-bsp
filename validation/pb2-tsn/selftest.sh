@@ -179,6 +179,9 @@ expect 0 "Q8 eight-channel NAPI placement" $PY "$HERE/test-q8-napi.py"
 expect 0 "apply-ethcap-kernel.sh stopped by SIGTERM or SIGINT while it writes: every file as it was" \
 	$PY "$HERE/test-ethcap-signal.py"
 
+expect 0 "the SK jack's mixer at 0 dB once its card registers, after the codec's defaults (82-sk-jack-mixer.rules)" \
+	sh "$HERE/test-sk-jack-mixer.sh"
+
 expect 0 "usb0's control relay refused at S99usb_gadgets: gPTP and the bridge stopped, the slot not marked good" \
 	sh "$HERE/test-relay-late.sh"
 

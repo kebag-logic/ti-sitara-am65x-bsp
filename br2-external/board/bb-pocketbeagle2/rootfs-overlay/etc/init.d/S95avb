@@ -12,6 +12,8 @@ BOOT_STATE=/run/avb.boot
 # next admission clears it) and the runtime admission lock.
 STOPPED=${BOOT_STATE%/*}/avb.stopped
 ADMIT_LOCK=${BOOT_STATE%/*}/avb.admit
+# the background link policy check of the current open: "<PID> <open ID>"
+VERIFIER=${AVB_RUN_DIR:-/run/avb}/link-verify
 
 ENV_FILE=/etc/avb/avb.env
 AVB_INTERFACE=eth0
@@ -76,8 +78,60 @@ port_failed() {
 	return 1
 }
 
+# The link policy as the PHY shows it (avb-link.sh check). A FAIL, a policy
+# the PHY shows violated or a PHY that cannot be read, refuses the port.
+# PENDING, no PHY attached yet, is accepted only with a check to follow: the
+# policy was set before (avb-shaper.sh attach), and verify_later shows it once
+# the PHY is attached. S05's PENDING is followed by the admission's own check.
+link_check() {
+	/usr/sbin/avb-link.sh check
+	case $? in
+	0) ;;
+	3) LINK_PENDING=1 ;;
+	*) return 1 ;;
+	esac
+}
+
+# An admitted port: a PENDING check starts its verifier here. admit_port
+# starts it once it has admitted the port.
 check_port() {
-	/usr/sbin/avb-shaper.sh verify && /usr/sbin/avb-link.sh check
+	/usr/sbin/avb-shaper.sh verify && link_check || return 1
+	[ -z "${LINK_PENDING:-}" ] || ! /usr/sbin/avb-shaper.sh admitted || verify_later
+}
+
+# A check left PENDING is checked again in the background, for this open of
+# the port alone (avb-link.sh verify-pending OPEN_ID), so neither the boot nor
+# the boot gate waits for it. One verifier at a time: a new one replaces the
+# last, and stop ends it. It runs outside this admission's lock: its refusal
+# (link-refused) takes the lock itself.
+verify_later() {
+	[ -n "${LINK_PENDING:-}" ] || return 0
+	IFS= read -r vopen < "/sys/class/net/$AVB_INTERFACE/avb_open_id" || return 1
+	unverify
+	echo "S95avb: $AVB_INTERFACE's PHY not attached yet: its link policy is checked again once it is"
+	(unset AVB_ADMIT_LOCKED; exec /usr/sbin/avb-link.sh verify-pending "$vopen") < /dev/null > /dev/null 2>&1 &
+	mkdir -p "${VERIFIER%/*}" && echo "$! $vopen" > "$VERIFIER"
+}
+
+# end the verifier verify_later started, if it runs
+unverify() {
+	IFS=' ' read -r vpid _ 2>/dev/null < "$VERIFIER" || return 0
+	rm -f "$VERIFIER"
+	case "$(tr '\0' ' ' 2>/dev/null < "/proc/$vpid/cmdline")" in
+	*avb-link.sh*verify-pending*) kill "$vpid" 2>/dev/null ;;
+	esac
+	return 0
+}
+
+# Admission needs an open port. S05 opened it; should anything have closed it
+# since, open it again: a closed port is no reason to boot without the stack,
+# and the boot gate would reboot the board for it.
+reopen_closed() {
+	IFS= read -r flags < "/sys/class/net/$AVB_INTERFACE/flags" || return 1
+	[ $((flags & 1)) -eq 0 ] || return 0
+	echo "S95avb: $AVB_INTERFACE closed since S05 prepared it: opening it again" >&2
+	logger -t S95avb -p daemon.warning "$AVB_INTERFACE closed since S05 prepared it: opened again" 2>/dev/null
+	attach_port
 }
 
 attach_port() {
@@ -97,7 +151,7 @@ admit_port() {
 		echo "S95avb: NAPI threads not placed: no AVB stack" >&2
 		return 1
 	}
-	check_port && /usr/sbin/avb-shaper.sh admit "$open_id" && rm -f "$STOPPED"
+	check_port && /usr/sbin/avb-shaper.sh admit "$open_id" && rm -f "$STOPPED" && verify_later
 }
 
 prepare_boot() {
@@ -106,7 +160,7 @@ prepare_boot() {
 	# while the host and external ports are disabled. RX filter insertion
 	# and the later CPU handoff can take place during training.
 	prepare_queues && attach_port && /usr/sbin/avb-link.sh train &&
-		/usr/sbin/avb-prio.sh start && /usr/sbin/avb-link.sh check ||
+		/usr/sbin/avb-prio.sh start && link_check ||
 		{ port_failed; return 1; }
 	echo prepared > "$BOOT_STATE"
 }
@@ -130,7 +184,7 @@ start() {
 		/usr/sbin/avb-irq.sh pin || { echo "S95avb: usb0's control relay not placed (avb-irq.sh pin): no AVB stack" >&2; return 1; }
 	fi
 	case "$1" in
-	early|prepared) admit_port ;;
+	early|prepared) reopen_closed && admit_port ;;
 	early-admitted) /usr/sbin/avb-shaper.sh admitted && taskset -c 1 /usr/sbin/avb-irq.sh napi-verify ;;
 	ifup) check_port && /usr/sbin/avb-shaper.sh admitted && /usr/sbin/avb-irq.sh napi-verify ;;
 	manual-ifup)
@@ -164,6 +218,7 @@ stop() {
 	have_if || return 0
 	stack stop
 	/usr/sbin/avb-gptp.sh stop
+	unverify
 	# Closing the gated MAC revokes admission before removing live policy.
 	: > "$STOPPED"
 	[ ! -e "/sys/class/net/$AVB_INTERFACE/avb_policy" ] || ip link set "$AVB_INTERFACE" down || return 1
@@ -304,7 +359,7 @@ open_current() {
 # re-admission request waits for an ifup or start in flight. The lock is
 # held by flock itself (-o), never by the daemons start leaves running.
 case "$1" in
-prepare-ifup|complete-ifup|abort-ifup|resume-port|start|stop|restart)
+prepare-ifup|complete-ifup|abort-ifup|resume-port|link-refused|start|stop|restart)
 	if [ -z "${AVB_ADMIT_LOCKED:-}" ]; then
 		export AVB_ADMIT_LOCKED=1
 		exec /usr/bin/flock -o "$ADMIT_LOCK" sh "$0" "$@"
@@ -325,6 +380,17 @@ resume-port)
 		logger -t S95avb -p daemon.err "resume placement or policy failed: port taken down, stack kept" 2>/dev/null
 		port_failed
 	} ;;
+# avb-link.sh verify-pending read the PHY at last, and it shows the policy
+# violated: the port is refused as a refused re-admission is, the stack kept.
+# Only the open it checked: a stop since, or another open, has nothing of it.
+link-refused)
+	AVB_OPEN_ID=${2:-}
+	if [ -e "$STOPPED" ] || { [ -n "$AVB_OPEN_ID" ] && ! open_current; }; then
+		logger -t S95avb -p daemon.info "link policy violated on an earlier open of $AVB_INTERFACE: nothing to refuse now" 2>/dev/null
+		exit 0
+	fi
+	logger -t S95avb -p daemon.err "link policy violated (avb-link.sh): port taken down, stack kept" 2>/dev/null
+	port_failed ;;
 admit-early)
 	[ "$(cat "$BOOT_STATE" 2>/dev/null)" = prepared ] &&
 		[ "$(cat "${AVB_RUN_DIR:-/run/avb}/relay" 2>/dev/null)" = placed ] &&
@@ -340,7 +406,7 @@ restart) rm -f "$BOOT_STATE"; stop; start normal ;;
 status)  status ;;
 nostack) nostack "${2:-}" ;;
 *)
-	echo "Usage: $0 {start|stop|restart|status|nostack [why]|prepare-boot|prepare-ifup|early}"
+	echo "Usage: $0 {start|stop|restart|status|nostack [why]|prepare-boot|prepare-ifup|early|link-refused [open ID]}"
 	exit 1
 	;;
 esac

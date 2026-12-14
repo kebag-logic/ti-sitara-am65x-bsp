@@ -1,0 +1,2 @@
+# The SK-AM62B-P1's codec card, once registered (its modules load after the AVB stack starts): its jack mixer set (sk-jack-mixer.sh). No such card on the PocketBeagle 2.
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="controlC*", ATTRS{id}=="AM62xSKEVM", RUN+="/usr/sbin/sk-jack-mixer.sh"

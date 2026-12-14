@@ -30,7 +30,7 @@ After a link return, controllers saw the entity seconds late. Sometimes they mis
 | Announce at the link-up transition itself | [patch 0019](../../milan-linux/patches/milan-fpga/0019-adp-announce-at-link-up.patch#L55) |
 | Repeat: 13 frames, 500 ms apart | [patch 0019, the burst](../../milan-linux/patches/milan-fpga/0019-adp-announce-at-link-up.patch#L17) |
 | Startup keeps its random delay | [patch 0019, startup](../../milan-linux/patches/milan-fpga/0019-adp-announce-at-link-up.patch#L47) |
-| A start that opened the port says so | [S95avb, `AVB_PORT_OPENED`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L153) |
+| A start that opened the port says so | [S95avb, `AVB_PORT_OPENED`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L207) |
 | milan-ctrld `-A` then announces a link already up as a link-up | [`milan_ctrld.c`](../../milan-linux/src/milan_ctrld.c#L414) |
 | Then the periodic schedule resumes unchanged | [patch 0019, the end](../../milan-linux/patches/milan-fpga/0019-adp-announce-at-link-up.patch#L63) |
 
