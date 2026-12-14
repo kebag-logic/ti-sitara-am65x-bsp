@@ -50,7 +50,9 @@ No two MYIR builds have been compared yet: the MYIR row says what is set, not wh
 
 | Item | Why it matters | What to do |
 |---|---|---|
-| Host tools outside Buildroot | the kernel's `aarch64-linux-gnu-gcc` and GNU ld, GNU tar and gzip (slot archive), e2fsprogs and mtools (card), xz, fakeroot, python 3: another version can change bytes | record their versions next to your hashes |
+| Host tools outside Buildroot | the kernel's `aarch64-linux-gnu-gcc` and GNU ld, GNU tar and gzip (slot archive), e2fsprogs and mtools (card), xz, fakeroot, python 3: another version can change bytes | build in [the container](container.md), which pins them; `make release` records them in the receipt |
+| Host programs that target packages look for | Buildroot's target `tar` records the build host's `rsh` path, OpenSSH its `xauth` and `passwd` paths: a host without them, or with `/usr/sbin` first on `PATH`, gives other bytes in 6 programs | build in [the container](container.md), which has them; or install `inetutils` and `xorg-xauth` and keep `/usr/sbin` off `PATH`; the receipt records the three paths |
+| The time zone | mtools writes the boot partition's file times in local time: hosts in two zones give cards 10 bytes apart | build in the release's zone, which its receipt records; [the container](container.md) takes the host's |
 | The bundle's signature | RAUC's CMS signature carries the signing time, so the bytes after the payload differ on every signing | compare the payload, not the whole `.raucb` ([below](#prove-it-is-the-release)) |
 | The loaders | `tiboot3.bin`, `tispl.bin`, `u-boot.img` come from outside this tree; the tag holds only their sha256 | take them from the release; `bootdir` refuses any other |
 | The loaders' EFI capsule | `tiboot3-capsule.bin`'s PKCS#7 signature carries `mkeficapsule`'s signing time | nothing: no card or bundle carries it |
@@ -69,14 +71,14 @@ Run in a clean clone of the tag, with [uppercase placeholders](../README.md#plac
 git clone -b vX.Y.Z https://github.com/kebag-logic/ti-sitara-am65x-bsp.git bsp && cd bsp
 git clone -b 2026.08.x https://gitlab.com/buildroot.org/buildroot.git ../buildroot
 git -C ../buildroot checkout --detach "$(sed -n 's/^BUILDROOT_REV=//p' buildroot.pin)"
-make kernel rootfs
-RAUC_KEY=YOUR_KEY make bundle
-make sd LOADERS=LOADER_DIR
+RAUC_KEY=YOUR_KEY make release LOADERS=LOADER_DIR
 ```
 
-The [`Makefile`](../../Makefile) holds the commands of each step, the one copy of this recipe; `make -n kernel rootfs bundle sd LOADERS=LOADER_DIR` prints them.
+`make release` runs the steps in order: kernel, root file system, bundle, card, receipt. The [`Makefile`](../../Makefile) holds their commands, the one copy of this recipe; `make -n release LOADERS=LOADER_DIR` prints them.
 
-The outputs go to `images/`: the bundle `bosphorus-X.Y.Z.raucb`, and the card `sd/sdcard-X.Y.Z.img` with its `.xz`.
+The outputs go to `images/`: the bundle `bosphorus-X.Y.Z.raucb`, the card `sd/sdcard-X.Y.Z.img` with its `.xz`, and the [receipt](container.md#the-receipt) `receipt-X.Y.Z.json`.
+
+`SK_LOADERS=` with the SK's loaders adds the SK card, `sk/sdcard-sk-am62b-p1-X.Y.Z.img`.
 
 `LOADER_DIR` holds the release's `tiboot3.bin`, `tispl.bin` and `u-boot.img`. They are built outside this tree and pinned by hash only.
 

@@ -5,7 +5,7 @@
 Usage: make release LOADERS=DIR [SK_LOADERS=DIR], or make receipt LOADERS="DIR..."
        tools/build-receipt.py --version V --images DIR --br-src DIR --br-host DIR [--loaders DIR...]
 
-Writes IMAGES/receipt-V.json.
+Writes IMAGES/receipt-V.json; docs/build/container.md#the-receipt lists what it holds.
 Its host and tools are those of the shell it runs in: make release runs it in the shell
 that built the images. It stops when git cannot say what the tree holds.
 """

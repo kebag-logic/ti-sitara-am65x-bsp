@@ -9,6 +9,10 @@ here is needed on the **board** — this is all host side.
 
 Package names are given for Arch (the host this tree is developed on) and Debian/ Ubuntu.
 
+For the release images (kernel, root, bundle, cards), the [build container](container.md) holds every tool at the version the release was built with.
+
+The host then needs Podman or Docker, git, the source trees, the loaders and the signing key.
+
 Tools marked verified were checked against this repository's scripts.
 
 Tools marked upstream come from TI or project documentation; they are needed only when rebuilding that component.
