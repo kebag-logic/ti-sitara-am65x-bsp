@@ -1,0 +1,545 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+// SPDX-License-Identifier: Apache-2.0
+//
+// test_msrp_map.c - the bridge's MSRP attribute propagation (bridge/msrp_map.h)
+// between three neighbours, in one process and in modelled time.
+//
+// The bridge has an internal port (the end station) and two external ports.
+// Each port's neighbour is an lwSRP MSRP participant; MRPDUs pass between a
+// port and its neighbour once per centisecond. A check reads what a neighbour
+// has registered: the bridge's declarations on that port, as they arrived.
+//
+//   - the three tables as functions: IEEE 802.1Q-2018 Tables 35-11, 35-12, 35-14;
+//   - Domain: the bridge's own on every port, a neighbour's never propagated
+//     (35.2.4), and the SRP domain boundary it sets (35.2.1.4 h));
+//   - Talker: declared on every other port with that port's latency added
+//     (35.2.4.3, 35.2.2.8.6); Talker Failed with code 8 and the Bridge
+//     Identifier at the boundary (IEEE 802.1BA-2011 6.4, 35.2.2.8.7); a
+//     registered Talker Failed kept (Table 35-10); another priority not
+//     declared (35.2.4);
+//   - Listener: merged (Table 35-14), adjusted by the Talker (Table 35-11),
+//     declared on the Talker's port only, also when it came first (35.2.4.4);
+//   - the entry of each port (Table 35-12), and the streams table's limit.
+//
+// Built and run by make check-bridge.
+
+#include "msrp_map.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "shish_lan/mrp.h"
+
+enum { INTERNAL, EXT1, EXT2, PORTS };
+static const char *const PORT_NAME[PORTS] = { "internal", "external 1", "external 2" };
+// portTcMaxLatency of each port: any three different values
+static const uint32_t LATENCY[PORTS] = { 30000, 100000, 250000 };
+static const uint8_t BRIDGE_ID[8] = { 0x80, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x10 };
+static const struct msrp_domain CLASS_A = { .class_id = 6, .priority = 3, .vid = 2 };
+static const struct msrp_domain CLASS_B = { .class_id = 5, .priority = 2, .vid = 2 };
+
+#define READY MSRP_LISTENER_DECL_READY
+#define READY_FAILED MSRP_LISTENER_DECL_READY_FAILED
+#define ASKING_FAILED MSRP_LISTENER_DECL_ASKING_FAILED
+#define NO_LISTENER MSRP_LISTENER_DECL_IGNORE
+#define ADVERTISE MSRP_MAP_TALKER_ADVERTISE
+#define FAILED MSRP_MAP_TALKER_FAILED
+#define NO_TALKER MSRP_MAP_TALKER_NONE
+
+static int failures;
+
+static void check(const char *what, int ok, const char *detail)
+{
+	printf("[%s] %s: %s\n", ok ? "PASS" : "FAIL", what, detail);
+	if (!ok)
+		failures++;
+}
+
+// ---- a neighbour: one MSRP participant, and what it has registered --------------
+
+#define SEEN_STREAMS 80u
+
+struct seen {
+	bool used;
+	struct msrp_stream_id id;
+	enum msrp_map_talker talker;
+	struct msrp_talker_failed attr;
+	enum msrp_listener_decl listener;
+};
+
+struct neighbour {
+	struct msrp_ctx ctx;  // first: lwSRP hands it back in every indication
+	struct mrp_app *app;
+	struct seen streams[SEEN_STREAMS];
+	struct msrp_domain domains[4];
+	unsigned n_domains;
+	uint8_t pdu[1500];
+};
+
+static struct neighbour nb[PORTS];
+static struct msrp_map *map;
+static uint8_t bridge_pdu[PORTS][1500];
+static uint8_t wire[1500];
+static size_t wire_len;
+static enum msrp_map_entry hook_entry[PORTS];
+static unsigned hook_without_talker;
+
+static struct seen *seen_of(struct neighbour *n, const struct msrp_stream_id *id)
+{
+	struct seen *spare = NULL;
+	for (unsigned i = 0; i < SEEN_STREAMS; i++) {
+		if (n->streams[i].used && memcmp(&n->streams[i].id, id, sizeof *id) == 0)
+			return &n->streams[i];
+		if (!n->streams[i].used && !spare)
+			spare = &n->streams[i];
+	}
+	spare->used = true;
+	spare->id = *id;
+	return spare;
+}
+
+static void nb_talker_advertise(struct msrp_ctx *ctx, uint8_t port, const struct msrp_talker_adv *attr, bool is_new)
+{
+	struct seen *s = seen_of((struct neighbour *)ctx, &attr->stream_id);
+	(void)port, (void)is_new;
+	s->talker = ADVERTISE;
+	s->attr.talker = *attr;
+}
+
+static void nb_talker_failed(struct msrp_ctx *ctx, uint8_t port, const struct msrp_talker_failed *attr, bool is_new)
+{
+	struct seen *s = seen_of((struct neighbour *)ctx, &attr->talker.stream_id);
+	(void)port, (void)is_new;
+	s->talker = FAILED;
+	s->attr = *attr;
+}
+
+static void nb_listener(struct msrp_ctx *ctx, uint8_t port, const struct msrp_stream_id *id,
+	enum msrp_listener_decl decl, bool is_new)
+{
+	(void)port, (void)is_new;
+	seen_of((struct neighbour *)ctx, id)->listener = decl;
+}
+
+static void nb_domain(struct msrp_ctx *ctx, uint8_t port, const struct msrp_domain *domain, bool is_new)
+{
+	struct neighbour *n = (struct neighbour *)ctx;
+	(void)port, (void)is_new;
+	for (unsigned i = 0; i < n->n_domains; i++)
+		if (memcmp(&n->domains[i], domain, sizeof *domain) == 0)
+			return;  // a New is sent twice, and indicated twice
+	if (n->n_domains < 4)
+		n->domains[n->n_domains++] = *domain;
+}
+
+static void nb_leave(struct msrp_ctx *ctx, uint8_t port, uint8_t attr_type, const void *attr)
+{
+	struct neighbour *n = (struct neighbour *)ctx;
+	(void)port;
+	if (attr_type == MSRP_ATTR_TYPE_DOMAIN) {
+		for (unsigned i = 0; i < n->n_domains; i++)
+			if (memcmp(&n->domains[i], attr, sizeof n->domains[i]) == 0)
+				n->domains[i] = n->domains[--n->n_domains];
+		return;
+	}
+	struct seen *s = seen_of(n, attr);  // every other value starts with its StreamID
+	if ((attr_type == MSRP_ATTR_TYPE_TALKER_ADV && s->talker == ADVERTISE) ||
+	    (attr_type == MSRP_ATTR_TYPE_TALKER_FAILED && s->talker == FAILED))
+		s->talker = NO_TALKER;
+	else if (attr_type == MSRP_ATTR_TYPE_LISTENER)
+		s->listener = NO_LISTENER;
+}
+
+static int to_wire(void *ctx, uint8_t port, const uint8_t *pdu, size_t len)
+{
+	(void)ctx, (void)port;
+	memcpy(wire, pdu, len);
+	wire_len = len;
+	return 0;
+}
+
+// Modelled time: every centisecond each port and its neighbour may send one MRPDU.
+static void run(unsigned centiseconds)
+{
+	for (unsigned t = 0; t < centiseconds; t++) {
+		msrp_map_tick(map);  // the neighbours' centisecond too: lwSRP has one timer list
+		for (uint8_t p = 0; p < PORTS; p++) {
+			if (msrp_map_transmit(map, p, bridge_pdu[p], sizeof bridge_pdu[p], to_wire, NULL) == 1)
+				(void)mrp_rx(nb[p].app, 0, wire, wire_len);
+			if (mrp_transmit(nb[p].app, 0, nb[p].pdu, sizeof nb[p].pdu, to_wire, NULL) == 1)
+				(void)msrp_map_rx(map, p, wire, wire_len);
+		}
+	}
+}
+
+static void on_entry(void *ctx, uint8_t port, const struct msrp_stream_id *stream,
+	const struct msrp_talker_adv *talker, enum msrp_map_entry entry)
+{
+	(void)ctx;
+	if (stream->bytes[7] != 1)
+		return;  // the checks follow stream 1
+	hook_entry[port] = entry;
+	if (!talker && entry == MSRP_MAP_FORWARDING)
+		hook_without_talker++;
+}
+
+// ---- what the checks read ------------------------------------------------------
+
+static struct msrp_talker_adv stream(uint8_t n, uint8_t priority, uint32_t latency)
+{
+	struct msrp_talker_adv t = {
+		.stream_id = { { 0x02, 0x00, 0x00, 0x00, 0x00, 0xaa, 0x00, n } },
+		.dest_mac = { 0x91, 0xe0, 0xf0, 0x00, 0xfe, n },
+		.vlan_id = 2,
+		.max_frame_size = 217,
+		.max_interval_frames = 1,
+		.priority_and_rank = (uint8_t)(priority << 5 | 0x10),
+		.accumulated_latency = latency,
+	};
+	return t;
+}
+
+static const struct seen *at(int port, const struct msrp_talker_adv *t)
+{
+	return seen_of(&nb[port], &t->stream_id);
+}
+
+// The Talker a neighbour registered is t with the port's latency added.
+static bool talker_is(int port, const struct msrp_talker_adv *t, enum msrp_map_talker type)
+{
+	const struct seen *s = at(port, t);
+	const struct msrp_talker_adv *got = &s->attr.talker;
+	return s->talker == type && memcmp(got->dest_mac, t->dest_mac, 6) == 0 && got->vlan_id == t->vlan_id &&
+	       got->max_frame_size == t->max_frame_size && got->max_interval_frames == t->max_interval_frames &&
+	       got->priority_and_rank == t->priority_and_rank &&
+	       got->accumulated_latency == t->accumulated_latency + LATENCY[port];
+}
+
+static bool failure_is(int port, const struct msrp_talker_adv *t, const uint8_t id[8], uint8_t code)
+{
+	const struct seen *s = at(port, t);
+	return memcmp(s->attr.failure_info, id, 8) == 0 && s->attr.failure_info[8] == code;
+}
+
+static const char *talker_name(enum msrp_map_talker t)
+{
+	return t == ADVERTISE ? "Advertise" : t == FAILED ? "Failed" : "none";
+}
+
+static const char *listener_name(enum msrp_listener_decl l)
+{
+	return l == READY ? "Ready" : l == READY_FAILED ? "Ready Failed" : l == ASKING_FAILED ? "Asking Failed" : "none";
+}
+
+static const char *entry_name(enum msrp_map_entry e)
+{
+	return e == MSRP_MAP_FORWARDING ? "forwarding" : e == MSRP_MAP_FILTERING ? "filtering" : "no entry";
+}
+
+// One line of what the three neighbours registered for a stream, and its entries.
+static const char *view(const struct msrp_talker_adv *t)
+{
+	static char d[400];
+	int n = 0;
+	for (int p = 0; p < PORTS; p++) {
+		const struct seen *s = at(p, t);
+		n += snprintf(d + n, sizeof d - (size_t)n, "%s%s: Talker %s +%u ns code %u, Listener %s, %s", p ? "; " : "",
+			PORT_NAME[p], talker_name(s->talker),
+			s->talker == NO_TALKER ? 0 : s->attr.talker.accumulated_latency - t->accumulated_latency,
+			s->talker == FAILED ? s->attr.failure_info[8] : 0, listener_name(s->listener),
+			entry_name(msrp_map_entry(map, (uint8_t)p, &t->stream_id)));
+	}
+	return d;
+}
+
+static bool entries_are(const struct msrp_talker_adv *t, enum msrp_map_entry internal, enum msrp_map_entry ext1,
+	enum msrp_map_entry ext2)
+{
+	return msrp_map_entry(map, INTERNAL, &t->stream_id) == internal &&
+	       msrp_map_entry(map, EXT1, &t->stream_id) == ext1 && msrp_map_entry(map, EXT2, &t->stream_id) == ext2;
+}
+
+// A bridge port's own state for an attribute, read from lwSRP.
+struct state {
+	uint8_t type;
+	const struct msrp_stream_id *id;
+	bool found;
+	enum mrp_appl_state appl;
+	enum mrp_reg_state reg;
+};
+
+static void visit(void *ctx, const struct mrp_attr_status *st)
+{
+	struct state *want = ctx;
+	if (st->attr_type == want->type && memcmp(st->attr_val, want->id, sizeof *want->id) == 0) {
+		want->found = true;
+		want->appl = st->appl;
+		want->reg = st->reg;
+	}
+}
+
+static struct state state_of(uint8_t port, uint8_t type, const struct msrp_stream_id *id)
+{
+	struct state s = { .type = type, .id = id };
+	(void)mrp_attr_visit(msrp_map_app(map), port, visit, &s);
+	return s;
+}
+
+static bool declaring(const struct state *s)
+{
+	return s->found && (s->appl == MRP_APPL_STATE_QA || s->appl == MRP_APPL_STATE_AA || s->appl == MRP_APPL_STATE_QP ||
+	                    s->appl == MRP_APPL_STATE_AP);
+}
+
+// ---- the tables ----------------------------------------------------------------
+
+static void tables(void)
+{
+	static const enum msrp_listener_decl listeners[4] = { NO_LISTENER, READY, READY_FAILED, ASKING_FAILED };
+	static const enum msrp_map_talker talkers[3] = { NO_TALKER, ADVERTISE, FAILED };
+	// rows: Listener none, Ready, Ready Failed, Asking Failed; columns: Talker none, Advertise, Failed
+	static const enum msrp_listener_decl table_35_11[4][3] = {
+		{ NO_LISTENER, NO_LISTENER, NO_LISTENER },
+		{ NO_LISTENER, READY, ASKING_FAILED },
+		{ NO_LISTENER, READY_FAILED, ASKING_FAILED },
+		{ NO_LISTENER, ASKING_FAILED, ASKING_FAILED },
+	};
+	static const enum msrp_map_entry table_35_12[4][3] = {
+		{ MSRP_MAP_NO_ENTRY, MSRP_MAP_FILTERING, MSRP_MAP_FILTERING },
+		{ MSRP_MAP_FILTERING, MSRP_MAP_FORWARDING, MSRP_MAP_FILTERING },
+		{ MSRP_MAP_FILTERING, MSRP_MAP_FORWARDING, MSRP_MAP_FILTERING },
+		{ MSRP_MAP_FILTERING, MSRP_MAP_FILTERING, MSRP_MAP_FILTERING },
+	};
+	// first, second, resultant: every row of the table
+	static const enum msrp_listener_decl table_35_14[][3] = {
+		{ READY, NO_LISTENER, READY }, { READY, READY, READY },
+		{ READY, READY_FAILED, READY_FAILED }, { READY, ASKING_FAILED, READY_FAILED },
+		{ READY_FAILED, NO_LISTENER, READY_FAILED }, { READY_FAILED, READY, READY_FAILED },
+		{ READY_FAILED, READY_FAILED, READY_FAILED }, { READY_FAILED, ASKING_FAILED, READY_FAILED },
+		{ ASKING_FAILED, READY, READY_FAILED }, { ASKING_FAILED, READY_FAILED, READY_FAILED },
+		{ ASKING_FAILED, NO_LISTENER, ASKING_FAILED }, { ASKING_FAILED, ASKING_FAILED, ASKING_FAILED },
+	};
+	unsigned wrong_11 = 0, wrong_12 = 0, wrong_14 = 0;
+	char d[80];
+
+	for (unsigned l = 0; l < 4; l++) {
+		for (unsigned t = 0; t < 3; t++) {
+			wrong_11 += msrp_map_incoming(listeners[l], talkers[t]) != table_35_11[l][t];
+			wrong_12 += msrp_map_entry_of(listeners[l], talkers[t]) != table_35_12[l][t];
+		}
+	}
+	for (unsigned i = 0; i < sizeof table_35_14 / sizeof table_35_14[0]; i++) {
+		const enum msrp_listener_decl *row = table_35_14[i];
+		wrong_14 += msrp_map_merge(row[0], row[1]) != row[2];
+		wrong_14 += msrp_map_merge(row[1], row[0]) != row[2];  // the sum of two ports has no order
+	}
+	snprintf(d, sizeof d, "%u of 12 cells differ", wrong_11);
+	check("Table 35-11, a Listener by its port's Talker", wrong_11 == 0, d);
+	snprintf(d, sizeof d, "%u of 12 cells differ", wrong_12);
+	check("Table 35-12, a port's entry", wrong_12 == 0, d);
+	snprintf(d, sizeof d, "%u of 24 sums differ", wrong_14);
+	check("Table 35-14, two Listeners merged, in either order", wrong_14 == 0, d);
+}
+
+// ---- the bridge between three neighbours ---------------------------------------
+
+static void domain(int port, const struct msrp_domain *d, bool declare)
+{
+	if (declare)
+		(void)mrp_mad_join(nb[port].app, 0, MSRP_ATTR_TYPE_DOMAIN, d, true);
+	else
+		(void)mrp_mad_leave(nb[port].app, 0, MSRP_ATTR_TYPE_DOMAIN, d);
+}
+
+static bool only_class_a(int port)
+{
+	return nb[port].n_domains == 1 && memcmp(&nb[port].domains[0], &CLASS_A, sizeof CLASS_A) == 0;
+}
+
+int main(void)
+{
+	struct msrp_map_config config = { .n_ports = PORTS, .domain = CLASS_A, .on_entry = on_entry };
+	char d[200];
+
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	tables();
+
+	memcpy(config.bridge_id, BRIDGE_ID, 8);
+	memcpy(config.latency_ns, LATENCY, sizeof LATENCY);
+	map = msrp_map_create(&config);
+	for (int p = 0; p < PORTS; p++) {
+		nb[p].ctx.on_talker_advertise = nb_talker_advertise;
+		nb[p].ctx.on_talker_failed = nb_talker_failed;
+		nb[p].ctx.on_listener = nb_listener;
+		nb[p].ctx.on_domain = nb_domain;
+		nb[p].ctx.on_leave = nb_leave;
+		nb[p].app = msrp_app_create(1, &nb[p].ctx);
+	}
+	if (!map || !nb[INTERNAL].app || !nb[EXT1].app || !nb[EXT2].app) {
+		printf("FAIL: no bridge or no neighbour\n");
+		return 1;
+	}
+
+	// Domain
+	run(100);
+	snprintf(d, sizeof d, "Domains registered by the neighbours: %u, %u, %u", nb[0].n_domains, nb[1].n_domains,
+		nb[2].n_domains);
+	check("the bridge declares its SR class A Domain on every port", only_class_a(INTERNAL) && only_class_a(EXT1) &&
+		only_class_a(EXT2), d);
+	domain(EXT1, &CLASS_B, true);
+	run(100);
+	snprintf(d, sizeof d, "Domains registered by the other two neighbours: %u, %u", nb[INTERNAL].n_domains,
+		nb[EXT2].n_domains);
+	check("a neighbour's Domain is not propagated", only_class_a(INTERNAL) && only_class_a(EXT2), d);
+	snprintf(d, sizeof d, "boundary: %d, %d, %d", msrp_map_boundary(map, INTERNAL), msrp_map_boundary(map, EXT1),
+		msrp_map_boundary(map, EXT2));
+	check("a port with no Domain registration for class A is at the boundary", msrp_map_boundary(map, INTERNAL) &&
+		msrp_map_boundary(map, EXT1) && msrp_map_boundary(map, EXT2), d);
+
+	// Talker, at the boundary and in the domain
+	struct msrp_talker_adv s1 = stream(1, 3, 1000);
+	(void)msrp_declare_talker(nb[EXT1].app, 0, &s1, true);
+	run(100);
+	check("at the boundary a Talker Advertise is declared as Talker Failed, code 8, the Bridge Identifier",
+		talker_is(INTERNAL, &s1, FAILED) && failure_is(INTERNAL, &s1, BRIDGE_ID, 8) && talker_is(EXT2, &s1, FAILED) &&
+		failure_is(EXT2, &s1, BRIDGE_ID, 8) && at(EXT1, &s1)->talker == NO_TALKER, view(&s1));
+	for (int p = 0; p < PORTS; p++)
+		domain(p, &CLASS_A, true);
+	run(100);
+	check("in the domain it is declared as Talker Advertise on every other port, each port's latency added",
+		!msrp_map_boundary(map, EXT2) && talker_is(INTERNAL, &s1, ADVERTISE) && talker_is(EXT2, &s1, ADVERTISE) &&
+		at(EXT1, &s1)->talker == NO_TALKER, view(&s1));
+	check("with no Listener the entry filters where the Talker is declared", entries_are(&s1, MSRP_MAP_FILTERING,
+		MSRP_MAP_NO_ENTRY, MSRP_MAP_FILTERING), view(&s1));
+	struct msrp_domain other_priority = CLASS_A;
+	other_priority.priority = 2;
+	domain(EXT2, &other_priority, true);
+	run(100);
+	check("a class A Domain of another priority puts the port at the boundary", msrp_map_boundary(map, EXT2) &&
+		talker_is(EXT2, &s1, FAILED) && failure_is(EXT2, &s1, BRIDGE_ID, 8) && talker_is(INTERNAL, &s1, ADVERTISE),
+		view(&s1));
+	domain(EXT2, &other_priority, false);
+	run(300);
+	check("and its Leave returns the port to the domain", !msrp_map_boundary(map, EXT2) &&
+		talker_is(EXT2, &s1, ADVERTISE), view(&s1));
+
+	// Listener
+	(void)msrp_declare_listener(nb[EXT2].app, 0, &s1.stream_id, READY);
+	run(100);
+	check("a Listener Ready is declared on the Talker's port only", at(EXT1, &s1)->listener == READY &&
+		at(INTERNAL, &s1)->listener == NO_LISTENER && at(EXT2, &s1)->listener == NO_LISTENER, view(&s1));
+	check("its port forwards, the port without a Listener filters", entries_are(&s1, MSRP_MAP_FILTERING,
+		MSRP_MAP_NO_ENTRY, MSRP_MAP_FORWARDING) && hook_entry[EXT2] == MSRP_MAP_FORWARDING &&
+		hook_entry[INTERNAL] == MSRP_MAP_FILTERING && hook_without_talker == 0, view(&s1));
+	struct state talker_in = state_of(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &s1.stream_id);
+	struct state listener_out = state_of(EXT1, MSRP_ATTR_TYPE_LISTENER, &s1.stream_id);
+	struct state talker_out = state_of(EXT2, MSRP_ATTR_TYPE_TALKER_ADV, &s1.stream_id);
+	struct state listener_in = state_of(EXT2, MSRP_ATTR_TYPE_LISTENER, &s1.stream_id);
+	snprintf(d, sizeof d, "external 1: Talker %s/%s, Listener %s/%s; external 2: Talker %s/%s, Listener %s/%s",
+		mrp_appl_state_name(talker_in.appl), mrp_reg_state_name(talker_in.reg),
+		mrp_appl_state_name(listener_out.appl), mrp_reg_state_name(listener_out.reg),
+		mrp_appl_state_name(talker_out.appl), mrp_reg_state_name(talker_out.reg),
+		mrp_appl_state_name(listener_in.appl), mrp_reg_state_name(listener_in.reg));
+	check("each port's own state: registered where it came in, declared where it goes out",
+		talker_in.reg == MRP_REG_STATE_IN && !declaring(&talker_in) && declaring(&listener_out) &&
+		listener_out.reg == MRP_REG_STATE_MT && declaring(&talker_out) && talker_out.reg == MRP_REG_STATE_MT &&
+		listener_in.reg == MRP_REG_STATE_IN && !declaring(&listener_in), d);
+	(void)msrp_declare_listener(nb[INTERNAL].app, 0, &s1.stream_id, ASKING_FAILED);
+	run(100);
+	check("Ready and Asking Failed from two ports merge into Ready Failed", at(EXT1, &s1)->listener == READY_FAILED &&
+		entries_are(&s1, MSRP_MAP_FILTERING, MSRP_MAP_NO_ENTRY, MSRP_MAP_FORWARDING), view(&s1));
+	(void)msrp_declare_listener(nb[INTERNAL].app, 0, &s1.stream_id, READY);
+	run(100);
+	check("two Ready merge into Ready, and both ports forward", at(EXT1, &s1)->listener == READY &&
+		entries_are(&s1, MSRP_MAP_FORWARDING, MSRP_MAP_NO_ENTRY, MSRP_MAP_FORWARDING), view(&s1));
+
+	// asCapable
+	msrp_map_set_as_capable(map, EXT2, false);
+	run(100);
+	check("a port that is not asCapable: Talker Failed code 8, its Listener Ready counts as Asking Failed",
+		talker_is(EXT2, &s1, FAILED) && failure_is(EXT2, &s1, BRIDGE_ID, 8) && at(EXT1, &s1)->listener == READY_FAILED &&
+		entries_are(&s1, MSRP_MAP_FORWARDING, MSRP_MAP_NO_ENTRY, MSRP_MAP_FILTERING), view(&s1));
+	msrp_map_set_as_capable(map, EXT2, true);
+	run(100);
+	check("asCapable again: Talker Advertise and Listener Ready again", talker_is(EXT2, &s1, ADVERTISE) &&
+		at(EXT1, &s1)->listener == READY, view(&s1));
+
+	// a Talker Failed registered
+	static const uint8_t UPSTREAM[8] = { 0x80, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x77 };
+	struct msrp_talker_failed s1_failed = { .talker = s1 };
+	memcpy(s1_failed.failure_info, UPSTREAM, 8);
+	s1_failed.failure_info[8] = 1;
+	(void)msrp_withdraw_talker(nb[EXT1].app, 0, &s1.stream_id);
+	(void)mrp_mad_join(nb[EXT1].app, 0, MSRP_ATTR_TYPE_TALKER_FAILED, &s1_failed, true);
+	run(300);
+	check("a registered Talker Failed is declared as Talker Failed, its FailureInformation kept",
+		talker_is(INTERNAL, &s1, FAILED) && failure_is(INTERNAL, &s1, UPSTREAM, 1) && talker_is(EXT2, &s1, FAILED) &&
+		failure_is(EXT2, &s1, UPSTREAM, 1), view(&s1));
+	check("and the Listeners are declared as Asking Failed, every port filtering", at(EXT1, &s1)->listener ==
+		ASKING_FAILED && entries_are(&s1, MSRP_MAP_FILTERING, MSRP_MAP_NO_ENTRY, MSRP_MAP_FILTERING), view(&s1));
+
+	// the Talker leaves, and comes back after its Listeners
+	(void)mrp_mad_leave(nb[EXT1].app, 0, MSRP_ATTR_TYPE_TALKER_FAILED, &s1_failed);
+	run(300);
+	check("the Talker's Leave withdraws the Talker and the Listener declarations", at(INTERNAL, &s1)->talker == NO_TALKER &&
+		at(EXT2, &s1)->talker == NO_TALKER && at(EXT1, &s1)->listener == NO_LISTENER &&
+		entries_are(&s1, MSRP_MAP_FILTERING, MSRP_MAP_NO_ENTRY, MSRP_MAP_FILTERING), view(&s1));
+	(void)msrp_declare_talker(nb[EXT1].app, 0, &s1, true);
+	run(100);
+	check("a Talker registered after its Listeners: they are declared to it", talker_is(INTERNAL, &s1, ADVERTISE) &&
+		talker_is(EXT2, &s1, ADVERTISE) && at(EXT1, &s1)->listener == READY &&
+		entries_are(&s1, MSRP_MAP_FORWARDING, MSRP_MAP_NO_ENTRY, MSRP_MAP_FORWARDING), view(&s1));
+
+	// a stream of another SR class
+	struct msrp_talker_adv s2 = stream(2, 2, 1000);
+	(void)msrp_declare_talker(nb[EXT1].app, 0, &s2, true);
+	run(100);
+	check("a Talker of a priority that is not the bridge's SR class is not declared", at(INTERNAL, &s2)->talker ==
+		NO_TALKER && at(EXT2, &s2)->talker == NO_TALKER, view(&s2));
+
+	// the end station talks
+	struct msrp_talker_adv s3 = stream(3, 3, 0);
+	(void)msrp_declare_talker(nb[INTERNAL].app, 0, &s3, true);
+	(void)msrp_declare_listener(nb[EXT1].app, 0, &s3.stream_id, READY);
+	run(100);
+	check("the end station's Talker is declared on both external ports, a Listener Ready back to it",
+		talker_is(EXT1, &s3, ADVERTISE) && talker_is(EXT2, &s3, ADVERTISE) && at(INTERNAL, &s3)->listener == READY &&
+		at(EXT2, &s3)->listener == NO_LISTENER && entries_are(&s3, MSRP_MAP_NO_ENTRY, MSRP_MAP_FORWARDING,
+		MSRP_MAP_FILTERING), view(&s3));
+
+	// everything leaves
+	(void)msrp_withdraw_listener(nb[EXT2].app, 0, &s1.stream_id);
+	(void)msrp_withdraw_listener(nb[INTERNAL].app, 0, &s1.stream_id);
+	(void)msrp_withdraw_listener(nb[EXT1].app, 0, &s3.stream_id);
+	(void)msrp_withdraw_talker(nb[EXT1].app, 0, &s1.stream_id);
+	(void)msrp_withdraw_talker(nb[EXT1].app, 0, &s2.stream_id);
+	(void)msrp_withdraw_talker(nb[INTERNAL].app, 0, &s3.stream_id);
+	run(400);
+	check("after every Leave nothing is declared and no entry is left", at(INTERNAL, &s1)->talker == NO_TALKER &&
+		at(EXT2, &s1)->talker == NO_TALKER && at(EXT1, &s3)->talker == NO_TALKER && at(EXT2, &s3)->talker == NO_TALKER &&
+		at(EXT1, &s1)->listener == NO_LISTENER && at(INTERNAL, &s3)->listener == NO_LISTENER &&
+		entries_are(&s1, MSRP_MAP_NO_ENTRY, MSRP_MAP_NO_ENTRY, MSRP_MAP_NO_ENTRY) &&
+		entries_are(&s3, MSRP_MAP_NO_ENTRY, MSRP_MAP_NO_ENTRY, MSRP_MAP_NO_ENTRY), view(&s1));
+
+	// the streams table
+	unsigned declared_elsewhere = 0;
+	for (unsigned n = 0; n <= MSRP_MAP_MAX_STREAMS; n++) {
+		struct msrp_talker_adv t = stream((uint8_t)(10 + n), 3, 0);
+		(void)msrp_declare_talker(nb[EXT1].app, 0, &t, true);
+	}
+	run(400);
+	for (unsigned n = 0; n <= MSRP_MAP_MAX_STREAMS; n++) {
+		struct msrp_talker_adv t = stream((uint8_t)(10 + n), 3, 0);
+		declared_elsewhere += talker_is(EXT2, &t, ADVERTISE);
+	}
+	snprintf(d, sizeof d, "%u Talkers registered, %u declared on external 2, %u refused", MSRP_MAP_MAX_STREAMS + 1,
+		declared_elsewhere, msrp_map_refused(map));
+	check("one stream more than the table holds is refused and counted, the others declared",
+		declared_elsewhere == MSRP_MAP_MAX_STREAMS && msrp_map_refused(map) >= 1, d);
+
+	for (int p = 0; p < PORTS; p++)
+		msrp_app_destroy(nb[p].app);
+	msrp_map_destroy(map);
+	printf("%s\n", failures ? "FAIL" : "PASS");
+	return failures ? 1 : 0;
+}

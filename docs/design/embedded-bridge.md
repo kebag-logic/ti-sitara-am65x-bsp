@@ -349,6 +349,7 @@ All three need an SK between two PocketBeagle 2 boards, and an inline tap.
 | Piece | Where | Offline test |
 |---|---|---|
 | The SK's two-port tree and the build option | [`k3-am625-sk-bridge.dts`](../../res/tdm8-sk/k3-am625-sk-bridge.dts), [`embedded-bridge.sh`](../../scripts/lib/embedded-bridge.sh) | [`test_embedded_bridge.py`](../../tools/test_embedded_bridge.py) |
+| MSRP attribute propagation on lwSRP, and a daemon skeleton | [`msrp_map.h`](../../milan-linux/bridge/msrp_map.h), [`msrp_bridged.c`](../../milan-linux/bridge/msrp_bridged.c) | [`test_msrp_map.c`](../../milan-linux/tests/test_msrp_map.c), [`run-netns-bridge.sh`](../../milan-linux/tests/run-netns-bridge.sh) |
 
 ### The build option
 
@@ -381,6 +382,50 @@ With the option off, the kernel inputs are the main branch's. This was compared 
 No full image was built twice for this comparison. Version and commit stamps differ between any two commits, see the [reproducible build](../build/reproducible-build.md).
 
 With the option on, the patched `am65-cpsw` driver compiles with its switch mode code, warnings as errors. It has not run.
+
+### The MSRP skeleton
+
+`make check-bridge` in `milan-linux` builds the module and the daemon and runs both tests. Neither `all` nor `install` takes them, so no image carries them.
+
+The module propagates from the registrations lwSRP indicates. lwSRP's own propagation is turned off.
+
+| Attribute | What the skeleton does | Clause |
+|---|---|---|
+| Domain | declares the bridge's own on every port; a registered one is never propagated | IEEE 802.1Q-2018 35.2.4, 35.2.2.9 |
+| SRP domain boundary | a port that is not asCapable, or whose neighbour declares no class A Domain or another priority for it | IEEE 802.1Q-2018 35.2.1.4 h), IEEE 802.1BA-2011 6.4 |
+| Talker Advertise | declared on every other port, the port's configured latency added | IEEE 802.1Q-2018 35.2.4.3, 35.2.2.8.6 |
+| Talker Advertise, boundary port | declared as Talker Failed with the Bridge Identifier and code 8 | IEEE 802.1BA-2011 6.4, IEEE 802.1Q-2018 Table 35-6 |
+| Talker Failed | declared as Talker Failed on every other port, its FailureInformation kept, latency added | IEEE 802.1Q-2018 Table 35-10 |
+| Talker of another priority | not declared: a port forwards declarations for the SR classes it supports only | IEEE 802.1Q-2018 35.2.4 |
+| Listener | adjusted by the Talker declared on its port, merged over the ports, declared on the Talker's port only | IEEE 802.1Q-2018 Tables 35-11 and 35-14 |
+| Dynamic Reservation Entry | its state per port and stream, given to a hook; the daemon prints it | IEEE 802.1Q-2018 Table 35-12 |
+
+The first test runs the module against three modelled neighbours in one process. Each rule above has a check. Five faults planted in the module each failed it.
+
+The second runs the daemon in a network namespace on three veth ports. Two are members of a Linux bridge, as the external ports are; the third is internal.
+
+It also shows the forwarding the design relies on: the Linux bridge forwards no MSRPDU, and forwards another group address between its two ports only.
+
+Four faults planted in the module each failed this test as well.
+
+| Not in the skeleton | Item |
+|---|---|
+| Bandwidth check, stream importance | 3b |
+| Entries and idle slope written to the switch | 3a |
+| asCapable from gPTP: the daemon takes every port as asCapable | 2a |
+| Port states, MVRP | 3b, 6 |
+| More than 64 streams: the rest are refused and counted | 3a |
+
+Writing it showed four more points about lwSRP at the pinned revision:
+
+| Finding | Consequence |
+|---|---|
+| `msrp_app_create` always installs its own propagation | the module copies its operations and clears both hooks; a creation call that takes them is the clean form |
+| One stored value per port, attribute type and stream, shared by Registrar and Applicant | right on a point-to-point link; a shared segment needs two |
+| `mrp_tick` advances one timer list for the whole process | one tick per centisecond per process, whatever the number of applications |
+| A declaration is refused while the port holds an unsent PDU | the module retries at the next tick |
+
+lwSRP's `switch.h` drives an external switch chip's port enables through a register queue. It has no forwarding entries and no shaper, so the CPSW work does not use it.
 
 ## Remaining work
 

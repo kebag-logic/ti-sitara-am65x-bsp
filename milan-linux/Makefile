@@ -753,3 +753,32 @@ $(O)/test_adp_link_return: tests/test_adp_link_return.c $(O)/fw/adp.o
 	$(CC) $(OWN_CFLAGS) -o $@ $< $(O)/fw/adp.o
 check-adp-ready: $(O)/milan-ctrld
 	tests/run-netns-adp.sh $(O)/milan-ctrld config/entity.conf
+
+# the embedded bridge's MSRP attribute propagation (bridge/msrp_map.h) and its daemon skeleton (bridge/msrp_bridged.c),
+# on lwSRP at the pin without its Milan build. Groundwork: neither in all nor installed. Its tables and rules against
+# three modelled neighbours (tests/test_msrp_map.c), then the daemon on three veth ports, two of them members of a
+# Linux bridge (tests/run-netns-bridge.sh)
+BRIDGE_LWSRP_SRCS := $(addprefix $(LWSRP)/src/,core/mrp_mad.c core/mrp_pdu.c ports/timer.c ports/alloc.c modules/msrp.c)
+BRIDGE_LWSRP_OBJS := $(addprefix $(O)/bridge/lwsrp/,$(notdir $(BRIDGE_LWSRP_SRCS:.c=.o)))
+BRIDGE_INC := -I$(LWSRP)/src/include -I$(LWSRP)/src -Ibridge
+BRIDGE_CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Werror $(BRIDGE_INC) $(CFLAGS)
+
+$(O)/bridge/lwsrp/%.o: | $(CTRL)/mbx/mbx.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=c11 -O2 -Wall -Wextra -Wpedantic $(BRIDGE_INC) -c $(filter %/$(notdir $(@:.o=.c)),$(BRIDGE_LWSRP_SRCS)) -o $@
+
+$(O)/bridge/msrp_map.o: bridge/msrp_map.c bridge/msrp_map.h | $(CTRL)/mbx/mbx.c
+	@mkdir -p $(dir $@)
+	$(CC) $(BRIDGE_CFLAGS) -c $< -o $@
+
+$(O)/msrp-bridged: bridge/msrp_bridged.c bridge/msrp_map.h $(O)/bridge/msrp_map.o $(BRIDGE_LWSRP_OBJS)
+	$(CC) $(BRIDGE_CFLAGS) -o $@ $< $(O)/bridge/msrp_map.o $(BRIDGE_LWSRP_OBJS)
+
+$(O)/test_msrp_map: tests/test_msrp_map.c bridge/msrp_map.h $(O)/bridge/msrp_map.o $(BRIDGE_LWSRP_OBJS)
+	$(CC) $(BRIDGE_CFLAGS) -o $@ $< $(O)/bridge/msrp_map.o $(BRIDGE_LWSRP_OBJS)
+
+.PHONY: check-bridge
+check: check-bridge
+check-bridge: $(O)/test_msrp_map $(O)/msrp-bridged
+	$(O)/test_msrp_map
+	tests/run-netns-bridge.sh $(O)/msrp-bridged
