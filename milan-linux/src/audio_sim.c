@@ -9,6 +9,10 @@
 // gadget's feedback. The content is the counting ramp, so a capture of the
 // stream can be checked bit for bit; or, looped (audio_sim_loop), what the
 // simulated host recorded from the sink, so a peer plays back what it receives.
+//
+// AUDIO_SIM_HOST_PAUSE=PATH: while PATH exists the host sends nothing, as a
+// host that stopped playing (looked at every 10 ms); it starts again afresh,
+// the ramp going on from its last frame.
 
 #define _GNU_SOURCE
 #include <math.h>
@@ -17,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "audio_src.h"
 #include "gptp_time.h"
@@ -123,6 +128,9 @@ struct sim {
 	uint64_t ramp_n;                // the ramp counter of the next frame
 	uint32_t ramp_wrap;             // N: frames before the ramp wraps
 	unsigned shift;                 // the ramp's samples shifted left by this
+	const char *pause;              // AUDIO_SIM_HOST_PAUSE, NULL for none
+	int64_t pause_seen;             // when it was last looked at
+	bool paused;
 };
 
 static int64_t tai_now(void)
@@ -146,10 +154,22 @@ static double sent_by(const struct sim *s, int64_t t)
 	       (double)(uframe_at(s, t) - s->uframe_at_change) * (s->rate * (double)s->pitch / 1e6) / 8000.0;
 }
 
+#define PAUSE_POLL_NS 10000000
+
 static long sim_avail(struct audio_src *src)
 {
 	struct sim *s = (struct sim *)src;
-	double sent = floor(sent_by(s, tai_now()));
+	int64_t now = tai_now();
+	double sent = floor(sent_by(s, now));
+	if (s->pause != NULL && now - s->pause_seen >= PAUSE_POLL_NS) {
+		s->pause_seen = now;
+		s->paused = access(s->pause, F_OK) == 0;
+	}
+	if (s->paused) {
+		// what it would have sent is never owed: it resumes on fresh frames
+		s->consumed = sent > (double)s->consumed ? (uint64_t)sent : s->consumed;
+		return 0;
+	}
 	return sent > (double)s->consumed ? (long)(sent - (double)s->consumed) : 0;
 }
 
@@ -212,6 +232,7 @@ struct audio_src *audio_sim_open(unsigned channels, unsigned rate, double host_p
 	s->pitch = 1000000;
 	s->t_start = tai_now();
 	s->ramp_wrap = (uint32_t)((1ull << 32) / channels);
+	s->pause = getenv("AUDIO_SIM_HOST_PAUSE");
 	return &s->src;
 }
 
@@ -222,6 +243,7 @@ struct audio_src *audio_sim_codec_open(unsigned channels, unsigned rate, double 
 		struct sim *s = (struct sim *)src;
 		s->shift = shift;
 		s->ramp_wrap = (uint32_t)((1ull << (32u - shift)) / channels);
+		s->pause = NULL;            // a codec: the host's pause is not its
 		src->pitch_min = src->pitch_max = 1000000;
 	}
 	return src;

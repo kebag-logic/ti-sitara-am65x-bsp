@@ -883,11 +883,13 @@ int main(int argc, char **argv)
 		.mc = &mclock,
 	};
 	memcpy(tcfg.channels, tch, sizeof tch);
+	// The clusters past the last output's run, as the model numbers them
+	// (talker.h talker_tap): the microphone's on the SK-AM62B-P1 (-j), right
+	// after the run, and the loopback's two (-u, added with the loopback
+	// below), the port's last two on every model
+	tcfg.tap_port = tcfg.n_streams > 0 ? tcfg.n_streams - 1u : 0u;
 	if (mic != NULL && tcfg.n_streams > 0) {
-		// the microphone: the cluster past the last output's run, as mapped
-		tcfg.taps[0] = &mic->tap;
-		tcfg.n_taps = 1;
-		tcfg.tap_port = tcfg.n_streams - 1u;
+		tcfg.taps[tcfg.n_taps++] = &mic->tap;
 		say(LOG_INFO, "jack in on %s: the cluster of STREAM_PORT_OUTPUT %u past its %u channels, as mapped; "
 		    "%u frames queued for the talker", opt.jack, tcfg.tap_port, tch[tcfg.tap_port], mic->target);
 	}
@@ -1014,14 +1016,21 @@ int main(int argc, char **argv)
 		int64_t delay = ((int64_t)opt.pto_ns * 48 + 999999) / 1000000;
 		rc = loopback_init(&loop, &po, opt.loopback, opt.channels, delay);
 		if (rc != 0) {
-			say(LOG_ERR, "-u: a loopback of %u channels %lld frames ahead does not fit the playout",
-			    opt.loopback, (long long)delay);
+			say(LOG_ERR, "-u: a loopback of %u channels %lld frames ahead: %s", opt.loopback, (long long)delay,
+			    rc == ENOMEM ? strerror(rc) : "does not fit the playout");
 			return 1;
 		}
 		tcfg.loopback = &loop.hook;
 		say(LOG_INFO, "USB loopback: host channels 1..%u back on its capture channels %u..%u, %lld frames after "
 		    "the talker takes them and a constant %lld ns more", opt.loopback, opt.channels + 1, play_channels,
 		    (long long)delay, (long long)(pcfg.in_flight_ns + pcfg.queue_ns));
+		if (tcfg.n_streams > 0) {
+			// the same frames, "Loopback 01" and "Loopback 02", into the streams as mapped
+			tcfg.taps[tcfg.n_taps++] = &loop.tap;
+			say(LOG_INFO, "USB loopback: host channels 1..%u, %lld frames late, are the last %u clusters of "
+			    "STREAM_PORT_OUTPUT %u, as mapped", loop.tap.channels, (long long)delay, LOOPBACK_CLUSTERS,
+			    tcfg.tap_port);
+		}
 	}
 	if (need_src) {
 		rc = talker_start(&tk, &tcfg);
@@ -1152,7 +1161,7 @@ int main(int argc, char **argv)
 		if (lcfg.jack != NULL) {
 			jack_report(&jack, tick % 100u == 99u);
 		}
-		if (tcfg.n_taps > 0) {
+		if (mic != NULL) {
 			mic_report(mic, tick % 100u == 99u);
 		}
 		if (tcfg.loopback != NULL) {
@@ -1198,7 +1207,7 @@ int main(int argc, char **argv)
 	if (jack_snk != NULL) {
 		jack_snk->close(jack_snk);
 	}
-	if (tcfg.n_taps > 0) {
+	if (mic != NULL) {
 		mic_report(mic, true);
 	}
 	jack_in_close(mic);

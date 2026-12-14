@@ -231,22 +231,50 @@ def check_loopback_needs_counts(bsp_root, out):
     raise AssertionError("the gadget was bound with a loopback on a channel mask")
 
 
+def check_pb2_cluster_names(bsp_root, out):
+    """The PocketBeagle 2's cluster names: 32 inputs, 32 outputs, then the USB loopback's two output clusters.
+    Host input channels 33 and 34 take the loopback clusters' names, a controller's renames included; an
+    empty line keeps the default. The ios profile builds no loopback channel, yet its file has the two lines."""
+    cf = out / "pb2-cluster-names"
+    lines = [f"In {c}" for c in range(1, 33)] + [f"Out {c}" for c in range(1, 33)] + ["Desk return", ""]
+    cf.write_text("\n".join(lines) + "\n")
+    profile = out / "pb2.env"
+    profile.write_text((bsp_root / PROFILE).read_text() + f"TDM8_CHANNEL_NAMES_FILE={cf}\n")
+    _, files, _, _ = run_builder(bsp_root, out / "pb2", PROVISIONED, profile=profile)
+    uac2 = "functions/uac2.0/"
+    want_p = "\n".join(lines[:32]) + "\nDesk return\nLoopback 02"
+    assert files[uac2 + "p_ch_names"] == want_p, files[uac2 + "p_ch_names"]
+    assert files[uac2 + "c_ch_names"] == "\n".join(lines[32:64]), files[uac2 + "c_ch_names"]
+    ios = out / "pb2-ios.env"
+    ios.write_text("TDM8_USB_PROFILE=ios\n" + profile.read_text())
+    _, files, _, _ = run_builder(bsp_root, out / "pb2-ios", PROVISIONED, profile=ios)
+    assert files[uac2 + "p_ch_names"] == "\n".join(lines[:32]), files[uac2 + "p_ch_names"]
+    print("PASS: the PB2's 66 cluster names: 32 inputs + the loopback clusters' (renamed, default) in, 32 outputs "
+          "out; the ios profile reads the same file without a loopback")
+
+
 def check_sk_cluster_names(bsp_root, out):
-    """The SK-AM62B-P1's cluster names: 32 inputs, the jack's 2, 32 outputs, the microphone's 1.
-    Host input channels take the 32 inputs' then the loopback's; output channels the 32 outputs'."""
+    """The SK-AM62B-P1's cluster names: 32 inputs, the jack's 2, 32 outputs, the microphone's 1, the loopback's 2.
+    Host input channels take the 32 inputs' then the loopback clusters'; output channels the 32 outputs'."""
     cf = out / "sk-cluster-names"
     lines = [f"In {c}" for c in range(1, 33)] + ["Jack Out L", "Jack Out R"] + \
-            [f"Out {c}" for c in range(1, 33)] + ["Jack In"]
+            [f"Out {c}" for c in range(1, 33)] + ["Jack In", "Return L", "Return R"]
     cf.write_text("\n".join(lines) + "\n")
     profile = out / "sk.env"
     profile.write_text((bsp_root / PROFILE).read_text() +
                        f"TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2\nTDM8_CHANNEL_NAMES_EXTRA_OUTPUTS=1\nTDM8_CHANNEL_NAMES_FILE={cf}\n")
     _, files, _, _ = run_builder(bsp_root, out / "sk", PROVISIONED, profile=profile)
     uac2 = "functions/uac2.0/"
-    want_p = "\n".join(lines[:32]) + "\n" + names("Loopback", 1, 2)
+    want_p = "\n".join(lines[:32]) + "\nReturn L\nReturn R"
     assert files[uac2 + "p_ch_names"] == want_p, files[uac2 + "p_ch_names"]
     assert files[uac2 + "c_ch_names"] == "\n".join(lines[34:66]), files[uac2 + "c_ch_names"]
-    print("PASS: the SK's 67 cluster names: 32 inputs + Loopback 01-02 in, 32 outputs out")
+    # a file of the model before the loopback clusters (67 lines) is another model's: default names
+    cf.write_text("\n".join(lines[:67]) + "\n")
+    _, files, _, _ = run_builder(bsp_root, out / "sk-67", PROVISIONED, profile=profile)
+    assert files[uac2 + "p_ch_names"] == names("AVB In", 1, 32) + "\n" + names("Loopback", 1, 2), \
+        files[uac2 + "p_ch_names"]
+    print("PASS: the SK's 69 cluster names: 32 inputs + the loopback clusters' in, 32 outputs out; "
+          "a 67-line file gives the defaults")
 
 
 def main():
@@ -352,6 +380,7 @@ def main():
     check_ios_profile(bsp_root, args.out)
     check_loopback_off(bsp_root, args.out)
     check_loopback_needs_counts(bsp_root, args.out)
+    check_pb2_cluster_names(bsp_root, args.out)
     check_sk_cluster_names(bsp_root, args.out)
     check_fresh(bsp_root, args.out)
     check_unnamed_kernel(bsp_root, args.out)

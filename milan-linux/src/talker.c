@@ -123,14 +123,32 @@ static unsigned tap_channels(const struct talker_cfg *c)
 }
 
 // The source of cluster `cluster` of port p: a USB channel of the port's run,
-// or past the run of the taps' port, a tap's channel; UNMAPPED for neither.
-static int cluster_source(const struct talker_cfg *c, unsigned p, const unsigned *offset, unsigned cluster)
+// or past the run of the taps' port, a tap's channel, where the tap's clusters
+// are (talker_tap from_end); UNMAPPED for neither. The taps' channels follow
+// the USB channels in the slot's samples, in list order (read_taps).
+static int cluster_source(const struct talker_cfg *c, const struct milan_dp *dp, unsigned p, const unsigned *offset,
+			  unsigned cluster)
 {
 	if (cluster < c->channels[p]) {
 		return (int)(offset[p] + cluster);
 	}
-	if (p == c->tap_port && cluster - c->channels[p] < tap_channels(c)) {
-		return (int)(c->usb_channels + cluster - c->channels[p]);
+	if (p != c->tap_port) {
+		return UNMAPPED;
+	}
+	const unsigned clusters = dp->output_maps[p].clusters;
+	unsigned first = c->channels[p];
+	for (unsigned i = 0, at = 0; i < c->n_taps; at += c->taps[i]->channels, ++i) {
+		const struct talker_tap *t = c->taps[i];
+		if (t->from_end != 0u) {
+			if (clusters < first + t->from_end) {
+				continue;       // the model has no room for it past the clusters before
+			}
+			first = clusters - t->from_end;
+		}
+		if (cluster >= first && cluster < first + t->channels) {
+			return (int)(c->usb_channels + at + cluster - first);
+		}
+		first += t->channels;
 	}
 	return UNMAPPED;
 }
@@ -151,7 +169,7 @@ static void routes_of(const struct talker_cfg *c, const struct milan_dp *dp, con
 		for (unsigned r = 0; r < m->count && r < MILAN_DP_OUT_MAP_ROWS; ++r) {
 			const struct milan_dp_mapping *x = &m->rows[r];
 			// AECP checked each row against the model (aecp_maps.c); one outside this run's layout is dropped
-			int from = cluster_source(c, p, offset, x->cluster);
+			int from = cluster_source(c, dp, p, offset, x->cluster);
 			if (x->stream < c->n_streams && x->channel < c->channels[x->stream] && from != UNMAPPED &&
 			    x->cluster_channel == 0u) {
 				route[x->stream][x->channel] = (int8_t)from;

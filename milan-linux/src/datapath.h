@@ -54,7 +54,9 @@ struct milan_dp_map {
 // cluster at offset `cluster`
 struct milan_dp_out_map {
 	uint16_t count;
-	uint16_t pad[3];
+	uint16_t clusters;      // the port's number_of_clusters (IEEE 1722.1-2021 7.2.13): its stream's run,
+				// then the clusters the talker's taps feed (talker.h talker_tap)
+	uint16_t pad[2];
 	struct milan_dp_mapping rows[MILAN_DP_OUT_MAP_ROWS];
 };
 

@@ -18,6 +18,22 @@
 #                       entity with two or more AAF inputs
 # Clock sources: INTERNAL 0, CRF 1, AAF input k at 2 + k.
 # ADP advertises 5 sources and 5 sinks.
+#
+# The USB loopback: STREAM_PORT_OUTPUT 3 has 10 clusters, not 8. Its first 8
+# are USB host playback channels 25-32; clusters 8 and 9, "Loopback 01" and
+# "Loopback 02" (AUDIO_CLUSTER 64 and 65), carry what milan-mediad -u returns
+# to the host on its capture channels 33 and 34: host playback channels 1 and
+# 2, bit for bit, delayed by the loopback's constant latency (loopback.h). A
+# STREAM_PORT_OUTPUT's clusters reach a stream only through its dynamic map
+# (Milan v1.2 5.3.9.1 and 5.4.2.26-28; IEEE 1722.1-2021 7.4.44-7.4.46), so
+# they are silent in every stream until a controller maps them into a
+# STREAM_OUTPUT channel. They come last, after the 32 USB output clusters, so
+# no other cluster index moves.
+#
+# Added clusters change the model's structure, so the model ID changes with
+# them (IEEE 1722.1-2021 6.2.2.8: a controller caches a model by its ID):
+# 0x024B4C4250420203 has the loopback's clusters, 0x024B4C4250420202 had not.
+# milan-ctrld carries a ...0202 journal over (model_update.c).
 
 schema: kebag-logic/milan-endstation-config
 schema_version: "1.3.0"
@@ -88,6 +104,9 @@ audio_interface:
   # from the next boot (/var/lib/milan/cluster-names-<model>, docs/usb-names.md).
   # input: cluster k of STREAM_PORT_INPUT k/8 = USB host input channel k+1;
   # output: the same for STREAM_PORT_OUTPUT and USB host output channels.
+  # The two output names after the 32 USB ones name the loopback's clusters,
+  # the virtual clusters 8 and 9 of STREAM_PORT_OUTPUT 3, which the gadget
+  # gives its capture channels 33 and 34 (TDM8_CHANNEL_NAMES_LOOPBACK=2).
   cluster_names:
     input:
       ["AVB In 01", "AVB In 02", "AVB In 03", "AVB In 04", "AVB In 05", "AVB In 06", "AVB In 07", "AVB In 08",
@@ -98,7 +117,8 @@ audio_interface:
       ["AVB Out 01", "AVB Out 02", "AVB Out 03", "AVB Out 04", "AVB Out 05", "AVB Out 06", "AVB Out 07", "AVB Out 08",
       "AVB Out 09", "AVB Out 10", "AVB Out 11", "AVB Out 12", "AVB Out 13", "AVB Out 14", "AVB Out 15", "AVB Out 16",
       "AVB Out 17", "AVB Out 18", "AVB Out 19", "AVB Out 20", "AVB Out 21", "AVB Out 22", "AVB Out 23", "AVB Out 24",
-      "AVB Out 25", "AVB Out 26", "AVB Out 27", "AVB Out 28", "AVB Out 29", "AVB Out 30", "AVB Out 31", "AVB Out 32"]
+      "AVB Out 25", "AVB Out 26", "AVB Out 27", "AVB Out 28", "AVB Out 29", "AVB Out 30", "AVB Out 31", "AVB Out 32",
+      "Loopback 01", "Loopback 02"]
 
 streams:
   listeners:
@@ -110,4 +130,5 @@ streams:
     - { name: "AVB Out 01-08", channels: 8, map_mode: dynamic }
     - { name: "AVB Out 09-16", channels: 8, map_mode: dynamic }
     - { name: "AVB Out 17-24", channels: 8, map_mode: dynamic }
-    - { name: "AVB Out 25-32", channels: 8, map_mode: dynamic }
+    # 8 USB channels and the loopback's two (clusters 8 and 9)
+    - { name: "AVB Out 25-32", channels: 8, clusters: 10, map_mode: dynamic }

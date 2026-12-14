@@ -31,9 +31,10 @@
 // map, each output carries its own run.
 //
 // A port's map may also name clusters past its run (talker_tap below): the
-// SK-AM62B-P1's microphone. A row {s, j, c, 0} of port tap_port with c past
-// the port's run sends tap channel c - channels[tap_port] instead, the taps'
-// channels counted one after the other. The default map names none of them.
+// SK-AM62B-P1's microphone, then the USB loopback's two (loopback.h). A row
+// {s, j, c, 0} of port tap_port with c past the port's run sends tap channel
+// c - channels[tap_port] instead, the taps' channels counted one after the
+// other in the model's order. The default map names none of them.
 //
 // With a loopback (talker_loopback below), the host's frames also go back to
 // the host: the slots run while the host sends, whether or not an output
@@ -126,9 +127,17 @@
 
 // Clusters past a STREAM_PORT_OUTPUT's run: sources of the talker's slots
 // besides the USB channels. Read once a slot while the talker runs, on the
-// talker's thread, so read() never waits.
+// talker's thread, so read() never waits; a tap is read after the slot's
+// frames went to the loopback.
 struct talker_tap {
 	unsigned channels;
+	// Where its clusters are. 0: right after the taps before it (the first
+	// tap's right after the run). n: its first cluster is the port's n-th from
+	// the last, the port's count as milan-ctrld publishes it (datapath.h
+	// milan_dp_out_map clusters), so the model numbers it whatever taps come
+	// before: a cluster between them that no tap feeds (Jack In with no
+	// capture) is silent, and a model without room for it gives it none.
+	unsigned from_end;
 	// Frames of media clock frames f .. f + frames - 1, `channels` wide,
 	// interleaved; silence where it has none.
 	void (*read)(struct talker_tap *t, int64_t f, int32_t *buf, unsigned frames);
