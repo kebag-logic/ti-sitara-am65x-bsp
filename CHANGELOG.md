@@ -2,8 +2,23 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc11 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc10.
+VERSION reads 4.0.2-rc12 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc11.
 
+- flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
+
+  Four loaded cores move that frequency 135 to 195 ppb within 10 s.
+
+  With 4.0.2-rc10 the time error then peaked at 94 to 119 ns, past the 100 ns lock limit, and lock was lost once.
+
+  On the board, five load onsets now peak at 48 to 73 ns, and flexptpd stays locked through them and through a 1 h soak under load.
+
+  Between load steps the time error falls from 17.5 to 10.6 ns rms. The cost: the tuning's Sync-to-Sync steps grow from 0.88 to 1.56 ppb rms.
+
+  The media clock does not show that cost: audio stayed bit-exact through the onsets and the soak, and no stream counter moved.
+
+  `ptp servo st`, `sg` or `stm` in flexptpd's configuration file no longer aborts flexptpd, and `stm default` restores the start value (flexPTP patch `0034`).
+
+  Local CI applies the flexPTP patches to the pinned fork, runs the fork's unit tests, and replays the servo through recorded load onsets. It needs a fork clone: `FLEXPTP_TREE`.
 - The release build in a pinned container, no change to what the boards run. A container build and a host build of one commit give the same images.
 
   `make release` runs the whole recipe and writes `images/receipt-VERSION.json`: the build's inputs, tools and image hashes ([building in a container](docs/build/container.md)).
