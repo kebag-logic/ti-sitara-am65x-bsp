@@ -141,6 +141,13 @@ def drain(s):
     return [idx for idx, _ in drain_frames(s)]
 
 
+def add_port(a, b, ntx):
+    run("ip", "link", "add", a, "numtxqueues", ntx, "numrxqueues", "8", "type", "veth", "peer", "name", b)
+    for dev in (a, b):
+        run("ip", "link", "set", dev, "up")
+        Path(f"/proc/sys/net/ipv6/conf/{dev}/disable_ipv6").write_text("1\n")
+
+
 def setup_namespace(args):
     assert os.geteuid() == 0, "needs a disposable root network namespace"
     # Refuse the initial namespace, even if its interfaces happen to be empty.
@@ -154,10 +161,7 @@ def setup_namespace(args):
     write_pcap(args.output / "classes.pcap", fixture)
     (args.output / "classes.json").write_text(json.dumps([(n, ok) for n, _, ok in fixture], indent=2) + "\n")
     for a, b, ntx in [("eth0", "wire", "4"), ("usb0", "host", "8")]:
-        run("ip", "link", "add", a, "numtxqueues", ntx, "numrxqueues", "8", "type", "veth", "peer", "name", b)
-        for dev in (a, b):
-            run("ip", "link", "set", dev, "up")
-            Path(f"/proc/sys/net/ipv6/conf/{dev}/disable_ipv6").write_text("1\n")
+        add_port(a, b, ntx)
     # The board's strict-priority egress layout (avb-shaper.sh, docs/traffic-priority.md):
     # DMA3 AAF+CRF (104:), 2 gPTP (103:), 1 MRP (102:), 0 shared, with the prio
     # qdisc in front of it: band 0 ATDECC/MAAP (111:), 1 interactive (112:), 2 bulk (113:).
@@ -181,7 +185,8 @@ def setup_namespace(args):
     if not args.baseline:
         env = dict(os.environ, CONTROL_RELAY_RULES=str(args.rules.resolve()),
                    CONTROL_RELAY_BPF=str(args.bpf.resolve()),
-                   CONTROL_RELAY_STATE=str(args.output / "state"))
+                   CONTROL_RELAY_STATE=str(args.output / "state"),
+                   CONTROL_RELAY_LOGGER=str(fake_logger(args.output)))
         run("sh", str(OVERLAY / "usr/sbin/control-relay.sh"), "start", env=env)
         # Directly measure the CPU at all four virtual receive hooks. A copy
         # outside CPU 0 is dropped here and fails the end-to-end replay.
@@ -520,6 +525,109 @@ def check_queue_preservation(args, fixture, endpoints, qdisc_before, failures):
         failures.append("root mqprio/children changed")
 
 
+def fake_logger(out):
+    path = out / "logger"
+    path.write_text(f'#!/bin/sh\necho "$*" >> "{out / "relay.log"}"\n')
+    path.chmod(0o755)
+    return path
+
+
+def crosses(src, dst, frame, idx, wait=0.5):
+    """Whether one frame sent on src reaches dst, on new sockets: usb0 may be
+    another device since the last look."""
+    tx, rx = sock(src), sock(dst)
+    try:
+        drain_frames(rx)
+        tx.send(frame)
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            if any(i == idx for i, _ in drain_frames(rx)):
+                return True
+            time.sleep(0.02)
+        return False
+    finally:
+        tx.close()
+        rx.close()
+
+
+def usb0():
+    net = Path("/sys/class/net/usb0")
+    return int((net / "ifindex").read_text()), int((net / "flags").read_text(), 16) & 1
+
+
+def check_usb_return(args, fixture, failures):
+    """usb0 drops and comes back, the same device or another one, as the USB
+    host goes away and returns or the gadget is set up again: the relay's
+    watcher attaches the relay to it again by itself, both ways, and never
+    changes usb0. The first carrier, as the host first connects, attaches
+    nothing again."""
+    idx = next(i for i, (name, _, _) in enumerate(fixture) if name == "ADP-multicast")
+    adp = fixture[idx][1]
+    log = args.output / "relay.log"
+    state = args.output / "state"
+
+    def lines():
+        return log.read_text().splitlines() if log.exists() else []
+
+    def saved(name):
+        return (state / name).read_text().strip() if (state / name).exists() else None
+
+    def both_ways(when):
+        for src, dst in (("wire", "host"), ("host", "wire")):
+            if not crosses(src, dst, adp, idx):
+                failures.append(f"usb0 returned, {when}: ADP {src} -> {dst} not relayed")
+
+    def attached_again(n, when, seconds=5.0):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline and len(lines()) < n:
+            time.sleep(0.1)
+        got = lines()
+        if len(got) != n or "attached to it again" not in got[-1]:
+            failures.append(f"usb0 returned, {when}: the watcher's log {got}, want {n} lines, the last one attached")
+
+    both_ways("before")
+    # the USB host goes away and comes back: usb0 the same device, its carrier off, then on
+    before = usb0()
+    run("ip", "link", "set", "host", "down")
+    time.sleep(2.5)
+    run("ip", "link", "set", "host", "up")
+    attached_again(1, "the same device")
+    both_ways("the same device")
+    if usb0() != before:
+        failures.append(f"the watcher changed usb0: ifindex and IFF_UP {before}, now {usb0()}")
+    # the gadget set up again: a new usb0, as tdm8-uac2.sh gadget-up makes it
+    run("ip", "link", "del", "usb0")
+    time.sleep(1.5)
+    add_port("usb0", "host", "8")
+    run("sh", str(OVERLAY / "usr/sbin/usb-net-priority.sh"), "usb0",
+        env=dict(os.environ, USB_NET_RULES_DIR=str(OVERLAY / "etc/avb")))
+    Path("/sys/class/net/usb0/queues/rx-0/rps_cpus").write_text("1\n")
+    attached_again(2, "another device")
+    both_ways("another device")
+    if saved("usb0.ifindex") != str(usb0()[0]):
+        failures.append("the relay not recorded on the new usb0")
+    # stop ends the watcher; a relay started before the host connects is not
+    # attached again at the host's first carrier
+    pid = saved("watch.pid")
+    if pid is None:
+        failures.append("no watcher recorded (watch.pid)")
+    env = dict(os.environ, CONTROL_RELAY_RULES=str(args.rules.resolve()), CONTROL_RELAY_BPF=str(args.bpf.resolve()),
+               CONTROL_RELAY_STATE=str(state), CONTROL_RELAY_LOGGER=str(args.output / "logger"))
+    run("sh", str(OVERLAY / "usr/sbin/control-relay.sh"), "stop", env=env)
+    if pid is not None and Path(f"/proc/{pid}").exists():
+        failures.append(f"stop left the watcher {pid} running")
+    run("ip", "link", "set", "host", "down")
+    attached = len(lines())
+    run("sh", str(OVERLAY / "usr/sbin/control-relay.sh"), "start", env=env)
+    time.sleep(1.5)
+    run("ip", "link", "set", "host", "up")
+    time.sleep(3)
+    if len(lines()) != attached:
+        failures.append(f"the host's first carrier attached the relay again: {lines()[attached:]}")
+    both_ways("first connected after the start")
+    print(f"usb0 returned: {len(lines())} attachments by the watcher; {lines()}", flush=True)
+
+
 def check_cleanup(args, env, failures):
     run("sh", str(OVERLAY / "usr/sbin/control-relay.sh"), "stop", env=env)
     run("sh", str(OVERLAY / "usr/sbin/control-relay.sh"), "stop", env=env)
@@ -555,6 +663,7 @@ def main():
         check_avdecc_budget(endpoints, failures)
         check_relay_priority(fixture, endpoints, failures)
         check_queue_preservation(args, fixture, endpoints, qdisc_before, failures)
+        check_usb_return(args, fixture, failures)
         check_cleanup(args, env, failures)
     result = dict(cases=len(fixture) * len(paths), failures=failures, seconds=time.monotonic() - start)
     (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n")

@@ -15,6 +15,13 @@ VERSION reads 4.0.2-rc17 for board tests: not a release, no tag. Hosts see USB d
   After admission, a `PENDING` check runs again every second, up to 300 s, and verifies the policy as soon as the PHY reads ([link policy](docs/link-policy.md)).
 
   A port closed between preparation and admission is opened again before admission. The PocketBeagle 2's boot is unchanged when its PHY reads.
+- The USB control relay attaches to usb0 again by itself when usb0 comes back, so the entity stays visible to the USB host's controller.
+
+  After the host's USB network dropped and returned, the relay's copies kept failing (`tc mirred to Houston: device usb0 is down`) until a relay restart.
+
+  A watcher on CPU 0 reads usb0 every second. When usb0 is back after a drop, or as a new device, it stops and starts the relay ([USB control bridge](docs/control-relay.md)).
+
+  It never changes the gadget or usb0's link. Both boards run the same relay.
 - The SK-AM62B-P1's 3.5 mm jack plays: its playout no longer jumps forever on the codec's 1.1 ms fixed latency.
 
   The codec's path holds frames past its PCM buffer, so the first presentation error after a placement was 1.1 ms.

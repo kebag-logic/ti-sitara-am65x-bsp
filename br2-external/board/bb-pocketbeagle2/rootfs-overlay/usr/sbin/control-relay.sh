@@ -1,11 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # Forward filtered USB/Ethernet control traffic without bridging physical ports.
-# Usage: control-relay.sh [start|stop|status]; default: status.
+# Usage: control-relay.sh [start|stop|status|watch]; default: status.
 # Requires root, tc, nft, eth0, usb0 and /etc/avb/avb.env.
 # CONTROL_RELAY_RULES and CONTROL_RELAY_BPF select policy files; the AVDECC
 # prefilter is CONTROL_RELAY_AVDECC_BPF, by default beside CONTROL_RELAY_BPF.
 # CONTROL_RELAY_STATE selects saved state; stdout reports status/errors.
+# start leaves a watcher (watch), which attaches the relay to usb0 again when
+# usb0 comes back; it reads usb0 every CONTROL_RELAY_WATCH_S seconds (1),
+# and logs with CONTROL_RELAY_LOGGER (logger).
 
 # Low-priority control relay. Never enslave or cycle either physical port.
 set -eu
@@ -16,6 +19,9 @@ STATE=${CONTROL_RELAY_STATE:-/run/control-relay}
 MARK=0x40000000
 PREF=49152
 SHARED=49153
+WATCH_S=${CONTROL_RELAY_WATCH_S:-1}
+SELF=$0
+LOGGER=${CONTROL_RELAY_LOGGER:-logger}
 [ ! -r /etc/avb/avb.env ] || . /etc/avb/avb.env
 # The traffic order (docs/traffic-priority.md): the relay's copies are below
 # class A, gPTP and MRP on eth0; among them ATDECC goes first, each way. A
@@ -166,6 +172,7 @@ start() {
     # Local usb0 replies need no relay: its existing IP configuration stays put.
     ip link set eth0 promisc on
     ip link set usb0 promisc on
+    cat /sys/class/net/usb0/ifindex > "$STATE/usb0.ifindex"
     trap - EXIT HUP INT TERM
     echo "control-relay: active, CPU 0; <=1000 packets/s and 2 Mbit/s per direction, half of it AVDECC's own;" \
         "relayed ATDECC at priority $((0x$AVDECC_PRIO)), the rest 0"
@@ -193,7 +200,79 @@ stop() {
     done
     echo 0 > "$STATE/owned"
 }
+# usb0 as the relay's copies need it: "<ifindex> up" (up, with a carrier),
+# "<ifindex> down" or "gone".
+usb0_state() {
+    n=/sys/class/net/usb0
+    IFS= read -r idx 2>/dev/null < "$n/ifindex" || { echo gone; return 0; }
+    IFS= read -r flags 2>/dev/null < "$n/flags" || flags=0
+    IFS= read -r carrier 2>/dev/null < "$n/carrier" || carrier=0
+    if [ $((flags & 1)) -ne 0 ] && [ "$carrier" = 1 ]; then echo "$idx up"; else echo "$idx down"; fi
+}
+# The relay's copies to and from usb0 are tc filters on usb0 and mirred
+# actions that hold usb0's device. A usb0 made again, by a gadget set up
+# again, is another device: the filters went with the old one, and every
+# copy toward the USB host is dropped. A board has also shown the relay
+# stalled after usb0 dropped and came back ("tc mirred to Houston: device
+# usb0 is down"), until a stop and a start. So when usb0 is back, up with a carrier, after it dropped or
+# as another device, the watcher attaches the relay to it again: stop, then
+# start. It only reads usb0: the gadget and usb0's link are never changed.
+# The first carrier, as the USB host first connects, is no drop.
+watch() {
+    echo "$$" > "$STATE/watch.pid"
+    dropped=0 failed=0
+    while [ "$(cat "$STATE/wanted" 2>/dev/null)" = 1 ]; do
+        now=$(usb0_state)
+        IFS= read -r attached 2>/dev/null < "$STATE/usb0.ifindex" || attached=
+        case "$now" in
+        *" up")
+            if [ "${now% up}" != "$attached" ] || [ "$dropped" = 1 ]; then
+                # a shell of its own: start's errors stop it (set -e)
+                if sh "$SELF" reattach < /dev/null > /dev/null 2>&1; then
+                    "$LOGGER" -t control-relay -p daemon.notice \
+                        "usb0 back (ifindex ${now% up}): the relay attached to it again" 2>/dev/null || true
+                    dropped=0 failed=0
+                else
+                    [ $((failed % 60)) -ne 0 ] || "$LOGGER" -t control-relay -p daemon.err \
+                        "usb0 back (ifindex ${now% up}): the relay not attached to it again (control-relay.sh start), retried every ${WATCH_S} s" 2>/dev/null || true
+                    failed=$((failed + 1))
+                fi
+            fi
+            [ "$failed" -ne 0 ] || seen_up=1 ;;
+        *) [ "${seen_up:-0}" = 0 ] || dropped=1 ;;
+        esac
+        sleep "$WATCH_S"
+    done
+    rm -f "$STATE/watch.pid"
+}
+watcher() { # the PID of the watcher that runs, if one does
+    IFS= read -r pid 2>/dev/null < "$STATE/watch.pid" || return 1
+    case "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" in
+    *control-relay.sh*watch*) echo "$pid" ;;
+    *) return 1 ;;
+    esac
+}
+watch_start() {
+    echo 1 > "$STATE/wanted"
+    ! watcher > /dev/null || return 0
+    # no descriptor of the caller's kept: rcS's step returns
+    sh "$SELF" watch < /dev/null > /dev/null 2>&1 &
+}
+# The watcher ends at its next look; one in the middle of attaching the relay
+# again finishes first, so the stop after this one is the last.
+unwatch() {
+    [ -d "$STATE" ] || return 0
+    echo 0 > "$STATE/wanted"
+    pid=$(watcher) || return 0
+    i=$((WATCH_S * 10 + 50))
+    while [ "$i" -gt 0 ] && kill -0 "$pid" 2>/dev/null; do
+        usleep 100000 2>/dev/null || sleep 0.1
+        i=$((i - 1))
+    done
+    ! kill -0 "$pid" 2>/dev/null || kill "$pid"
+}
 status() {
+    if pid=$(watcher); then echo "control-relay: usb0 watched (PID $pid): $(usb0_state)"; else echo "control-relay: usb0 not watched"; fi
     ip -d link show cr-br
     nft list table bridge control_relay
     for dev in eth0 usb0 cr-e cr-u cr-u.0; do
@@ -202,8 +281,10 @@ status() {
     done
 }
 case "${1:-status}" in
-start) start;;
-stop) stop;;
+start) start; watch_start;;
+stop) unwatch; stop;;
 status) status;;
-*) fail "usage: $0 {start|stop|status}";;
+watch) watch;;
+reattach) stop; start;; # the watcher's
+*) fail "usage: $0 {start|stop|status|watch}";;
 esac
