@@ -37,7 +37,7 @@ class DryRunTests(unittest.TestCase):
     def lines(self, *args):
         out = make('-n', f'BR_SRC={self.br}', f'BR_OUT={self.out}', f'IMAGES={self.img}', *args)
         # the stand-in Buildroot's own "make[1]: ... is up to date" lines aside
-        return [line for line in out.replace('\\\n\t', '').splitlines()
+        return [line.rstrip() for line in out.replace('\\\n\t', '').splitlines()
                 if not line.startswith('make[')]
 
     def test_kernels(self):
@@ -60,7 +60,7 @@ class DryRunTests(unittest.TestCase):
             f'{base} BR2_EXTERNAL={ROOT}/br2-external bb_pocketbeagle2_avb_defconfig',
             f'{base} BR2_JLEVEL=8',
             f'{base} host-rauc host-squashfs host-genimage host-dosfstools host-mtools'])
-        self.assertEqual(self.lines('rootfs')[1].rstrip(), base)
+        self.assertEqual(self.lines('rootfs')[1], base)
 
     def test_bundle(self):
         self.assertEqual(self.lines('bundle'), [
@@ -85,6 +85,25 @@ class DryRunTests(unittest.TestCase):
             run = subprocess.run(['make', '-s', target], cwd=ROOT, capture_output=True, text=True)
             self.assertNotEqual(run.returncode, 0)
             self.assertIn(f'usage: make {target} LOADERS=DIR', run.stderr)
+
+    def test_receipt(self):
+        base = (f'python3 tools/build-receipt.py --version "{VERSION}" --images {self.img} '
+                f'--br-src {self.br} --br-host {self.out}/host --loaders')
+        self.assertEqual(self.lines('receipt'), [base])
+        self.assertEqual(self.lines('receipt', 'LOADERS=/L /M'), [f'{base} /L /M'])
+
+    def test_release_is_the_steps_then_the_receipt(self):
+        steps = self.lines('kernel', 'rootfs', 'bundle', 'sd', 'LOADERS=/L')
+        sk_card = self.lines('sd-sk', 'LOADERS=/M')
+        self.assertEqual(self.lines('release', 'LOADERS=/L', 'SK_LOADERS=/M')[1:], [
+            'make kernel rootfs bundle sd LOADERS=/L', *steps,
+            'make sd-sk LOADERS=/M', *sk_card,
+            'make receipt LOADERS="/L /M"', *self.lines('receipt', 'LOADERS=/L /M')])
+        self.assertEqual(self.lines('release', 'LOADERS=/L')[1:], [
+            'make kernel rootfs bundle sd LOADERS=/L', *steps,
+            'make receipt LOADERS="/L"', *self.lines('receipt', 'LOADERS=/L')])
+        run = subprocess.run(['make', '-s', 'release'], cwd=ROOT, capture_output=True, text=True)
+        self.assertIn('usage: make release LOADERS=DIR', run.stderr)
 
     def test_check(self):
         self.assertEqual(self.lines('check', 'PATCHED_KERNEL=/K'),

@@ -1,6 +1,7 @@
-# One target per build step. The release build is `make kernel rootfs bundle
-# sd`, the recipe docs/build/reproducible-build.md cites; tools/test_makefile.py
-# holds each target to its command lines.
+# One target per build step. The release build is `make release`: kernel,
+# rootfs, bundle, the cards and the receipt, the recipe
+# docs/build/reproducible-build.md cites; tools/test_makefile.py holds each
+# target to its command lines.
 #
 # The scripts read their variables (BOARD, RAUC_KEY, KVER, ...) from the
 # environment; one given on make's command line gets there too.
@@ -25,7 +26,7 @@ RAUCB := $(IMAGES)/bosphorus-$(BSP_VERSION).raucb
 SD_WORK := $(IMAGES)/work-$(BSP_VERSION)
 
 .PHONY: help kernel kernel-myir loaders-pb2 loaders-sk loaders-myir \
-	build-pb2 build-sk build-myir rootfs bundle sd sd-sk check
+	build-pb2 build-sk build-myir rootfs bundle sd sd-sk receipt release check
 
 help:
 	@echo 'The release images, in this order (docs/build/reproducible-build.md):'
@@ -35,6 +36,9 @@ help:
 	@echo '  make sd LOADERS=DIR    the PocketBeagle 2 factory card, from the bundle'
 	@echo '  make sd-sk LOADERS=DIR the SK factory card, from the bundle'
 	@echo '    DIR holds the pinned loaders (res/sdcard/*-loaders.sha256)'
+	@echo '  make receipt LOADERS="DIR..."'
+	@echo '                         IMAGES/receipt-VERSION.json: inputs, host, tools, image hashes'
+	@echo 'make release LOADERS=DIR [SK_LOADERS=DIR]  all of these in one run'
 	@echo 'The loaders, ./build.sh BOARD (the cards take the pinned ones):'
 	@echo '  make loaders-pb2, loaders-sk, loaders-myir'
 	@echo '  make build-pb2, build-sk, build-myir: the loaders, then the kernel'
@@ -45,7 +49,7 @@ help:
 	@echo '                  make kernel patched, or PATCHED_KERNEL=DIR'
 	@echo 'kernel and kernel-myir set BOARD=offline.invalid unless BOARD is given:'
 	@echo 'a BOARD that answers ssh gives its own kernel configuration.'
-	@echo 'Variables: BR_SRC BR_OUT BR_HOST IMAGES LOADERS PATCHED_KERNEL;'
+	@echo 'Variables: BR_SRC BR_OUT BR_HOST IMAGES LOADERS SK_LOADERS PATCHED_KERNEL;'
 	@echo 'the scripts read their own: docs/build/config-map.md.'
 
 define kernel_steps
@@ -97,6 +101,17 @@ sd:
 sd-sk:
 	@test -n "$(LOADERS)" || { echo 'usage: make sd-sk LOADERS=DIR' >&2; exit 1; }
 	./build-tdm8-uac2-sk.sh sdcard $(RAUCB) $(LOADERS) $(IMAGES)/sk
+
+receipt:
+	python3 tools/build-receipt.py --version "$(BSP_VERSION)" --images $(IMAGES) \
+		--br-src $(BR_SRC) --br-host $(BR_HOST) --loaders $(LOADERS)
+
+# One run, so the receipt records the host and tools that built the images.
+release:
+	@test -n "$(LOADERS)" || { echo 'usage: make release LOADERS=DIR [SK_LOADERS=DIR]' >&2; exit 1; }
+	$(MAKE) kernel rootfs bundle sd LOADERS=$(LOADERS)
+	$(if $(SK_LOADERS),$(MAKE) sd-sk LOADERS=$(SK_LOADERS))
+	$(MAKE) receipt LOADERS="$(strip $(LOADERS) $(SK_LOADERS))"
 
 check:
 	PATCHED_KERNEL=$(PATCHED_KERNEL) tools/local-ci.sh
