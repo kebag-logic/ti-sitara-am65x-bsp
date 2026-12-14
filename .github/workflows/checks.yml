@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# The host checks on every pull request and every push to main
+# (docs/developer/ci.md). No secret, no board, nothing published: the token
+# reads the repository and nothing else.
+name: checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  make-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Host packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends make gcc libc6-dev python3 \
+            python3-markdown-it device-tree-compiler bc patch openssh-client fdisk udev \
+            e2fsprogs iproute2 nftables zlib1g-dev
+      - name: Unprivileged user namespaces, which the veth checks need
+        # Ubuntu 24.04's AppArmor refuses them by default; the checks would skip.
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: The kernel tree make check reads, patched
+        run: ./build-tdm8-uac2-pb2.sh shim
+      - name: The flexPTP fork at its pin, where make check reads it
+        run: |
+          . br2-external/package/flexptp-gptp/flexptp.pin
+          git clone -q "$FLEXPTP_REPO" ../flexptp
+          git -C ../flexptp checkout -q "$FLEXPTP_REV"
+      - name: make check
+        run: make check
