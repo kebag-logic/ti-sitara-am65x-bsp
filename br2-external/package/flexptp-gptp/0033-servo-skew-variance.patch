@@ -1,0 +1,27 @@
+Subject: [PATCH] servo: follow the PHC's frequency ramp under load (skew variance 1E-11)
+
+The PHC's frequency follows board power with a delay of about 1.5 s and keeps
+moving for the whole load step. The servo's lag behind such a ramp grows with
+the ramp rate and shrinks as the skew estimate is allowed to move faster.
+tools/test_flexptp.py in the BSP replays the recorded onsets through this
+servo, at the pin and with this patch.
+
+--- a/linux/flexptp_options.h
++++ b/linux/flexptp_options.h
+@@ -62,6 +62,16 @@ extern char ptp_if_name[];
+ 
+ // ---- servo ----
+ 
++// The Kalman servo's skew process variance (kalman_filter.c: 1E-12). The
++// PocketBeagle 2's PHC (the CPTS clock) drifts with board power: four loaded
++// cores move its frequency 135 to 195 ppb in 10 s, up to 37 ppb/s, and back
++// when the load ends. At 1E-12 the servo trails that ramp by up to 119 ns,
++// past the 100 ns lock limit (stats.c). Replayed against five recorded load
++// onsets, 1E-12 peaks at 94 to 118 ns and loses lock for 2.6 s; 1E-11 peaks
++// at 51 to 66 ns and stays locked. The cost, between the onsets: Sync-to-Sync
++// tuning steps of 0.95 ppb rms instead of 0.63 ppb.
++#define SIGMA_GAMMA_SQUARED (1E-11)
++
+ #include <flexptp/servo/kalman_filter.h>
+ 
+ #define PTP_SERVO_INIT() kalman_filter_init()
