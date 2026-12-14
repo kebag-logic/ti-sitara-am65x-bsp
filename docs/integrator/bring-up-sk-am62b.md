@@ -125,7 +125,7 @@ The journal in `/var/lib/milan` is named after the model ID, so the new model st
 
 Names, bindings, stream formats, presentation time offsets and maps are kept ([updating from 4.0.2-rc12](../usb-loopback-map.md#updating-from-402-rc12)).
 
-It still refuses to start when it finds the journal of a model it does not know for the same entity.
+Given the journal of a model it does not know for the same entity, it leaves that journal untouched and starts with default settings in memory only.
 
 ### What is not validated
 

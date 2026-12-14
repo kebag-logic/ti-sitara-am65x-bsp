@@ -57,6 +57,14 @@ VERSION reads 4.0.2-rc19 for board tests: not a release, no tag. Hosts see USB d
 - Continuous integration, no change to what the boards run. Each pull request runs `make check` and a privacy scan on GitHub Actions, with no secret and no board ([continuous integration](docs/developer/ci.md)).
   A PocketBeagle 2 journal whose legacy four-row input maps were never widened gets them widened on the way, as 4.0.2-rc12 would have.
 
+  A journal no controller ever edited is carried too, and so is a provisioned bridge's `journal-soc-<id>.bin`, renamed `journal-soc-<id>-<model>.bin`.
+
+  If a journal cannot be carried, milan-ctrld starts anyway with default settings in memory, leaves the journal untouched and tries again at the next boot.
+
+  A 24-channel journal's output names land on this model's output clusters, not on the SK-AM62B-P1's jack clusters.
+
+  A PocketBeagle 2 microphone tap never takes the loopback's offsets. A frame the USB return never plays is silent on the mapped channel.
+
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 
   Four loaded cores move that frequency 135 to 195 ppb within 10 s.
