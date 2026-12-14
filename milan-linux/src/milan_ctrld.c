@@ -1320,8 +1320,15 @@ static bool boot(void)
 	const struct model_update_target target = {&binding.port, names, AECP_ENTITY_NAME_RUNS, migration_log};
 	int rc = model_update_import(opt.journal, e->entity_model_id, &target);
 	if (rc < 0) {
-		say(LOG_ERR, "saved state: migration to %s failed: %s; boot stopped for retry", opt.journal, strerror(-rc));
-		return false;
+		// The entity comes up whatever the previous model left: with the
+		// model's defaults, its saved state kept in memory alone for this
+		// boot. The previous model's files stay as they are, and no journal
+		// of this model is created, so the next boot tries the import again
+		// and a fallback to the previous image finds them. The import
+		// published nothing, and the state it restored has been rolled back.
+		say(LOG_ERR, "saved state: migration to %s failed: %s; this boot keeps its state in memory alone, "
+		    "the next one tries again", opt.journal, strerror(-rc));
+		opt.journal = NULL;
 	}
 
 	rc = model_update_input_maps(opt.journal, e->entity_model_id);

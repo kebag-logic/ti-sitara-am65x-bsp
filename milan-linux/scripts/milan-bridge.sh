@@ -88,6 +88,15 @@ journal-*.bin)
 		esac ;;
 	esac ;;
 esac
+# A provisioned board's journal has a fixed name, journal-soc-<id>.bin
+# (bridge-provision.sh), kept in local.env across updates. Each model takes
+# its own file beside it, journal-soc-<id>-<model>.bin: milan-ctrld carries
+# the fixed name's saved state into it at the first boot of a new model and
+# leaves the fixed name to the previous image, for a fallback (model_update.c).
+case "${JOURNAL##*/}" in
+journal-soc-*-"${MODEL:-unknown}".bin) ;;
+journal-soc-*.bin) JOURNAL=${JOURNAL%.bin}-${MODEL:-unknown}.bin ;;
+esac
 # The AUDIO_CLUSTERs' names, controller renames included, for the USB gadget's
 # channel names at the next boot (tdm8-uac2.sh, docs/usb-names.md): per model,
 # as the journal is. "none" writes no file.
