@@ -93,6 +93,34 @@ for failure in 'avb-gptp.sh start' 'milan-bridge.sh start'; do
 done
 echo "PASS early/late admission, failed ifup, service unwind and management port"
 
+# The SK at boot, 12-14: the PHY not readable when S05 checks it, and no link.
+# PENDING is no failure: the port is admitted, the stack starts, and the
+# policy is checked again in the background once the PHY reads.
+reset_boot; export PENDING_CALL='avb-link.sh check'
+s05; [ "$(cat "$t/run/avb.boot")" = prepared ]
+s07; [ "$(cat "$t/run/avb.boot")" = started ]
+grep -qx 'milan-bridge.sh start' "$TRACE"
+[ "$(cat "$TRACE.gate")" = armed ]
+! grep -qx 'ip link set eth0 down' "$TRACE"
+traced_soon 'avb-link.sh verify-pending'
+sh "$t/hook"; s95
+[ "$(cat "$TRACE.gate")" = armed ]
+echo "PASS the PHY not readable at boot: admitted, stack started, checked again later"
+# A violation the PHY shows, read late, refuses the port and keeps the stack.
+reset_boot; s05; s07
+reject "$t/etc/init.d/S95avb" link-refused
+[ "$(cat "$TRACE.gate")" = held ] && grep -qx 'ip link set eth0 down' "$TRACE"
+! grep -qx 'milan-bridge.sh stop' "$TRACE"
+echo "PASS a violation shown late: the port refused, the stack kept"
+# The port closed after S05 prepared it: opened again, then admitted.
+reset_boot; s05; echo 0x1002 > "$NETFLAGS"
+s07; [ "$(cat "$t/run/avb.boot")" = started ]
+[ "$(grep -cx 'avb-shaper.sh attach' "$TRACE")" -eq 2 ]
+awk '/avb-shaper.sh attach/ {n++} /avb-shaper.sh admit$/ {if (n != 2) exit 1}' "$TRACE"
+grep -qx 'milan-bridge.sh start' "$TRACE"
+echo "PASS the port closed after S05: opened again and admitted"
+# A verified violation at S05 still blocks, as before (the loop above).
+
 
 # Revalidate the queue IDs of this PM open. Ignore a delayed event from
 # the prior open and keep a refused placement closed.
@@ -104,12 +132,12 @@ AVB_OPEN_ID=1 "$t/etc/init.d/S95avb" resume-port
 grep -qx 'avb-shaper.sh resume-phy' "$TRACE"
 grep -qx 'avb-irq.sh napi' "$TRACE"
 [ "$(cat "$TRACE.gate")" = armed ]
-reset_boot
+reset_boot; echo 0x1003 > "$t/sys/class/net/eth0/flags"
 export AVB_OPEN_ID=1 FAIL_CALL='avb-irq.sh napi'
 reject "$t/etc/init.d/S95avb" resume-port
 [ "$(cat "$TRACE.gate")" = held ]
 # S95avb stop closed the port on purpose, or the port is down again.
-reset_boot
+reset_boot; echo 0x1003 > "$t/sys/class/net/eth0/flags"
 : > "$t/run/avb.stopped"
 "$t/etc/init.d/S95avb" resume-port
 [ ! -s "$TRACE" ] && [ "$(cat "$TRACE.gate")" = held ]

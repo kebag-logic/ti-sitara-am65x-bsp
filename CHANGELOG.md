@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc16 for board tests: a prerelease, not a release. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc15.
+VERSION reads 4.0.2-rc18 for board tests: a prerelease, not a release. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc17.
 
 - The USB loopback is a Talker source: a controller can map "Loopback 01" and "Loopback 02" onto any Talker stream's channels ([the USB loopback as a Talker source](docs/usb-loopback-map.md)).
 
@@ -26,6 +26,24 @@ VERSION reads 4.0.2-rc16 for board tests: a prerelease, not a release. Hosts see
 
   A PocketBeagle 2 microphone tap never takes the loopback's offsets. A frame the USB return never plays is silent on the mapped channel.
 
+- A PHY not readable at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
+
+  The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
+
+  The PHY reads only while eth0 is open: the check now re-reads it for up to 3 s and then reports `PENDING` (exit 3), no failure.
+
+  PAUSE and EEE are still set off before the check. A PHY that reads and shows either on still takes eth0 down.
+
+  After admission, a `PENDING` check runs again every second, up to 300 s, and verifies the policy as soon as the PHY reads ([link policy](docs/link-policy.md)).
+
+  A port closed between preparation and admission is opened again before admission. The PocketBeagle 2's boot is unchanged when its PHY reads.
+- The USB control relay attaches to usb0 again by itself when usb0 comes back, so the entity stays visible to the USB host's controller.
+
+  After the host's USB network dropped and returned, the relay's copies kept failing (`tc mirred to Houston: device usb0 is down`) until a relay restart.
+
+  A watcher on CPU 0 reads usb0 every second. When usb0 is back after a drop, or as a new device, it stops and starts the relay ([USB control bridge](docs/control-relay.md)).
+
+  It never changes the gadget or usb0's link. Both boards run the same relay.
 - The SK-AM62B-P1's 3.5 mm jack plays: its playout no longer jumps forever on the codec's 1.1 ms fixed latency.
 
   The codec's path holds frames past its PCM buffer, so the first presentation error after a placement was 1.1 ms.

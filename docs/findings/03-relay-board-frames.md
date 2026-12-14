@@ -26,7 +26,7 @@ A USB host's shell session to the board reached `eth0`. The AVB network saw it.
 |---|---|
 | A set of the board's own addresses | [control-relay.nft, set board](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/control-relay.nft#L14) |
 | Frames to those addresses are dropped by the relay | [control-relay.nft, the rule](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/control-relay.nft#L60) |
-| The set is filled from `usb0` and `eth0` at start | [control-relay.sh](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/control-relay.sh#L98) |
+| The set is filled from `usb0` and `eth0` at start | [control-relay.sh](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/control-relay.sh#L104) |
 
 The board's own stack still receives the frame. It arrives on its own port.
 
@@ -51,7 +51,7 @@ None. The relay is local policy, not a protocol.
 
 | Source |
 |---|
-| [Relay test: the board-addressed check](../../validation/control-relay/test_netns.py#L302) |
+| [Relay test: the board-addressed check](../../validation/control-relay/test_netns.py#L307) |
 | [Control relay](../control-relay.md) |
 | [Changelog, 3.96.39](../../CHANGELOG.md#39639) |
 | [Findings index](README.md) |

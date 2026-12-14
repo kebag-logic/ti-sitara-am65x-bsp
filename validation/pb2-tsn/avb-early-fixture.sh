@@ -20,7 +20,7 @@ sed -E "s@/(etc/init.d/|usr/sbin/|proc/|run/)@$t/\1@g" \
 	"$overlay/etc/network/if-pre-up.d/avb-pause" > "$t/hook"
 sed -E "s@/(etc/init.d/|proc/)@$t/\1@g" "$overlay/etc/network/if-method" > "$t/method"
 method() { ADDRFAM=inet sh "$t/method" "$1"; }
-export PATH="$t/bin:$PATH" TRACE="$t/trace" IFACE=eth0
+export PATH="$t/bin:$PATH" TRACE="$t/trace" IFACE=eth0 NETFLAGS="$t/sys/class/net/eth0/flags"
 for s in usr/sbin/avb-shaper.sh usr/sbin/avb-prio.sh usr/sbin/avb-link.sh usr/sbin/avb-gptp.sh \
 	usr/sbin/avb-irq.sh usr/sbin/avb-cgroup.sh usr/sbin/milan-bridge.sh etc/init.d/S41ptp0prio \
 	etc/init.d/S51cgroups bin/ip bin/logger; do
@@ -30,10 +30,16 @@ call="${0##*/} $*"
 if [ "$call" = "avb-shaper.sh admit 1" ]; then call="avb-shaper.sh admit"; fi
 echo "$call" >> "$TRACE"
 [ "$call" != "${FAIL_CALL:-}" ] || exit 1
+# a check that cannot read the PHY: PENDING, kept as avb-link.sh keeps it
+if [ "$call" = "${PENDING_CALL:-}" ]; then
+	echo "avb-link: RESULT: PENDING" > "$AVB_RUN_DIR/link-check"
+	exit 3
+fi
 case "$call" in
 "avb-shaper.sh admit") echo armed > "$TRACE.gate" ;;
 "avb-shaper.sh admitted") [ "$(cat "$TRACE.gate")" = armed ] ;;
-"ip link set eth0 down") echo held > "$TRACE.gate" ;;
+"avb-shaper.sh attach") echo 0x1003 > "$NETFLAGS" ;;
+"ip link set eth0 down") echo held > "$TRACE.gate"; echo 0x1002 > "$NETFLAGS" ;;
 esac
 STUB
 done
@@ -50,7 +56,18 @@ s05() { "$t/etc/init.d/S05avb-link" start; }
 s07() { "$t/etc/init.d/S07avb-early" start; }
 s95() { "$t/etc/init.d/S95avb" start; }
 reject() { if "$@"; then echo "unexpected success: $*" >&2; exit 1; fi; }
-reset_boot() { rm -f "$t/run/avb.boot"; : > "$TRACE"; echo held > "$TRACE.gate"; rm -f "$t/run/ifstate"; unset FAIL_CALL; }
+reset_boot() {
+	rm -f "$t/run/avb.boot" "$t/run/ifstate" "$t/run/avb/link-check"; : > "$TRACE"; echo held > "$TRACE.gate"
+	echo 0x1002 > "$NETFLAGS"; unset FAIL_CALL PENDING_CALL
+}
+# a call the background verifier makes, within 5 s
+traced_soon() {
+	i=0
+	until grep -qx "$1" "$TRACE"; do
+		i=$((i + 1)); [ "$i" -le 50 ] || return 1
+		sleep 0.1
+	done
+}
 no_stack() { ! grep -Eq '^(milan-bridge|avb-gptp)\.sh start$' "$TRACE" || exit 1; }
 mkdir -p "$t/etc/network" "$t/run/avb"
 cp "$overlay/etc/network/interfaces" "$t/etc/network/interfaces"
