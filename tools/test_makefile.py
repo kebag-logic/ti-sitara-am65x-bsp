@@ -11,6 +11,11 @@ VERSION = (ROOT / 'VERSION').read_text().strip()
 
 
 def make(*args, cwd=ROOT, env=None):
+    # local-ci receives the caller's patched kernel. These fixtures choose
+    # their own kernel and exercise explicit overrides on the command line.
+    env = dict(os.environ if env is None else env)
+    env.pop('PATCHED_KERNEL', None)
+    env.pop('KSRC', None)
     return subprocess.run(['make', '--no-print-directory', '-f', str(ROOT / 'Makefile'), *args],
                           cwd=cwd, env=env, text=True, capture_output=True, check=True).stdout
 
