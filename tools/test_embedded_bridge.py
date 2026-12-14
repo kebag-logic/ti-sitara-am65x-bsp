@@ -20,6 +20,7 @@ fixtures and the compiled trees stay there. Needs cpp, dtc, fdtget and fdtput.
    differ in the properties listed in EXPECTED and nowhere else.
 """
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -126,11 +127,11 @@ def differences(bridge, station):
 
 def steps(work, value, kernel, built, names=None, log='steps.log'):
     """Run the steps with EMBEDDED_BRIDGE=VALUE (None: unset); (exit status, stderr, recorded calls)."""
-    env = {'PATH': '/usr/bin:/bin'}
+    env = {'PATH': os.environ['PATH']}
     if value is not None:
         env['EMBEDDED_BRIDGE'] = value
     record = work / log
-    record.unlink(missing_ok=True)
+    record.write_text('')
     result = subprocess.run(['bash', '-c', HARNESS, 'steps', str(ROOT), str(kernel), str(work / 'sk-out'),
                              str(record), str(built)] + (names or STEPS),
                             env=env, text=True, capture_output=True)
@@ -147,11 +148,12 @@ def fake_kernel(top):
     return ti
 
 
-def fault(blob, work, name, expect, *fdtput):
+def fault(blob, work, name, expect, *fdtput, extra=()):
     """A copy of BLOB with one property changed; the checker must refuse it for the reason EXPECT."""
     copy = work / f'fault-{len(list(work.glob("fault-*.dtb")))}.dtb'
     shutil.copyfile(blob, copy)
-    subprocess.run(['fdtput', *fdtput[:-1], str(copy), *fdtput[-1]], check=True)
+    for args in (fdtput, *extra):
+        subprocess.run(['fdtput', *args[:-1], str(copy), *args[-1]], check=True)
     result = subprocess.run(['sh', str(CHECK), str(copy)], text=True, capture_output=True)
     check(result.returncode != 0 and f'embedded bridge DTB policy: {copy}: {expect}' in result.stderr,
           f'the checker refuses the tree with {name}')
@@ -209,6 +211,18 @@ def main():
     check(result.returncode != 0 and 'port 1 is not enabled' in result.stderr, 'the end-station tree fails it: port 1 is off')
     link = 'the PHY at MDIO address {} fails the link policy'
     fault(bridge_blob, work, 'port 1 disabled', 'CPSW port 1 is not enabled', '-t', 's', [PORT1, 'status', 'disabled'])
+    fault(bridge_blob, work, 'port 1 missing', 'CPSW port 1 is not enabled', '-r', [PORT1])
+    other_phy = subprocess.check_output(['fdtget', '-t', 'x', str(bridge_blob), PHY1, 'phandle'], text=True).strip()
+    first_phy = subprocess.check_output(['fdtget', '-t', 'x', str(bridge_blob), PHY0, 'phandle'], text=True).strip()
+    fault(bridge_blob, work, 'swapped PHY handles', 'port 1 has the wrong PHY',
+          '-t', 'x', [PORT1, 'phy-handle', other_phy],
+          extra=[('-t', 'x', [CPSW + '/ethernet-ports/port@2', 'phy-handle', first_phy])])
+    pin = subprocess.check_output(['fdtget', '-t', 'x', str(bridge_blob), CPSW, 'pinctrl-0'], text=True).split()[0]
+    fault(bridge_blob, work, 'duplicated pin group', f'{CPSW}: pinctrl-0 does not name both RGMII groups',
+          '-t', 'x', [CPSW, 'pinctrl-0', pin, pin])
+    (ti / 'Makefile').write_text('# no registration anchor\n')
+    status, stderr, _ = steps(work, '1', work / 'kernel-on', bridge_blob, ['bridge_dts'])
+    check(status != 0 and 'registration anchor' in stderr, 'missing SK registration fails the apply phase')
     fault(bridge_blob, work, 'the RGMII1 PHY disabled', 'the PHY at MDIO address 0 is not enabled',
           '-t', 's', [PHY0, 'status', 'disabled'])
     fault(bridge_blob, work, 'EEE allowed on the RGMII1 PHY', link.format(0), '-d', [PHY0, 'eee-broken-1000t'])
@@ -216,7 +230,7 @@ def main():
     fault(bridge_blob, work, 'no boot training on the RGMII1 PHY', 'the PHY at MDIO address 0 lacks kebag-logic,boot-training',
           '-d', [PHY0, 'kebag-logic,boot-training'])
     fault(bridge_blob, work, 'no switch mode', f'{CPSW} lacks kebag-logic,switch-mode', '-d', [CPSW, 'kebag-logic,switch-mode'])
-    fault(bridge_blob, work, "one port's pins only", f'{CPSW}: pinctrl-0 does not name two pin groups',
+    fault(bridge_blob, work, "one port's pins only", f'{CPSW}: pinctrl-0 does not name both RGMII groups',
           '-t', 'x', [CPSW, 'pinctrl-0', '1'])
     fault(bridge_blob, work, 'the eFuse address on both ports', 'CPSW port 1 names the eFuse address too',
           '-t', 'x', [PORT1, 'ti,syscon-efuse', '1', '0'])

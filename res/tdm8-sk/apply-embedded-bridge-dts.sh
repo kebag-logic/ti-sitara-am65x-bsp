@@ -24,16 +24,14 @@ BASE=$(sh "$HERE/../../tools/board-conf.sh" sk DTB_USB_NAME)
 	exit 1
 }
 
-cp "$HERE/$NAME.dts" "$TI/$NAME.dts"
-
-if grep -q "^dtb-\$(CONFIG_ARCH_K3) += $NAME.dtb$" "$TI/Makefile"; then
-	echo "Makefile: $NAME.dtb already registered"
-else
-	awk -v line="dtb-\$(CONFIG_ARCH_K3) += $NAME.dtb" '
-	{ print }
-	/^dtb-\$\(CONFIG_ARCH_K3\) \+= k3-am625-sk\.dtb$/ { print line }
-	' "$TI/Makefile" > "$TI/Makefile.bridge" && mv "$TI/Makefile.bridge" "$TI/Makefile"
-	echo "Makefile: added $NAME.dtb"
+registration="dtb-\$(CONFIG_ARCH_K3) += $NAME.dtb"
+if ! grep -Fxq "$registration" "$TI/Makefile"; then
+	anchor='dtb-$(CONFIG_ARCH_K3) += k3-am625-sk.dtb'
+	grep -Fxq "$anchor" "$TI/Makefile" || { echo "missing SK DTB registration anchor" >&2; exit 1; }
+	awk -v anchor="$anchor" -v line="$registration" '{ print } $0 == anchor { print line }' \
+		"$TI/Makefile" > "$TI/Makefile.bridge"
+	mv "$TI/Makefile.bridge" "$TI/Makefile"
 fi
-
+[ "$(grep -Fxc "$registration" "$TI/Makefile")" = 1 ] || { echo "invalid bridge DTB registration" >&2; exit 1; }
+cp "$HERE/$NAME.dts" "$TI/$NAME.dts"
 echo "embedded bridge device tree applied to $KSRC"

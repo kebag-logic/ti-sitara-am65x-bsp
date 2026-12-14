@@ -11,11 +11,16 @@ fail() { echo "embedded bridge DTB policy: $dtb: $*" >&2; exit 1; }
 command -v fdtget >/dev/null || fail 'fdtget required (device-tree-compiler / host-dtc)'
 # A node without a status property is enabled.
 enabled() {
+	fdtget -p "$dtb" "$1" >/dev/null 2>&1 || return 1
 	status=$(fdtget -t s "$dtb" "$1" status 2>/dev/null) || status=okay
 	[ "$status" = okay ]
 }
 for port in 1 2; do
 	enabled "$cpsw/ethernet-ports/port@$port" || fail "CPSW port $port is not enabled"
+	phy="$cpsw/mdio@f00/ethernet-phy@$((port - 1))"
+	expected=$(fdtget -t x "$dtb" "$phy" phandle) || fail "$phy lacks a phandle"
+	handle=$(fdtget -t x "$dtb" "$cpsw/ethernet-ports/port@$port" phy-handle) || fail "port $port lacks phy-handle"
+	[ "$handle" = "$expected" ] || fail "port $port has the wrong PHY"
 done
 # The PHY ID, no EEE, the strict DMA layout and the disabled security
 # accelerator: the end-station tree's policy, once for each port's PHY.
@@ -29,8 +34,12 @@ done
 # Boolean properties have zero length; successful lookup is the test.
 fdtget "$dtb" "$cpsw" kebag-logic,switch-mode >/dev/null 2>&1 || fail "$cpsw lacks kebag-logic,switch-mode"
 # Both ports' pins: two pin groups, RGMII1's and RGMII2's.
-[ "$(fdtget -t x "$dtb" "$cpsw" pinctrl-0 2>/dev/null | wc -w)" = 2 ] ||
-	fail "$cpsw: pinctrl-0 does not name two pin groups"
+pins=/bus@f0000/pinctrl@f4000
+first=$(fdtget -t x "$dtb" "$pins/main-rgmii1-default-pins" phandle) || fail "missing RGMII1 pins"
+second=$(fdtget -t x "$dtb" "$pins/main-rgmii2-default-pins" phandle) || fail "missing RGMII2 pins"
+groups=$(fdtget -t x "$dtb" "$cpsw" pinctrl-0) || fail "missing pinctrl-0"
+[ "$first" != "$second" ] && { [ "$groups" = "$first $second" ] || [ "$groups" = "$second $first" ]; } ||
+	fail "$cpsw: pinctrl-0 does not name both RGMII groups"
 # One eFuse address, on port 2: the end station's identity.
 fdtget "$dtb" "$cpsw/ethernet-ports/port@2" ti,syscon-efuse >/dev/null 2>&1 ||
 	fail "CPSW port 2 lacks the eFuse address"
