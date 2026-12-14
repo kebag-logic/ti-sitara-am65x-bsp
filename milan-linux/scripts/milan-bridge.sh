@@ -16,7 +16,7 @@
 #                 AVB_PLAYOUT_CPU, SCHED_FIFO near AVB_MEDIAD_PRIO; with
 #                 AVB_JACK_PCM, a headphone jack's playout too (the
 #                 SK-AM62B-P1's codec, docs/integrator/bring-up-sk-am62b.md),
-#                 after AVB_JACK_SETUP has set its mixer once; the USB
+#                 after AVB_JACK_SETUP has set a mixer it finds; the USB
 #                 loopback's channels after them (TDM8_LOOPBACK_CHANNELS)
 #
 # AVB_SRP_DOMAIN=none runs milan-ctrld with -n, for a direct link to a peer
@@ -99,8 +99,8 @@ CGROUP_HELPER=${AVB_CGROUP_HELPER:-}
 
 # The SK-AM62B-P1's headphone jack (milan-mediad -j): its playback PCM, empty
 # for none, as on the PocketBeagle 2; the frames its playout keeps queued in the
-# codec; and what sets the codec's mixer once before milan-mediad opens it
-# (nothing touches the mixer at run time)
+# codec; and what sets the codec's mixer before milan-mediad opens it, if its
+# card is there (at boot it registers later, and the board's udev rule sets it)
 JACK_PCM=${AVB_JACK_PCM:-}
 JACK_QUEUE=${AVB_JACK_QUEUE_NS:-4000000}
 JACK_SETUP=${AVB_JACK_SETUP:-}
