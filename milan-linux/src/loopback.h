@@ -15,8 +15,10 @@
 // level, delay_frames and the playout's post_ns. No sample is converted.
 //
 // The playout runs while the host sends (playout_want), whether or not an
-// input listens; LOOPBACK_IDLE_SLOTS without a frame and the loopback lets it
-// go. A slot with no frames, or one the playout has already taken, is silence.
+// input listens; once the host's last frame has come out (delay_frames after
+// it), and LOOPBACK_IDLE_SLOTS at least without a frame, the loopback lets it
+// go. A slot with no frames, or one the playout has already taken, is silence,
+// on channels 33 and 34 and on the tap alike.
 //
 // The same frames are a source for the talker's streams: the AEM's clusters
 // "Loopback 01" and "Loopback 02", past the last STREAM_PORT_OUTPUT's run,
@@ -40,9 +42,9 @@
 // old timeline, and the tap gives silence until the new frames come out of
 // it, never a stale frame.
 //
-// One difference remains, at a start: the playout needs a few slots to place
-// itself on the media clock, and the frames the host sends meanwhile are not
-// played to it (playout_write gives -1); the tap carries them.
+// At a start, the playout needs a few slots to place itself on the media
+// clock, and the frames the host sends meanwhile are not played to it
+// (playout_write gives -1): the tap gives silence for them too.
 
 #ifndef MILAN_LOOPBACK_H
 #define MILAN_LOOPBACK_H
@@ -55,6 +57,7 @@
 #include "talker.h"
 
 #define LOOPBACK_IDLE_SLOTS 80u         // 10 ms of slots
+#define LOOPBACK_IDLE_FRAMES (LOOPBACK_IDLE_SLOTS * 6) // the slots' 6 frames (MEDIA_CLOCK_SLOT_FRAMES)
 // The AEM's "Loopback 01" and "Loopback 02" (config/*.yaml), the last two
 // clusters of the last STREAM_PORT_OUTPUT on every model: the tap carries the
 // loopback's first channels, up to this many; a cluster past -u stays silent
@@ -73,7 +76,7 @@ struct loopback {
 	unsigned channels;
 	unsigned first;
 	int64_t delay_frames;
-	unsigned idle;
+	int64_t idle_frames;            // since the host's last frame
 	atomic_bool active;
 	atomic_ullong frames;
 	atomic_ullong late;

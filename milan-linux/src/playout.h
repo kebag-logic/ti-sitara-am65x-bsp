@@ -163,6 +163,10 @@ void playout_drained(struct playout *p, int64_t t);
 // while the writer is not placed.
 long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsigned stride, const int32_t *samples,
 		   unsigned frames);
+// The same, and *from the first frame written: the frames written are
+// *from .. *from + the count - 1, one run (none: *from is past the last).
+long playout_write_span(struct playout *p, int64_t f, unsigned off, unsigned n, unsigned stride,
+			const int32_t *samples, unsigned frames, int64_t *from);
 // One stream channel played into one of the ring's channels: a row of an
 // input's dynamic map. A stream channel may have several (Milan v1.2 5.3.10.1).
 struct playout_route {
