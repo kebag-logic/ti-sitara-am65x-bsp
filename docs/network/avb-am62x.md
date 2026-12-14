@@ -25,7 +25,7 @@ Artifacts: `out_myir/r5/tiboot3-am62x-gp-myc-am62x.bin`,
 
 ## 2. Kernel (mainline, reuse the board config)
 
-The proven path is **`./build-am62-kernel.sh all`** — clone mainline **v7.1**, **reuse the board's own `/proc/config.gz`**, `olddefconfig`, cross-build `Image.gz`+modules, and deploy via `extlinux` with the original kernel kept as a serial-selectable fallback.
+The proven path is **`./build-am62-kernel.sh all`** — clone mainline **v7.3**, **reuse the board's own `/proc/config.gz`**, `olddefconfig`, cross-build `Image.gz`+modules, and deploy via `extlinux` with the original kernel kept as a serial-selectable fallback.
 
 Full step-by-step + caveats in [Kernel installation](../build/install-kernel.md). The board currently runs a rebuilt **`7.1.0 PREEMPT`**.
 

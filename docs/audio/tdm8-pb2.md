@@ -360,7 +360,7 @@ Then `sdimage` as usual.
 
 Like the SK trees, these need no injector; the MYIR tree does.
 
-The pinned `v7.1` mainline tree carries `k3-am62-pocketbeagle2.dts`. `apply-tdm8-pb2-dts.sh` refuses to run without it.
+The pinned `v7.3` mainline tree carries `k3-am62-pocketbeagle2.dts`. `apply-tdm8-pb2-dts.sh` refuses to run without it.
 
 The TDM8 trees include that file, and `dtc` builds them normally.
 
@@ -392,11 +392,11 @@ The two kernels do *not* collide once built — `-tdm8` vs `-tdm8-pb2-rt` keeps 
 ## 4. Build and deploy to a live board
 
 ```sh
-# one shot: clone v7.1, add the shim + device trees, config, build, deploy
+# one shot: clone v7.3, add the shim + device trees, config, build, deploy
 BOARD=TARGET ./build-tdm8-uac2-pb2.sh all
 
 # or step by step
-./build-tdm8-uac2-pb2.sh fetch    # clone linux v7.1 (shared with the other boards)
+./build-tdm8-uac2-pb2.sh fetch    # clone linux v7.3 (shared with the other boards)
 ./build-tdm8-uac2-pb2.sh shim     # kl-tdm8-dummy.c -> sound/soc/codecs, and
                                   # res/tdm8/patches/*.patch -> the kernel tree
 ./build-tdm8-uac2-pb2.sh dts      # both trees -> arch/arm64/boot/dts/ti + Makefile
@@ -728,7 +728,7 @@ All three TDM8 boards share `./linux` and each rewrites `linux/.config` in its `
 
 Run one board through to the end before starting another.
 
-*Needs:* the aarch64 toolchain, `dtc`, `bc`, `python3`; a network for the first `fetch`. A live board on `BOARD=` is optional: `config` pulls its `/proc/config.gz` when it can and falls back to `arm64 defconfig`. *Produces:* `linux/arch/arm64/boot/Image.gz`, `res/tdm8-pb2/*.dtb`, `res/spare-sd-pb2/boot/{Image-7.1.0-tdm8-pb2-rt.gz,ti/*.dtb,extlinux/extlinux.conf}`, `.kstage-tdm8-pb2/lib/modules/7.1.0-tdm8-pb2-rt/`.
+*Needs:* the aarch64 toolchain, `dtc`, `bc`, `python3`; a network for the first `fetch`. A live board on `BOARD=` is optional: `config` pulls its `/proc/config.gz` when it can and falls back to `arm64 defconfig`. *Produces:* `linux/arch/arm64/boot/Image.gz`, `res/tdm8-pb2/*.dtb`, `res/spare-sd-pb2/boot/{Image-7.3.0-tdm8-pb2-rt.gz,ti/*.dtb,extlinux/extlinux.conf}`, `.kstage-tdm8-pb2/lib/modules/7.3.0-tdm8-pb2-rt/`.
 
 *Success:* exit 0; the run prints `patch: applied ...` or `patch: ... already applied` for each patch, then `staged into res/spare-sd-pb2/boot:`. The `build` phase also `ls -l`s the codec module, so a missing `snd-soc-kl-tdm8-dummy.ko` fails the step rather than passing quietly.
 
@@ -780,7 +780,7 @@ UBOUT=u-boot-pb/out_bp2 \
 R5=u-boot-pb/out_bp2/r5/tiboot3-am62x-hs-fs-evm.bin \
 TISPL=u-boot-pb/out_bp2/a53/tispl.bin \
 UB=u-boot-pb/out_bp2/a53/u-boot.img \
-KIMG_NAME=Image-7.1.0-tdm8-pb2-rt.gz \
+KIMG_NAME=Image-7.3.0-tdm8-pb2-rt.gz \
 ROOTTAR=../buildroot-pb2/images/rootfs.tar.gz \
   ./build-spare-sd.sh res/spare-sd-pb2/pocketbeagle2-tdm8.img
 ```
@@ -813,7 +813,7 @@ Then boot the card, pick the `tdm8` label (it is the default), and on the
 board:
 
 ```sh
-uname -r                                   # 7.1.0-tdm8-pb2
+uname -r                                   # 7.3.0-tdm8-pb2
 cat /proc/asound/cards                     # 0 TDM8, 1 UAC2Gadget
 
 arecord -D hw:0,0 -c8 -f S32_LE -r48000 -d3 /tmp/c.wav
@@ -876,8 +876,8 @@ dtc -q -I dtb -O dts res/tdm8-pb2/k3-am62-pocketbeagle2-tdm8.dtb |
   sed -n '/audio-controller@2b00000 {/,/^\t\t};/p'
 # -> status = "okay"; tdm-slots = <0x08>; serial-dir = <0x01 0x02 0x00 0x00 ...>
 
-strings linux/arch/arm64/boot/Image | grep -m1 'Linux version'   # 7.1.0-tdm8-pb2
-ls .kstage-tdm8-pb2/lib/modules/                                 # 7.1.0-tdm8-pb2
+strings linux/arch/arm64/boot/Image | grep -m1 'Linux version'   # 7.3.0-tdm8-pb2
+ls .kstage-tdm8-pb2/lib/modules/                                 # 7.3.0-tdm8-pb2
 
 sudo dd if=$IMG of=/dev/sdX bs=4M conv=fsync status=progress
 ```
@@ -899,7 +899,7 @@ Console is the 3-pin JST-SH port, `ttyS2`, 115200 8N1.
 On the board:
 
 ```sh
-uname -r                                   # 7.1.0-tdm8-pb2
+uname -r                                   # 7.3.0-tdm8-pb2
 cat /proc/device-tree/model                # ... + Kebag-Logic TDM8 8x8 (McASP0 on P1/P2)
 
 # start the FPGA clocking BCLK/FSYNC FIRST - McASP is the slave and will not

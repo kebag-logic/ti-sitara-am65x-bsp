@@ -144,7 +144,7 @@ installs and registers all three. The delta, and why:
 
   `am65-cpsw-nuss` turns on the AM62x MAC's fixed internal TX delay and hands the PHY `rgmii-rxid`, so the DP83867 adds only the RX delay.
 
-  `rgmii-rxid` in the DT (the handover's other suggestion) makes v7.1 warn that RGMII without a MAC TX delay is unsupported, which is why the SK trees use `rgmii-id` too.
+  `rgmii-rxid` in the DT (the handover's other suggestion) makes v7.3 warn that RGMII without a MAC TX delay is unsupported, which is why the SK trees use `rgmii-id` too.
 * **`ti,rx-internal-delay = 1.75 ns`**, the handover's starting value. Rev B routes RX_CLK 14.1 mm (~95 ps) longer than RD0..3, so the receiver sees about 1.85 ns.
 
   TX_CLK is 15.4 mm (~103 ps) long, on top of the MAC's fixed delay.

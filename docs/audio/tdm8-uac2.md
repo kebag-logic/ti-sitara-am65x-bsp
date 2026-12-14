@@ -262,14 +262,14 @@ two new root nodes.
 
 The board's running config already has `SND_SOC_DAVINCI_MCASP`, `SND_SIMPLE_CARD`, `USB_DWC3_AM62`, `USB_F_UAC2`, `USB_U_AUDIO`, `USB_CONFIGFS_F_UAC2` and `USB_CONFIGFS_ECM` as modules. The only genuinely new symbol is `CONFIG_SND_SOC_KL_TDM8_DUMMY`.
 
-The fragment also pins `CONFIG_LOCALVERSION="-tdm8"` and turns `LOCALVERSION_AUTO` off so `uname -r` reads `7.1.0-tdm8` and this kernel's `/lib/modules` never collides with the `7.1.0-dirty` tree already on the board.
+The fragment also pins `CONFIG_LOCALVERSION="-tdm8"` and turns `LOCALVERSION_AUTO` off so `uname -r` reads `7.3.0-tdm8` and this kernel's `/lib/modules` never collides with the `7.1.0-dirty` tree already on the board.
 
 ---
 
 ## 4. Build and deploy to a live board
 
 ```sh
-# one shot: clone v7.1, add the shim, config, build the DTB, build, deploy
+# one shot: clone v7.3, add the shim, config, build the DTB, build, deploy
 ./build-tdm8-uac2.sh all
 
 # or step by step
@@ -281,7 +281,7 @@ The fragment also pins `CONFIG_LOCALVERSION="-tdm8"` and turns `LOCALVERSION_AUT
 ./build-tdm8-uac2.sh deploy    # scp + a new extlinux label, originals kept
 ```
 
-Env: `KVER` (default `v7.1`), `BOARD` (ssh alias, default `board`), `JOBS`,
+Env: `KVER` (default `v7.3`), `BOARD` (ssh alias, default `board`), `JOBS`,
 `CROSS_COMPILE` (default `aarch64-linux-gnu-`), `BASE_DTB`.
 
 `BASE_DTB` defaults to `res/spare-sd/boot/ti/k3-am625x-myd-6254.dtb`, which is
@@ -302,7 +302,7 @@ BASE_DTB=/tmp/base.dtb ./build-tdm8-uac2.sh dtb
 working one:
 
 ```
-default tdm8      -> Image-7.1.0-tdm8.gz + /ti/k3-am625x-myd-6254-tdm8.dtb
+default tdm8      -> Image-7.3.0-tdm8.gz + /ti/k3-am625x-myd-6254-tdm8.dtb
 label   rebuilt   -> same kernel, original DTB (TDM8 off, everything else identical)
 label   linux     -> the original Image.gz + original DTB
 ```
@@ -340,7 +340,7 @@ make BR2_EXTERNAL=$(pwd)/../ti-sitara-am65x-bsp/br2-external myir_am62x_avb_defc
 make
 cd ../ti-sitara-am65x-bsp
 ROOTTAR=../buildroot/output/images/rootfs.tar.gz \
-KIMG_NAME=Image-7.1.0-tdm8.gz \
+KIMG_NAME=Image-7.3.0-tdm8.gz \
   ./build-spare-sd.sh res/spare-sd/spare-am62x-tdm8.img            # 5. the card image
 sudo dd if=res/spare-sd/spare-am62x-tdm8.img of=/dev/sdX \
      bs=4M conv=fsync status=progress                              # 6. flash
@@ -382,7 +382,7 @@ Two steps incorporate earlier outputs. Running them out of order can produce an 
 
 | If you… | You get |
 |---|---|
-| run **4 before 2** | a rootfs with no `/lib/modules/7.1.0-tdm8` → the McASP and codec modules never load → **no `TDM8` ALSA card** |
+| run **4 before 2** | a rootfs with no `/lib/modules/7.3.0-tdm8` → the McASP and codec modules never load → **no `TDM8` ALSA card** |
 | run **4 before 3** | `TDM8_ENABLE=no` baked in → nothing starts at boot (recoverable: edit `/etc/tdm8/tdm8.env` on the board) |
 | run **5 before 4** | the image ships whatever old rootfs was lying around — this is the easy one to hit, because `build-spare-sd.sh` defaults to `res/spare-sd/rootfs.tar.gz`, a **stale board snapshot**, not the Buildroot output |
 | run **5 before 1** | the script stops: missing `tiboot3-am62x-gp-myc-am62x.bin` |
@@ -430,7 +430,7 @@ A re-clone or a kernel bump costs nothing, and a patch that no longer applies st
 | kernel, compressed | `linux/arch/arm64/boot/Image.gz` | step 5 (a) |
 | kernel, raw | `linux/arch/arm64/boot/Image` | step 5 (b), (c) |
 | device tree | `res/tdm8/k3-am625x-myd-6254-tdm8.dtb` | step 5 |
-| **modules `7.1.0-tdm8`** | `.kstage-tdm8/lib/modules/` | **step 4** |
+| **modules `7.3.0-tdm8`** | `.kstage-tdm8/lib/modules/` | **step 4** |
 | staged boot partition | `res/spare-sd/boot/` | step 5 (a) |
 
 `stage` is non-destructive: kernels, DTBs and extlinux labels already in `res/spare-sd/boot/` are kept as fallback entries, and re-running replaces our own `tdm8`/`notdm8` labels rather than stacking duplicates.
@@ -472,7 +472,7 @@ During image assembly `post-build.sh` then:
 * copies **`$KL_MODDIR`** — default `<bsp>/.kstage-tdm8/lib/modules` — into
   `lib/modules/<release>/`, dropping the dangling `build`/`source` symlinks.
 
-So the rootfs already carries the `7.1.0-tdm8` modules; nothing is `scp`'d after
+So the rootfs already carries the `7.3.0-tdm8` modules; nothing is `scp`'d after
 flashing. Override with `KL_MODDIR=/path/to/lib/modules`, or `KL_MODDIR=none` to
 skip module installation entirely.
 
@@ -502,7 +502,7 @@ On a rolling distro a kernel upgrade without a reboot removes `/lib/modules/$(un
 
 ```sh
 ROOTTAR=../buildroot/output/images/rootfs.tar.gz \
-KIMG_NAME=Image-7.1.0-tdm8.gz \
+KIMG_NAME=Image-7.3.0-tdm8.gz \
   ./build-spare-sd.sh res/spare-sd/spare-am62x-tdm8.img
 ```
 
@@ -563,8 +563,8 @@ dtc -q -I dtb -O dts res/spare-sd/boot/ti/k3-am625x-myd-6254-tdm8.dtb |
 # -> status = "okay"; tdm-slots = <0x08>; serial-dir = <0x01 0x00 0x02 0x00 ...>
 
 # kernel release matches the module directory name
-strings linux/arch/arm64/boot/Image | grep -m1 'Linux version'   # 7.1.0-tdm8
-ls .kstage-tdm8/lib/modules/                                     # 7.1.0-tdm8
+strings linux/arch/arm64/boot/Image | grep -m1 'Linux version'   # 7.3.0-tdm8
+ls .kstage-tdm8/lib/modules/                                     # 7.3.0-tdm8
 ```
 
 Flash:
@@ -579,7 +579,7 @@ sudo dd if=$IMG of=/dev/sdX bs=4M conv=fsync status=progress
 
 ```sh
 ssh TARGET
-uname -r                                   # 7.1.0-tdm8
+uname -r                                   # 7.3.0-tdm8
 sed -i 's/^TDM8_ENABLE=no/TDM8_ENABLE=yes/' /etc/tdm8/tdm8.env
 
 # start the FPGA clocking BCLK/FSYNC first - McASP is the slave and will not
@@ -690,7 +690,7 @@ The "MYIR value" column is the value in that tracked file. A script fallback is 
 
 | Symptom | Cause |
 |---|---|
-| No `TDM8` card in `/proc/asound/cards` | `snd-soc-kl-tdm8-dummy` or `snd-soc-simple-card` not loaded, or the `tdm8` extlinux label was not selected (check `uname -r` = `7.1.0-tdm8` and that `/ti/k3-am625x-myd-6254-tdm8.dtb` is the booted `fdt`) |
+| No `TDM8` card in `/proc/asound/cards` | `snd-soc-kl-tdm8-dummy` or `snd-soc-simple-card` not loaded, or the `tdm8` extlinux label was not selected (check `uname -r` = `7.3.0-tdm8` and that `/ti/k3-am625x-myd-6254-tdm8.dtb` is the booted `fdt`) |
 | `TDM8` card exists, every open blocks | FPGA is not driving BCLK/FSYNC. McASP is the slave; it cannot self-start. Also check JP2 is open |
 | Channels rotated by one slot | `dsp_a` vs `dsp_b` mismatch with the FPGA framing |
 | Capture is all zeros | FSYNC polarity → `simple-audio-card,frame-inversion`; or AXR2 not landing on J11-17 |
