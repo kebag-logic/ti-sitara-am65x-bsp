@@ -90,9 +90,9 @@ journal-*.bin)
 esac
 # A provisioned board's journal has a fixed name, journal-soc-<id>.bin
 # (bridge-provision.sh), kept in local.env across updates. Each model takes
-# its own file beside it, journal-soc-<id>-<model>.bin: milan-ctrld carries
-# the fixed name's saved state into it at the first boot of a new model and
-# leaves the fixed name to the previous image, for a fallback (model_update.c).
+# its own file beside it, journal-soc-<id>-<model>.bin: a new model starts on
+# its defaults there, and never writes the fixed name, which stays the
+# previous image's for a fallback (model_update.c).
 case "${JOURNAL##*/}" in
 journal-soc-*-"${MODEL:-unknown}".bin) ;;
 journal-soc-*.bin) JOURNAL=${JOURNAL%.bin}-${MODEL:-unknown}.bin ;;
@@ -304,9 +304,6 @@ status() {
 		fi
 	done
 	milan-dp 2>/dev/null || true
-	# a boot that could not carry the previous model's settings runs on
-	# defaults and saves nothing (milan-ctrld): said here, not only in syslog
-	if [ -r "$JOURNAL.unsaved" ]; then echo "milan-ctrld: $(cat "$JOURNAL.unsaved")"; fi
 }
 
 case "${1:-status}" in

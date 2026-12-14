@@ -188,7 +188,8 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	$(O)/test_listener_rx
 	tests/run-netns.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-aecp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
-	tests/run-netns-import-fail.sh $(O)/milan-ctrld config/entity.conf
+# a new entity model beside the previous one's journal: defaults, saved, the old file untouched
+	tests/run-netns-model-change.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-entity-strings.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-srp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-srp-unbound.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
@@ -268,6 +269,7 @@ check-sk-jack:
 	JPPM=-150 tests/run-netns-jack-in.sh $(O)/sk
 	tests/run-netns-loopback-map.sh $(O)/sk sk
 	tests/run-netns-loopback-map.sh $(O)/sk sk-mic
+	tests/run-netns-model-change.sh $(O)/sk/milan-ctrld config/sk-am62b/entity.conf
 
 # the ALSA glue (alsa_port.h) on alsa-lib's null PCM, its xruns and suspends
 # injected; and no ALSA call outside it
@@ -447,12 +449,8 @@ $(O)/journal-removed/nvm_shape_gen.h: config/nvm_shape_gen.h
 $(O)/journal_driver_removed: tests/journal_driver.c src/model_update.c src/binding_log.c src/crc32.c $(NVM)/nvm_klj2.c src/model_update.h src/binding_log.h $(GEN) $(O)/journal-removed/nvm_shape_gen.h
 	$(CC) -I$(O)/journal-removed $(OWN_CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^) -lpthread
 
-# the 32-channel predecessors carried into each board's model (tests/journal_32.py)
 check-journal: $(O)/journal_driver $(O)/journal_driver_removed
 	python3 tests/journal_migration.py $(O)/journal_driver $(O)/journal_driver_removed
-	python3 tests/journal_32.py $(O)/journal_driver config
-	$(MAKE) CFG=config/sk-am62b O=$(O)/sk $(O)/sk/journal_driver
-	python3 tests/journal_32.py $(O)/sk/journal_driver config/sk-am62b
 	python3 tests/journal_init.py
 
 .PHONY: check-journal

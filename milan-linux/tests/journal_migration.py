@@ -190,15 +190,32 @@ class Migration(unittest.TestCase):
         self.seed(); Path(str(self.new)+".bindings").write_bytes(b"acknowledged")
         self.assertNotEqual(self.run_import().returncode,0)
         self.assertFalse(self.new.exists())
-    def test_unknown_predecessor_never_silently_creates_blank_state(self):
+    def other_model(self):
+        # a journal of a model with no frozen schema here (the previous 32-channel model's)
         data=bytearray(container()); unknown=0x1bc5bbee031380
         struct.pack_into("<Q",data,28,unknown)
         n=struct.unpack_from("<I",data,16)[0]
         struct.pack_into("<I",data,n-4,zlib.crc32(data[:n-4]))
-        (self.d/f"journal-{unknown:X}.bin").write_bytes(data+b"\xff"*SLOT)
-        p=self.run_import(); self.assertNotEqual(p.returncode,0)
-        self.assertIn("requires a registered source schema",p.stdout+p.stderr)
+        path=self.d/f"journal-{unknown:X}.bin"; blob=bytes(data)+b"\xff"*SLOT
+        path.write_bytes(blob)
+        return path,blob
+    def test_other_model_left_as_it_is_on_defaults(self):
+        """another model's journal is not carried: the import publishes nothing (the store starts this
+        model on its defaults), names the file in a warning, and leaves it byte for byte"""
+        path,blob=self.other_model()
+        p=self.run_import(); self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+        self.assertIn(f"{path.name} is model",p.stdout+p.stderr)
+        self.assertIn("does not carry",p.stdout+p.stderr)
         self.assertFalse(self.new.exists())
+        self.assertEqual(path.read_bytes(),blob)
+    def test_other_model_newer_than_a_24_channel_one(self):
+        """a 24-channel journal beside another model's is older (it stays in place when carried): not carried"""
+        self.seed(); seeded=self.old.read_bytes()
+        path,blob=self.other_model()
+        p=self.run_import(); self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+        self.assertFalse(self.new.exists())
+        self.assertEqual(self.old.read_bytes(),seeded)
+        self.assertEqual(path.read_bytes(),blob)
     def test_existing_current_is_untouched(self):
         self.seed(); self.new.write_bytes(b"existing"); self.run_import()
         self.assertEqual(self.new.read_bytes(),b"existing")

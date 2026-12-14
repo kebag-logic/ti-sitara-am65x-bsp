@@ -92,15 +92,6 @@ for name in journal-soc-0a1b2c3d4e5f.bin "journal-soc-0a1b2c3d4e5f-$model.bin"; 
 done
 sed -i "/^AVB_JOURNAL=/s|=.*|=$TMP/journal.bin|" "$TMP/avb.env"
 
-# a boot that saves nothing (milan-ctrld's <journal>.unsaved) is shown by status
-status() { PATH=$TMP/bin:$PATH AVB_ENV=$TMP/avb.env "$RUNSH" "$HERE/../scripts/milan-bridge.sh" status 2>&1; }
-if status | grep -q 'not saved'; then echo "FAIL status: a warning without a .unsaved flag"; fail=1
-else echo "PASS status: no .unsaved flag, no warning"; fi
-echo "settings are not saved: migration to $TMP/journal.bin failed: Invalid argument" > "$TMP/journal.bin.unsaved"
-check "status: the .unsaved flag's reason" "milan-ctrld: settings are not saved: migration to $TMP/journal.bin failed" \
-	"$(status)"
-rm -f "$TMP/journal.bin.unsaved"
-
 # without a version file, or a serial, milan-ctrld keeps the generated image's
 : > "$TMP/log"
 sed -i '/^AVB_VERSION_FILE=/s|=.*|=/nonexistent|; /^TDM8_SERIAL=/d' "$TMP/avb.env"

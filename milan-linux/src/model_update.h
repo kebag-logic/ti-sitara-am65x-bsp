@@ -9,10 +9,8 @@
 #include "aecp_nvm.h"
 
 // A predecessor layout must be retained: erased records have no ID or length.
-// model_update.c freezes each predecessor's layout and name keys (its
-// predecessors[]: the 24-channel trio from ...383, and the 32-channel models of
-// 3.96.29 to 4.0.2-rc12) independently of the current generated shape. A new
-// shape adds the one it replaces there, with its frozen schema.
+// model_update.c freezes ...383's layout and name keys independently of the
+// current generated shape. Add an explicit predecessor schema for a new shape.
 #define MODEL_UPDATE_FROM UINT64_C(0x001BC5BBEE031383)
 
 struct model_update_target {
