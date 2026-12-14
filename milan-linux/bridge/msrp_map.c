@@ -3,6 +3,11 @@
 //
 // msrp_map.c - see msrp_map.h.
 //
+// Known gaps (milestone 12, MSRP MAP stream state, round 2)
+// The skeleton is not admission-safe. StreamID reuse, destination ownership
+// under contention and active latency guarantees are incomplete. Keep it
+// disabled in release builds until milestone 12 in the bridge design closes.
+//
 // The map records what lwSRP indicated (the registrations) and what it asked
 // lwSRP to declare. propagate() derives every declaration from the
 // registrations and applies the difference, so the outcome does not depend on

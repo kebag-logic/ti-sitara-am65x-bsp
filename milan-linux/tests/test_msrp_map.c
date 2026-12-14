@@ -284,6 +284,7 @@ struct state {
 	uint8_t type;
 	const struct msrp_stream_id *id;
 	bool found;
+	uint8_t failure;
 	enum mrp_appl_state appl;
 	enum mrp_reg_state reg;
 };
@@ -295,6 +296,8 @@ static void visit(void *ctx, const struct mrp_attr_status *st)
 		want->found = true;
 		want->appl = st->appl;
 		want->reg = st->reg;
+		if (st->attr_type == MSRP_ATTR_TYPE_TALKER_FAILED)
+			want->failure = ((const struct msrp_talker_failed *)st->attr_val)->failure_info[8];
 	}
 }
 
@@ -309,6 +312,15 @@ static bool declaring(const struct state *s)
 {
 	return s->found && (s->appl == MRP_APPL_STATE_QA || s->appl == MRP_APPL_STATE_AA || s->appl == MRP_APPL_STATE_QP ||
 	                    s->appl == MRP_APPL_STATE_AP);
+}
+
+// Read the bridge Applicant directly for a decision made between wire PDUs.
+static bool declares_code(int port, const struct msrp_talker_adv *t, uint8_t code)
+{
+	uint8_t type = code ? MSRP_ATTR_TYPE_TALKER_FAILED : MSRP_ATTR_TYPE_TALKER_ADV;
+	struct state s = state_of(port, type, &t->stream_id);
+	return s.found && s.failure == code && (declaring(&s) || s.appl == MRP_APPL_STATE_VP ||
+	       s.appl == MRP_APPL_STATE_VN || s.appl == MRP_APPL_STATE_AN);
 }
 
 // ---- the tables ----------------------------------------------------------------
@@ -503,12 +515,16 @@ static void reuse_deadline(unsigned gap, bool refresh)
 	}
 	t.max_frame_size++;
 	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
-	run(80);
-	if (refresh || gap < 2 * MRP_LEAVEALL_TIME_CS)
-		check(refresh ? "refresh cancels withdrawal" : "one tick too early for reuse",
-		      talker_is(EXT2, &t, FAILED) && failure_is(EXT2, &t, BRIDGE_ID, 16), view(&t));
-	else
-		check("reuse at and after the withdrawal deadline", talker_is(EXT2, &t, ADVERTISE), view(&t));
+	if (!refresh && gap < 2 * MRP_LEAVEALL_TIME_CS) {
+		check("one tick too early for reuse", declares_code(EXT2, &t, 16), view(&t));
+	} else {
+		run(80);
+		if (refresh)
+			check("refresh cancels withdrawal", talker_is(EXT2, &t, FAILED) &&
+			      failure_is(EXT2, &t, BRIDGE_ID, 16), view(&t));
+		else
+			check("reuse at and after the withdrawal deadline", talker_is(EXT2, &t, ADVERTISE), view(&t));
+	}
 	close_fixture();
 }
 
@@ -519,13 +535,11 @@ static void active_refresh(void)
 	assert(msrp_declare_listener(nb[EXT2].app, 0, &t.stream_id, READY) == 0);
 	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
 	run(80);
-	for (unsigned i = 0; i < 2; i++) {
-		t.accumulated_latency = i ? 5 : 5000;
-		indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
-		run(80);
-		check("changed latency propagates while forwarding", talker_is(EXT2, &t, ADVERTISE) &&
-		      at(EXT1, &t)->listener == READY && hook_entry[EXT2] == MSRP_MAP_FORWARDING, view(&t));
-	}
+	t.accumulated_latency = 5;
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+	run(80);
+	check("lower latency propagates while forwarding", talker_is(EXT2, &t, ADVERTISE) &&
+	      at(EXT1, &t)->listener == READY && hook_entry[EXT2] == MSRP_MAP_FORWARDING, view(&t));
 	struct msrp_talker_adv reserved = t;
 	reserved.priority_and_rank |= 15;
 	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &reserved, MRP_ATTR_EVENT_JOININ);
@@ -534,13 +548,6 @@ static void active_refresh(void)
 	      hook_entry[EXT2] == MSRP_MAP_FORWARDING, view(&t));
 	struct msrp_talker_adv other = t;
 	other.stream_id.bytes[7]++;
-	other.vlan_id++;
-	indicate(INTERNAL, MSRP_ATTR_TYPE_TALKER_ADV, &other, MRP_ATTR_EVENT_NEW);
-	run(80);
-	check("different VIDs may use the same DA", talker_is(EXT2, &other, ADVERTISE) &&
-	      talker_is(EXT2, &t, ADVERTISE), view(&t));
-	other.stream_id.bytes[7]++;
-	other.vlan_id = t.vlan_id;
 	other.priority_and_rank = 2 << 5;
 	indicate(INTERNAL, MSRP_ATTR_TYPE_TALKER_ADV, &other, MRP_ATTR_EVENT_NEW);
 	run(80);
@@ -902,9 +909,143 @@ static void stream_capacity(void)
 	close_fixture();
 }
 
-int main(void)
+// Compare the outgoing Applicant at the exact tick, before its next wire PDU.
+static void reuse_after_leaveall(unsigned gap)
+{
+	core_fixture();
+	struct msrp_talker_adv t = stream(1, 3, 10);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_NEW);
+	run(80);
+	// Talker Advertise message containing a LeaveAll vector with zero values.
+	uint8_t leaveall[36] = { 0, MSRP_ATTR_TYPE_TALKER_ADV, 25, 0, 29, 0x20, 0 };
+	assert(msrp_map_rx(map, EXT1, leaveall, sizeof leaveall) == 0);
+	run(30);
+	assert(state_of(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t.stream_id).reg == MRP_REG_STATE_LV);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_LV);
+	run(gap);
+	t.max_frame_size++;
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+	check("reuse is timed from the explicit Leave received in LV",
+	      declares_code(EXT2, &t, gap < 2 * MRP_LEAVEALL_TIME_CS ? 16 : 0), view(&t));
+	close_fixture();
+}
+
+static void early_reuse(unsigned early)
+{
+	core_fixture();
+	struct msrp_talker_adv t = stream(1, 3, 10);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_NEW);
+	run(80);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_LV);
+	run(2 * MRP_LEAVEALL_TIME_CS - early);
+	t.max_frame_size++;
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_NEW);
+	run(early - 1);
+	check("early changed declaration is Failed before the deadline",
+	      declares_code(EXT2, &t, 16) && declares_code(INTERNAL, &t, 16), view(&t));
+	run(1);
+	check("registered changed value becomes Advertise at the deadline",
+	      declares_code(EXT2, &t, 0) && declares_code(INTERNAL, &t, 0), view(&t));
+	run(40 - early);
+	for (unsigned elapsed = 40; elapsed <= 6000; elapsed += 40) {
+		indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+		run(40);
+	}
+	check("both peers receive the changed value while the Talker keeps refreshing",
+	      talker_is(EXT2, &t, ADVERTISE) && talker_is(INTERNAL, &t, ADVERTISE), view(&t));
+	close_fixture();
+}
+
+static void cross_vlan_claim(void)
+{
+	core_fixture();
+	struct msrp_talker_adv incumbent = stream(1, 3, 10), other = incumbent;
+	other.stream_id.bytes[5]++;
+	other.vlan_id++;
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &incumbent, MRP_ATTR_EVENT_NEW);
+	run(80);
+	indicate(INTERNAL, MSRP_ATTR_TYPE_TALKER_ADV, &other, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("one Talker owns the destination across VIDs",
+	      talker_is(EXT2, &incumbent, ADVERTISE) && talker_is(EXT2, &other, FAILED) &&
+	      failure_is(EXT2, &other, BRIDGE_ID, 5), view(&other));
+	close_fixture();
+}
+
+static void waiting_claims(int incumbent_port)
+{
+	core_fixture();
+	for (unsigned n = 0; n < MSRP_MAP_MAX_STREAMS; n++) {
+		struct msrp_talker_adv occupied = stream(10 + n, 3, 10);
+		indicate(INTERNAL, MSRP_ATTR_TYPE_TALKER_ADV, &occupied, MRP_ATTR_EVENT_NEW);
+	}
+	struct msrp_talker_adv incumbent = stream(1, 3, 10), first = stream(2, 3, 10);
+	memcpy(first.dest_mac, incumbent.dest_mac, sizeof first.dest_mac);
+	assert(msrp_declare_listener(nb[EXT2].app, 0, &incumbent.stream_id, READY) == 0);
+	run(60);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &first, MRP_ATTR_EVENT_NEW);
+	indicate(incumbent_port, MSRP_ATTR_TYPE_TALKER_ADV, &incumbent, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("both claimants are waiting for an admission slot",
+	      talker_is(EXT2, &first, FAILED) && failure_is(EXT2, &first, BRIDGE_ID, 10) &&
+	      talker_is(EXT2, &incumbent, FAILED) && failure_is(EXT2, &incumbent, BRIDGE_ID, 10), view(&incumbent));
+
+	for (unsigned n = 0; n < 2; n++) {
+		struct msrp_talker_adv occupied = stream(10 + n, 3, 10);
+		indicate(INTERNAL, MSRP_ATTR_TYPE_TALKER_ADV, &occupied, MRP_ATTR_EVENT_LV);
+		run(100);
+		check(n ? "second free slot preserves the forwarding reservation" : "first free slot establishes forwarding",
+		      talker_is(EXT2, &incumbent, ADVERTISE) && at(incumbent_port, &incumbent)->listener == READY &&
+		      msrp_map_entry(map, EXT2, &incumbent.stream_id) == MSRP_MAP_FORWARDING, view(&incumbent));
+	}
+	check("later admission gets destination-in-use on both egresses",
+	      talker_is(EXT2, &first, FAILED) && failure_is(EXT2, &first, BRIDGE_ID, 5) &&
+	      talker_is(INTERNAL, &first, FAILED) && failure_is(INTERNAL, &first, BRIDGE_ID, 5), view(&first));
+	close_fixture();
+}
+
+static void latency_guarantee(void)
+{
+	core_fixture();
+	struct msrp_talker_adv t = stream(1, 3, 10);
+	assert(msrp_declare_listener(nb[EXT2].app, 0, &t.stream_id, READY) == 0);
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("Ready Listener has the original egress guarantee", talker_is(EXT2, &t, ADVERTISE) &&
+	      at(EXT1, &t)->listener == READY && hook_entry[EXT2] == MSRP_MAP_FORWARDING, view(&t));
+	t.accumulated_latency = 5000;
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+	run(80);
+	check("an increase beyond the guarantee fails the egress", at(EXT2, &t)->talker == FAILED &&
+	      failure_is(EXT2, &t, BRIDGE_ID, 7) && at(EXT1, &t)->listener == ASKING_FAILED &&
+	      hook_entry[EXT2] == MSRP_MAP_FILTERING, view(&t));
+	t.accumulated_latency = 5;
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_ADV, &t, MRP_ATTR_EVENT_JOININ);
+	run(80);
+	check("a delay below the bound permits forwarding", talker_is(EXT2, &t, ADVERTISE) &&
+	      at(EXT1, &t)->listener == READY && hook_entry[EXT2] == MSRP_MAP_FORWARDING, view(&t));
+	struct msrp_talker_failed failed = { .talker = t, .failure_info = { [7] = 33, [8] = 1 } };
+	failed.talker.accumulated_latency = 5000;
+	indicate(EXT1, MSRP_ATTR_TYPE_TALKER_FAILED, &failed, MRP_ATTR_EVENT_NEW);
+	run(80);
+	check("incoming failure retains the upstream identifier and cause", at(EXT2, &t)->talker == FAILED &&
+	      failure_is(EXT2, &t, failed.failure_info, 1), view(&t));
+	close_fixture();
+}
+
+static bool known_gap(bool enabled, const char *reason)
+{
+	if (!enabled)
+		printf("[SKIP] Milestone 12: %s\n", reason);
+	return enabled;
+}
+
+int main(int argc, char **argv)
 {
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	bool gaps = argc == 2 && strcmp(argv[1], "--milestone-12") == 0;
+	if (argc != 1 && !gaps)
+		return 2;
 	tables();
 	registration_identity();
 	reuse_deadline(2 * MRP_LEAVEALL_TIME_CS - 1, false);
@@ -922,6 +1063,23 @@ int main(void)
 	observer_churn();
 	reservation_lifecycle();
 	stream_capacity();
+	if (known_gap(gaps, "LeaveAll starts the reuse interval before explicit withdrawal")) {
+		reuse_after_leaveall(1970);
+		reuse_after_leaveall(1999);
+		reuse_after_leaveall(2000);
+	}
+	if (known_gap(gaps, "an early changed declaration cancels the reuse deadline")) {
+		early_reuse(20);
+		early_reuse(1);
+	}
+	if (known_gap(gaps, "the destination owner is scoped to one VID"))
+		cross_vlan_claim();
+	if (known_gap(gaps, "waiters on separate ingresses can evict a forwarding stream"))
+		waiting_claims(INTERNAL);
+	if (known_gap(gaps, "claim order on one ingress can revoke the earlier admission"))
+		waiting_claims(EXT1);
+	if (known_gap(gaps, "an active egress can exceed its latency guarantee"))
+		latency_guarantee();
 	printf("%s\n", failures ? "FAIL" : "PASS");
 	return failures ? 1 : 0;
 }

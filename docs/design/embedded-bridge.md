@@ -433,9 +433,9 @@ A waiting Advertise becomes Failed with code 10 until capacity returns. A receiv
 
 At the hard record limit, the receive filter rejects unknown IDs before allocation. A later redeclaration can retry.
 
-The first admitted claimant keeps its DA/VID until withdrawal. Competing ingresses for one StreamID fail closed until a single ingress remains.
+Competing ingresses for one StreamID fail closed until a single ingress remains. Destination ownership across StreamIDs and VLANs remains open in milestone 12.
 
-The FirstValue reuse interval is two LeaveAllTimes from withdrawal, including the Registrar's LeaveTime. Accumulated latency can change on an active stream.
+The FirstValue reuse interval is two LeaveAllTimes from explicit withdrawal, including the Registrar's LeaveTime. Milestone 12 covers two reuse failures and the latency guarantee for active reservations.
 
 The tick reclaims inactive participant records. Boundary evaluation includes every legal Domain of the configured class.
 
@@ -493,6 +493,21 @@ Numbers below match the review. Each row names the parent work item and the obse
 | 9 (3b, 6) | Use the Talker's VID for spanning-tree and VLAN eligibility. Configure each port's Domain default in 1–4094, validating both CLI and constructor. Suppress declarations on blocked or registration-forbidden egress. Distinguish untagged egress failure. | Test tagged non-default VID, untagged default PVID, blocked/unblocked and restored ports. Change MVRP membership and verify flush/redeclare. Persist device and port MSRP enable and reevaluate on toggles. Exercise rapid spanning tree. IEEE 802.1Q-2018 35.1.3.1, 35.2.1.4 d/e/i, 35.2.2.8.3, 35.2.4.5 and Table 35-6 including the note on code 17. IEEE 802.1BA-2011 6.8. |
 | 10 (2b) | Own timestamp transactions per port and parent, with expiry and a continuous residence clock. | Delayed, lost and out-of-order completions and Follow_Ups on both ports, parent change and PHC step. See [timing milestones](embedded-bridge-gptp.md#planned-timing-milestones). |
 | 11 (2b, 4) | Treat the internal port as an integrated endpoint. Publish the selected timing path to the endpoint and per-wire-port capability to the bridge. | Exercise both master directions, local GM, passive and disabled ports, path and interval changes. See [endpoint qualification](embedded-bridge-gptp.md#planned-timing-milestones). |
+
+### Milestone 12. MSRP MAP stream state, round 2
+
+The host skeleton is not admission-safe. Keep it disabled in release builds until the following host tests pass and this milestone closes.
+
+| Host scenario | Reproduction and observed result | Required behavior |
+|---|---|---|
+| Leave while the Registrar is already Leaving | Send LeaveAll, wait 30 cs in LV, send an explicit Talker Leave, then change MaxFrameSize 1970 cs later. The bridge advertises the changed value. Repeat at 1999 and 2000 cs from the explicit Leave. | Time reuse from the explicit Leave. Return Failed code 16 before 2000 cs and Advertise at 2000 cs. IEEE 802.1Q-2018 35.2.2.8. |
+| Early reuse with continuing declarations | After a Talker Leave, declare a changed MaxFrameSize at 1980 or 1999 cs. Refresh with JoinIn every 40 cs for 60 s. Both egresses still report code 16. | Preserve the deadline while the changed value stays registered. Fail before 2000 cs, then advertise the registered value without requiring another withdrawal. See the same FirstValue interval above. |
+| One destination on two VLANs | Register distinct Talkers on separate ingress ports with one destination address and VIDs 2 and 3. The downstream peer receives two Advertises. | Preserve the first Talker and return code 5 on the later claim. Ownership is per destination address under IEEE 802.1Q-2018 35.2.2.8.3. Forwarding entries use DA/VID under 8.8.7. |
+| Capacity returns on separate ingresses | Fill 64 slots. Give B an earlier record through its Ready Listener. Queue A then B for one destination. Free one slot and observe B forwarding. Free another and B goes to code 5 and filtering. | Keep B forwarding until it releases the destination. A gets code 5. |
+| Claim order on one ingress | With 64 occupied slots, register a Ready Listener for Y. Register X then Y on the same ingress and DA/VID. Both get code 10. Release two slots one at a time. Y first forwards, then X displaces it on both egresses and its Listener becomes Asking Failed. | Preserve the admitted Y on both egresses, its Ready Listener and its forwarding entry. Return code 5 for X. |
+| Active egress latency guarantee | Establish Ready at 250010 ns, then raise incoming latency from 10 to 5000 ns. The bridge advertises 255000 ns and continues forwarding. Lower the input to 5 ns and separately inject an upstream Failed. | An increase above the guarantee requires local Failed code 7, Asking Failed and filtering. A decrease within the bound permits forwarding. Preserve an upstream Failed's bridge identifier and cause. IEEE 802.1Q-2018 35.2.2.8.6. |
+
+The MAP host binary skips these six cases by default. Run it with `--milestone-12` to exercise their assertions. Enable them in the default suite when closing this milestone.
 
 ## References
 
