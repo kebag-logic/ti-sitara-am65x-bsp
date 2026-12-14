@@ -409,19 +409,6 @@ static bool registered(uint64_t id)
 	return false;
 }
 
-// Whether the file fd, of two slots of slot_bytes, holds a container header of
-// this entity for model id (0: for any model but `model`), in either slot
-static bool holds_model(int fd, off_t slot_bytes, uint64_t id, uint64_t model)
-{
-	for (unsigned slot=0; slot<2; ++slot) {
-		uint8_t header[NVM_KLJ_HDR];
-		if (pread(fd,header,sizeof header,slot*slot_bytes) == (ssize_t)sizeof header &&
-		    nvm_rd32le(header) == NVM_KLJ3_MAGIC && le64(header+20) == NVM_ENTITY_ID &&
-		    (id != 0 ? le64(header+28) == id : le64(header+28) != model)) return true;
-	}
-	return false;
-}
-
 // A provisioned board's fixed journal-soc-<id>.bin, of which milan-bridge.sh
 // gives each model its own journal-soc-<id>-<model>.bin: its path, if journal
 // is such a name
@@ -440,25 +427,32 @@ static bool fixed_name(const char *journal, uint64_t model, char *fixed, size_t 
 	return true;
 }
 
-// The journals of another model with no frozen schema here, which cannot be
-// decoded safely (erased spans have no lengths): the 32-channel models this
-// one replaces (the loopback's clusters changed the model). Their settings
-// are not carried: this model starts on its defaults, in its own
-// journal, and each such file is reported once, at the warning level, and
-// left exactly as it is, so a fallback to the image that wrote it finds it.
-// A provisioned board's fixed journal-soc-<id>.bin, beside this model's
-// journal-soc-<id>-<model>.bin (milan-bridge.sh), counts too. Returns how many.
-static int other_model_journals(const char *parent, const char *journal, uint64_t model,
-				const struct model_update_target *t)
+// Whether another model's journal is beside this one: a journal-<model>.bin
+// of a model with no frozen schema here (the 32-channel models this one
+// replaces: the loopback's clusters changed the model), whatever it holds, or
+// a provisioned board's fixed journal-soc-<id>.bin. Their settings are not
+// carried: this model starts on its defaults in its own journal. Each is
+// named once, at the warning level, and never opened, so a fallback to the
+// image that wrote it finds it as it was. A directory that cannot be read
+// counts as holding one: nothing is carried then either.
+static bool other_model_journals(const char *parent, const char *journal, uint64_t model,
+				 const struct model_update_target *t)
 {
+	bool found = false;
 	DIR *d = opendir(parent);
-	if (d == NULL) return -errno;
-	int rc = 0, found = 0;
+	if (d == NULL) {
+		report(t,"saved state: %s cannot be read (%s): this model starts on its defaults",parent,strerror(errno));
+		return true;
+	}
 	for (;;) {
 		errno = 0;
 		struct dirent *entry = readdir(d);
 		if (entry == NULL) {
-			if (errno != 0) rc = -errno;
+			if (errno != 0) {
+				report(t,"saved state: %s cannot be read (%s): this model starts on its defaults",parent,
+				       strerror(errno));
+				found = true;
+			}
 			break;
 		}
 		const char *name = entry->d_name;
@@ -467,45 +461,75 @@ static int other_model_journals(const char *parent, const char *journal, uint64_
 		errno = 0;
 		uint64_t id = strtoull(name+8,&end,16);
 		if (errno != 0 || end == name+8 || strcmp(end,".bin") != 0 || id == model || registered(id)) continue;
-		char path[PATH_BYTES];
-		if (snprintf(path,sizeof path,"%s/%s",parent,name) >= (int)sizeof path) { rc=-ENAMETOOLONG; break; }
-		int fd = open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
-		if (fd < 0) { rc=-errno; break; }
-		struct stat st;
-		if (fstat(fd,&st) != 0) rc=-errno;
-		if (rc == 0 && S_ISREG(st.st_mode) && st.st_size >= 2*NVM_KLJ_HDR && holds_model(fd,st.st_size/2,id,model)) {
-			report(t,"saved state: %s is model %016" PRIx64 "'s journal, whose settings this model does not carry: "
-			       "it starts on its defaults, and leaves that file as it is",path,id);
-			++found;
-		}
-		close(fd);
-		if (rc != 0) break;
+		report(t,"saved state: %s/%s is model %016" PRIx64 "'s journal, whose settings this model does not carry: "
+		       "it starts on its defaults, and leaves that file as it is",parent,name,id);
+		found = true;
 	}
 	closedir(d);
 	char fixed[PATH_BYTES];
-	if (rc == 0 && fixed_name(journal,model,fixed,sizeof fixed)) {
-		int fd = open(fixed,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
-		if (fd >= 0) {
-			struct stat st;
-			if (fstat(fd,&st) == 0 && S_ISREG(st.st_mode) && st.st_size >= 2*NVM_KLJ_HDR &&
-			    holds_model(fd,st.st_size/2,0,model)) {
-				report(t,"saved state: %s is another model's journal, whose settings this model does not "
-				       "carry: it starts on its defaults, and leaves that file as it is",fixed);
-				++found;
-			}
-			close(fd);
-		} else if (errno != ENOENT) {
-			rc = -errno;
-		}
+	struct stat st;
+	if (fixed_name(journal,model,fixed,sizeof fixed) && (lstat(fixed,&st) == 0 || errno != ENOENT)) {
+		report(t,"saved state: %s is an earlier image's journal, whose settings this model does not carry: "
+		       "it starts on its defaults, and leaves that file as it is",fixed);
+		found = true;
 	}
-	return rc != 0 ? rc : found;
+	return found;
+}
+
+// The model each one replaces on its board, whose image the other slot may
+// hold. That image imports when its own journal is absent, and refuses to
+// start beside a journal of a model it does not know, as this one would be.
+static const struct { uint64_t model, previous; } replaces[] = {
+	{UINT64_C(0x024B4C4250420203), UINT64_C(0x024B4C4250420202)},
+	{UINT64_C(0x024B4C534B000103), UINT64_C(0x024B4C534B000102)},
+};
+
+// Beside this model's journal, the previous image's must exist: an erased
+// one, a blank state, where there is none, so a fallback to that image finds
+// its own journal and never scans. That is journal-<previous model>.bin, or
+// on a provisioned board the fixed name, which that image uses for every
+// model. Checked at every boot, also for a board whose journal an earlier
+// image of this model made. An existing one is never touched. A failure is
+// logged only: this model starts all the same.
+static void keep_previous(const char *journal, uint64_t model, const struct model_update_target *t)
+{
+	for (size_t i=0; i<sizeof replaces/sizeof replaces[0]; ++i) {
+		if (replaces[i].model != model) continue;
+		char directory[PATH_BYTES], path[PATH_BYTES];
+		struct stat st;
+		if (strlen(journal) >= sizeof directory) return;
+		strcpy(directory,journal);
+		const char *parent = dirname(directory);
+		if (!fixed_name(journal,model,path,sizeof path) &&
+		    snprintf(path,sizeof path,"%s/journal-%" PRIX64 ".bin",parent,replaces[i].previous) >= (int)sizeof path)
+			return;
+		if (lstat(path,&st) == 0 || errno != ENOENT) return;
+		int dir = open(parent,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
+		int rc = dir < 0 ? -errno : 0;
+		uint8_t *blank = rc == 0 ? malloc(NVM_JOURNAL_SIZE) : NULL;
+		if (rc == 0 && blank == NULL) rc = -ENOMEM;
+		if (rc == 0) {
+			memset(blank,NVM_ERASED,NVM_JOURNAL_SIZE);
+			rc = publish(path,blank,NVM_JOURNAL_SIZE,dir);
+		}
+		free(blank);
+		if (dir >= 0) close(dir);
+		if (t == NULL || rc == -EEXIST) return;
+		if (rc == 0) report(t,"saved state: %s created blank, for a fallback to model %016" PRIx64 "'s image",path,
+				    replaces[i].previous);
+		else report(t,"saved state: %s: %s; a fallback to model %016" PRIx64 "'s image may not start",path,
+			    strerror(-rc),replaces[i].previous);
+	}
 }
 
 int model_update_import(const char *journal, uint64_t model, const struct model_update_target *t)
 {
 	if (journal == NULL || model == MODEL_UPDATE_FROM) return 0;
 	struct stat st;
-	if (lstat(journal,&st) == 0) return 0;
+	if (lstat(journal,&st) == 0) {
+		keep_previous(journal,model,t);
+		return 0;
+	}
 	if (errno != ENOENT) return -errno;
 	if (t == NULL || t->state == NULL || t->log == NULL || model != NVM_MODEL_ID) return -EINVAL;
 	// Custom -N paths are supported: the predecessor is still the canonical
@@ -526,14 +550,11 @@ if (snprintf(logpath,sizeof logpath,"%s.bindings",journal) >= (int)sizeof logpat
 	else if (rc == 0 && errno != ENOENT) rc=-errno;
 	// Another model's journal is newer than any 24-channel one still beside
 	// it (...0101's stays in place when carried): carrying the 24-channel one
-	// would bring older settings back, so neither is carried.
-	if (rc == 0) {
-		int others = other_model_journals(parent,journal,model,t);
-		if (others != 0) {
-			rc = others < 0 ? others : 0;
-			goto done;
-		}
-	}
+	// would bring older settings back, so neither is carried. Looked for
+	// before keep_previous adds the previous model's blank journal.
+	const bool others = rc == 0 && other_model_journals(parent,journal,model,t);
+	keep_previous(journal,model,t);
+	if (others) goto done;
 	for (size_t i=0; rc == 0 && i<sizeof predecessors/sizeof predecessors[0]; ++i) {
 		if (model == predecessors[i]) continue;
 		if (snprintf(from,sizeof from,"%s/journal-%" PRIX64 ".bin",parent,predecessors[i]) >= (int)sizeof from) {

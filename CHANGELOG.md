@@ -45,6 +45,18 @@ VERSION reads 4.0.2-rc19 for board tests: not a release, no tag. Hosts see USB d
 
   The model IDs change to `0x024B4C4250420203` and `0x024B4C534B000103`.
 
+  Updating to 4.0.3 resets the controller settings (names, bindings, formats, maps) once because the entity model changes; the previous settings stay on the other slot for a rollback.
+
+  milan-ctrld logs one warning naming the previous model's journal and never changes, renames or deletes it. A provisioned bridge's fixed `journal-soc-<id>.bin` stays too: the new model saves beside it, to `journal-soc-<id>-<model>.bin`.
+
+  On a board first started on the new model, milan-ctrld creates a blank journal for the previous model.
+
+  A rollback to the other slot then starts there on its defaults.
+
+  milan-ctrld starts whatever saved state it finds: when it cannot read or import it, it logs why and starts on the model's defaults.
+
+  A PocketBeagle 2 microphone tap never takes the loopback's offsets, with or without the loopback running. A frame the USB return never plays is silent on the mapped channel.
+
 - The SK-AM62B-P1's 3.5 mm jack plays: its playout no longer jumps forever on the codec's 1.1 ms fixed latency.
 
   The codec's path holds frames past its PCM buffer, so the first presentation error after a placement was 1.1 ms.
@@ -55,13 +67,6 @@ VERSION reads 4.0.2-rc19 for board tests: not a release, no tag. Hosts see USB d
 
   milan-mediad logs the latency it measured, once per placement, at most once every 10 s. The USB gadget's playout does not measure and is unchanged.
 - Continuous integration, no change to what the boards run. Each pull request runs `make check` and a privacy scan on GitHub Actions, with no secret and no board ([continuous integration](docs/developer/ci.md)).
-  A PocketBeagle 2 journal whose legacy four-row input maps were never widened gets them widened on the way, as 4.0.2-rc12 would have.
-  Updating to 4.0.3 resets the controller settings (names, bindings, formats, maps) once because the entity model changes; the previous settings stay on the other slot for a rollback.
-
-  milan-ctrld logs one warning naming the previous model's journal and never changes, renames or deletes it. A provisioned bridge's fixed `journal-soc-<id>.bin` stays too: the new model saves beside it, to `journal-soc-<id>-<model>.bin`.
-
-  A PocketBeagle 2 microphone tap never takes the loopback's offsets, with or without the loopback running. A frame the USB return never plays is silent on the mapped channel.
-
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 
   Four loaded cores move that frequency 135 to 195 ppb within 10 s.

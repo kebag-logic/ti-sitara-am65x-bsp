@@ -75,6 +75,14 @@ It logs one warning naming the previous model's journal. It never changes, renam
 
 A provisioned bridge's fixed `journal-soc-<id>.bin` is treated the same way: the new model saves to `journal-soc-<id>-<model>.bin` beside it.
 
+On a board first started on the new model, milan-ctrld creates a blank journal for the previous model: `journal-<previous model>.bin`, or the fixed name on a provisioned bridge.
+
+A rollback to the other slot then starts there on its defaults.
+
+Without that journal, the previous image would find the new model's journal and refuse to start.
+
+milan-ctrld starts whatever saved state it finds: when it cannot read or import it, it logs why and starts on the model's defaults.
+
 The first boot after the update has no names file for the new model, so USB shows the default names until a controller renames them.
 
 ## What does not change

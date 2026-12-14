@@ -188,8 +188,10 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	$(O)/test_listener_rx
 	tests/run-netns.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-aecp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
-# a new entity model beside the previous one's journal: defaults, saved, the old file untouched
-	tests/run-netns-model-change.sh $(O)/milan-ctrld config/entity.conf
+# a new entity model beside the previous one's journal: defaults, saved, the old file untouched,
+# and the previous image's milan-ctrld falling back onto what this one leaves
+	tests/run-netns-model-change.sh $(O)/milan-ctrld config/entity.conf $(PREVIOUS)/build/milan-ctrld \
+		$(PREVIOUS)/config/entity.conf
 	tests/run-netns-entity-strings.sh $(O)/milan-ctrld config/entity.conf
 	tests/run-netns-srp.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
 	tests/run-netns-srp-unbound.sh $(O)/milan-ctrld $(O)/milan-dp config/entity.conf
@@ -261,15 +263,38 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 # runs them last, from the end of its recipe, with no other test beside them.
 # The USB loopback's clusters mapped onto a stream on this model too, with and
 # without the microphone: they stay the port's last two (run-netns-loopback-map.sh).
+# The image these models replace (models 0x024B4C4250420202 and
+# 0x024B4C534B000102, before the USB loopback's clusters changed them), whose
+# milan-ctrld the model-change tests start after this one, as a fallback to
+# the other slot would: this directory at PREVIOUS_REV, from this clone's
+# history, built with the same milan-fpga tree, which its pin and patches
+# must match (checked).
+PREVIOUS_REV ?= dcac3a551304c967e079c0594ec915eb4128efbd
+PREVIOUS := $(O)/previous-$(PREVIOUS_REV)
+$(PREVIOUS)/config/entity.conf:
+	@git cat-file -e $(PREVIOUS_REV)^{commit} || \
+		{ echo "PREVIOUS_REV $(PREVIOUS_REV) is not in this clone's history: fetch it" >&2; exit 1; }
+	@git diff --quiet $(PREVIOUS_REV) -- milan-fpga.pin patches/milan-fpga || \
+		{ echo "the milan-fpga pin or patches differ from PREVIOUS_REV's" >&2; exit 1; }
+	mkdir -p $(PREVIOUS)
+	git -C "$$(git rev-parse --show-toplevel)" archive $(PREVIOUS_REV):milan-linux | tar -x -C $(PREVIOUS)
+	test -f $@
+$(PREVIOUS)/build/milan-ctrld: $(PREVIOUS)/config/entity.conf
+	$(MAKE) -C $(PREVIOUS) MILAN_FPGA=$(abspath $(MILAN_FPGA)) build/milan-ctrld
+$(PREVIOUS)/build/sk/milan-ctrld: $(PREVIOUS)/config/entity.conf
+	$(MAKE) -C $(PREVIOUS) MILAN_FPGA=$(abspath $(MILAN_FPGA)) CFG=config/sk-am62b O=build/sk build/sk/milan-ctrld
+check: $(PREVIOUS)/build/milan-ctrld
+
 .PHONY: check-sk-jack
-check-sk-jack:
+check-sk-jack: $(PREVIOUS)/build/sk/milan-ctrld
 	$(MAKE) CFG=config/sk-am62b O=$(O)/sk all
 	tests/run-netns-jack.sh $(O)/sk
 	JPPM=150 tests/run-netns-jack-in.sh $(O)/sk
 	JPPM=-150 tests/run-netns-jack-in.sh $(O)/sk
 	tests/run-netns-loopback-map.sh $(O)/sk sk
 	tests/run-netns-loopback-map.sh $(O)/sk sk-mic
-	tests/run-netns-model-change.sh $(O)/sk/milan-ctrld config/sk-am62b/entity.conf
+	tests/run-netns-model-change.sh $(O)/sk/milan-ctrld config/sk-am62b/entity.conf \
+		$(PREVIOUS)/build/sk/milan-ctrld $(PREVIOUS)/config/sk-am62b/entity.conf
 
 # the ALSA glue (alsa_port.h) on alsa-lib's null PCM, its xruns and suspends
 # injected; and no ALSA call outside it

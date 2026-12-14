@@ -1322,8 +1322,12 @@ static bool boot(void)
 	const struct model_update_target target = {&binding.port, names, AECP_ENTITY_NAME_RUNS, migration_log};
 	int rc = model_update_import(opt.journal, e->entity_model_id, &target);
 	if (rc < 0) {
-		say(LOG_ERR, "saved state: migration to %s failed: %s; boot stopped for retry", opt.journal, strerror(-rc));
-		return false;
+		// Never a reason not to start: the entity comes up on this model's
+		// defaults, or on its own journal's settings, and saves as usual.
+		// The import changed no file of another model, and rolled back any
+		// state it restored; what it could not carry stays where it was.
+		say(LOG_ERR, "saved state: import into %s failed: %s; starting on this model's own journal", opt.journal,
+		    strerror(-rc));
 	}
 
 	rc = model_update_input_maps(opt.journal, e->entity_model_id);

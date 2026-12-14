@@ -21,6 +21,15 @@ Cases: the previous model's journal by model name; a provisioned board's
 fixed journal-soc-<id>.bin; the previous model's journal beside a 24-channel
 one that the previous model carried long ago and left in place (not carried
 again: it is older).
+
+A board this model's image boots first (no journal of the previous model's):
+the previous image's own journal is created erased, so a fallback to that
+image starts on it, as a blank state, instead of finding this model's journal
+in its scan (and refusing to start); this model's settings stay.
+
+Whatever is on disk, milan-ctrld starts: beside a torn journal of the previous
+model, a damaged 24-channel journal, a fixed name that is a symbolic link, and
+an import that fails.
 """
 import os
 from pathlib import Path
@@ -174,6 +183,78 @@ def run(case, d, old, new, ch24):
         print(log.read_text()[-3000:])
 
 
+def fresh(case, d, new, previous):
+    print(f"--- {case}")
+    log = d / "ctrld.log"
+    c = Ctrld(CTRLD, CONFIG, new, log)
+    check(c.name() is not None, f"{case}: the new model starts and answers AECP GET_NAME")
+    check(c.set_name("After update"), f"{case}: SET_NAME ENTITY")
+    time.sleep(1.0)
+    c.stop()
+    blank = previous.exists() and previous.read_bytes() == b"\xff" * 2 * SLOT
+    check(blank, f"{case}: an erased journal for the previous image, {previous.name}")
+    if OLD_CTRLD:
+        mark = log.stat().st_size
+        c = Ctrld(OLD_CTRLD, OLD_CONFIG, previous, log)
+        name = c.name()
+        c.stop()
+        check(name is not None, f"{case}: a fallback to the previous image starts on it", log.read_text()[mark:][-800:])
+    c = Ctrld(CTRLD, CONFIG, new, log)
+    check(c.name() == "After update", f"{case}: back on this image, its name saved")
+    c.stop()
+    if failed:
+        print(log.read_text()[-3000:])
+
+
+def starts(case, d, new, files_kept, said):
+    print(f"--- {case}")
+    log = d / "ctrld.log"
+    before = {p: (os.readlink(p) if p.is_symlink() else p.read_bytes()) for p in files_kept}
+    c = Ctrld(CTRLD, CONFIG, new, log)
+    name = c.name()
+    c.stop()
+    text = log.read_text()
+    check(name is not None, f"{case}: milan-ctrld starts and answers AECP GET_NAME", text[-800:])
+    check(said in text, f"{case}: its log says {said!r}")
+    after = {p: (os.readlink(p) if p.is_symlink() else p.read_bytes()) for p in files_kept}
+    check(after == before, f"{case}: left as they were", ", ".join(p.name for p in files_kept))
+
+
+def torn(d):
+    previous, ch24 = d / f"journal-{PREVIOUS:X}.bin", d / f"journal-{CH24:X}.bin"
+    previous.write_bytes(journal_of(PREVIOUS)[:100])
+    ch24.write_bytes(journal_of(CH24))
+    return [previous, ch24]
+
+
+def damaged_24(d):
+    # a 24-channel journal with no valid container: the carry fails, and the old file stays for its image
+    ch24 = d / f"journal-{CH24:X}.bin"
+    ch24.write_bytes(journal_of(CH24))
+    return [ch24]
+
+
+def symlink(d):
+    fixed = d / "journal-soc-0a1b2c3d4e5f.bin"
+    fixed.symlink_to("elsewhere.bin")
+    return [fixed]
+
+
+def failing(d):
+    # an orphan binding log of this model's, beside no journal: the import refuses to publish under it
+    log = d / f"journal-{MODEL:X}.bin.bindings"
+    log.write_bytes(b"\0" * 640)
+    return []
+
+
+def scratch(run_case, *args):
+    d = Path(tempfile.mkdtemp(prefix="model-change-"))
+    try:
+        run_case(d, *args)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def case(name, old_name, new_name, ch24=False):
     d = Path(tempfile.mkdtemp(prefix="model-change-"))
     try:
@@ -185,5 +266,15 @@ def case(name, old_name, new_name, ch24=False):
 case("by model name", f"journal-{PREVIOUS:X}.bin", f"journal-{MODEL:X}.bin")
 case("provisioned", "journal-soc-0a1b2c3d4e5f.bin", f"journal-soc-0a1b2c3d4e5f-{MODEL:X}.bin")
 case("beside an older 24-channel journal", f"journal-{PREVIOUS:X}.bin", f"journal-{MODEL:X}.bin", ch24=True)
+scratch(lambda d: fresh("fresh board", d, d / f"journal-{MODEL:X}.bin", d / f"journal-{PREVIOUS:X}.bin"))
+scratch(lambda d: fresh("fresh provisioned board", d, d / f"journal-soc-0a1b2c3d4e5f-{MODEL:X}.bin",
+                        d / "journal-soc-0a1b2c3d4e5f.bin"))
+scratch(lambda d: starts("a torn previous journal beside a 24-channel one", d, d / f"journal-{MODEL:X}.bin",
+                         torn(d), "does not carry"))
+scratch(lambda d: starts("a damaged 24-channel journal alone", d, d / f"journal-{MODEL:X}.bin", damaged_24(d),
+                         "import into"))
+scratch(lambda d: starts("a fixed name that is a symbolic link", d, d / f"journal-soc-0a1b2c3d4e5f-{MODEL:X}.bin",
+                         symlink(d), "earlier image's journal"))
+scratch(lambda d: starts("an import that fails", d, d / f"journal-{MODEL:X}.bin", failing(d), "import into"))
 print(f"model-change: {'PASS' if failed == 0 else 'FAIL'} ({failed} failed)")
 sys.exit(1 if failed else 0)
