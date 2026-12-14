@@ -141,8 +141,13 @@ def snapshots(repo, work, firmware, switch):
         manifests[profile] = run('make', '--no-print-directory', '-Bn', 'install', 'CFG=' + profile,
                                  'MILAN_FPGA=' + str(firmware), cwd=repo / 'milan-linux', env=dict(env, EMBEDDED_BRIDGE='0'))
     def phase(option, action, label):
-        run('bash', '-c', PHASE, repo / SCRIPT, action, label, slot,
-            env=dict(env, EMBEDDED_BRIDGE=option), cwd=repo)
+        phase_env = dict(env, EMBEDDED_BRIDGE=option)
+        if action == 'assemble':
+            # Production extracts as root. The fixture archives the caller's
+            # own target: restore its numeric ownership and full permissions
+            # even as a normal user, or fail if the host cannot represent them.
+            phase_env['TAR_OPTIONS'] = '--numeric-owner --same-owner --same-permissions'
+        run('bash', '-c', PHASE, repo / SCRIPT, action, label, slot, env=phase_env, cwd=repo)
 
     phase('0', 'seed', 'release')
 
