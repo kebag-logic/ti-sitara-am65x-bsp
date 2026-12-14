@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Review probe (fable): ATDECC-like (AECP subtype 0xfb) latency across the NCM
+/* Review probe: ATDECC-like (AECP subtype 0xfb) latency across the NCM
  * gadget IN path, both ends in one VM so CLOCK_MONOTONIC is shared.
  *   lat send IFACE DSTMAC COUNT INTERVAL_US
  *   lat recv IFACE SECONDS OUTFILE
