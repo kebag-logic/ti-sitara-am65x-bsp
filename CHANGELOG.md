@@ -2,8 +2,19 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc15 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc14.
+VERSION reads 4.0.2-rc17 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc16.
 
+- A PHY not readable at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
+
+  The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
+
+  The PHY reads only while eth0 is open: the check now re-reads it for up to 3 s and then reports `PENDING` (exit 3), no failure.
+
+  PAUSE and EEE are still set off before the check. A PHY that reads and shows either on still takes eth0 down.
+
+  After admission, a `PENDING` check runs again every second, up to 300 s, and verifies the policy as soon as the PHY reads ([link policy](docs/link-policy.md)).
+
+  A port closed between preparation and admission is opened again before admission. The PocketBeagle 2's boot is unchanged when its PHY reads.
 - The SK-AM62B-P1's 3.5 mm jack plays: its playout no longer jumps forever on the codec's 1.1 ms fixed latency.
 
   The codec's path holds frames past its PCM buffer, so the first presentation error after a placement was 1.1 ms.
