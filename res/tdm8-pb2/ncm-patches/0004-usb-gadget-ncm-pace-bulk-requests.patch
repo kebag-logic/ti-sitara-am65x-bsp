@@ -976,7 +976,7 @@ index 05d413d..b044a67 100644
  	char				if_ctrl_name[USB_MAX_STRING_LEN];
  };
 diff --git a/net/sched/sch_prio.c b/net/sched/sch_prio.c
-index 9e2b9a4..d6efa65 100644
+index 79437c5..8d60b85 100644
 --- a/net/sched/sch_prio.c
 +++ b/net/sched/sch_prio.c
 @@ -14,6 +14,7 @@
@@ -1024,8 +1024,8 @@ index 9e2b9a4..d6efa65 100644
 +	consume_skb(skb);
 +	if (!queued)
 +		return NET_XMIT_DROP;
-+	sch->q.qlen += queued;
-+	sch->qstats.backlog += bytes;
++	WRITE_ONCE(sch->q.qlen, sch->q.qlen + queued);
++	qstats_backlog_add(sch, bytes);
 +	qdisc_tree_reduce_backlog(sch, 1 - queued, len - bytes);
 +	return NET_XMIT_SUCCESS;
 +}
@@ -1042,7 +1042,7 @@ index 9e2b9a4..d6efa65 100644
 +
  	ret = qdisc_enqueue(skb, qdisc, to_free);
  	if (ret == NET_XMIT_SUCCESS) {
- 		sch->qstats.backlog += len;
+ 		qstats_backlog_add(sch, len);
 -- 
 2.56.1
 

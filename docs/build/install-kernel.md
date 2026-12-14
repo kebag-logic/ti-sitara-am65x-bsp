@@ -25,10 +25,10 @@ A new `extlinux` entry holds the new kernel. The original remains a serial-selec
 ## 1. Source — mainline, into `linux/`
 
 The `linux` submodule's `.gitmodules` URL is a placeholder self-ref; clone mainline
-directly into it. Current target is **`v7.1`** (the latest stable 7.x — Linus
-renamed `6.19-rc` to `v7.0`, then released `v7.1`).
+directly into it. Current target is **`v7.3`**, the tag the BSP pins (Linus renamed
+`6.19-rc` to `v7.0`).
 ```sh
-git clone --depth 1 --branch v7.1 \
+git clone --depth 1 --branch v7.3 \
   https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git linux
 ```
 
@@ -63,7 +63,7 @@ the new version adapt it:
 ```sh
 ssh TARGET 'zcat /proc/config.gz' > linux/.config
 make -C linux ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
-make -C linux ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -s kernelrelease   # e.g. 7.1.0
+make -C linux ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -s kernelrelease   # e.g. 7.3.0
 ```
 This keeps every AVB/TSN option the board needs: `TI_K3_AM65_CPSW_NUSS`,
 `TI_AM65_CPSW_QOS` (CBS/taprio), `TI_K3_AM65_CPTS` (PTP HW timestamping),
@@ -96,7 +96,7 @@ The board's `tar` is BusyBox (**no `-z`**) → use `gzip -dc | tar`. Modules ins
 to a **versioned** dir so kernels coexist; the new Image is a **new file** and the
 original `Image.gz` is untouched.
 ```sh
-REL=7.1.0
+REL=7.3.0
 tar -C .kstage/lib/modules -czf /tmp/kmods.tgz $REL
 scp linux/arch/arm64/boot/Image.gz TARGET:/tmp/Image-$REL.gz
 scp /tmp/kmods.tgz TARGET:/tmp/
@@ -110,7 +110,7 @@ timeout 30
 prompt 1
 default rebuilt
 label rebuilt
-    kernel /Image-7.1.0.gz
+    kernel /Image-7.3.0.gz
     fdt /ti/k3-am625x-myd-6254.dtb
     append console=ttyS2,115200n8 earlycon=ns16550a,mmio32,0x02800000 root=/dev/mmcblk1p2 ro rootfstype=ext4 rootwait net.ifnames=0
 label linux

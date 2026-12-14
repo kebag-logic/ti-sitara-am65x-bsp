@@ -382,7 +382,7 @@ There is one kernel, the PocketBeagle 2's, built by `build-tdm8-uac2-pb2.sh` wit
 ## 4. Build and deploy to a live board
 
 ```sh
-# one shot: clone v7.1, add the shim + device trees, config, build, deploy
+# one shot: clone v7.3, add the shim + device trees, config, build, deploy
 BOARD=TARGET ./build-tdm8-uac2-sk.sh all
 
 # or step by step
@@ -395,7 +395,7 @@ BOARD=TARGET ./build-tdm8-uac2-sk.sh all
 ./build-tdm8-uac2-sk.sh deploy   # scp + a new extlinux menu, originals kept
 ```
 
-Env: `KVER` (default `v7.1`), `BOARD` (set your SSH alias explicitly), `JOBS`,
+Env: `KVER` (default `v7.3`), `BOARD` (set your SSH alias explicitly), `JOBS`,
 `CROSS_COMPILE` (default `aarch64-linux-gnu-`).
 
 `config` pulls `/proc/config.gz` from `$BOARD` if it answers and otherwise starts from plain `arm64 defconfig`, which already carries the whole K3 base.
@@ -429,7 +429,7 @@ sudo dd if=res/sdcard-sk/sdcard-sk-am62b-p1-<version>.img of=/dev/sdX \
      bs=4M conv=fsync status=progress        # 4. flash
 ```
 
-Step 3 builds the one kernel with `build-tdm8-uac2-pb2.sh`, so its release is `7.1.0-tdm8-pb2-rt`. Buildroot builds `bb_pocketbeagle2_avb_defconfig` into `../buildroot-pb2`.
+Step 3 builds the one kernel with `build-tdm8-uac2-pb2.sh`, so its release is `7.3.0-tdm8-pb2-rt`. Buildroot builds `bb_pocketbeagle2_avb_defconfig` into `../buildroot-pb2`.
 
 It writes the shared bundle `bosphorus-<version>.raucb` and the SK's card `sdcard-sk-am62b-p1-<version>.img` to `res/sdcard-sk/`. A PocketBeagle 2 installs the same bundle.
 
@@ -456,7 +456,7 @@ For a TDM8 tree: `fw_setenv sk_dtb k3-am625-sk-tdm8.dtb`, then reboot.
 ## 6. Bring-up
 
 ```sh
-uname -r                                   # 7.1.0-tdm8-pb2-rt
+uname -r                                   # 7.3.0-tdm8-pb2-rt
 cat /proc/device-tree/model                # ... + Kebag-Logic TDM8 ...
 
 # start the FPGA clocking BCLK/FSYNC FIRST - McASP is the slave and will not

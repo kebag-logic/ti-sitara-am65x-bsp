@@ -7,7 +7,7 @@
 # Usage: build-am62-kernel.sh [fetch|shim|config|build|deploy|all]   env: KVER BOARD JOBS DTB
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
-KVER="${KVER:-v7.1}"          # latest stable 7.x mainline (6.19-rc became v7.0, then v7.1)
+KVER="${KVER:-v7.3}"          # the mainline release the BSP builds (6.19-rc became v7.0)
 BOARD="${BOARD:-$(sh "$HERE/tools/board-conf.sh" myir SSH_HOST)}"   # ssh alias (ProxyJump via jump-host)
 JOBS="${JOBS:-$(nproc)}"
 DTB="${DTB:-$(sh "$HERE/tools/board-conf.sh" myir DTB_BASE_NAME)}"

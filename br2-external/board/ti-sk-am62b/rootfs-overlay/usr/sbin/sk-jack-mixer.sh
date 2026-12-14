@@ -11,7 +11,7 @@
 # through its HP mixers, which the driver resets to off:
 # DACL1 into the left HP mixer, DACR1 into the right, at 0 dB from the PCM to
 # the output stage, the output stage at 0 dB and unmuted. The control names are
-# tlv320aic3x.c's (Linux 7.1).
+# tlv320aic3x.c's (Linux 7.3).
 #
 # The headset's microphone, on MIC3R behind the codec's mic bias, goes into
 # the left PGA mixer, so it is the left ADC, channel 0 of the capture that
