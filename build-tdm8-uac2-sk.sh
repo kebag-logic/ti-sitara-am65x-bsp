@@ -45,7 +45,7 @@
 #        UBOUT_SK BR_SRC BR_OUT BR_HOST ROOTTAR ROOT_OVERLAY RAUC_CERT RAUC_KEY SK_LOADERS
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
-KVER="${KVER:-v7.1}"
+KVER="${KVER:-v7.3}"
 . "$HERE/boards/sk.conf"
 BOARD="${BOARD:-$SSH_HOST}"        # ssh alias of a live SK-AM62B-P1
 JOBS="${JOBS:-$(nproc)}"

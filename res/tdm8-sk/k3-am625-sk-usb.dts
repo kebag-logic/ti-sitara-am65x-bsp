@@ -51,7 +51,7 @@
  * headset jack, is the bridge's jack: milan-mediad -j plays the AEM's
  * "Jack Out L" and "Jack Out R" clusters into it and captures its microphone
  * as "Jack In" (docs/integrator/bring-up-sk-am62b.md). Mainline's k3-am62x-sk-common.dtsi
- * (Linux 7.1), which k3-am625-sk.dts includes, already describes all of it,
+ * (Linux 7.3), which k3-am625-sk.dts includes, already describes all of it,
  * and this tree reuses it as it is:
  *
  *   lines  93-97   tlv320_mclk, the codec's 12.288 MHz MCLK oscillator
