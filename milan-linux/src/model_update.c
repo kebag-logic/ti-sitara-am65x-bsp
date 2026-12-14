@@ -568,20 +568,52 @@ static int unknown_predecessor(const char *parent, uint64_t model, const struct 
 	return rc;
 }
 
-// The model a predecessor journal's containers carry: either slot's header
-// for this entity, or 0 (none, an erased file included)
+// The model of a predecessor journal's newest container: of the slot headers
+// for this entity, the one with the later sequence number (as the store and
+// migrate choose), or 0 (none, an erased file included). A board that kept
+// the fixed name across a model change can hold an older model in the other
+// slot: that one is stale.
 static uint64_t journal_model(const char *path)
 {
 	int fd = open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);
 	if (fd < 0) return 0;
 	uint64_t found = 0;
-	for (unsigned slot=0; slot<2 && found == 0; ++slot) {
+	uint32_t seq = 0;
+	for (unsigned slot=0; slot<2; ++slot) {
 		uint8_t header[NVM_KLJ_HDR];
 		if (pread(fd,header,sizeof header,(off_t)slot*NVM_SLOT_BYTES) == (ssize_t)sizeof header &&
-		    nvm_rd32le(header) == NVM_KLJ3_MAGIC && le64(header+20) == NVM_ENTITY_ID) found = le64(header+28);
+		    nvm_rd32le(header) == NVM_KLJ3_MAGIC && le64(header+20) == NVM_ENTITY_ID &&
+		    (found == 0 || (int32_t)(nvm_klj2_seq(header)-seq) > 0)) {
+			found = le64(header+28);
+			seq = nvm_klj2_seq(header);
+		}
 	}
 	close(fd);
 	return found;
+}
+
+// A fixed-name journal the current model already wrote (an earlier image of
+// this model, before milan-bridge.sh gave each model its own name): copied as
+// it is, with its binding log, to this model's name. The fixed name stays for
+// a fallback image. The journal goes first: a binding log published without
+// it would be an orphan that stops every later import (-EEXIST).
+static int adopt(const char *journal, const char *legacy, int dir, const struct model_update_target *t)
+{
+	char from[PATH_BYTES], to[PATH_BYTES];
+	if (snprintf(from,sizeof from,"%s.bindings",legacy) >= (int)sizeof from ||
+	    snprintf(to,sizeof to,"%s.bindings",journal) >= (int)sizeof to) return -ENAMETOOLONG;
+	uint8_t log[OLD_SINKS*2*BINDING_LOG_SLOT];
+	uint8_t *image = malloc(NVM_JOURNAL_SIZE);
+	if (image == NULL) return -ENOMEM;
+	int rc = read_file(legacy,image,NVM_JOURNAL_SIZE);
+	int logrc = rc == 0 ? read_file(from,log,sizeof log) : 0;
+	if (rc == 0 && logrc != 0 && logrc != -ENOENT) rc = logrc;
+	if (rc == 0) rc = publish(journal,image,NVM_JOURNAL_SIZE,dir);
+	if (rc == 0 && logrc == 0) rc = publish(to,log,sizeof log,dir);
+	free(image);
+	if (rc != 0) return rc;
+	report(t,"saved state: %s copied from %s, this model's own",journal,legacy);
+	return 1;
 }
 
 // A provisioned board's journal has a fixed name, journal-soc-<id>.bin
@@ -633,8 +665,9 @@ if (snprintf(logpath,sizeof logpath,"%s.bindings",journal) >= (int)sizeof logpat
 	char legacy[PATH_BYTES];
 	if (rc == 0) rc=legacy_journal(journal,model,legacy,sizeof legacy);
 	if (rc == 0 && legacy[0] != '\0' && lstat(legacy,&st) == 0) {
-		// the fixed name's model: its header's, or for an erased file (never
-		// edited) this board's newest predecessor, for its binding log alone
+		// the fixed name's model: its newest header's, or for an erased file
+		// (never edited) this board's newest predecessor, for its binding log
+		// alone. This model's own is copied (adopt), a predecessor's carried.
 		const uint64_t was = journal_model(legacy);
 		const struct predecessor *found = NULL;
 		for (size_t i=0; i<sizeof predecessors/sizeof predecessors[0] && found == NULL; ++i) {
@@ -642,7 +675,9 @@ if (snprintf(logpath,sizeof logpath,"%s.bindings",journal) >= (int)sizeof logpat
 			if (model == p->model || (p->board != 0 && model >> 16 != p->board)) continue;
 			if (was == p->model || (was == 0 && p->board != 0)) found = p;
 		}
-		if (found != NULL) {
+		if (was == model) {
+			rc=adopt(journal,legacy,dir,t);
+		} else if (found != NULL) {
 			rc=migrate(journal,legacy,found,dir,t);
 		} else if (was != 0 && was != model) {
 			report(t,"saved state: predecessor %s requires a registered source schema",legacy);

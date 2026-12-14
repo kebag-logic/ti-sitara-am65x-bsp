@@ -21,7 +21,8 @@ from model_update.c, so a wrong frozen table there fails here:
   - a predecessor never edited (both slots erased) carries as an empty state;
     a damaged one fails the import and stays as it was;
   - a provisioned board's fixed journal-soc-<id>.bin is the predecessor of
-    journal-soc-<id>-<model>.bin, by the model its header names;
+    journal-soc-<id>-<model>.bin, by the model its newest slot names; one
+    this model already wrote is copied as it is, with its binding log;
   - another board's journal is not carried: its clusters are other channels,
     and the import stops as for any unknown predecessor.
 
@@ -267,6 +268,37 @@ class Predecessor32(unittest.TestCase):
         p = self.run_import()
         self.assertNotEqual(p.returncode, 0)
         self.assertFalse(self.new.exists())
+
+    def test_provisioned_newest_slot_carries(self):
+        """a fixed-name journal that went through a model change keeps the older
+        model in its other slot: the newer slot's model and settings carry"""
+        m = self.mine()[0]
+        old_slot = container(CH24, {222: name("stale 24-channel")}, seq=3)
+        newer = {222: name("Newest settings"), 125 + 3: struct.pack(">I", 1234567)}
+        got = self.provisioned(m, old_slot + container(m, newer, seq=9))
+        self.assertEqual(got, newer)
+
+    def test_provisioned_own_model_adopted(self):
+        """a fixed-name journal this model already wrote (an earlier image of it)
+        is copied as it is, with its binding log, and left in place"""
+        # this model's journal, as the import makes one, from a predecessor's
+        m = self.mine()[0]
+        (self.d / f"journal-{m:X}.bin").write_bytes(container(m, {222: name("Own model")}) + b"\xff" * SLOT)
+        self.assertEqual(self.run_import().returncode, 0)
+        content = self.new.read_bytes()
+        self.setUp()
+        legacy = self.d / "journal-soc-0123456789ab.bin"
+        legacy.write_bytes(content)
+        log = (bytes(range(256)) * 3)[:5 * 2 * 64]        # 5 sinks, 2 slots of 64 octets (binding_log.h)
+        (self.d / f"{legacy.name}.bindings").write_bytes(log)
+        self.new = self.d / f"journal-soc-0123456789ab-{self.model:X}.bin"
+        p = self.run_import()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("import=1", p.stdout)
+        self.assertEqual(self.new.read_bytes(), content, "this model's own journal, as it was")
+        self.assertEqual((self.d / f"{self.new.name}.bindings").read_bytes(), log, "and its binding log")
+        self.assertEqual(legacy.read_bytes(), content, "the fixed name kept for a fallback")
+        self.assertFalse((self.d / f"{legacy.name}.migrated").exists())
 
     def test_24_channel_names_by_port(self):
         """a 24-channel journal's output cluster names land on the same USB
