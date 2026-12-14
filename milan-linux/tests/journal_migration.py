@@ -16,6 +16,11 @@ DRIVER = REMOVED_DRIVER = ""
 ROOT = None
 OLD = 0x001BC5BBEE031383  # frozen predecessor fixture
 NEW = int(dict(line.split("=", 1) for line in (Path(__file__).resolve().parents[1] / "config/entity.conf").read_text().splitlines() if line and not line.startswith("#"))["entity_model_id"], 0)
+# The current model's name records, from its generated shape: the last is
+# CLOCK_DOMAIN 0's (the name runs end with it)
+NAMES = int(next(l.split()[2] for l in (Path(__file__).resolve().parents[1] / "config/nvm_shape_gen.h").read_text().splitlines()
+                 if l.startswith("#define MILAN_NVM3_N_NAME ")).rstrip("u"), 16)
+CLOCK_DOMAIN_NAME = 222 + NAMES - 1
 ENTITY = 0x020000FFFE000002
 SLOT = 327680
 # Frozen shipping ...383 layout; includes deliberately erased SUID and MCR.
@@ -31,7 +36,7 @@ SAVED = {0:b"\0\0", 2:struct.pack(">I",48000), 10:b"\0\0",
          222:b"Saved controller name".ljust(64,b"\0"),
          292:b"Clock domain name".ljust(64,b"\0")}
 EXPECTED = dict(SAVED)
-EXPECTED[308] = EXPECTED.pop(292)
+EXPECTED[CLOCK_DOMAIN_NAME] = EXPECTED.pop(292)
 
 def frame(i,p):
     h=struct.pack(">HBBHH",0x1722,3,0,i,len(p))
@@ -52,7 +57,7 @@ def decode(blob):
     pos=40; out={}
     for base, sizes in GROUPS:
         if base == 158: sizes = [64]*4
-        if base == 222: sizes = [64]*87
+        if base == 222: sizes = [64]*NAMES
         for offset,n in enumerate(sizes):
             i = base+offset
             r=blob[pos:pos+10+n]; pos+=10+n
@@ -185,15 +190,109 @@ class Migration(unittest.TestCase):
         self.seed(); Path(str(self.new)+".bindings").write_bytes(b"acknowledged")
         self.assertNotEqual(self.run_import().returncode,0)
         self.assertFalse(self.new.exists())
-    def test_unknown_predecessor_never_silently_creates_blank_state(self):
+    def other_model(self):
+        # a journal of a model with no frozen schema here (the previous 32-channel model's)
         data=bytearray(container()); unknown=0x1bc5bbee031380
         struct.pack_into("<Q",data,28,unknown)
         n=struct.unpack_from("<I",data,16)[0]
         struct.pack_into("<I",data,n-4,zlib.crc32(data[:n-4]))
-        (self.d/f"journal-{unknown:X}.bin").write_bytes(data+b"\xff"*SLOT)
-        p=self.run_import(); self.assertNotEqual(p.returncode,0)
-        self.assertIn("requires a registered source schema",p.stdout+p.stderr)
+        path=self.d/f"journal-{unknown:X}.bin"; blob=bytes(data)+b"\xff"*SLOT
+        path.write_bytes(blob)
+        return path,blob
+    def test_other_model_left_as_it_is_on_defaults(self):
+        """another model's journal is not carried: the import publishes nothing (the store starts this
+        model on its defaults), names the file in a warning, and leaves it byte for byte"""
+        path,blob=self.other_model()
+        p=self.run_import(); self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+        self.assertIn(f"{path.name} is model",p.stdout+p.stderr)
+        self.assertIn("does not carry",p.stdout+p.stderr)
         self.assertFalse(self.new.exists())
+        self.assertEqual(path.read_bytes(),blob)
+    def test_other_model_newer_than_a_24_channel_one(self):
+        """a 24-channel journal beside another model's is older (it stays in place when carried): not carried"""
+        self.seed(); seeded=self.old.read_bytes()
+        path,blob=self.other_model()
+        p=self.run_import(); self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+        self.assertFalse(self.new.exists())
+        self.assertEqual(self.old.read_bytes(),seeded)
+        self.assertEqual(path.read_bytes(),blob)
+    def test_unreadable_other_model_beside_a_24_channel_one(self):
+        """another model's journal that cannot be read in full (torn, a directory, no permission) still
+        counts as one: nothing is carried, the import does not fail, and no file is touched"""
+        for kind in ("short", "directory", "unreadable"):
+            with self.subTest(kind=kind):
+                self.setUp(); self.seed(); seeded=self.old.read_bytes()
+                other=self.d/f"journal-{0x1bc5bbee031380:X}.bin"
+                if kind == "directory": other.mkdir()
+                else: other.write_bytes(container()[:20])
+                if kind == "unreadable": other.chmod(0)
+                p=self.run_import(); self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+                self.assertIn("does not carry",p.stdout+p.stderr)
+                self.assertFalse(self.new.exists())
+                self.assertEqual(self.old.read_bytes(),seeded)
+                if kind != "directory": other.chmod(0o600); self.assertEqual(other.read_bytes(),container()[:20])
+    def provisioned(self):
+        return self.d/f"journal-soc-1-{NEW:X}.bin", self.d/"journal-soc-1.bin"
+    def test_fixed_name_that_is_not_a_journal_file(self):
+        """a provisioned board's fixed name that is a directory, a symbolic link or unreadable: the import
+        does not fail, carries nothing and leaves it as it is"""
+        for kind in ("directory", "symlink", "dangling", "unreadable"):
+            with self.subTest(kind=kind):
+                self.setUp(); self.seed(); seeded=self.old.read_bytes()
+                self.new, fixed = self.provisioned()
+                target=self.d/"elsewhere.bin"
+                if kind == "directory": fixed.mkdir()
+                elif kind == "unreadable": fixed.write_bytes(b"x"); fixed.chmod(0)
+                else:
+                    if kind == "symlink": target.write_bytes(b"x")
+                    fixed.symlink_to(target.name)
+                p=self.run_import(); self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+                self.assertIn(f"{fixed.name} is an earlier image's journal",p.stdout+p.stderr)
+                self.assertFalse(self.new.exists())
+                self.assertEqual(self.old.read_bytes(),seeded)
+                if kind in ("symlink","dangling"): self.assertEqual(os.readlink(fixed),target.name)
+                self.assertEqual(target.exists(),kind=="symlink")
+    def test_previous_model_keeps_a_journal_of_its_own(self):
+        """the model this one replaces gets an erased journal of its own, created once and never
+        touched after, so a fallback to its image never scans the directory and finds this one"""
+        previous=self.d/f"journal-{NEW-1:X}.bin"
+        p=self.run_import(); self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+        self.assertEqual(previous.read_bytes(),b"\xff"*2*SLOT)
+        self.assertIn("created blank",p.stdout)
+        previous.write_bytes(b"its settings"); self.new.write_bytes(b"existing")
+        p=self.run_import(); self.assertEqual(p.returncode,0)
+        self.assertEqual(previous.read_bytes(),b"its settings")
+        self.assertEqual(self.new.read_bytes(),b"existing")
+        previous.unlink(); self.run_import()  # a board whose journal an earlier image of this model made
+        self.assertEqual(previous.read_bytes(),b"\xff"*2*SLOT)
+        self.assertEqual(self.new.read_bytes(),b"existing")
+    def test_previous_model_keeps_its_fixed_name_when_provisioned(self):
+        self.new, fixed = self.provisioned()
+        self.assertEqual(self.run_import().returncode,0)
+        self.assertEqual(fixed.read_bytes(),b"\xff"*2*SLOT)
+        self.assertFalse((self.d/f"journal-{NEW-1:X}.bin").exists())
+    def test_24_channel_carry_creates_the_previous_journal_after(self):
+        """the blank previous journal is made after the scan, so it never stops a 24-channel carry"""
+        self.seed(); self.assertEqual(self.run_import().returncode,0)
+        self.assertEqual(decode(self.new.read_bytes()),EXPECTED)
+        self.assertEqual((self.d/f"journal-{NEW-1:X}.bin").read_bytes(),b"\xff"*2*SLOT)
+    def test_blank_other_journal_does_not_stop_a_24_channel_carry(self):
+        """a blank journal, as made for the previous model, holds no settings: a 24-channel one beside it
+        is carried, by model name and beside a provisioned board's blank fixed name; one byte written in
+        it, and it counts again"""
+        for provisioned in (False, True):
+            with self.subTest(provisioned=provisioned):
+                self.setUp(); self.seed()
+                blank=self.d/f"journal-{NEW-1:X}.bin"
+                if provisioned: self.new, blank = self.provisioned()
+                blank.write_bytes(b"\xff"*2*SLOT)
+                p=self.run_import(); self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+                self.assertNotIn("does not carry",p.stdout)
+                self.assertEqual(decode(self.new.read_bytes()),EXPECTED)
+                self.assertEqual(blank.read_bytes(),b"\xff"*2*SLOT)
+                self.new.unlink(); blank.write_bytes(b"\0"+b"\xff"*(2*SLOT-1))
+                self.assertEqual(self.run_import().returncode,0)
+                self.assertFalse(self.new.exists())
     def test_existing_current_is_untouched(self):
         self.seed(); self.new.write_bytes(b"existing"); self.run_import()
         self.assertEqual(self.new.read_bytes(),b"existing")

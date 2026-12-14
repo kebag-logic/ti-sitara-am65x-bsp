@@ -38,6 +38,7 @@ check 4.0.2-rc12 0x4002 'VERSION_ID="4.0.2-rc12"'
 check 4.0.2-rc14 0x4002 'VERSION_ID="4.0.2-rc14"'
 check 4.0.2-rc17 0x4002 'VERSION_ID="4.0.2-rc17"'
 check 4.0.2-rc19 0x4002 'VERSION_ID="4.0.2-rc19"'
+check 4.0.2-rc20 0x4002 'VERSION_ID="4.0.2-rc20"'
 check duplicate 0x0000 'VERSION_ID=3.96.28
 VERSION_ID=3.96.29'
 check 4.0.0 0x4000 'VERSION_ID="4.0.0"'

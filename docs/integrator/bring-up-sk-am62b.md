@@ -117,13 +117,13 @@ The tree leaves them as mainline does, and their state at power-on is not known 
 
 ### A board that ran an earlier image of this branch
 
-The jack changes the entity model, so the model ID changes (`0x024B4C4250420202` to `0x024B4C534B000101` for the jack output, then to `0x024B4C534B000102` with "Jack In").
+The jack changes the entity model, so the model ID changes (`0x024B4C4250420202` to `0x024B4C534B000101` for the jack output, then to `0x024B4C534B000102` with "Jack In", then to `0x024B4C534B000103` with the USB loopback's clusters).
 
 The journal in `/var/lib/milan` is named after the model ID, so the new model starts a new one.
 
-`milan-ctrld` refuses to start when it finds the old model's journal for the same entity, as it would refuse an unknown predecessor.
+`milan-ctrld` does not carry the earlier SK journals' settings: `0x024B4C534B000103` starts on its defaults ([updating to 4.0.3](../usb-loopback-map.md#updating-to-403)).
 
-On such a board, delete the old model's journal once: the `journal-*.bin` in `/var/lib/milan` named after the previous model ID. Its controller settings (names, bindings, maps) are lost.
+It logs a warning naming each earlier journal, and leaves them as they are for a rollback to the other slot.
 
 ### What is not validated
 
@@ -164,7 +164,7 @@ A stream channel has one source, so the channel it takes must first be freed.
 
 Milan v1.2 maps a STREAM_PORT_OUTPUT dynamically (5.3.3.9, 5.3.9.1). A channel no mapping names carries silence (5.3.9.1).
 
-The SK answers `BAD_ARGUMENTS` to a cluster_offset past 8 on port 3, and to 8 on ports 0 to 2.
+The SK answers `BAD_ARGUMENTS` to a cluster_offset past 10 on port 3 (clusters 9 and 10 are the USB loopback's), and to 8 on ports 0 to 2.
 
 ### Clocking, latency and drift
 

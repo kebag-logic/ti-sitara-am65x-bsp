@@ -436,9 +436,19 @@ So a binding, a name, a format or a map is restored before any channel opens, an
   complete predecessor container for the same entity, using its frozen source
   schema. Supported predecessor model IDs are registered in `src/model_update.c`
   and share a record layout; a different source shape
-  needs its own schema. An unregistered predecessor stops boot with a log,
-  rather than silently creating blank state. An existing current journal is
-  never replaced, even if it is empty or invalid.
+  needs its own schema. Another model's journal with no schema here (the
+  32-channel models before the loopback's clusters) is not carried: the new
+  model starts on its defaults, names that file in one warning and never
+  changes it, so a fallback image finds it; a 24-channel journal beside it is
+  older and is not carried either. Such a file counts by its name, whatever
+  it holds, one that cannot be read included, unless it is a whole journal
+  with every byte erased: that holds no settings. It is never written. Where the
+  model this one replaces has no journal (a board first started on this
+  model), an erased one is created for it, `journal-<previous model>.bin` or
+  a provisioned board's fixed name: a fallback to its image then starts there
+  on its defaults, where it would otherwise find this model's journal in its
+  scan and refuse to start. An existing current journal is never replaced,
+  even if it is empty or invalid.
 
   Each surviving record is validated by the new model's AECP/ACMP restore
   owner. Names are mapped by descriptor type/index/name field, not by their
@@ -462,8 +472,9 @@ So a binding, a name, a format or a map is restored before any channel opens, an
   unmodified fallback binary boots on its own journal after an interrupted
   migration. Fallback writes cannot change the archives. The new journal is
   published without replacement after data and directory syncs. A failed
-  migration stops boot before `nvm_file_open` can hide it with an empty file;
-  a retry reuses identical archives and rebuilds incomplete `.import` files.
+  migration never stops milan-ctrld: it logs the failure and starts on its own
+  journal, with the model's defaults; the predecessor stays as it was. A
+  leftover `.import` file is rebuilt by the next import.
   Keep the service stopped during offline journal recovery.
 
   `make check-journal` tests migration, erased spans, removal, latest bindings,

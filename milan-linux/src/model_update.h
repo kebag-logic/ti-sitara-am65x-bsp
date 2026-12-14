@@ -23,8 +23,11 @@ struct model_update_target {
 // Before nvm_file_open, import a known predecessor of this entity if journal
 // is absent. Rebuild records for the current shape, validate through its restore
 // owner, fold in the binding log, sync snapshots and atomically publish.
-// Return 1 imported, 0 current exists/no predecessor, or -errno. A failed
-// migration must stop boot: creating a blank journal would mask the retry.
+// Return 1 imported, 0 current exists/no predecessor, or -errno. Nothing it
+// returns stops milan-ctrld: on a failure the entity starts on its own journal
+// (defaults), and the predecessor stays where it was. Another model's journal
+// is never carried, and the model this one replaces keeps a journal of its own
+// for a fallback to its image (model_update.c keep_previous).
 int model_update_import(const char *journal, uint64_t model, const struct model_update_target *target);
 
 // Upgrade .26 identity maps already at eight channels once per journal.

@@ -18,8 +18,10 @@ v1.2 section 5.4:
                    run-time identity in ENTITY and AVB_INTERFACE, STREAM_INPUT
                    and STREAM_OUTPUT 0 to 3 AAF 48 kHz 32-bit with 8 channels each, STREAM_INPUT and STREAM_OUTPUT 4 CRF, the CRF
                    CLOCK_SOURCE on STREAM_INPUT 4 and one on each AAF input,
-                   one STREAM_PORT per AAF stream with 8, 8, 8 and 8 clusters,
-                   every one with dynamic maps (no AUDIO_MAP, Milan v1.2 5.3.3.9)
+                   one STREAM_PORT per AAF stream with 8, 8, 8 and 8 clusters in
+                   and 8, 8, 8 and 10 out (the last two "Loopback 01" and "Loopback 02",
+                   the USB loopback's), every one with dynamic maps (no AUDIO_MAP,
+                   Milan v1.2 5.3.3.9)
   identity         the DUT's MAC differs from the generated placeholder, so
                    ENTITY, AVB_INTERFACE and ADP carry it only if milan-ctrld
                    wrote it into its image at run time
@@ -36,7 +38,8 @@ v1.2 section 5.4:
                    GET/SET_CLOCK_SOURCE, GET/SET_CONTROL (IDENTIFY),
                    START/STOP_STREAMING, GET_AVB_INFO, GET_AS_PATH, GET_COUNTERS
                    (the media block's counters), GET_AUDIO_MAP, ADD/REMOVE_AUDIO_MAPPINGS
-                   on the input and the output ports, refused until milan-mediad
+                   on the input and the output ports (the loopback clusters onto
+                   talker stream channels too), refused until milan-mediad
                    routes that direction by the maps, checked mapping by mapping,
                    published in the datapath block and notified,
                    GET_DYNAMIC_INFO, REBOOT, REGISTER/DEREGISTER_UNSOLICITED_
@@ -113,6 +116,12 @@ FIRMWARE_VERSION = (Path(__file__).resolve().parents[2] / "VERSION").read_text()
 SERIAL_NUMBER = f"{MODEL_ID:016X}-0a1b2c3d4e5f"
 # the 4x4 + CRF model (config/endstation_pb2_bridge.yaml): AAF streams 0 to 3 each way, CRF 4 each way
 AAF_CHANNELS = (8, 8, 8, 8)
+# STREAM_PORT_OUTPUT 3 has two clusters past its stream's 8: "Loopback 01" and "Loopback 02", the samples the USB
+# loopback returns to the host on capture channels 33 and 34 (host output channels 1 and 2, delayed by the
+# loopback's constant latency). A controller maps them onto any talker stream channel; the model maps them nowhere.
+OUTPUT_CLUSTERS = (8, 8, 8, 10)
+LOOPBACK_CLUSTERS = {64: "Loopback 01", 65: "Loopback 02"}      # AUDIO_CLUSTER index: its object_name
+LOOPBACK_OFFSET = 8                                             # their first cluster offset in STREAM_PORT_OUTPUT 3
 CRF_INDEX = 4
 STREAMS = 5
 CLOCK_SOURCES = 2 + len(AAF_CHANNELS)      # INTERNAL, CRF, each AAF input
@@ -559,8 +568,9 @@ def enumerate_model(g: peer.Grader, c: Controller, eid: int, dut_mac: bytes) -> 
                     walked += 1
                 else:
                     wfailed += 1
-    g.check("READ_DESCRIPTOR of AUDIO_UNIT 0's stream ports and their clusters (8 ports, 64 clusters, no map)",
-            wfailed == 0 and walked == 2 * (len(AAF_CHANNELS) + sum(AAF_CHANNELS)), f"{walked} read, {wfailed} failed")
+    clusters = sum(AAF_CHANNELS) + sum(OUTPUT_CLUSTERS)
+    g.check(f"READ_DESCRIPTOR of AUDIO_UNIT 0's stream ports and their clusters (8 ports, {clusters} clusters, no map)",
+            wfailed == 0 and walked == 2 * len(AAF_CHANNELS) + clusters, f"{walked} read, {wfailed} failed")
     counts = dict(listed)
     g.check("CONFIGURATION: 5 STREAM_INPUTs, 5 STREAM_OUTPUTs, 1 AVB_INTERFACE, 6 CLOCK_SOURCEs, 1 CLOCK_DOMAIN",
             (counts.get(D_STREAM_INPUT), counts.get(D_STREAM_OUTPUT), counts.get(D_AVB_INTERFACE),
@@ -615,15 +625,19 @@ def check_model(g: peer.Grader, d: dict, eid: int, dut_mac: bytes) -> None:
         g.check("CLOCK_DOMAIN 0: lists CLOCK_SOURCEs 0 to 5", [u16(dom, off + 2 * k) for k in range(n)]
                 == list(range(CLOCK_SOURCES)), dom[70:].hex())
     base = 0
-    for direction, dtype in (("input", D_STREAM_PORT_INPUT), ("output", D_STREAM_PORT_OUTPUT)):
-        for k, ch in enumerate(AAF_CHANNELS):
+    for direction, dtype, per_port in (("input", D_STREAM_PORT_INPUT, AAF_CHANNELS),
+                                       ("output", D_STREAM_PORT_OUTPUT, OUTPUT_CLUSTERS)):
+        for k, ch in enumerate(per_port):
             port = d.get((dtype, k), b"")
             g.check(f"STREAM_PORT_{direction.upper()} {k}: {ch} mono clusters from AUDIO_CLUSTER {base}, "
                     f"no AUDIO_MAP (dynamic maps, IEEE 1722.1-2021 7.2.13, Milan v1.2 5.3.3.9)",
                     len(port) >= 20 and (u16(port, 12), u16(port, 14), u16(port, 16)) == (ch, base, 0), port.hex())
             base += ch
     mono = [u16(d.get((D_AUDIO_CLUSTER, k), b"\0" * 86), 84) for k in range(base)]
-    g.check("AUDIO_CLUSTER 0 to 47: one channel each", mono == [1] * base, str(mono))
+    g.check(f"AUDIO_CLUSTER 0 to {base - 1}: one channel each", mono == [1] * base, str(mono))
+    names = {k: cstr(d.get((D_AUDIO_CLUSTER, k), b"\0" * 86)[4:68]) for k in LOOPBACK_CLUSTERS}
+    g.check("AUDIO_CLUSTER 64 and 65, STREAM_PORT_OUTPUT 3's cluster offsets 8 and 9: 'Loopback 01' and "
+            "'Loopback 02'", names == LOOPBACK_CLUSTERS, str(names))
     g.check("no AUDIO_MAP descriptor in the model", not any(key[0] == D_AUDIO_MAP for key in d),
             str(sorted(key for key in d if key[0] == D_AUDIO_MAP)))
 
@@ -768,6 +782,15 @@ def check_commands(g: peer.Grader, c: Controller, d: dict, eid: int, dut_mac: by
     g.check("GET_NAME ENTITY: the name set", r is not None and r["status"] == SUCCESS
             and cstr(r["payload"][8:72]) == "bridge under test")
     c.command(SET_NAME, struct.pack(">HHHH", D_ENTITY, 0, 0, 0) + ENTITY_NAME.encode().ljust(64, b"\0"))
+    # a loopback cluster is named like any other (IEEE 1722.1-2021 7.4.17, 7.4.18): the gadget takes the saved
+    # name for its capture channel at the next boot
+    for k, name in LOOPBACK_CLUSTERS.items():
+        r, _ = c.command(SET_NAME, struct.pack(">HHHH", D_AUDIO_CLUSTER, k, 0, 0) + b"Desk return".ljust(64, b"\0"))
+        r2, _ = c.command(GET_NAME, struct.pack(">HHHH", D_AUDIO_CLUSTER, k, 0, 0))
+        g.check(f"SET_NAME then GET_NAME AUDIO_CLUSTER {k} ('{name}'): SUCCESS, the name set",
+                r is not None and r["status"] == SUCCESS and r2 is not None and r2["status"] == SUCCESS
+                and cstr(r2["payload"][8:72]) == "Desk return", str(r2 and cstr(r2["payload"][8:72])))
+        c.command(SET_NAME, struct.pack(">HHHH", D_AUDIO_CLUSTER, k, 0, 0) + name.encode().ljust(64, b"\0"))
     r, _ = c.command(GET_SAMPLING_RATE, struct.pack(">HHI", D_AUDIO_UNIT, 0, 0))
     g.check("GET_SAMPLING_RATE AUDIO_UNIT 0: 48000", r is not None and r["status"] == SUCCESS
             and u32(r["payload"], 4) & 0x1FFFFFFF == 48000)
@@ -1117,6 +1140,28 @@ def check_output_maps(g: peer.Grader, c: Controller, a, media: FakeMedia) -> Non
     edit(ADD_AUDIO_MAPPINGS, 3, [(3, 0, 0, 0)])
     edit(REMOVE_AUDIO_MAPPINGS, 0, [(0, 7, 0, 0)])
     edit(ADD_AUDIO_MAPPINGS, 0, [(0, 6, 6, 0), (0, 7, 7, 0)])
+    # the USB loopback's clusters, STREAM_PORT_OUTPUT 3's offsets 8 and 9: in place of the clusters the model puts
+    # on STREAM_OUTPUT 3 channels 0 and 1, and Loopback 01 on STREAM_OUTPUT 0 channel 7 too, across ports
+    lo = LOOPBACK_OFFSET
+    loop_rows = [(3, 0, lo, 0), (3, 1, lo + 1, 0)]
+    st = edit(REMOVE_AUDIO_MAPPINGS, 3, [(3, 0, 0, 0), (3, 1, 1, 0)])
+    st2 = edit(ADD_AUDIO_MAPPINGS, 3, [(3, 0, lo + 2, 0)])
+    g.check("ADD_AUDIO_MAPPINGS of STREAM_PORT_OUTPUT 3's cluster offset 10, past its 10 clusters, onto a free "
+            "stream channel: BAD_ARGUMENTS (Milan v1.2 5.4.2.27)", st == SUCCESS and st2 == BAD_ARGUMENTS, f"{st} {st2}")
+    st = edit(ADD_AUDIO_MAPPINGS, 3, loop_rows)
+    time.sleep(0.2)
+    g.check("ADD_AUDIO_MAPPINGS of Loopback 01 and 02 (STREAM_PORT_OUTPUT 3 cluster offsets 8, 9) onto STREAM_OUTPUT 3 "
+            "channels 0 and 1: SUCCESS, in GET_AUDIO_MAP and published (Milan v1.2 5.4.2.27)",
+            st == SUCCESS and set(loop_rows) <= set(get_map(3))
+            and {f"3.0>{lo}.0", f"3.1>{lo + 1}.0"} <= set(dp_map(3).split()), f"{st} {get_map(3)} {dp_map(3)}")
+    st = edit(REMOVE_AUDIO_MAPPINGS, 0, [(0, 7, 7, 0)])
+    st2 = edit(ADD_AUDIO_MAPPINGS, 3, [(0, 7, lo, 0)])
+    time.sleep(0.2)
+    g.check("ADD_AUDIO_MAPPINGS of Loopback 01 onto STREAM_OUTPUT 0 channel 7 as well: SUCCESS, published on port 3",
+            st == SUCCESS and st2 == SUCCESS and f"0.7>{lo}.0" in dp_map(3).split(), f"{st} {st2} {dp_map(3)}")
+    edit(REMOVE_AUDIO_MAPPINGS, 3, [(0, 7, lo, 0)] + loop_rows)
+    edit(ADD_AUDIO_MAPPINGS, 0, [(0, 7, 7, 0)])
+    edit(ADD_AUDIO_MAPPINGS, 3, [(3, 0, 0, 0), (3, 1, 1, 0)])
     time.sleep(0.2)
     g.check("GET_AUDIO_MAP and the datapath: every STREAM_PORT_OUTPUT's map the model's again",
             all(same_rows(dp_map(k), identity(k, ch)) for k, ch in enumerate(AAF_CHANNELS))
