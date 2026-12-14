@@ -136,6 +136,18 @@ static int cluster_source(const struct talker_cfg *c, const struct milan_dp *dp,
 		return UNMAPPED;
 	}
 	const unsigned clusters = dp->output_maps[p].clusters;
+	// The clusters the end-anchored taps own are theirs on every model, active
+	// or not: a tap placed after the run (the microphone) gets a cluster only
+	// before them. On the PocketBeagle 2 model, whose port has the run and the
+	// loopback's two alone, a microphone so has none: the loopback's offsets
+	// never carry it, whatever -j gives.
+	unsigned reserved = 0;
+	for (unsigned i = 0; i < c->n_taps; ++i) {
+		if (c->taps[i]->from_end > reserved) {
+			reserved = c->taps[i]->from_end;
+		}
+	}
+	const unsigned front_end = clusters >= reserved ? clusters - reserved : 0u;
 	unsigned first = c->channels[p];
 	for (unsigned i = 0, at = 0; i < c->n_taps; at += c->taps[i]->channels, ++i) {
 		const struct talker_tap *t = c->taps[i];
@@ -144,6 +156,8 @@ static int cluster_source(const struct talker_cfg *c, const struct milan_dp *dp,
 				continue;       // the model has no room for it past the clusters before
 			}
 			first = clusters - t->from_end;
+		} else if (clusters != 0u && first + t->channels > front_end) {
+			continue;               // the model has no cluster of its own for it: it takes none
 		}
 		if (cluster >= first && cluster < first + t->channels) {
 			return (int)(c->usb_channels + at + cluster - first);

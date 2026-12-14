@@ -10,7 +10,10 @@
 #      on the SK-AM62B-P1 "Jack In", then "Loopback 01" and "Loopback 02", the
 #      port's last two (the PocketBeagle 2: offsets 8 and 9; the SK: 9 and 10,
 #      with its microphone (sk-mic, -j sim:0) or without (sk): a codec that is
-#      missing leaves Jack In's cluster silent and moves no loopback cluster)
+#      missing leaves Jack In's cluster silent and moves no loopback cluster;
+#      pb2-mic: the PocketBeagle 2's model with a microphone given all the same,
+#      -j sim:0, which has no cluster of its own there and must never take the
+#      loopback's offset 8)
 #   2. it removes stream 3 channels 0 and 1's mappings and maps the two loopback
 #      clusters there (ADD_AUDIO_MAPPINGS, Milan v1.2 5.4.2.27), read back with
 #      GET_AUDIO_MAP and in the datapath block
@@ -25,22 +28,23 @@
 #
 # Runs in a private user and network namespace (unshare -rn); no SCHED_FIFO.
 #
-# usage: run-netns-loopback-map.sh <build dir> [pb2|sk|sk-mic] [seconds]
-#   pb2 (default): a build of config/; sk, sk-mic: a build of config/sk-am62b
+# usage: run-netns-loopback-map.sh <build dir> [pb2|pb2-mic|sk|sk-mic] [seconds]
+#   pb2 (default), pb2-mic: a build of config/; sk, sk-mic: a build of config/sk-am62b
 
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 if [ "$1" != --inside ]; then
-	B=$(realpath "${1:?usage: run-netns-loopback-map.sh <build dir> [pb2|sk|sk-mic] [seconds]}")
+	B=$(realpath "${1:?usage: run-netns-loopback-map.sh <build dir> [pb2|pb2-mic|sk|sk-mic] [seconds]}")
 	exec timeout --kill-after=10s 240s unshare -rn sh "$0" --inside "$B" "${2:-pb2}" "${3:-6}"
 fi
 B=$2; MODEL=$3; SECS=$4
 case "$MODEL" in
 pb2) E="$HERE/../config/entity.conf"; LOOP_AT=8; JACK= ;;
+pb2-mic) E="$HERE/../config/entity.conf"; LOOP_AT=8; JACK="-j sim:0" ;;
 sk) E="$HERE/../config/sk-am62b/entity.conf"; LOOP_AT=9; JACK= ;;
 sk-mic) E="$HERE/../config/sk-am62b/entity.conf"; LOOP_AT=9; JACK="-j sim:0" ;;
-*) echo "loopback-map: model $MODEL: pb2, sk or sk-mic"; exit 2 ;;
+*) echo "loopback-map: model $MODEL: pb2, pb2-mic, sk or sk-mic"; exit 2 ;;
 esac
 TMP=$(mktemp -d)
 DPB=/milan-dp-loopmap-$$; MDB=/milan-media-loopmap-$$
