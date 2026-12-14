@@ -48,3 +48,5 @@ __pycache__/
 
 # make bundle, sd and sd-sk write here (Makefile IMAGES)
 /images/
+/.embedded-bridge/
+/linux-embedded-bridge/

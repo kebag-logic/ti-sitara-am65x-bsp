@@ -3,7 +3,7 @@
 # make, config_merge and config_require.
 #
 # Every step runs only with EMBEDDED_BRIDGE=1. Unset, empty or 0, each returns
-# at once: the build is then the release's, to the byte.
+# at once: the release uses its normal inputs and version identity.
 
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: MIT
@@ -16,6 +16,17 @@ bridge_enabled() {
 	1) return 0 ;;
 	*) echo "EMBEDDED_BRIDGE=$EMBEDDED_BRIDGE: not 0 or 1" >&2; exit 1 ;;
 	esac
+}
+
+# Kernel phases and the rootfs post-build hook must select the same variant.
+# $1 is the BSP root. An explicit KSRC also gets a private sibling tree.
+bridge_paths() {
+	BUILD_ROOT=$1
+	KSRC=${KSRC:-$1/linux}
+	if bridge_enabled; then
+		BUILD_ROOT=$1/.embedded-bridge
+		KSRC=${KSRC%/}-embedded-bridge
+	fi
 }
 
 # bridge_dts: the SK's bridge tree into the kernel source, after the SK's own.

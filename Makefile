@@ -17,6 +17,10 @@ SHELL := /bin/bash
 MAKEOVERRIDES :=
 
 BR_SRC ?= $(abspath ../buildroot)
+ifeq ($(EMBEDDED_BRIDGE),1)
+BR_OUT ?= $(CURDIR)/.embedded-bridge/buildroot
+IMAGES ?= $(CURDIR)/.embedded-bridge/images
+endif
 BR_OUT ?= $(abspath ../buildroot-pb2)
 BR_HOST ?= $(BR_OUT)/host
 PATCHED_KERNEL ?= $(abspath linux)

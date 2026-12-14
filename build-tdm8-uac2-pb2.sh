@@ -76,14 +76,21 @@ KVER="${KVER:-v7.1}"
 # bundle boots both boards (build-tdm8-uac2-sk.sh, docs/integrator/porting-sk-am62b.md).
 SK_DTBS=$(sh "$HERE/tools/board-conf.sh" sk KERNEL_DTBS)
 SK_DTB_USB_NAME=$(sh "$HERE/tools/board-conf.sh" sk DTB_USB_NAME)
-SK_OUTDIR="$HERE/$(sh "$HERE/tools/board-conf.sh" sk DTB_DIR)"
+# All writable paths follow the variant, including in separate phase invocations.
+. "$HERE/scripts/lib/embedded-bridge.sh"
+bridge_paths "$HERE"
+ROOTFS_BUILD=$HERE/../buildroot-pb2
+if bridge_enabled; then
+	ROOTFS_BUILD=$BUILD_ROOT/buildroot
+	BR_HOST=${BR_HOST:-$ROOTFS_BUILD/host}
+fi
+SK_OUTDIR="$BUILD_ROOT/$(sh "$HERE/tools/board-conf.sh" sk DTB_DIR)"
 . "$HERE/boards/pb2.conf"
 BOARD="${BOARD:-$SSH_HOST}"        # ssh alias of a live PocketBeagle 2
 JOBS="${JOBS:-$(nproc)}"
-KSRC="${KSRC:-$HERE/linux}"
-OUTDIR="$HERE/$DTB_DIR"
-STAGE="$HERE/$STAGE_DIR"
-BOOTDIR="$HERE/$BOOT_DIR"
+OUTDIR="$BUILD_ROOT/$DTB_DIR"
+STAGE="$BUILD_ROOT/$STAGE_DIR"
+BOOTDIR="$BUILD_ROOT/$BOOT_DIR"
 # Where ./build.sh PB2 leaves the bootloaders, and the security variant this
 # board is expected to be.
 UBOUT_PB2="${UBOUT_PB2:-$HERE/$UBOOT_BUILD}"
@@ -156,8 +163,6 @@ CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 # the SD card, as it dates the root file system (external.mk).
 . "$HERE/res/kernel-build-stamps.sh"
 . "$HERE/scripts/lib/board-build.sh"
-# The embedded AVB bridge's steps: each one a no-op unless EMBEDDED_BRIDGE=1.
-. "$HERE/scripts/lib/embedded-bridge.sh"
 
 # The codec shim is board-independent - same file, same Kconfig/Makefile hooks
 # as the MYIR and SK builds.  Idempotent, so running all three is fine.
@@ -362,8 +367,8 @@ sdimage() {
 	# each other
 	local label
 	label=$(awk '$1 == "default" { print $2; exit }' "$BOOTDIR/extlinux/extlinux.conf" 2>/dev/null || true)
-	out="${1:-$HERE/res/spare-sd-pb2/pocketbeagle2-${label:-tdm8}.img}"
-	roottar="${ROOTTAR:-$HERE/../buildroot-pb2/images/rootfs.tar.gz}"
+	out="${1:-$BUILD_ROOT/res/spare-sd-pb2/pocketbeagle2-${label:-tdm8}.img}"
+	roottar="${ROOTTAR:-$ROOTFS_BUILD/images/rootfs.tar.gz}"
 	r5="$UBOUT_PB2/r5/tiboot3-am62x-$UB_VARIANT-evm.bin"
 
 	# Fail with the name of what is actually missing, rather than letting
@@ -679,8 +684,8 @@ ab_slot_tree() {
 
 abcard() {
 	local out roottar rel w
-	roottar="${ROOTTAR:-$HERE/../buildroot-pb2/images/rootfs.tar.gz}"
-	out="${1:-$HERE/res/spare-sd-pb2/pocketbeagle2-ethcap-ab.img}"
+	roottar="${ROOTTAR:-$ROOTFS_BUILD/images/rootfs.tar.gz}"
+	out="${1:-$BUILD_ROOT/res/spare-sd-pb2/pocketbeagle2-ethcap-ab.img}"
 
 	rel=$(ab_inputs "$roottar")
 
@@ -723,6 +728,7 @@ abcard() {
 	# stays empty: no partition may reach into it, so every start is given
 	# (sfdisk would fill the first free gap, which is that half).
 	rm -f "$out"
+	mkdir -p "$(dirname "$out")"
 	truncate -s "$((1 + AB_REGION_MB + 2 * AB_SLOT_MB + AB_DATA_MB + 1))M" "$out"
 	sfdisk -q "$out" <<SF
 label: dos
@@ -751,7 +757,7 @@ SF
 # A signed bundle of the boot partition alone, for RAUC's bootloader slot.
 bootbundle() {
 	local out w version
-	out="${1:-$HERE/res/rauc/pocketbeagle2-am62x-boot.raucb}"
+	out="${1:-$BUILD_ROOT/res/rauc/pocketbeagle2-am62x-boot.raucb}"
 	version="${VERSION:-boot-$(ab_bootver)}"
 
 	export PATH="$BR_HOST/bin:$PATH"
@@ -802,8 +808,8 @@ MF
 
 bundle() {
 	local out roottar rel w version
-	roottar="${ROOTTAR:-$HERE/../buildroot-pb2/images/rootfs.tar.gz}"
-	out="${1:-$HERE/res/rauc/bosphorus-$(python3 "$HERE/tools/version.py" version).raucb}"
+	roottar="${ROOTTAR:-$ROOTFS_BUILD/images/rootfs.tar.gz}"
+	out="${1:-$BUILD_ROOT/res/rauc/bosphorus-$(python3 "$HERE/tools/version.py" version).raucb}"
 	version=$(python3 "$HERE/tools/version.py" build-id)
 	python3 "$HERE/tools/version.py" check --artifact "$out" >/dev/null
 

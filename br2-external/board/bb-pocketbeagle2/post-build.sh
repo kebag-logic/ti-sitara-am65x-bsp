@@ -88,8 +88,11 @@ if [ -f "$SSHD_CONFIG" ]; then
 	echo "post-build: sshd allows password login (PermitRootLogin yes, PasswordAuthentication yes)"
 fi
 
+. "$BSP/scripts/lib/embedded-bridge.sh"
+bridge_paths "$BSP"
+export KSRC
 STAGE_DIR=$(sh "$BSP/tools/board-conf.sh" pb2 STAGE_DIR)
-sh "$HERE/../common/install-kernel-modules.sh" "$TARGET_DIR" "$BSP/$STAGE_DIR/lib/modules"
+sh "$HERE/../common/install-kernel-modules.sh" "$TARGET_DIR" "$BUILD_ROOT/$STAGE_DIR/lib/modules"
 
 # A public root filesystem contains no deployed host keys or access grants.
 find "$TARGET_DIR/etc/ssh" -maxdepth 1 -name 'ssh_host_*' -exec rm -f {} +
