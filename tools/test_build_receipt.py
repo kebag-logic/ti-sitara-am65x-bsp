@@ -37,6 +37,9 @@ class ReceiptTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
+        env = mock.patch.dict(os.environ, {"KSRC": str(self.dir / "linux"), "EMBEDDED_BRIDGE": "0"})
+        env.start()
+        self.addCleanup(env.stop)
 
     def tearDown(self):
         self.tmp.cleanup()

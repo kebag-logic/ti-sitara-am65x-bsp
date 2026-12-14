@@ -35,11 +35,16 @@ jobs:
           git clone -q "$FLEXPTP_REPO" ../flexptp
           git -C ../flexptp checkout -q "$FLEXPTP_REV"
       - name: make check
-        run: make check
+        run: |
+          make check
+          make check EMBEDDED_BRIDGE=1 KSRC="$PWD/linux" PATCHED_KERNEL="$PWD/linux"
       - name: Bridge propagation and variant isolation with pinned firmware
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           firmware="$RUNNER_TEMP/bridge-firmware"
           milan-linux/tools/fetch-milan-fpga.sh "$firmware"
           make -C milan-linux -j8 MILAN_FPGA="$firmware" check-bridge
-          # Each revision must reproduce its own clean release after switching variants.
-          python3 tools/check_embedded_bridge_off.py HEAD "$firmware" "$RUNNER_TEMP/bridge-off"
+          python3 tools/check_embedded_bridge_off.py "$(git merge-base "$BASE_SHA" "$CANDIDATE_SHA")" "$firmware" "$RUNNER_TEMP/bridge-off" "$CANDIDATE_SHA"
+          python3 tools/test_embedded_bridge_off.py "$firmware"

@@ -10,14 +10,21 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / 'VERSION').read_text().strip()
 
 
-def make(*args, cwd=ROOT, env=None):
-    # local-ci receives the caller's patched kernel. These fixtures choose
-    # their own kernel and exercise explicit overrides on the command line.
-    env = dict(os.environ if env is None else env)
-    env.pop('PATCHED_KERNEL', None)
-    env.pop('KSRC', None)
+def fixture_env():
+    env = os.environ.copy()
+    for key in ('EMBEDDED_BRIDGE', 'PATCHED_KERNEL', 'KSRC', 'BR_SRC', 'BR_OUT', 'BR_HOST', 'IMAGES',
+                'BOARD', 'LOADERS', 'SK_LOADERS', 'MAKEFLAGS', 'GNUMAKEFLAGS', 'MFLAGS', 'BR2_JLEVEL'):
+        env.pop(key, None)
+    return env
+
+
+def run_make(*args, cwd=ROOT, check=True):
     return subprocess.run(['make', '--no-print-directory', '-f', str(ROOT / 'Makefile'), *args],
-                          cwd=cwd, env=env, text=True, capture_output=True, check=True).stdout
+                          cwd=cwd, env=fixture_env(), text=True, capture_output=True, check=check)
+
+
+def make(*args, cwd=ROOT):
+    return run_make(*args, cwd=cwd).stdout
 
 
 def kernel_lines(script):
@@ -87,7 +94,7 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(self.lines('sd-sk', 'LOADERS=/L')[1:], [
             f'BR_HOST={host} ./build-tdm8-uac2-sk.sh sdcard {raucb} /L {self.img}/sk'])
         for target in ('sd', 'sd-sk'):
-            run = subprocess.run(['make', '-s', target], cwd=ROOT, capture_output=True, text=True)
+            run = run_make('-s', target, check=False)
             self.assertNotEqual(run.returncode, 0)
             self.assertIn(f'usage: make {target} LOADERS=DIR', run.stderr)
 
@@ -107,7 +114,7 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(self.lines('release', 'LOADERS=/L')[1:], [
             'make kernel rootfs bundle sd LOADERS=/L', *steps,
             'make receipt LOADERS="/L"', *self.lines('receipt', 'LOADERS=/L')])
-        run = subprocess.run(['make', '-s', 'release'], cwd=ROOT, capture_output=True, text=True)
+        run = run_make('-s', 'release', check=False)
         self.assertIn('usage: make release LOADERS=DIR', run.stderr)
 
     def test_check(self):
@@ -122,8 +129,7 @@ class DryRunTests(unittest.TestCase):
     def test_bridge_packaging_refused(self):
         for target in ('bundle', 'sd', 'sd-sk', 'release'):
             with self.subTest(target=target):
-                result = subprocess.run(['make', '-n', target, 'EMBEDDED_BRIDGE=1', f'BR_SRC={self.br}'],
-                                        cwd=ROOT, text=True, capture_output=True)
+                result = run_make('-n', target, 'EMBEDDED_BRIDGE=1', f'BR_SRC={self.br}', check=False)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('release images require EMBEDDED_BRIDGE=0', result.stderr)
 
@@ -140,8 +146,7 @@ class EnvironmentTests(unittest.TestCase):
             script = t / 'build-tdm8-uac2-pb2.sh'
             script.write_text('#!/bin/sh\necho "$1 BOARD=${BOARD-unset} MAKEFLAGS=$MAKEFLAGS"\n')
             script.chmod(0o755)
-            env = {k: v for k, v in os.environ.items() if k not in ('BOARD', 'MAKEFLAGS')}
-            return make('-s', 'kernel', *args, cwd=t, env=env).splitlines()
+            return make('-s', 'kernel', *args, cwd=t).splitlines()
 
     def test_release_board_by_default(self):
         lines = [line.split(' MAKEFLAGS=')[0] for line in self.run_kernel()]

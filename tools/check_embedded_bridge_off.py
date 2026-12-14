@@ -60,12 +60,17 @@ def slot_manifest(repo, slot, recipes):
         if path.is_file():
             files[str(path.relative_to(kernel))] = path.read_bytes()
     files['boot staging'] = slot.with_suffix('.boot-stage').read_text()
-    for path in sorted(slot.rglob('*')):
+    for path in (slot, *slot.rglob('*')):
         key = str(path.relative_to(slot))
-        if path.is_symlink():
-            files[key] = ('link', os.readlink(path))
-        elif path.is_file():
-            files[key] = (stat.S_IMODE(path.stat().st_mode), hashlib.sha256(path.read_bytes()).hexdigest())
+        info = path.lstat()
+        # st_mode includes both the file type and its permission bits.
+        metadata = (info.st_mode, info.st_uid, info.st_gid)
+        if stat.S_ISLNK(info.st_mode):
+            files[key] = (*metadata, os.readlink(path))
+        elif stat.S_ISREG(info.st_mode):
+            files[key] = (*metadata, hashlib.sha256(path.read_bytes()).hexdigest())
+        else:
+            files[key] = metadata
     return files
 
 
