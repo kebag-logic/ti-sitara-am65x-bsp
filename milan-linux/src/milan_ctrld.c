@@ -1300,6 +1300,21 @@ static void cluster_names_tick(void)
 	if (atomic_exchange(&names_saved, false)) post_cluster_names();
 }
 
+// A boot whose settings are not saved says why, in a file beside the journal
+// that a health check reads (milan-bridge.sh status) and the next boot that
+// saves removes
+static void unsaved_flag(const char *flag, const char *journal, int rc)
+{
+	FILE *f = fopen(flag, "we");
+	bool ok = f != NULL;
+	if (ok) {
+		ok = fprintf(f, "settings are not saved: migration to %s failed: %s; the next boot tries again\n",
+			     journal, strerror(-rc)) >= 0;
+		ok = fclose(f) == 0 && ok;
+	}
+	if (!ok) say(LOG_ERR, "saved state: %s: %s", flag, strerror(errno));
+}
+
 static bool boot(void)
 {
 	if (!load_image() || !compose()) {
@@ -1318,6 +1333,10 @@ static bool boot(void)
 	aecp_nvm_init(&state, &aecp.core, names, AECP_ENTITY_NAME_RUNS, map_scratch, AECP_ENTITY_MAP_MAX);
 	acmp_nvm_init(&binding, &app.acmp.acmp, NVM_G_BIND, &state.port);
 	const struct model_update_target target = {&binding.port, names, AECP_ENTITY_NAME_RUNS, migration_log};
+	// where this model's saved state lives, even on a boot that cannot write it
+	const char *saved = opt.journal;
+	static char unsaved[4096];
+	const bool flag = saved != NULL && (size_t)snprintf(unsaved, sizeof unsaved, "%s.unsaved", saved) < sizeof unsaved;
 	int rc = model_update_import(opt.journal, e->entity_model_id, &target);
 	if (rc < 0) {
 		// The entity comes up whatever the previous model left: with the
@@ -1326,9 +1345,16 @@ static bool boot(void)
 		// of this model is created, so the next boot tries the import again
 		// and a fallback to the previous image finds them. The import
 		// published nothing, and the state it restored has been rolled back.
+		// Not silently: controller edits this boot acknowledges are lost at
+		// the next, so the reason stays in <journal>.unsaved, which
+		// milan-bridge.sh status shows, until a boot saves again. MAAP keeps
+		// its own file beside the journal, as on any boot.
 		say(LOG_ERR, "saved state: migration to %s failed: %s; this boot keeps its state in memory alone, "
 		    "the next one tries again", opt.journal, strerror(-rc));
+		if (flag) unsaved_flag(unsaved, saved, rc);
 		opt.journal = NULL;
+	} else if (flag && unlink(unsaved) != 0 && errno != ENOENT) {
+		say(LOG_WARNING, "saved state: %s: %s", unsaved, strerror(errno));
 	}
 
 	rc = model_update_input_maps(opt.journal, e->entity_model_id);
@@ -1344,7 +1370,7 @@ static bool boot(void)
 		say(LOG_ERR, "saved state %s: %s", opt.journal, strerror(-rc));
 		return false;
 	}
-	rc = maap_store_open(&maap_saved, opt.journal, e->entity_model_id, e->mac,
+	rc = maap_store_open(&maap_saved, saved, e->entity_model_id, e->mac,
 			     e->talker_stream_sources, &app_cfg.maap_preferred);
 	if (rc != 0) {
 		say(LOG_ERR, "MAAP persistence: %s", strerror(-rc));

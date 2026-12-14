@@ -304,6 +304,9 @@ status() {
 		fi
 	done
 	milan-dp 2>/dev/null || true
+	# a boot that could not carry the previous model's settings runs on
+	# defaults and saves nothing (milan-ctrld): said here, not only in syslog
+	if [ -r "$JOURNAL.unsaved" ]; then echo "milan-ctrld: $(cat "$JOURNAL.unsaved")"; fi
 }
 
 case "${1:-status}" in

@@ -11,7 +11,9 @@ the ENTITY must get its response:
   - cut short, foreign bytes, another board's model: the import fails, the
     entity comes up with its defaults, keeps its state in memory alone, and
     leaves the predecessor as it was and creates no journal, so the next boot
-    tries again.
+    tries again. It says so in <journal>.unsaved, and keeps MAAP's file
+    beside the journal path all the same;
+  - a stale <journal>.unsaved goes once a boot saves again.
 """
 import os
 from pathlib import Path
@@ -79,6 +81,9 @@ def run(name, content, carried):
     old = d / f"journal-{PREVIOUS:X}.bin"
     old.write_bytes(content)
     new = d / f"journal-{MODEL:X}.bin"
+    flag = d / f"{new.name}.unsaved"
+    if carried:
+        flag.write_text("stale\n")
     log = open(d / "ctrld.log", "w")
     proc = subprocess.Popen([CTRLD, "-i", "controller", "-g", "none", "-N", str(new), "-n", "-e", CONFIG,
                              "-d", "/import-fail-dp", "-m", "/import-fail-media"], stdout=log, stderr=log)
@@ -97,12 +102,19 @@ def run(name, content, carried):
         log.close()
     text = (d / "ctrld.log").read_text()
     if carried:
-        good = new.exists() and old.read_bytes() == content
-        print(f"[{'PASS' if good else 'FAIL'}] {name}: carried, the model's journal created, the predecessor kept")
+        good = new.exists() and old.read_bytes() == content and not flag.exists()
+        print(f"[{'PASS' if good else 'FAIL'}] {name}: carried, the model's journal created, the predecessor kept, "
+              "no .unsaved flag")
     else:
         good = (not new.exists() and old.read_bytes() == content and "in memory alone" in text and
                 not (d / f"{old.name}.migrated").exists())
         print(f"[{'PASS' if good else 'FAIL'}] {name}: in memory alone, no journal created, the predecessor untouched")
+        said = flag.exists() and "settings are not saved" in flag.read_text()
+        print(f"[{'PASS' if said else 'FAIL'}] {name}: the reason in {flag.name}: "
+              f"{flag.read_text().strip() if flag.exists() else 'absent'}")
+        maap = (d / f"{new.name}.maap").exists()
+        print(f"[{'PASS' if maap else 'FAIL'}] {name}: MAAP's file kept beside the journal path")
+        good = good and said and maap
     if not (ok and good):
         print(text[-2000:])
     return ok and good
