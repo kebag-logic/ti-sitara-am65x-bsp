@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc13 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc12.
+VERSION reads 4.0.2-rc14 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc13.
 
 - The USB loopback is a Talker source: a controller can map "Loopback 01" and "Loopback 02" onto any Talker stream's channels ([the USB loopback as a Talker source](docs/usb-loopback-map.md)).
 
@@ -15,6 +15,8 @@ VERSION reads 4.0.2-rc13 for board tests: not a release, no tag. Hosts see USB d
   `SET_NAME` renames them; input channels 33 and 34 take the name at the next boot.
 
   The model IDs change to `0x024B4C4250420203` and `0x024B4C534B000103`. milan-ctrld carries the 4.0.2-rc12 journal over: names, bindings, formats, presentation time offsets and maps.
+
+  A PocketBeagle 2 journal whose legacy four-row input maps were never widened gets them widened on the way, as 4.0.2-rc12 would have.
 
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 
