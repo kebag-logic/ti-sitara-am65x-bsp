@@ -728,7 +728,11 @@ All three TDM8 boards share `./linux` and each rewrites `linux/.config` in its `
 
 Run one board through to the end before starting another.
 
-*Needs:* the aarch64 toolchain, `dtc`, `bc`, `python3`; a network for the first `fetch`. A live board on `BOARD=` is optional: `config` pulls its `/proc/config.gz` when it can and falls back to `arm64 defconfig`. *Produces:* `linux/arch/arm64/boot/Image.gz`, `res/tdm8-pb2/*.dtb`, `res/spare-sd-pb2/boot/{Image-7.3.0-tdm8-pb2-rt.gz,ti/*.dtb,extlinux/extlinux.conf}`, `.kstage-tdm8-pb2/lib/modules/7.3.0-tdm8-pb2-rt/`.
+Install the [kernel build prerequisites](../build/prerequisites.md). The first fetch needs network access.
+
+If `BOARD` is reachable, configuration starts from its `/proc/config.gz`. Otherwise it starts from `arm64 defconfig`.
+
+*Produces:* `linux/arch/arm64/boot/Image.gz`, `res/tdm8-pb2/*.dtb`, `res/spare-sd-pb2/boot/{Image-7.3.0-tdm8-pb2-rt.gz,ti/*.dtb,extlinux/extlinux.conf}`, `.kstage-tdm8-pb2/lib/modules/7.3.0-tdm8-pb2-rt/`.
 
 *Success:* exit 0; the run prints `patch: applied ...` or `patch: ... already applied` for each patch, then `staged into res/spare-sd-pb2/boot:`. The `build` phase also `ls -l`s the codec module, so a missing `snd-soc-kl-tdm8-dummy.ko` fails the step rather than passing quietly.
 
@@ -813,7 +817,7 @@ Then boot the card, pick the `tdm8` label (it is the default), and on the
 board:
 
 ```sh
-uname -r                                   # 7.3.0-tdm8-pb2
+uname -r                                   # 7.3.0-tdm8-pb2-rt
 cat /proc/asound/cards                     # 0 TDM8, 1 UAC2Gadget
 
 arecord -D hw:0,0 -c8 -f S32_LE -r48000 -d3 /tmp/c.wav
@@ -876,8 +880,8 @@ dtc -q -I dtb -O dts res/tdm8-pb2/k3-am62-pocketbeagle2-tdm8.dtb |
   sed -n '/audio-controller@2b00000 {/,/^\t\t};/p'
 # -> status = "okay"; tdm-slots = <0x08>; serial-dir = <0x01 0x02 0x00 0x00 ...>
 
-strings linux/arch/arm64/boot/Image | grep -m1 'Linux version'   # 7.3.0-tdm8-pb2
-ls .kstage-tdm8-pb2/lib/modules/                                 # 7.3.0-tdm8-pb2
+strings linux/arch/arm64/boot/Image | grep -m1 'Linux version'   # 7.3.0-tdm8-pb2-rt
+ls .kstage-tdm8-pb2/lib/modules/                                 # 7.3.0-tdm8-pb2-rt
 
 sudo dd if=$IMG of=/dev/sdX bs=4M conv=fsync status=progress
 ```
@@ -899,7 +903,7 @@ Console is the 3-pin JST-SH port, `ttyS2`, 115200 8N1.
 On the board:
 
 ```sh
-uname -r                                   # 7.3.0-tdm8-pb2
+uname -r                                   # 7.3.0-tdm8-pb2-rt
 cat /proc/device-tree/model                # ... + Kebag-Logic TDM8 8x8 (McASP0 on P1/P2)
 
 # start the FPGA clocking BCLK/FSYNC FIRST - McASP is the slave and will not

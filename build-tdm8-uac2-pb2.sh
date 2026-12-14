@@ -151,7 +151,7 @@ PB2_ETHCAP_APPEND="${PB2_ETHCAP_APPEND-isolcpus=domain,managed_irq,1-3 nohz_full
 PB2_CMDLINE_SLOT="${PB2_CMDLINE_SLOT:-}"
 PB2_CMDLINE_BOOTVER="${PB2_CMDLINE_BOOTVER:-unknown}"
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
-# The release is exactly 7.3.0-tdm8-pb2 on every rebuild, with the commit's
+# The release is exactly 7.3.0-tdm8-pb2-rt on every rebuild, with the commit's
 # stamps. SOURCE_DATE_EPOCH also dates the bundle (its tar and squashfs) and
 # the SD card, as it dates the root file system (external.mk).
 . "$HERE/res/kernel-build-stamps.sh"
