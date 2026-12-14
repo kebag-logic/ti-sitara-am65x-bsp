@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * TI SK-AM62B-P1 (AM6254) as an embedded AVB bridge: the USB-to-Milan bridge
+ * tree (k3-am625-sk-usb.dts) with both CPSW3G ports enabled, to be switched
+ * in hardware, the Milan end station behind the host port. See
+ * docs/design/embedded-bridge.md.
+ *
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+ *
+ * A SKELETON, NOT VALIDATED ON A BOARD, and in no release image: the build
+ * makes it only with EMBEDDED_BRIDGE=1 (docs/build/config-map.md). It is the
+ * tree of spike S1 and of work item 1a. What it does not give yet is listed
+ * at the end.
+ *
+ * Everything but the Ethernet ports is the end station's and comes from the
+ * included tree unchanged: the PMIC and SW5, the identify LED, the headphone
+ * jack, the USB role, the strict packet DMA layout and the disabled security
+ * accelerator. tools/test_embedded_bridge.py holds the two trees to that:
+ * they differ in the nodes below and nowhere else.
+ *
+ * Ports
+ * -----
+ *   external port 1   CPSW3G port 1, RGMII1, the DP83867 at MDIO address 0
+ *   external port 2   CPSW3G port 2, RGMII2, the DP83867 at MDIO address 1,
+ *                     the end-station tree's eth0
+ *   internal port     CPSW3G port 0, the host port: the end station
+ *
+ * With both ports enabled the driver registers port 1 first, so RGMII1 is
+ * eth0 and RGMII2 eth1: the bridge's scripts name a port by its role.
+ *
+ * Both PHYs carry the link policy of docs/link-policy.md: no EEE, and copper
+ * training from probe. PAUSE is turned off at run time, on each port netdev.
+ *
+ * What this tree does not give yet
+ * --------------------------------
+ *   Switch mode at probe   kebag-logic,switch-mode states the intent, and no
+ *                          driver reads it yet (work item 1e). Until one
+ *                          does, switch mode is the driver's devlink
+ *                          parameter switch_mode, set at run time.
+ *   The admission gate     ethcap patch 0037 gives the host port's gate to
+ *                          the one enabled port; with two, no port owns it
+ *                          (work item 1b).
+ *   A second address       the SoC has one eFuse MAC. Port 2 keeps it, so
+ *                          the entity ID is the end-station tree's. Port 1
+ *                          has none and takes a random address on every
+ *                          boot, until the address policy is ruled (work
+ *                          item 1a).
+ */
+
+#include "k3-am625-sk-usb.dts"
+
+/ {
+	model = "Texas Instruments SK-AM62B-P1, embedded AVB bridge (CPSW3G ports 1 and 2)";
+
+	aliases {
+		ethernet1 = &cpsw_port1;
+	};
+};
+
+&cpsw3g {
+	/* both ports' pins, as in mainline's k3-am625-sk-common.dtsi */
+	pinctrl-0 = <&main_rgmii1_pins_default>, <&main_rgmii2_pins_default>;
+	/* the two external ports are switched in hardware: see the header */
+	kebag-logic,switch-mode;
+};
+
+/* mainline's RGMII1 port: phy-mode "rgmii-id", phy-handle cpsw3g_phy0 */
+&cpsw_port1 {
+	status = "okay";
+	/* the one eFuse MAC is port 2's: see "A second address" in the header */
+	/delete-property/ ti,syscon-efuse;
+};
+
+&cpsw3g_phy0 {
+	status = "okay";
+	/* the same DP83867IR and the same link policy as cpsw3g_phy1's */
+	compatible = "ethernet-phy-id2000.a231", "ethernet-phy-ieee802.3-c22";
+	kebag-logic,boot-training;
+	eee-broken-100tx;
+	eee-broken-1000t;
+};

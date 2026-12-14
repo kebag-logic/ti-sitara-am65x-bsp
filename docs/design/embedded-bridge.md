@@ -344,6 +344,44 @@ All three need an SK between two PocketBeagle 2 boards, and an inline tap.
 | S2: strict order on a bridge port | whether the owner's order holds in hardware, or the list of residuals | 2 to 3 |
 | S3: the end station behind the switch | zero-copy audio with the switch on, at known patch size | 2 to 3 |
 
+## Groundwork in this tree
+
+| Piece | Where | Offline test |
+|---|---|---|
+| The SK's two-port tree and the build option | [`k3-am625-sk-bridge.dts`](../../res/tdm8-sk/k3-am625-sk-bridge.dts), [`embedded-bridge.sh`](../../scripts/lib/embedded-bridge.sh) | [`test_embedded_bridge.py`](../../tools/test_embedded_bridge.py) |
+
+### The build option
+
+`EMBEDDED_BRIDGE=1` adds three steps to `build-tdm8-uac2-pb2.sh`. Unset, empty or `0`, none of them runs; any other value stops the build.
+
+| Step | With `EMBEDDED_BRIDGE=1` |
+|---|---|
+| `dts` | copies the two-port tree into the kernel source and registers it |
+| `config` | merges [`kl-embedded-bridge.config`](../../res/kl-embedded-bridge.config) and requires `CONFIG_TI_K3_AM65_CPSW_SWITCHDEV=y` |
+| `dtb` | builds the tree into the SK's folder and runs [its check](../../res/tdm8-sk/check-embedded-bridge-dtb.sh) on the blob |
+
+The tree is the SK's end-station tree with RGMII1 enabled as well. No boot menu, slot or card takes it, so nothing boots it yet.
+
+| Compared with the end-station tree | Two-port tree |
+|---|---|
+| CPSW3G port 1 and its DP83867 | enabled, under the same link policy as port 2's |
+| Pins | RGMII1's and RGMII2's |
+| `kebag-logic,switch-mode` | set on the switch node; no driver reads it yet, item 1e |
+| eFuse MAC address | port 2 only, so the entity ID is unchanged; port 1 has none, item 1a |
+| Everything else | identical, held by the test |
+
+With the option off, the kernel inputs are the main branch's. This was compared on the patched kernel tree at the branch point:
+
+| Kernel input | Option off | Option on |
+|---|---|---|
+| Patched and added source files | the same 46 files, byte for byte | one more: the two-port tree, and its line in the `Makefile` |
+| `.config` | identical | one line differs: the switch mode symbol |
+| Device tree blobs | the same 11, byte for byte | the same 11, and the two-port tree |
+
+No full image was built twice for this comparison. Version and commit stamps differ between any two commits, see the [reproducible build](../build/reproducible-build.md).
+
+With the option on, the patched `am65-cpsw` driver compiles with its switch mode code, warnings as errors. It has not run.
+
 ## Remaining work
 
 Days are engineer-days from the estimate of 2026-12-13. Milestone 1 is two boxes daisy-chained, audio bit-exact both ways.

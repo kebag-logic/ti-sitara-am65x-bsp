@@ -12,6 +12,7 @@ Every test here runs on a build host. None needs a board or a network.
 | Kernel policy | `python3 validation/pb2-tsn/test-cpsw-strict.py KERNEL_DIR` | the strict CPSW patches in a patched tree | [`local-ci.sh`](../../tools/local-ci.sh#L56) |
 | Port admission | `python3 validation/pb2-tsn/test-avb-policy.py KERNEL_DIR NEWDIR` | the driver's open, replay, admission and link-up code | [validation README](../../validation/pb2-tsn/README.md#samples) |
 | Control relay | `sudo unshare -nm python3 validation/control-relay/test_netns.py --output NEWDIR` | relay rules on veth pairs, including board frames | [`test_netns.py`](../../validation/control-relay/test_netns.py#L4) |
+| Embedded bridge option | `python3 tools/test_embedded_bridge.py KERNEL_DIR NEWDIR` | off by default and a no-op when off; the SK's two-port tree, compiled, against its check and the end-station tree | [`test_embedded_bridge.py`](../../tools/test_embedded_bridge.py) |
 | flexptpd as built | `python3 tools/test_flexptp.py FLEXPTP_DIR NEWDIR` | the fork's unit tests on the patched source; the servo replayed through five recorded load onsets | [`test_flexptp.py`](../../tools/test_flexptp.py) |
 | Documentation | `python3 tools/test_doc_checks.py` | the link, style and placeholder checks | [`test_doc_checks.py`](../../tools/test_doc_checks.py) |
 | Privacy scan | `python3 tools/check_privacy.py --commits origin/main..HEAD` | the shapes and listed words in each commit, as [CI](ci.md) runs it | [`check_privacy.py`](../../tools/check_privacy.py) |

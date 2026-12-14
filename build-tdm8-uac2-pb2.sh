@@ -156,6 +156,8 @@ CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 # the SD card, as it dates the root file system (external.mk).
 . "$HERE/res/kernel-build-stamps.sh"
 . "$HERE/scripts/lib/board-build.sh"
+# The embedded AVB bridge's steps: each one a no-op unless EMBEDDED_BRIDGE=1.
+. "$HERE/scripts/lib/embedded-bridge.sh"
 
 # The codec shim is board-independent - same file, same Kconfig/Makefile hooks
 # as the MYIR and SK builds.  Idempotent, so running all three is fine.
@@ -174,6 +176,7 @@ shim() {
 dts() {
 	"$HERE/res/tdm8-pb2/apply-tdm8-pb2-dts.sh" "$KSRC"
 	"$HERE/res/tdm8-sk/apply-tdm8-sk-dts.sh" "$KSRC"
+	bridge_dts
 }
 
 # PB2_CMDLINE_SLOT: the slot's command line, forced into the kernel, or the
@@ -204,6 +207,7 @@ config() {
 		M defconfig
 	fi
 	config_merge "$HERE/res/kl-tdm8-uac2.config" "$HERE/res/kl-pb2-am62.config"
+	bridge_config_merge
 	cmdline_slot
 	config_sync
 	config_require '[ym]' 'did not survive olddefconfig' CONFIG_SND_SOC_KL_TDM8_DUMMY \
@@ -219,6 +223,7 @@ config() {
 	config_require y 'must be =y (Ethernet Cap)' CONFIG_TI_K3_AM65_CPSW_NUSS \
 		CONFIG_TI_DAVINCI_MDIO CONFIG_PHY_TI_GMII_SEL CONFIG_DP83867_PHY CONFIG_TI_K3_AM65_CPTS \
 		CONFIG_TI_AM65_CPSW_QOS
+	bridge_config_check
 }
 
 # Build both TDM8 trees, the Ethernet Cap tree, and the stock tree used by the
@@ -242,6 +247,7 @@ dtb() {
 		cp "$KSRC/arch/arm64/boot/dts/ti/$d.dtb" "$SK_OUTDIR/$d.dtb"
 	done
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$SK_OUTDIR/$SK_DTB_USB_NAME.dtb" 1
+	bridge_dtb
 	ls -l "$SK_OUTDIR"/*.dtb
 }
 
