@@ -153,6 +153,29 @@ static void tap_checks(void)
 		slot(usb, host);
 		tap_slot(&l, f, usb, tap);
 	}
+	// a late wake: the talker skips 3 slots (talker.c k_skip), the host's frames
+	// carry on. The line keeps the 78 frames it holds past the skip, as the
+	// playout's ring keeps them for channels 33 and 34; only the skipped 18
+	// frames' places are silent
+	const int64_t skip = 3 * FPP;
+	f += skip;
+	host += skip;
+	int kept = 1, gap = 1, after = 1;
+	for (unsigned s = 0; s < 40; ++s, f += FPP, host += FPP) {
+		slot(usb, host);
+		tap_slot(&l, f, usb, tap);
+		if (s < (DELAY - skip) / FPP) {
+			kept = kept && tap_is(tap, host - DELAY, f, true);
+		} else if (s < DELAY / FPP) {
+			gap = gap && tap_is(tap, -1, f, false);
+		} else {
+			after = after && tap_is(tap, host - DELAY, f, true);
+		}
+	}
+	check("a late wake skipping 3 slots: the 78 frames in the line still come out, = channels 33, 34", kept);
+	check("a late wake skipping 3 slots: silence for the 18 skipped frames alone", gap);
+	check("a late wake skipping 3 slots: then the new frames, bit for bit", after);
+
 	// the talker rebases: the slots jump ahead, the host's frames carry on
 	f += 10000;
 	int no_stale = 1, fresh = 1;

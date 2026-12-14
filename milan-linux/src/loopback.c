@@ -28,12 +28,33 @@ static void line_clear(struct loopback *l)
 	memset(l->line, 0, sizeof l->line[0] * l->line_frames);
 }
 
+// n frames of silence into the line from frame g on, wrapping as line_at does
+static void line_zero(struct loopback *l, int64_t g, uint64_t n)
+{
+	const uint64_t at = (uint64_t)g & (l->line_frames - 1u);
+	const uint64_t first = n < l->line_frames - at ? n : l->line_frames - at;
+	memset(l->line[at], 0, sizeof l->line[0] * first);
+	memset(l->line[0], 0, sizeof l->line[0] * (n - first));
+}
+
 // The slot's frames into the delay line, at their frame plus delay_frames: the
 // host's tap channels, or silence for a slot that took none (usb NULL).
+//
+// A slot that does not follow the last one: the talker skipped slots it woke
+// too late for (talker.c), or it restarted. A forward skip shorter than the
+// line silences only the skipped frames' places, so the frames already in the
+// line still come out, as the USB return keeps its own (playout.c): the tap
+// then differs from capture channels 33 and 34 by the skipped frames alone. A
+// backward jump, a first slot or a skip as long as the line clears it whole:
+// nothing in it belongs to the new timeline.
 static void line_put(struct loopback *l, int64_t f, const int32_t *usb, unsigned frames, unsigned usb_channels)
 {
 	if (f != l->line_next) {
-		line_clear(l);
+		if (l->line_next != INT64_MIN && f > l->line_next && (uint64_t)(f - l->line_next) < l->line_frames) {
+			line_zero(l, l->line_next + l->delay_frames, (uint64_t)(f - l->line_next));
+		} else {
+			line_clear(l);
+		}
 	}
 	l->line_next = f + (int64_t)frames;
 	const size_t bytes = sizeof(int32_t) * l->tap.channels;
