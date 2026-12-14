@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The release build's host as a container (docs/build/container.md).
+#
+# The base image, Arch Linux's `base` tag of 2026-12-07, is pinned by digest. Every
+# package comes from the Arch Linux Archive's snapshot of 2026-12-09, which
+# never changes, so building this file again installs the same versions: the
+# ones the release images were built with on the host.
+#
+# The loaders are not built here: the cards take the pinned ones (LOADERS=),
+# and their 32-bit Arm toolchain is not an Arch package.
+
+FROM docker.io/library/archlinux@sha256:0324bd70c1c4b19f8fbaf4e3e288445ca85fda2b511567e8696e6c395e6c6917
+
+# Arch's login PATH, as on the release host: docs/build/reproducible-build.md
+# says what another order changes.
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/bin
+
+# base-devel: gcc, make, patch, flex, bison, fakeroot and the rest of a build
+# host; the kernel adds bc, cpio, kmod and libelf; Buildroot adds wget, rsync,
+# unzip and the Python modules its scripts import; the cards add the image
+# tools; inetutils and xorg-xauth give the paths target packages record.
+# -yy and -uu: the package lists and every installed package become the
+# snapshot's, older or newer than the base image's.
+RUN echo 'Server = https://archive.archlinux.org/repos/2026/12/09/$repo/os/$arch' \
+        > /etc/pacman.d/mirrorlist \
+    && pacman -Syyuu --noconfirm --needed \
+        base-devel git bc cpio kmod libelf dtc openssl \
+        python python-setuptools python-pyelftools \
+        aarch64-linux-gnu-gcc \
+        wget rsync unzip xz gzip bzip2 \
+        mtools e2fsprogs dosfstools util-linux squashfs-tools \
+        inetutils xorg-xauth \
+    && pacman -Scc --noconfirm

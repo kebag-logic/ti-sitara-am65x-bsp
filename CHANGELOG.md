@@ -2,8 +2,11 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc10 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc9.
+VERSION reads 4.0.2-rc11 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc10.
 
+- The release build in a pinned container, no change to what the boards run. A container build and a host build of one commit give the same images.
+
+  `make release` runs the whole recipe and writes `images/receipt-VERSION.json`: the build's inputs, tools and image hashes ([building in a container](docs/build/container.md)).
 - After a 1 s Ethernet link loss, the bridge's Talker streams return about 11 to 12 s after the loss instead of about 30 s.
 
   On the board, its peer saw no late PDU and no sequence error across the bridge's own link losses.

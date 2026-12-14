@@ -87,7 +87,7 @@ Each variable is optional; the script's default applies when it is unset. The sc
 | `ROOTTAR`, `ROOT_OVERLAY`, `BR_HOST`, `RAUC_KEY`, `RAUC_CERT` | the PB2 and SK scripts | the bundle and card inputs: root archive, overlay, Buildroot host tools, signing key and certificate |
 | `AB_BOOT_MB`, `AB_SLOT_MB`, `AB_DATA_MB` | `build-tdm8-uac2-pb2.sh` | the sizes of the A/B card's boot, slot and data partitions |
 | `BR_SRC`, `BR_OUT` | `build-tdm8-uac2-sk.sh`, the `Makefile` | the Buildroot tree and its output directory |
-| `SK_LOADERS`, `FW` | `build-tdm8-uac2-sk.sh` | a directory of loaders for the card instead of building them; the TI firmware the `bootloader` check compares with |
+| `SK_LOADERS`, `FW` | `build-tdm8-uac2-sk.sh`, `make release` | a directory of loaders for the card instead of building them; the TI firmware the `bootloader` check compares with |
 | `BASE_DTB` | `build-tdm8-uac2.sh` | the MYIR device tree the TDM8 tree is made from |
 | `DTB` | `build-am62-kernel.sh` | the MYIR device tree it builds and deploys |
 | `BOOTSRC`, `UBOUT`, `R5_NAME`, `R5`, `TISPL`, `UB`, `KIMG_NAME` | `build-spare-sd.sh` | the MYIR card's boot files, U-Boot output, loaders and kernel name |
