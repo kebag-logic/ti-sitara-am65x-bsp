@@ -20,7 +20,17 @@ Its steady-state advertisement must have both PAUSE bits clear and EEE disabled.
 
 S95avb checks the local PHY registers before starting the stack.
 
-A failed read or a failed policy check takes eth0 down.
+A failed policy check takes eth0 down: PAUSE or EEE read back from the PHY, or one register read and another not.
+
+A PHY that reads no register at all shows no policy. While eth0 is open, the check reads it again for 3 s, then reports `PENDING` (exit 3).
+
+`PENDING` stops neither the boot nor the stack, and does not fail the boot gate. The policy is already set: PAUSE off at attach, EEE off in the device tree.
+
+After admission, `avb-link.sh verify-pending` reads the PHY every second, for 300 s at most.
+
+A violation it reads then takes eth0 down and keeps the stack. A PHY that never reads is logged as an error.
+
+A port closed between S05 and admission is opened again before admission.
 
 If the check fails after an early start, S95 stops the bridge and gPTP before S99bootgood checks the slot.
 
