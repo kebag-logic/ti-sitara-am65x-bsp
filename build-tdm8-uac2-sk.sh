@@ -428,13 +428,13 @@ ab_bundle_slot() {
 	for f in rauc unsquashfs; do
 		[ -x "$BR_HOST/bin/$f" ] || { echo "missing: $BR_HOST/bin/$f (make -C $BR_SRC O=$BR_OUT host-$f)" >&2; exit 1; }
 	done
+	mkdir -p "$2/slot"
 	# rauc runs unsquashfs from PATH: Buildroot's
-	PATH="$BR_HOST/bin:$PATH" "$BR_HOST/bin/rauc" info --keyring="$RAUC_CERT" "$1" |
+	PATH="$BR_HOST/bin:$PATH" bundle_info "$1" "$2" "$BR_HOST/bin/rauc" |
 		grep -qx "Compatible: *'$RAUC_COMPATIBLE'" || {
 		echo "$1: not a signed $RAUC_COMPATIBLE bundle" >&2
 		exit 1
 	}
-	mkdir -p "$2/slot"
 	"$BR_HOST/bin/unsquashfs" -q -n -d "$2/raucb" "$1" rootfs.tar.gz
 	tar -C "$2/slot" -xzf "$2/raucb/rootfs.tar.gz" ./etc ./boot ./usr/share/board \
 		./usr/sbin/board-detect.sh ./usr/sbin/sk-jack-mixer.sh

@@ -1,7 +1,8 @@
 # The steps the build-tdm8-uac2*.sh scripts share: the kernel's source,
-# configuration and build, and the pieces of a boot menu and a live update.
-# The sourcing script defines KVER, KSRC, BOARD, JOBS, STAGE, OUTDIR,
-# BOOTDIR, KERNEL_DTBS, and M, the kernel's make.
+# configuration and build, the pieces of a boot menu and a live update, and
+# the bundle check. The sourcing script defines KVER, KSRC, BOARD, JOBS, STAGE,
+# OUTDIR, BOOTDIR, KERNEL_DTBS, M, the kernel's make, and for the bundle check
+# RAUC_CERT.
 
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: MIT
@@ -113,4 +114,13 @@ upload_kernel() {
 	tar -C "$STAGE/lib/modules" -czf /tmp/kmods-"$1".tgz "$1"
 	scp "$KSRC/arch/arm64/boot/Image.gz" "$BOARD":/tmp/Image-"$1".gz
 	scp /tmp/kmods-"$1".tgz "$BOARD":/tmp/
+}
+
+# bundle_info BUNDLE DIR RAUC: RAUC info on a copy of BUNDLE in DIR, a
+# temporary folder. rauc reads a bundle only from a file system whose block
+# device it can see, which a container does not show; it trusts tmpfs and a
+# container's own root.
+bundle_info() {
+	cp "$1" "$2/info.raucb"
+	"$3" info --keyring="$RAUC_CERT" "$2/info.raucb"
 }

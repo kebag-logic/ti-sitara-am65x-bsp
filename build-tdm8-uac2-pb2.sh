@@ -783,7 +783,9 @@ MF
 	mkdir -p "$(dirname "$out")"
 	[ ! -e "$out" ] || { echo "release artifact already exists: $out" >&2; exit 1; }
 	rauc bundle --cert="$RAUC_CERT" --key="$RAUC_KEY" "$w/content" "$out"
-	rauc info --keyring="$RAUC_CERT" "$out" | sed -n '1,12p'
+	# a bundle rauc cannot verify with the key ring is not kept
+	bundle_info "$out" "$w" rauc >"$w/info.txt" || { rm -f "$out"; exit 1; }
+	sed -n '1,12p' "$w/info.txt"
 
 	rm -rf "$w"
 	trap - EXIT
@@ -882,7 +884,9 @@ HOOK
 	mkdir -p "$(dirname "$out")"
 	[ ! -e "$out" ] || { echo "release artifact already exists: $out" >&2; exit 1; }
 	rauc bundle --cert="$RAUC_CERT" --key="$RAUC_KEY" "$w/content" "$out"
-	rauc info --keyring="$RAUC_CERT" "$out" | sed -n '1,12p'
+	# a bundle rauc cannot verify with the key ring is not kept
+	bundle_info "$out" "$w" rauc >"$w/info.txt" || { rm -f "$out"; exit 1; }
+	sed -n '1,12p' "$w/info.txt"
 
 	rm -rf "$w"
 	trap - EXIT
