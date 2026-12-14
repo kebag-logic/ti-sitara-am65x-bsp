@@ -15,9 +15,17 @@ enabled() {
 	status=$(fdtget -t s "$dtb" "$1" status 2>/dev/null) || status=okay
 	[ "$status" = okay ]
 }
+for parent in "$cpsw" "$cpsw/ethernet-ports" "$cpsw/mdio@f00"; do
+	enabled "$parent" || fail "$parent is not enabled"
+done
+check_reg() {
+	[ "$(fdtget -t u "$dtb" "$1" reg)" = "$2" ] || fail "$1 has the wrong reg"
+}
 for port in 1 2; do
 	enabled "$cpsw/ethernet-ports/port@$port" || fail "CPSW port $port is not enabled"
 	phy="$cpsw/mdio@f00/ethernet-phy@$((port - 1))"
+	check_reg "$cpsw/ethernet-ports/port@$port" "$port"
+	check_reg "$phy" "$((port - 1))"
 	expected=$(fdtget -t x "$dtb" "$phy" phandle) || fail "$phy lacks a phandle"
 	handle=$(fdtget -t x "$dtb" "$cpsw/ethernet-ports/port@$port" phy-handle) || fail "port $port lacks phy-handle"
 	[ "$handle" = "$expected" ] || fail "port $port has the wrong PHY"

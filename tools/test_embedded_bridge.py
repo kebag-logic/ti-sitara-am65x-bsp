@@ -212,6 +212,13 @@ def main():
     link = 'the PHY at MDIO address {} fails the link policy'
     fault(bridge_blob, work, 'port 1 disabled', 'CPSW port 1 is not enabled', '-t', 's', [PORT1, 'status', 'disabled'])
     fault(bridge_blob, work, 'port 1 missing', 'CPSW port 1 is not enabled', '-r', [PORT1])
+    for node in (CPSW, CPSW + '/mdio@f00', CPSW + '/ethernet-ports'):
+        fault(bridge_blob, work, f'{node} disabled', f'{node} is not enabled',
+              '-t', 's', [node, 'status', 'disabled'])
+    fault(bridge_blob, work, 'swapped PHY addresses', f'{PHY0} has the wrong reg',
+          '-t', 'x', [PHY0, 'reg', '1'], extra=[('-t', 'x', [PHY1, 'reg', '0'])])
+    fault(bridge_blob, work, 'wrong port address', f'{PORT1} has the wrong reg',
+          '-t', 'x', [PORT1, 'reg', '2'])
     other_phy = subprocess.check_output(['fdtget', '-t', 'x', str(bridge_blob), PHY1, 'phandle'], text=True).strip()
     first_phy = subprocess.check_output(['fdtget', '-t', 'x', str(bridge_blob), PHY0, 'phandle'], text=True).strip()
     fault(bridge_blob, work, 'swapped PHY handles', 'port 1 has the wrong PHY',
