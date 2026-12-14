@@ -84,6 +84,10 @@ static const struct schema schema_sk_jack_in = {
 };
 
 #define MODEL_24_CHANNEL UINT64_C(0x024B4C4250420101)
+// The current model's input clusters: each STREAM_PORT_INPUT's map has one key
+// per cluster of the port (nvm_shape_gen.h)
+#define INPUT_CLUSTERS (MILAN_NVM3_MAPIN_ENTRIES_0 + MILAN_NVM3_MAPIN_ENTRIES_1 + MILAN_NVM3_MAPIN_ENTRIES_2 + \
+			MILAN_NVM3_MAPIN_ENTRIES_3)
 #define MODEL_PB2_32 UINT64_C(0x024B4C4250420202)       // 3.96.29 to 4.0.2-rc12 on the PocketBeagle 2
 #define BOARD_PB2 UINT64_C(0x024B4C425042)      // a model's first six octets: whose board's it is
 #define BOARD_SK UINT64_C(0x024B4C534B00)
@@ -165,10 +169,13 @@ static int name_index(const struct model_update_target *t, const struct schema *
 		if (index < a->ordinal || index-a->ordinal >= a->count) continue;
 		unsigned descriptor = a->index+index-a->ordinal;
 		// Cluster names belong to (direction, port, local channel).
-		// Ports 2 and 3 grow from four to eight clusters each.
+		// Ports 2 and 3 grow from four to eight clusters each. The output
+		// clusters start after every input port's, which this model counts
+		// (its input map keys, one per cluster): 32 on the PocketBeagle 2,
+		// 34 on the SK-AM62B-P1, whose jack outputs end its input port 3.
 		if (a->type == 20u && from->ports_24) {
 			unsigned channel = descriptor % 24u;
-			descriptor = (descriptor / 24u) * 32u + channel + (channel >= 20u ? 4u : 0u);
+			descriptor = (descriptor / 24u) * INPUT_CLUSTERS + channel + (channel >= 20u ? 4u : 0u);
 		}
 		for (size_t j=0; j<t->name_runs; ++j) {
 			const struct aecp_name_run *b = &t->names[j];

@@ -42,6 +42,7 @@ SLOT = 327680
 RECEIPT = "user.milan.input-maps-39627"
 PB2, SK = 0x024B4C4250420202, 0x024B4C534B000102
 SK_JACK_OUT = 0x024B4C534B000101
+CH24 = 0x024B4C4250420101
 
 # frozen predecessors: names, input map octets per port, the AUDIO_CLUSTER run
 # (count) and the ordinals of IDENTIFY's CONTROL and CLOCK_DOMAIN 0's names
@@ -49,6 +50,8 @@ OLD = {
     PB2: dict(names=87, mapin=[64, 64, 64, 64], clusters=64, board=0x024B4C425042),
     SK: dict(names=90, mapin=[64, 64, 64, 80], clusters=67, board=0x024B4C534B00),
     SK_JACK_OUT: dict(names=89, mapin=[64, 64, 64, 80], clusters=66, board=0x024B4C534B00),
+    # the 24-channel model (any board's predecessor): 24 input clusters, then 24 output
+    CH24: dict(names=71, mapin=[64, 64, 32, 32], clusters=48, board=0),
 }
 
 
@@ -264,6 +267,25 @@ class Predecessor32(unittest.TestCase):
         p = self.run_import()
         self.assertNotEqual(p.returncode, 0)
         self.assertFalse(self.new.exists())
+
+    def test_24_channel_names_by_port(self):
+        """a 24-channel journal's output cluster names land on the same USB
+        outputs, after this model's input clusters (34 on the SK, whose jack
+        outputs end the inputs), and the jack's names keep their defaults"""
+        old = self.d / f"journal-{CH24:X}.bin"
+        saved = {222 + 21 + 24: name("First USB out"), 222 + 21 + 47: name("Last USB out"),
+                 222 + 21 + 0: name("First USB in")}
+        old.write_bytes(container(CH24, saved) + b"\xff" * SLOT)
+        p = self.run_import()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        got = decode(self.new.read_bytes(), self.gen)
+        inputs = sum(self.gen[f"MILAN_NVM3_MAPIN_ENTRIES_{k}"] for k in range(4))
+        self.assertEqual(got.get(222 + 21 + 0), name("First USB in"))
+        self.assertEqual(got.get(222 + 21 + inputs), name("First USB out"), "AVB Out 01")
+        # the old last output was port 3's channel 3: "AVB Out 28"
+        self.assertEqual(got.get(222 + 21 + inputs + 27), name("Last USB out"), "AVB Out 28")
+        for k in range(32, inputs):
+            self.assertNotIn(222 + 21 + k, got, "a jack output keeps its default name")
 
     def test_newest_predecessor_first(self):
         mine = self.mine()
