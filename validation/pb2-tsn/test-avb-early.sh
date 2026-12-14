@@ -93,25 +93,56 @@ for failure in 'avb-gptp.sh start' 'milan-bridge.sh start'; do
 done
 echo "PASS early/late admission, failed ifup, service unwind and management port"
 
-# The SK at boot, 12-14: the PHY not readable when S05 checks it, and no link.
+# The SK at boot, 12-14: no PHY attached when S05 checks it, and no link.
 # PENDING is no failure: the port is admitted, the stack starts, and the
-# policy is checked again in the background once the PHY reads.
+# policy is checked again in the background, for this open, once it reads.
 reset_boot; export PENDING_CALL='avb-link.sh check'
 s05; [ "$(cat "$t/run/avb.boot")" = prepared ]
+# S05 admits nothing: its PENDING starts no verifier, the admission's check does
+! grep -q 'verify-pending' "$TRACE"
 s07; [ "$(cat "$t/run/avb.boot")" = started ]
 grep -qx 'milan-bridge.sh start' "$TRACE"
 [ "$(cat "$TRACE.gate")" = armed ]
 ! grep -qx 'ip link set eth0 down' "$TRACE"
-traced_soon 'avb-link.sh verify-pending'
+traced_soon 'avb-link.sh verify-pending 1'
+[ "$(cut -d' ' -f2 "$t/run/avb/link-verify")" = 1 ]
+echo "PASS no PHY attached at boot: admitted, stack started, its open (1) checked again later"
+# the late start, admitted and locked: its PENDING check starts a verifier of
+# its own, outside the lock (link-refused takes it)
 sh "$t/hook"; s95
 [ "$(cat "$TRACE.gate")" = armed ]
-echo "PASS the PHY not readable at boot: admitted, stack started, checked again later"
-# A violation the PHY shows, read late, refuses the port and keeps the stack.
+i=0; until [ "$(grep -cx 'avb-link.sh verify-pending 1' "$TRACE")" -ge 2 ]; do
+	i=$((i + 1)); [ "$i" -le 50 ] || exit 1; sleep 0.1
+done
+! grep -q '^verifier locked=1$' "$TRACE"
+echo "PASS PENDING on an admitted port (the late start): a verifier, never with the admission lock"
+# One verifier: a second replaces the first, stop ends the last.
+reset_boot; export PENDING_CALL='avb-link.sh check' VERIFIER_RUNS=1
+s05; s07; traced_soon 'avb-link.sh verify-pending 1'; verifier
+read -r first _ < "$t/run/avb/link-verify"
+sh "$t/hook"; s95
+i=0; until [ "$(grep -cx 'avb-link.sh verify-pending 1' "$TRACE")" -ge 2 ]; do
+	i=$((i + 1)); [ "$i" -le 50 ] || exit 1; sleep 0.1
+done
+read -r second _ < "$t/run/avb/link-verify"
+[ "$first" != "$second" ] && verifier
+i=0; while [ -e "/proc/$first" ]; do i=$((i + 1)); [ "$i" -le 50 ] || exit 1; sleep 0.1; done
+"$t/etc/init.d/S95avb" stop
+[ ! -e "$t/run/avb/link-verify" ]
+i=0; while [ -e "/proc/$second" ]; do i=$((i + 1)); [ "$i" -le 50 ] || exit 1; sleep 0.1; done
+echo "PASS one verifier: the next one replaces it, stop ends it"
+# A violation the PHY shows, read late, refuses the port of the open checked
+# and keeps the stack; an earlier open's, or one after a stop, refuses nothing.
 reset_boot; s05; s07
-reject "$t/etc/init.d/S95avb" link-refused
+"$t/etc/init.d/S95avb" link-refused 0
+[ "$(cat "$TRACE.gate")" = armed ] && ! grep -qx 'ip link set eth0 down' "$TRACE"
+reject "$t/etc/init.d/S95avb" link-refused 1
 [ "$(cat "$TRACE.gate")" = held ] && grep -qx 'ip link set eth0 down' "$TRACE"
 ! grep -qx 'milan-bridge.sh stop' "$TRACE"
-echo "PASS a violation shown late: the port refused, the stack kept"
+reset_boot; s05; s07; : > "$t/run/avb.stopped"
+"$t/etc/init.d/S95avb" link-refused 1
+[ "$(cat "$TRACE.gate")" = armed ] && ! grep -qx 'ip link set eth0 down' "$TRACE"
+echo "PASS a violation shown late: its open refused, the stack kept; another open's or one after a stop refuses nothing"
 # The port closed after S05 prepared it: opened again, then admitted.
 reset_boot; s05; echo 0x1002 > "$NETFLAGS"
 s07; [ "$(cat "$t/run/avb.boot")" = started ]
