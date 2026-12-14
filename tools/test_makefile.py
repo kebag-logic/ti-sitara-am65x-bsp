@@ -106,8 +106,8 @@ class DryRunTests(unittest.TestCase):
         self.assertIn('usage: make release LOADERS=DIR', run.stderr)
 
     def test_check(self):
-        self.assertEqual(self.lines('check', 'PATCHED_KERNEL=/K'),
-                         ['PATCHED_KERNEL=/K tools/local-ci.sh'])
+        self.assertEqual(self.lines('check', 'PATCHED_KERNEL=/K', 'FLEXPTP_TREE=/F'),
+                         ['PATCHED_KERNEL=/K FLEXPTP_TREE=/F tools/local-ci.sh'])
 
 
 class EnvironmentTests(unittest.TestCase):

@@ -31,6 +31,7 @@ Uppercase names in commands stand for values of your own setup; replace them bef
 | `USB0_ADDRESS` | the board's address on the USB gadget network link usb0 |
 | `USER1@HOST1` and `USER2@HOST2` | the public keys allowed to log in as root |
 | `KERNEL_DIR` | a Linux tree with the BSP's kernel patches applied |
+| `FLEXPTP_DIR` | a clone of the flexPTP fork that holds the pinned revision |
 | `NEWDIR` | a directory that does not exist yet, for test receipts |
 | `X.Y.Z` | the release version from the VERSION file |
 | `YOUR_KEY` | your RAUC signing key, a PEM file |

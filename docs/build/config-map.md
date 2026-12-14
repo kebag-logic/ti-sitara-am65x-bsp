@@ -116,6 +116,7 @@ The top-level [`Makefile`](../../Makefile) passes these to its targets. A script
 | `IMAGES` | `images` | where the bundle and the cards go |
 | `LOADERS` | none | the folder of pinned loaders `sd` and `sd-sk` require |
 | `PATCHED_KERNEL` | `linux` | the patched kernel tree `check` tests |
+| `FLEXPTP_TREE` | `../flexptp` | the flexPTP fork clone `check` patches and tests |
 | `BOARD` | `offline.invalid` for `kernel` and `kernel-myir` | the scripts' `BOARD`: a name that answers ssh gives the base configuration |
 
 ## The default boot label: /etc/avb

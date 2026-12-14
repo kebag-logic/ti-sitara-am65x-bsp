@@ -1,6 +1,7 @@
 #!/bin/sh
 # Host checks for a branch before a build or merge.
-# Usage: PATCHED_KERNEL=/path/to/patched/linux tools/local-ci.sh [BASE]
+# Usage: PATCHED_KERNEL=/path/to/patched/linux FLEXPTP_TREE=/path/to/flexptp tools/local-ci.sh [BASE]
+# FLEXPTP_TREE is a clone of the flexPTP fork that holds the pinned revision.
 # CI_OUTPUT_DIR optionally names a new directory for retained test receipts.
 # Root-only fixtures use noninteractive sudo when invoked without root.
 set -eu
@@ -10,6 +11,7 @@ PATCHED_KERNEL=${PATCHED_KERNEL:?set PATCHED_KERNEL to the NCM/UAC2-patched kern
     echo "missing NCM serializer in PATCHED_KERNEL=$PATCHED_KERNEL" >&2
     exit 1
 }
+FLEXPTP_TREE=${FLEXPTP_TREE:?set FLEXPTP_TREE to a clone of the flexPTP fork (br2-external/package/flexptp-gptp/flexptp.pin)}
 if [ -n "${CI_OUTPUT_DIR:-}" ]; then
     mkdir "$CI_OUTPUT_DIR"
 else
@@ -53,6 +55,7 @@ python3 validation/pb2-tsn/test-ale-classifier.py "$PATCHED_KERNEL" "$CI_OUTPUT_
 python3 validation/pb2-tsn/test-cpsw-strict.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-cpsw-lifecycle.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-management.py
+python3 tools/test_flexptp.py "$FLEXPTP_TREE" "$CI_OUTPUT_DIR/flexptp"
 sh validation/usb-ncm/selftest.sh "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/usb-ncm"
 cc -std=c11 -O2 -Wall -Wextra -Werror -I"$PATCHED_KERNEL/drivers/usb/gadget/function" \
     validation/pb2-tsn/test-uac-diag.c -o "$CI_OUTPUT_DIR/test-uac-diag"

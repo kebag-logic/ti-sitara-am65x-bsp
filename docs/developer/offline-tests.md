@@ -6,18 +6,19 @@ Every test here runs on a build host. None needs a board or a network.
 
 | Suite | Command | Covers | Source |
 |---|---|---|---|
-| Whole branch | `PATCHED_KERNEL=KERNEL_DIR tools/local-ci.sh` | the BSP suites below, in order | [`local-ci.sh`](../../tools/local-ci.sh) |
+| Whole branch | `PATCHED_KERNEL=KERNEL_DIR FLEXPTP_TREE=FLEXPTP_DIR tools/local-ci.sh` | the BSP suites below, in order | [`local-ci.sh`](../../tools/local-ci.sh) |
 | Board scripts | `sh validation/pb2-tsn/selftest.sh` | init, admission, shaper, link, trace, IRQ placement | [`selftest.sh`](../../validation/pb2-tsn/selftest.sh) |
 | Quick board scripts | `sh validation/pb2-tsn/selftest.sh --skip-v13` | the same, without the 10-minute ramp check | [`selftest.sh`](../../validation/pb2-tsn/selftest.sh#L16) |
 | Kernel policy | `python3 validation/pb2-tsn/test-cpsw-strict.py KERNEL_DIR` | the strict CPSW patches in a patched tree | [`local-ci.sh`](../../tools/local-ci.sh#L53) |
 | Port admission | `python3 validation/pb2-tsn/test-avb-policy.py KERNEL_DIR NEWDIR` | the driver's open, replay, admission and link-up code | [validation README](../../validation/pb2-tsn/README.md#samples) |
 | Control relay | `sudo unshare -nm python3 validation/control-relay/test_netns.py --output NEWDIR` | relay rules on veth pairs, including board frames | [`test_netns.py`](../../validation/control-relay/test_netns.py#L4) |
+| flexptpd as built | `python3 tools/test_flexptp.py FLEXPTP_DIR NEWDIR` | the fork's unit tests on the patched source; the servo replayed through five recorded load onsets | [`test_flexptp.py`](../../tools/test_flexptp.py) |
 | Documentation | `python3 tools/test_doc_checks.py` | the link, style and placeholder checks | [`test_doc_checks.py`](../../tools/test_doc_checks.py) |
 | Control and media | `make check` in `milan-linux` | `milan-ctrld`, `milan-mediad`, ADP at link return | [milan-linux: build and test](../../milan-linux/README.md#build-and-test-on-the-host) |
 | gPTP | `make -C tests/linux unit` in flexPTP | timestamps, servo, lock across a grandmaster change | [flexPTP: tests](https://github.com/kebag-logic/flexPTP/blob/a5abe9d953ce4e17b974e1460eadcf5ea7ce7fe5/linux/README.md#tests) |
 | gPTP conformance | `tests/conformance/run.sh --selftest-only` in flexPTP | the conformance harness itself | [flexPTP pin](../../br2-external/package/flexptp-gptp/flexptp.pin) |
 
-`KERNEL_DIR` and `NEWDIR` are in the [placeholders table](../README.md#placeholders); `NEWDIR` must not exist yet, the test creates it.
+`KERNEL_DIR`, `FLEXPTP_DIR` and `NEWDIR` are in the [placeholders table](../README.md#placeholders); `NEWDIR` must not exist yet, the test creates it.
 
 ## Preparing the two external trees
 
@@ -28,8 +29,10 @@ Every test here runs on a build host. None needs a board or a network.
 
 ```sh
 . br2-external/package/flexptp-gptp/flexptp.pin
-git clone "$FLEXPTP_REPO" flexptp && cd flexptp && git checkout "$FLEXPTP_REV"
+git clone "$FLEXPTP_REPO" ../flexptp && cd ../flexptp && git checkout "$FLEXPTP_REV"
 ```
+
+`make check` takes `../flexptp` unless `FLEXPTP_TREE` names another clone. The test applies this tree's patches to the pinned revision itself.
 
 ## Tests behind the classic issues
 
@@ -53,7 +56,7 @@ Pick the suite that owns the changed file. Then follow its row.
 | A kernel patch | a `test-*.py` reading the patched tree | one line in `tools/local-ci.sh` |
 | The control relay | a `check_*` function | call it from `test_netns.py` |
 | `milan-linux` | a `tests/test_*.c` program | a build rule and a `check-*` target added to `check` |
-| flexPTP | a `tests/linux/test_*.c` program | add it to the `unit` target, in the same patch |
+| flexPTP | a `tests/linux/test_*.c` program | add it to the `unit` target, in the same patch; `tools/test_flexptp.py` runs it on the patched source |
 
 Each test must fail on the old code. Run it once before the fix to prove that.
 
