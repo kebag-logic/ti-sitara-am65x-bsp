@@ -47,7 +47,12 @@ static void line_zero(struct loopback *l, int64_t g, uint64_t n)
 // then differs from capture channels 33 and 34 by the skipped frames alone. A
 // backward jump, a first slot or a skip as long as the line clears it whole:
 // nothing in it belongs to the new timeline.
-static void line_put(struct loopback *l, int64_t f, const int32_t *usb, unsigned frames, unsigned usb_channels)
+//
+// Of the slot's frames, only those the playout wrote, frames from .. from +
+// written - 1 (playout_write_span), take the host's samples: the others are
+// silence, as channels 33 and 34 play none of them.
+static void line_put(struct loopback *l, int64_t f, const int32_t *usb, unsigned frames, unsigned usb_channels,
+		     int64_t from, long written)
 {
 	if (f != l->line_next) {
 		if (l->line_next != INT64_MIN && f > l->line_next && (uint64_t)(f - l->line_next) < l->line_frames) {
@@ -59,8 +64,9 @@ static void line_put(struct loopback *l, int64_t f, const int32_t *usb, unsigned
 	l->line_next = f + (int64_t)frames;
 	const size_t bytes = sizeof(int32_t) * l->tap.channels;
 	for (unsigned j = 0; j < frames; ++j) {
-		int32_t *at = line_at(l, f + l->delay_frames + (int64_t)j);
-		if (usb == NULL) {
+		const int64_t g = f + (int64_t)j;
+		int32_t *at = line_at(l, g + l->delay_frames);
+		if (usb == NULL || g < from || g >= from + written) {
 			memset(at, 0, bytes);
 		} else {
 			memcpy(at, &usb[(size_t)j * usb_channels], bytes);
@@ -72,20 +78,30 @@ static void loop_write(struct talker_loopback *hook, int64_t f, const int32_t *u
 		       unsigned usb_channels)
 {
 	struct loopback *l = (struct loopback *)hook;
-	line_put(l, f, usb, frames, usb_channels);
 	if (usb == NULL) {
-		if (l->idle < LOOPBACK_IDLE_SLOTS && ++l->idle == LOOPBACK_IDLE_SLOTS) {
-			want(l, false);
+		line_put(l, f, NULL, frames, usb_channels, f, 0);
+		// Let the playout go only once the last frame the host sent has
+		// come out, of channels 33 and 34 and of the tap alike: after the
+		// delay line's delay_frames, and never before the idle time. The
+		// line holds nothing but silence by then.
+		if (l->idle_frames < l->delay_frames + (int64_t)frames || l->idle_frames < LOOPBACK_IDLE_FRAMES) {
+			l->idle_frames += frames;
+			if (l->idle_frames >= l->delay_frames + (int64_t)frames && l->idle_frames >= LOOPBACK_IDLE_FRAMES) {
+				want(l, false);
+			}
 		}
 		return;
 	}
-	l->idle = 0;
+	l->idle_frames = 0;
 	want(l, true);
-	long w = playout_write(l->out, f + l->delay_frames, l->first, l->channels, usb_channels, usb, frames);
+	int64_t from;
+	long w = playout_write_span(l->out, f + l->delay_frames, l->first, l->channels, usb_channels, usb, frames, &from);
 	if (w >= 0) {
 		atomic_fetch_add_explicit(&l->frames, (unsigned long long)w, memory_order_relaxed);
 		atomic_fetch_add_explicit(&l->late, (unsigned long long)(frames - (unsigned long)w), memory_order_relaxed);
 	}
+	// the playout not placed yet (-1) wrote nothing: the tap gives silence too
+	line_put(l, f, usb, frames, usb_channels, from - l->delay_frames, w > 0 ? w : 0);
 }
 
 static struct loopback *of_tap(struct talker_tap *t)
@@ -134,7 +150,7 @@ int loopback_init(struct loopback *l, struct playout *out, unsigned channels, un
 	l->channels = channels;
 	l->first = first;
 	l->delay_frames = delay_frames;
-	l->idle = LOOPBACK_IDLE_SLOTS;
+	l->idle_frames = INT64_MAX / 2;     // idle until the host sends
 	l->line_next = INT64_MIN;
 	return 0;
 }

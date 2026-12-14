@@ -66,6 +66,14 @@ static int64_t take_until(struct playout *p, int64_t now)
 long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsigned stride, const int32_t *samples,
 		   unsigned frames)
 {
+	int64_t from;
+	return playout_write_span(p, f, off, n, stride, samples, frames, &from);
+}
+
+long playout_write_span(struct playout *p, int64_t f, unsigned off, unsigned n, unsigned stride,
+			const int32_t *samples, unsigned frames, int64_t *from)
+{
+	*from = f;
 	if (!atomic_load_explicit(&p->running, memory_order_acquire)) {
 		return -1;
 	}
@@ -89,6 +97,11 @@ long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsig
 		memset(&p->ring[(size_t)((uint64_t)g & (p->ring_frames - 1u)) * ch + off], 0, sizeof(int32_t) * n);
 		written--;
 	}
+	// the frames written are one run: past the writer's guard (and past any
+	// frame it took meanwhile, wiped above), up to the ring's end or the last
+	const int64_t end = f + (int64_t)frames < next + (int64_t)p->ring_frames ? f + (int64_t)frames
+										   : next + (int64_t)p->ring_frames;
+	*from = written > 0 ? end - written : end;
 	return written;
 }
 
