@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc12 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc11.
+VERSION reads 4.0.2-rc14 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc13.
 
+- Continuous integration, no change to what the boards run. Each pull request runs `make check` and a privacy scan on GitHub Actions, with no secret and no board ([continuous integration](docs/developer/ci.md)).
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 
   Four loaded cores move that frequency 135 to 195 ppb within 10 s.

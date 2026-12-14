@@ -37,6 +37,7 @@ python3 validation/pb2-tsn/test-board-findings.py
 python3 tools/test_boot_tree.py
 python3 tools/test_makefile.py
 python3 tools/test_build_receipt.py
+python3 tools/test_check_privacy.py
 as_root python3 tools/test_growrootfs.py
 python3 tools/test_doc_checks.py
 python3 tools/check_doc_links.py
