@@ -33,9 +33,12 @@
 // the line never makes the tap wait. A slot without frames writes silence
 // into it, so when the host stops sending, or unplugs, the tap falls silent
 // delay_frames later, as channels 33 and 34 do. A slot that does not follow the
-// previous one (the talker rebased its slots, or started again) clears the
-// line first: what it held belongs to the old timeline, and the tap gives
-// silence until the new frames come out of it, never a stale frame.
+// previous one: a forward jump shorter than the line (a late wake's skip)
+// silences only the skipped frames' places, so the frames already in the line
+// come out as the playout's ring plays them on 33 and 34. A backward jump, a
+// longer one or a restart clears the line first: what it held belongs to the
+// old timeline, and the tap gives silence until the new frames come out of
+// it, never a stale frame.
 //
 // One difference remains, at a start: the playout needs a few slots to place
 // itself on the media clock, and the frames the host sends meanwhile are not
