@@ -30,7 +30,7 @@ It is a one-port end station: a slave, or the grandmaster. The table names each 
 | Peer delay, neighborRateRatio and asCapable per port | IEEE 802.1AS-2020 11.2.2, 11.2.19, 11.2.20 | 2a |
 | A state per port from the BMCA: MasterPort, SlavePort, PassivePort or DisabledPort | IEEE 802.1AS-2020 10.3.6.1 | 2a |
 | Announce sent on a MasterPort | IEEE 802.1AS-2020 10.3.16 | 2a |
-| Sync and Follow_Up sent on a MasterPort | IEEE 802.1AS-2020 10.2.12 | 2a from the disciplined clock, 2b after each Sync received |
+| Sync and Follow_Up sent on a MasterPort | IEEE 802.1AS-2020 10.2.12 | 2a from the disciplined clock (**not conformant, experiment only**), 2b according to parent and egress intervals |
 | The Follow_Up correction of a relay | IEEE 802.1AS-2020 11.2.14.2.1, 11.2.15.2.3 | 2b |
 | The grandmaster's time base passed on | IEEE 802.1AS-2020 10.2.2.3.11 to 10.2.2.3.13 | 2b |
 
@@ -52,9 +52,9 @@ The proposal adds four things to the core and changes none. It is [`gptp_relay.h
 | A state per port | `ptp_relay_port_state` | `ptp_gptp_set_port_state` |
 | What a SlavePort hands a MasterPort | `PtpRelaySync`, `ptp_relay_follow_up_correction` | nothing: new |
 
-`PtpRelaySync` holds the members of the standard's PortSyncSync structure that a relay with one domain needs (IEEE 802.1AS-2020 10.2.2.3).
+`PtpRelaySync` currently carries a subset of PortSyncSync. Item 10 adds the parent identity and expiry required by the relay (IEEE 802.1AS-2020 10.2.2.3).
 
-Ports are counted from 0 in the interface. The portNumber on the wire is that index plus 1.
+The interface uses zero-based port indices. Assign those indices by physical connector so the wire portNumber, index plus one, survives netdev renumbering.
 
 The proposal leaves the state split out on purpose. Splitting `gPtpCoreState` touches every unit of the core and belongs to step 1 below.
 
@@ -84,8 +84,8 @@ Each step keeps the fork's unit tests and conformance suite passing before the n
 | 3 | a second port: peer delay and asCapable on each | three daemons on two veth pairs | 2a |
 | 4 | the BMCA over two ports; Announce on a MasterPort | grandmaster moved from one end of the chain to the other | 2a |
 | 5 | Sync on a MasterPort from the disciplined clock | time error at the last daemon of a chain | 2a |
-| 6 | the status block per port, the end station's block unchanged | the block's readers in `milan-linux`, unchanged | 2a |
-| 7 | relay timing: `PtpRelaySync` from the SlavePort, the correction on the MasterPort | the correction against a computed one; residence time at most 10 ms (IEEE 802.1AS-2020 B.2.2) | 2b |
+| 6 | the status block per port, the end station's block unchanged | all readers follow the selected parent on either port | 2a |
+| 7 | relay timing: `PtpRelaySync` from the SlavePort, the correction on the MasterPort | the correction against a computed one; 10 ms project residence limit measured separately from upstream link delay (IEEE 802.1AS-2020 B.2.2) | 2b |
 
 Item 2a is estimated at 16 to 25 days and item 2b at 12 to 20, see the [remaining work](embedded-bridge.md#remaining-work).
 
@@ -98,6 +98,22 @@ Software timestamps on veth pairs prove the logic of steps 3 to 7, not their acc
 | The PHC | one, disciplined by `flexptpd` | the same one |
 | The status block | `/dev/shm/flexptpd.IF`, read by `milan-ctrld`, `milan-mediad` and `milan-dp` | same name, same layout |
 | The daemon without the option | the release's `flexptpd` | the same source, held by the test above |
+
+### Planned timing milestones
+
+Stage 2a is **not conformant, experiment only**. Stage 2b implements both Sync interval cases and their Follow_Up information together.
+
+| Item | Planned behavior | Tests and references |
+|---|---|---|
+| 3 (2b), cadence | Derive `syncLocked` from parent and egress Sync intervals. Send on receipt for equal intervals. At unequal intervals the egress timer uses the valid upstream timing sample. | Exercise equal and unequal intervals, expiry on upstream timeout and fresh local origin when this box becomes GM. IEEE 802.1AS-2020 10.2.5.15, 10.2.12.3 and Figure 10-8. |
+| 3 (2b), Follow_Up | Preserve the upstream precise origin, rate ratio, correction, GM time-base indicator, phase and frequency change. | Compare fields against an upstream capture in both interval cases and across a GM change. IEEE 802.1AS-2020 10.2.12.2.1 and 11.2.15.2.3. IEEE 802.1AS-2011 10.2.11.2.1 describes the corresponding upstream information. |
+| 10 (2b), matching | Bind each RX pair and TX completion to port, domain, sourcePortIdentity, sequence, message type and parent generation. Route completion or loss to the owning transaction. Invalidate on parent change and at syncReceiptTimeoutTime. | Reuse sequence numbers on both ports. Delay, drop and reorder Follow_Ups and TX timestamps, then change parent with old transactions outstanding. IEEE 802.1AS-2020 8.4.3, 10.1.2.1 and 10.2.2.3.4–10.2.2.3.6. |
+| 10 (2b), correction | Calibrate ingress and egress per wire port. Derive upstreamTxTime using link delay, neighbor rate ratio and applicable asymmetry. Preserve fractional correction units. Use continuous local timestamps or invalidate the transaction across PHC adjustments. | Step the PHC between RX and TX. Compare relayed correction against calibrated timestamps including fractional values. Measure residence separately from upstream link delay. IEEE 802.1AS-2020 11.2.14.2.1 and 11.2.15.2.3. B.2.2 recommends 10 ms residence in locked operation, adopted as a project limit. B.2.4 requires rate-ratio measurement error within ±0.1 ppm. |
+| 11 (2b, 4), identity and path | Assign one persistent clockIdentity and distinct stable portNumbers independent of netdev enumeration. Publish selected GM, path trace, stepsRemoved and selected ingress link delay through the endpoint's existing interface. Local GM uses the local identity, zero steps and zero upstream delay. | Reverse master direction, reorder netdev discovery, elect local GM and enter PassivePort and DisabledPort. Check stepsRemoved, path trace, loop rejection and per-port interval requests. IEEE 802.1AS-2020 5.4.2 b, 5.4.3, 5.5, 8.5.2.3, 10.3.9.23, 10.3.13 and 10.3.16–10.3.18. |
+| 11 (4), internal attachment | The internal MRP link is eligible when its integrated endpoint, shared clock and configured SR mapping are operational. It has no peer-delay exchange. Export per-wire-port status separately. Notify the endpoint on selected path, GM, delay or SR mapping changes. | Move the parent with the veth still up, lose the selected timing path, restore it, and verify GET_AVB_INFO and notifications. Keep end-station Domain adaptation and immediate Leave separate from bridge Registrar timing. IEEE 802.1BA-2011 6.9. Milan v1.2 4.2.7.2, 5.4.2.23–24 and 5.4.5 Table 5.22. |
+| 11 (4), profile | Qualify against IEEE 802.1AS-2011 and its corrigenda as referenced by Milan v1.2 4.2.6. | Verify the default 800 ns copper threshold, capability after two to five successful peer-delay exchanges, interval changes and timeout handling on each wire port. Milan Annex B.1 treats sub-50 ms GM-change propagation as an informative assumption. |
+
+Forwarding, admission, boundary and topology milestones 5–9 are specified in the [bridge acceptance items](embedded-bridge.md#planned-milestone-acceptance-items).
 
 ## Open points
 

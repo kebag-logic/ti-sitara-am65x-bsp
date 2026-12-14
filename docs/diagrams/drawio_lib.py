@@ -76,7 +76,7 @@ class Diagram:
 
     def xml(self) -> str:
         body = "".join(self.cells)
-        return ('<mxfile host="drawio_lib.py"><diagram id="d" name="' + html.escape(self.name) + '">'
+        return ('<mxfile><diagram id="d" name="' + html.escape(self.name) + '">'
                 f'<mxGraphModel dx="{self.width}" dy="{self.height}" grid="0" gridSize="10" guides="1" '
                 'tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" '
                 f'pageWidth="{self.width}" pageHeight="{self.height}" math="0" shadow="0" background="#ffffff"><root>'

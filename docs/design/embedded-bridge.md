@@ -72,7 +72,7 @@ Switch mode is the upstream `am65-cpsw` switchdev support. A Linux bridge over t
 |---|---|---|
 | Switch mode | devlink parameter `switch_mode`, runtime | `CONFIG_TI_K3_AM65_CPSW_SWITCHDEV` is not set in the release kernel |
 | Unicast forwarding | bridge FDB entries, learned or static, offloaded to the ALE | not used |
-| Stream forwarding | bridge MDB entries per stream destination address and VLAN | not used |
+| Stream forwarding | offloaded DA/VID port mask, including an empty mask (planned item 5) | not used |
 | VLAN membership | bridge VLAN filtering, offloaded | `CONFIG_BRIDGE_VLAN_FILTERING` is set |
 | Port state | bridge STP state, offloaded | not used |
 | Timestamps | one CPTS for both ports; its events carry the port number | used on one port |
@@ -83,9 +83,9 @@ The ALE holds 512 entries on this CPSW. Every stream, VLAN and learned address t
 
 | Frame | Destination address | Handling |
 |---|---|---|
-| gPTP | `01-80-C2-00-00-0E` | terminated on each port by the gPTP instance |
-| MSRP | `01-80-C2-00-00-0E` | terminated on each port by the bridge daemon |
-| MVRP | `01-80-C2-00-00-21` | terminated on each port; needs a host-only ALE entry |
+| gPTP | Nearest Bridge group | terminated on each port by the gPTP instance |
+| MSRP | Nearest Bridge group | terminated on each port by the bridge daemon |
+| MVRP | MVRP group | terminated on each port; needs a host-only ALE entry |
 
 MSRP's address is the nearest-bridge group address, which no bridge forwards (IEEE 802.1Q-2018 35.2.2.1, Table 8-1).
 
@@ -202,8 +202,8 @@ The work comes in two steps.
 
 | Step | Timing model | Limit |
 |---|---|---|
-| 2a | boundary-clock timing: Sync from the disciplined clock, which IEEE 802.1AS-2020 7.5 allows while syncLocked is FALSE | each box runs a servo on the previous box's servo |
-| 2b | relay timing: Sync out after Sync in, corrected by residence time | residence time at most 10 ms, rate ratio error at most 0.1 ppm (IEEE 802.1AS-2020 B.2.2, B.2.4) |
+| 2a | Sync from the disciplined clock, **not conformant, experiment only** | each box runs a servo on the previous box's servo |
+| 2b | upstream origin and time-base relay at equal and unequal intervals | 10 ms project residence limit, required rate-ratio error within ±0.1 ppm (IEEE 802.1AS-2020 B.2.2, B.2.4) |
 
 IEEE 802.1AS-2020 7.3.3 names the cost of cascaded servos: slow, and prone to gain peaking. Long chains therefore need step 2b.
 
@@ -277,10 +277,10 @@ The veth pair is the proposal. The choice is settled in phase 4.
 
 | Item | Rule | Source |
 |---|---|---|
-| Stream entries | one multicast entry per stream destination address and VLAN, per port: forwarding or filtering | IEEE 802.1Q-2018 35.2.4.4.2, Table 35-12 |
-| Forwarding condition | Talker Advertise registered, and Listener Ready or Ready Failed registered on that port | IEEE 802.1Q-2018 Table 35-12 |
+| Stream entries | one DA/VID entry with an outbound port map, initially filtering | IEEE 802.1Q-2018 35.2.4.4.2, Table 35-12 |
+| Forwarding condition | ingress Talker registered, Advertise declared on the Listener-facing port, and Ready or Ready Failed registered there | IEEE 802.1Q-2018 Table 35-12 |
 | Unreserved stream addresses | filtered: MSRP guards reserved bandwidth by filtering stream destination addresses | IEEE 802.1Q-2018 35.2.2.8.3, NOTE |
-| Stream VLAN | the SR class VID, 2 by default, tagged on both external ports and toward the host | IEEE 802.1Q-2018 35.2.2.9.4 |
+| Stream VLAN | the Talker's VID, with eligibility and tagging checked per egress | IEEE 802.1Q-2018 35.2.2.9.4 |
 | VLAN registration | MVRP per port; the end station joins the stream VLAN as it does today | IEEE 802.1Q-2018 11.2 |
 | Learning | on, for unicast control traffic; class A never depends on it | design choice |
 | Entry owner | the bridge daemon alone writes stream entries and the per-port idle slope | design choice |
@@ -310,13 +310,15 @@ The owner invariants are listed in [Owner invariants](../integrator/invariants.m
 
 Bridging the two ports excludes Milan redundancy on those two ports.
 
-Milan v1.2 8.3.1 forbids a redundant device to forward traffic between its two ports. Milan v1.2 8.3.4 forbids a gPTP time-aware bridge between them.
+Milan v1.2 8.3.1 forbids a redundant device to forward traffic between its two ports. Milan v1.2 8.3.4 excludes gPTP bridging.
+
+Sections 8.3.5.1 and 8.3.5.2 exclude MSRP and MVRP forwarding across redundant interfaces.
 
 ## Open owner rulings
 
 | Ruling | Why it is needed | Needed for |
 |---|---|---|
-| SR class B on the bridge ports | IEEE 802.1BA-2011 6.7.1 requires class B of every bridge; the invariants disable it | conformance, not the first chain |
+| SR class B on the bridge ports | IEEE 802.1BA-2011 6.7.1 requires A and B on this two-Ethernet-port bridge. The single-shaper experiment covers A | conformance, not the first chain |
 | Place of forwarded untagged control frames in the strict order | they cannot be told from other untagged traffic by priority; see [Queues and shaping](#queues-and-shaping) | the bridge queue layout, after spike S2 |
 | MAC and entity ID policy for the second port | one eFuse address exists per SoC | the two-port device tree |
 | Behaviour of a chain while its middle box reboots or updates | a rebooting bridge cuts off everything behind it | product decision |
@@ -374,15 +376,19 @@ The tree is the SK's end-station tree with RGMII1 enabled as well. No boot menu,
 | eFuse MAC address | port 2 only, so the entity ID is unchanged; port 1 has none, item 1a |
 | Everything else | identical, held by the test |
 
-With the option off, the kernel inputs are the main branch's. This was compared on the patched kernel tree at the branch point:
+With the option OFF, the build produces the same files as main at the same commit, apart from the version identity.
 
-| Kernel input | Option off | Option on |
-|---|---|---|
-| Patched and added source files | the same 46 files, byte for byte | one more: the two-port tree, and its line in the `Makefile` |
-| `.config` | identical | one line differs: the switch mode symbol |
-| Device tree blobs | the same 11, byte for byte | the same 11, and the two-port tree |
+Compare against the main commit used for the rebase, with the same build epoch and pinned dependencies. The release identity records the candidate's version and commit.
 
-No full image was built twice for this comparison. Version and commit stamps differ between any two commits, see the [reproducible build](../build/reproducible-build.md).
+The [off-build check](../../tools/check_embedded_bridge_off.py) takes the base revision, pinned firmware directory and a fresh output directory.
+
+| Compared at fixed provenance | Evidence without a full image build |
+|---|---|
+| Root filesystem | Both boards' overlays and post-build hooks, including installed module staging, file modes, symlink targets and bytes. Both profiles' compile and install commands. The production stamp is validated before its identity fields are normalized. |
+| Kernel | Configuration fragment contents, applied DTS sources and registrations. Distinct fixture kernels and modules make the slot assembler's source selection observable. |
+| Device trees | All PB2 and SK DTBs selected for the assembled slot, before and after an enabled build in the same checkout. The compiled-tree fixture checks the enabled blob separately. |
+
+The enabled kernel uses a sibling source and build tree with the suffix `-embedded-bridge`. Its module, DTB, boot and default image staging live under `.embedded-bridge/`.
 
 With the option on, the patched `am65-cpsw` driver compiles with its switch mode code, warnings as errors. It has not run.
 
@@ -417,13 +423,19 @@ Four faults planted in the module each failed this test as well.
 | Entries and idle slope written to the switch | 3a |
 | asCapable from gPTP: the daemon takes every port as asCapable | 2a |
 | Port states, MVRP | 3b, 6 |
-| More than 64 streams: the rest are refused and counted | 3a |
+| Hardware-specific admission limits and stream importance | 3b |
+
+The host model admits 64 streams and retains up to 128 IDs, including waiting streams and recently withdrawn Talkers.
+
+Waiting Talkers declare Failed with code 10 until capacity returns. At the hard record limit, the receive filter rejects unknown IDs before allocation. A later redeclaration can retry.
+
+The map holds a withdrawn FirstValue for two LeaveAllTimes. The tick reclaims inactive participant records. Boundary evaluation includes every legal Domain of the configured class.
 
 Writing it showed four more points about lwSRP at the pinned revision:
 
 | Finding | Consequence |
 |---|---|
-| `msrp_app_create` always installs its own propagation | the module copies its operations and clears both hooks; a creation call that takes them is the clean form |
+| `msrp_app_create` always installs its own propagation | the bridge-only adapter patch exposes a constructor for external MAP and a Listener request carrying the New parameter |
 | One stored value per port, attribute type and stream, shared by Registrar and Applicant | right on a point-to-point link; a shared segment needs two |
 | `mrp_tick` advances one timer list for the whole process | one tick per centisecond per process, whatever the number of applications |
 | A declaration is refused while the port holds an unsent PDU | the module retries at the next tick |
@@ -443,18 +455,35 @@ Days are engineer-days from the estimate of 2026-12-13. Milestone 1 is two boxes
 | 1d | AF_XDP in switch mode: receive from both ports, transmit to the ports an entry names | 3 to 5 | S3; SK |
 | 1e | ALE ownership, no flooding to the host on the stream VLAN, switch mode from probe | 3 to 6 | SK |
 | 1f | boot scripts and checks for two ports | 6 to 9 | SK |
-| 2a | gPTP on two ports, master port from the disciplined clock | 16 to 25 | S1; host tests, then SK and a downstream board |
-| 3a | SRP bridge reservation path: entries, idle slope, latency per hop | 15 to 24 | host tests, then SK |
+| 2a | gPTP on two ports, **not conformant, experiment only** | 16 to 25 | S1; host tests, then SK and a downstream board |
+| 3a | admission and hardware commit before Ready, idle slope, latency per hop | 15 to 24 | host tests, then SK |
 | 4 | end-station integration: sockets on the bridge netdev, internal MRP port, AECP reporting | 8 to 14 | SK |
 | 5 | chain qualification: bit-exact both ways, gPTP at the last box, soak | 8 to 12 | SK, two PocketBeagle 2, inline tap |
 | | **Milestone 1** | **70 to 115** | |
 | 2b | gPTP relay timing per IEEE 802.1AS | 12 to 20 | SK, tap |
-| 3b | SRP bridge complete: admission, stream importance, domain boundary, MVRP | 19 to 31 | host tests; third-party bridge and end stations |
+| 3b | SRP recalculation, stream importance, domain boundary, MVRP | 19 to 31 | host tests; third-party bridge and end stations |
 | 6 | conformance hardening: class B, spanning tree, 100 Mb/s, the bridge proforma | 30 to 55 | owner rulings; certification documents |
 | | **Conformant, campaign excluded** | **130 to 220** | |
 | MYIR | port of the two-port work to the MYIR board | not estimated | MYIR board |
 
 The estimate's confidence is about 60 % for milestone 1 and about 40 % for the conformant total.
+
+### Planned milestone acceptance items
+
+Numbers below match the review. Each row names the parent work item and the observations required to close it.
+
+| Item | Planned behavior | Acceptance tests and references |
+|---|---|---|
+| 3 (2b) | Preserve the upstream timing contract for both interval cases. Stage 2a is **not conformant, experiment only**. | Equal and unequal intervals, upstream timeout, promotion to GM. See [timing milestones](embedded-bridge-gptp.md#planned-timing-milestones) for the Sync and Follow_Up criteria. |
+| 5 (1e, 3a) | Install a filtering DA/VID entry with an empty outbound mask. Cover multicast and locally administered individual DAs. Use an explicit offloaded drop rule where an empty mask would re-enable flooding. Require hardware readback and packet captures for both address types. Keep the previous and current key and notify on key changes even when the filtering state stays the same. | Capture on both external ports and the host before Ready, during the reservation and after the last Leave. Exercise Listener-first Asking Failed followed by Talker arrival, key change, and last-membership removal. IEEE 802.1Q-2018 8.8.7, 35.2.2.8.3, 35.2.4.4.2 and Table 35-12. |
+| 6 (3a) | Compute admission before installation. Reserve slope before enabling forwarding. Commit propagation only when the hardware and Applicant accept the change. Filter before reducing slope. Reflect local failures in Talker and Listener declarations. | Inject failed shaper and ALE updates and a refused declaration. Observe filtering and the upstream Listener until successful retry. Verify install and removal order. IEEE 802.1Q-2018 35.2.4.3, 35.2.4.4.2 and Tables 35-10 through 35-13. |
+| 7 (3a, 3b) | Handle `bandwidthAvailabilityChanged` on rate and class-budget changes and recalculate on return to a core port. Use per-egress TSpec rate with media overhead and the extra octet. Apply configured per-class budgets, with 75% the recommended aggregate default. | Renegotiate gigabit to 100 Mb/s and back with unchanged registrations. Reduce and restore budgets. Check withdrawal and restoration by rank, then older forwarding age, then lower numeric StreamID. Exercise fan-in limits when configured. IEEE 802.1Q-2018 34.3.1–34.4, 35.2.1.4 and 35.2.4–35.2.4.3. |
+| 7, latency | Include queueing, blocking, internal and wire delays in the egress bound. Report code 7 if an existing guarantee must grow. Fail an unrepresentable bound. | Load every competing queue, change link rate and test the largest representable value and its successor. IEEE 802.1Q-2018 35.2.2.8.6 and Table 35-6. |
+| 8 (1b, 1c, 3b) | Start each wire port with unconfirmed capability. Require current Domain and asCapable, full duplex at 100 Mb/s or faster, compatible frame-size settings and applicable priority flow control. Revoke stale status. Program per-ingress, per-class regeneration at a boundary, normally A/3 and B/2 to priority 0. | Cross the boundary in both directions under load. Measure actual egress priority for tagged traffic, including stale, half-duplex and slow-link cases. IEEE 802.1Q-2018 6.9.4 and Table 6-5. IEEE 802.1BA-2011 6.2–6.4 and Table 6-1. |
+| 8, class B | The two-Ethernet-port profile requires A and B. Budget two CBS classes and a distinct control-traffic mapping. The single-shaper experiment is outside that profile. | Reserve A and B together, then verify both slopes and control priority on each wire. IEEE 802.1BA-2011 6.7.1 and IEEE 802.1Q-2018 34.5. |
+| 9 (3b, 6) | Use the Talker's VID for spanning-tree and VLAN eligibility. Configure each port's Domain default in 1–4094, validating both CLI and constructor. Suppress declarations on blocked or registration-forbidden egress. Distinguish untagged egress failure. | Test tagged non-default VID, untagged default PVID, blocked/unblocked and restored ports. Change MVRP membership and verify flush/redeclare. Persist device and port MSRP enable and reevaluate on toggles. Exercise rapid spanning tree. IEEE 802.1Q-2018 35.1.3.1, 35.2.1.4 d/e/i, 35.2.2.8.3, 35.2.4.5 and Table 35-6 including the note on code 17. IEEE 802.1BA-2011 6.8. |
+| 10 (2b) | Own timestamp transactions per port and parent, with expiry and a continuous residence clock. | Delayed, lost and out-of-order completions and Follow_Ups on both ports, parent change and PHC step. See [timing milestones](embedded-bridge-gptp.md#planned-timing-milestones). |
+| 11 (2b, 4) | Treat the internal port as an integrated endpoint. Publish the selected timing path to the endpoint and per-wire-port capability to the bridge. | Exercise both master directions, local GM, passive and disabled ports, path and interval changes. See [endpoint qualification](embedded-bridge-gptp.md#planned-timing-milestones). |
 
 ## References
 
