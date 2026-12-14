@@ -2,8 +2,29 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc15 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc14.
+VERSION reads 4.0.2-rc16 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc15.
 
+- The kernel is Linux 7.3, up from 7.1: the `v7.3` tag, commit `c03c1a14507d`, from the same mainline tree. `uname -r` reads `7.3.0-tdm8-pb2-rt`.
+
+  The kernel patch series apply to 7.3 as they are, all but two, adapted to upstream changes.
+
+  NCM `0004`: sch_prio's new per-segment enqueue updates the queue length and backlog through the qdisc helpers 7.3 uses everywhere else (upstream `0e5b05f44d` and `863cd78652` annotate those counters against data races).
+
+  UAC2 `0002`: the completion diagnostics are freed with the sound card. Upstream `8589659470` moved u_audio's frees into the card's free callback, to fix a use-after-free on disconnect.
+
+  A card that fails to register no longer leaves the gadget pointing at it.
+
+  Every symbol the two kernel configuration fragments set resolves on 7.3 as on 7.1.
+
+  `FTRACE` stays off. `PREEMPT_RT`, `NO_HZ_FULL`, XDP sockets, the CPSW, CPTS and QoS drivers, and the prio, mqprio and cbs qdiscs stay built in.
+
+  The rest of the configuration change comes from the arm64 defconfig of 7.3. About 50 network vendor menus are off by default.
+
+  A few dozen drivers moved from built in to modules, and some crypto from modules to built in. None of them is a driver the fragments set for the boards.
+
+  The kernel image shrinks from 11.49 to 11.08 MB (Image.gz); the modules grow from 43.0 to 46.8 MB.
+
+  The upstream device trees the PocketBeagle 2 and SK-AM62B-P1 trees include are the same in 7.1 and 7.3.
 - The SK-AM62B-P1's 3.5 mm jack plays: its playout no longer jumps forever on the codec's 1.1 ms fixed latency.
 
   The codec's path holds frames past its PCM buffer, so the first presentation error after a placement was 1.1 ms.
