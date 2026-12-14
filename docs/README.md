@@ -12,6 +12,7 @@ Historical guides keep prior measurements, limits and procedures. They do not sh
 | Manager | the release page and the live numbers | [Manager guide](manager/README.md) |
 | Developer | tracing, classic issues, offline tests | [Developer guide](developer/README.md) |
 | Controller user | the USB loopback on a Talker stream | [The USB loopback as a Talker source](usb-loopback-map.md) |
+| Developer | the embedded AVB bridge: design, open rulings, remaining work | [Embedded bridge](design/embedded-bridge.md) |
 | Anyone | what went wrong and how it was fixed | [Findings](findings/README.md) |
 | Anyone | the projects this BSP builds on | [Related projects](related-projects.md) |
 
