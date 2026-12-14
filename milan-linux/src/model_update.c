@@ -427,14 +427,34 @@ static bool fixed_name(const char *journal, uint64_t model, char *fixed, size_t 
 	return true;
 }
 
+// Whether path is a journal that holds nothing: a regular file of a whole
+// journal, every byte erased, as keep_previous creates. Anything else, a file
+// that cannot be read in full included, may hold settings: false.
+static bool blank_journal(const char *path)
+{
+	// O_NONBLOCK: a FIFO in its place must not hold up the boot
+	int fd = open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);
+	if (fd < 0) return false;
+	struct stat st;
+	uint8_t *image = malloc(NVM_JOURNAL_SIZE);
+	bool blank = image != NULL && fstat(fd,&st) == 0 && S_ISREG(st.st_mode) && st.st_size == NVM_JOURNAL_SIZE &&
+		     pread(fd,image,NVM_JOURNAL_SIZE,0) == (ssize_t)NVM_JOURNAL_SIZE &&
+		     nvm_all_erased(image,NVM_JOURNAL_SIZE);
+	free(image);
+	close(fd);
+	return blank;
+}
+
 // Whether another model's journal is beside this one: a journal-<model>.bin
 // of a model with no frozen schema here (the 32-channel models this one
-// replaces: the loopback's clusters changed the model), whatever it holds, or
-// a provisioned board's fixed journal-soc-<id>.bin. Their settings are not
-// carried: this model starts on its defaults in its own journal. Each is
-// named once, at the warning level, and never opened, so a fallback to the
-// image that wrote it finds it as it was. A directory that cannot be read
-// counts as holding one: nothing is carried then either.
+// replaces: the loopback's clusters changed the model), or a provisioned
+// board's fixed journal-soc-<id>.bin, whatever either holds, unless it is
+// blank (blank_journal: it holds no settings, and keep_previous may have made
+// it). Their settings are not carried: this model starts on its defaults in
+// its own journal. Each is named once, at the warning level, and never
+// written, so a fallback to the image that wrote it finds it as it was. A
+// directory that cannot be read counts as holding one: nothing is carried
+// then either.
 static bool other_model_journals(const char *parent, const char *journal, uint64_t model,
 				 const struct model_update_target *t)
 {
@@ -461,6 +481,8 @@ static bool other_model_journals(const char *parent, const char *journal, uint64
 		errno = 0;
 		uint64_t id = strtoull(name+8,&end,16);
 		if (errno != 0 || end == name+8 || strcmp(end,".bin") != 0 || id == model || registered(id)) continue;
+		char path[PATH_BYTES];
+		if (snprintf(path,sizeof path,"%s/%s",parent,name) < (int)sizeof path && blank_journal(path)) continue;
 		report(t,"saved state: %s/%s is model %016" PRIx64 "'s journal, whose settings this model does not carry: "
 		       "it starts on its defaults, and leaves that file as it is",parent,name,id);
 		found = true;
@@ -468,7 +490,8 @@ static bool other_model_journals(const char *parent, const char *journal, uint64
 	closedir(d);
 	char fixed[PATH_BYTES];
 	struct stat st;
-	if (fixed_name(journal,model,fixed,sizeof fixed) && (lstat(fixed,&st) == 0 || errno != ENOENT)) {
+	if (fixed_name(journal,model,fixed,sizeof fixed) && (lstat(fixed,&st) == 0 || errno != ENOENT) &&
+	    !blank_journal(fixed)) {
 		report(t,"saved state: %s is an earlier image's journal, whose settings this model does not carry: "
 		       "it starts on its defaults, and leaves that file as it is",fixed);
 		found = true;

@@ -440,8 +440,9 @@ So a binding, a name, a format or a map is restored before any channel opens, an
   32-channel models before the loopback's clusters) is not carried: the new
   model starts on its defaults, names that file in one warning and never
   changes it, so a fallback image finds it; a 24-channel journal beside it is
-  older and is not carried either. Such a file counts by its name alone: it
-  is never opened, so one that cannot be read changes nothing. Where the
+  older and is not carried either. Such a file counts by its name, whatever
+  it holds, one that cannot be read included, unless it is a whole journal
+  with every byte erased: that holds no settings. It is never written. Where the
   model this one replaces has no journal (a board first started on this
   model), an erased one is created for it, `journal-<previous model>.bin` or
   a provisioned board's fixed name: a fallback to its image then starts there

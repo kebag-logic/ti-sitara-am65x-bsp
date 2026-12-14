@@ -276,6 +276,23 @@ class Migration(unittest.TestCase):
         self.seed(); self.assertEqual(self.run_import().returncode,0)
         self.assertEqual(decode(self.new.read_bytes()),EXPECTED)
         self.assertEqual((self.d/f"journal-{NEW-1:X}.bin").read_bytes(),b"\xff"*2*SLOT)
+    def test_blank_other_journal_does_not_stop_a_24_channel_carry(self):
+        """a blank journal, as made for the previous model, holds no settings: a 24-channel one beside it
+        is carried, by model name and beside a provisioned board's blank fixed name; one byte written in
+        it, and it counts again"""
+        for provisioned in (False, True):
+            with self.subTest(provisioned=provisioned):
+                self.setUp(); self.seed()
+                blank=self.d/f"journal-{NEW-1:X}.bin"
+                if provisioned: self.new, blank = self.provisioned()
+                blank.write_bytes(b"\xff"*2*SLOT)
+                p=self.run_import(); self.assertEqual(p.returncode,0,p.stdout+p.stderr)
+                self.assertNotIn("does not carry",p.stdout)
+                self.assertEqual(decode(self.new.read_bytes()),EXPECTED)
+                self.assertEqual(blank.read_bytes(),b"\xff"*2*SLOT)
+                self.new.unlink(); blank.write_bytes(b"\0"+b"\xff"*(2*SLOT-1))
+                self.assertEqual(self.run_import().returncode,0)
+                self.assertFalse(self.new.exists())
     def test_existing_current_is_untouched(self):
         self.seed(); self.new.write_bytes(b"existing"); self.run_import()
         self.assertEqual(self.new.read_bytes(),b"existing")
