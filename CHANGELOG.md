@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+VERSION reads 4.0.4-rc6 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
 
 - Both boards run their CPU at a fixed 1.4 GHz, all the time: no power steering ([CPU frequency](docs/integrator/cpu-frequency.md)).
 
