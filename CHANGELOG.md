@@ -19,6 +19,11 @@ The main changes, each detailed in the list below:
 In detail:
 
 - GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it. Boot, or a link flap while the board is grandmaster, counts 0.
+- LATE_TIMESTAMP again counts a single PDU stamped in the past on a locked input, once per PDU.
+
+  Since 4.0.2-rc3 such a PDU was played where the stream left off, and not counted.
+
+  A stamp a few frames off but still ahead of the playout is not counted.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
