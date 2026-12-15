@@ -19,6 +19,11 @@ The main changes, each detailed in the list below:
 In detail:
 
 - GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it. Boot, or a link flap while the board is grandmaster, counts 0.
+- After a link-up the entity announces itself after a random 0 to 4 s delay, then every 5 to 9 s (Milan v1.2 5.6.3.5.3).
+
+  It no longer repeats that 13 times, 500 ms apart.
+
+  One ENTITY_DISCOVER soon after a link-up got 11 to 13 ENTITY_AVAILABLEs in 6 s; now it gets 1 or 2.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.

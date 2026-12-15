@@ -18,7 +18,7 @@
   },
   {
    "name": "ADP ENTITY_AVAILABLE",
-   "wave": "0...1010101"
+   "wave": "0.....10..."
   },
   {
    "name": "gPTP port",
@@ -38,6 +38,6 @@
   "text": "Link-up order (not to scale)"
  },
  "foot": {
-  "text": "Burst: 13 announcements, 500 ms apart"
+  "text": "ADP: the 0 to 4 s LINK_UP draw, then every 5 to 9 s"
  }
 }
