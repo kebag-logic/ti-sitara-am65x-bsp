@@ -210,7 +210,7 @@ slave correction, servo and lock.
      (void)a;
 --- /dev/null
 +++ b/tests/linux/test_servo_windup.c
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,235 @@
 +/* SPDX-License-Identifier: MIT
 + * A new grandmaster whose time is some milliseconds from ours, through the real slave correction (slave.c), the
 + * real Kalman servo and the real lock (stats.c), on a PHC that clamps its frequency adjustment at the limit the
@@ -219,7 +219,9 @@ slave correction, servo and lock.
 + * (20 ms) the clock is slewed: the commanded tuning must stay within the limit, the time error must not
 + * overshoot, and the lock must come when the slew at the limit allows. Over the threshold the clock is stepped,
 + * as before. Within the limit nothing changes: a clean handover (500 ns) and the tracking after it give the same
-+ * tuning, Sync for Sync, whether the core knows the limit or not.
++ * tuning, Sync for Sync, whether the core knows the limit or not. A tuning held from before the change past the
++ * limit (one board held -10.7 M ppb when it lost its grandmaster mid-slew) is cut back to the limit on the first
++ * Sync, before the servo has produced a tuning: the servo must not take that cut as a tuning of its own.
 + *
 + * test_servo_windup          the checks, for 1, 5, 8.8, 19.9, 27.7 and 50 ms of either sign
 + * test_servo_windup -t MS    the trajectory for one offset, one line per 0.75 s
@@ -238,6 +240,7 @@ slave correction, servo and lock.
 +#define MAX_ADJ_PPB (488281.0)   // the PHC's limit (PTP_CLOCK_GETCAPS max_adj)
 +#define FREE_RUN_PPB (28578.0)   // the PHC's free-running rate against the grandmaster
 +#define HELD_TUNING_PPB (-28518.643) // the tuning held from before the change
++#define WOUND_TUNING_PPB (-10743990.0) // a wound-up tuning held from before the change
 +#define SYNC_S (0.125)
 +#define PROCESSING_S (0.002)     // receipt to tuning
 +#define RUN_S (90.0)
@@ -245,6 +248,7 @@ slave correction, servo and lock.
 +
 +static double now, local, applied;
 +static double knownLimit = MAX_ADJ_PPB; // what the core is told of the limit (0: none)
++static double held = HELD_TUNING_PPB;    // the tuning held from before the change
 +static double maxCommanded;
 +static uint32_t noiseState;
 +static unsigned failures;
@@ -311,8 +315,9 @@ slave correction, servo and lock.
 +    noiseState = 7;
 +    now = 0;
 +    local = 100.0 + offsetMs * 1e-3;
-+    applied = S.hwclock.tuning_ppb = HELD_TUNING_PPB;
-+    maxCommanded = fabs(HELD_TUNING_PPB);
++    S.hwclock.tuning_ppb = held;
++    applied = fmax(-MAX_ADJ_PPB, fmin(MAX_ADJ_PPB, held)); // the PHC never took more than its limit
++    maxCommanded = fabs(applied);
 +
 +    Outcome o = {.lockS = -1};
 +    int sign = offsetMs < 0 ? -1 : 1, lastSign = sign;
@@ -329,7 +334,9 @@ slave correction, servo and lock.
 +        o.stepped |= fabs(local - before - PROCESSING_S) > 1e-5; // a slew moves it 1 ns here, a step ms
 +
 +        double te = (local - (100.0 + now)) * 1e9; // the true time error after this Sync's correction
-+        o.maxTuning = fmax(o.maxTuning, fabs(S.hwclock.tuning_ppb));
++        if (k > 0) { // the core first tunes on the second Sync: the first only starts the cycles
++            o.maxTuning = fmax(o.maxTuning, fabs(S.hwclock.tuning_ppb));
++        }
 +        if (te * sign < 0) {
 +            o.overshoot = fmax(o.overshoot, fabs(te));
 +        }
@@ -393,8 +400,28 @@ slave correction, servo and lock.
 +    Outcome b = run(offsetMs, false, without);
 +    knownLimit = MAX_ADJ_PPB;
 +    printf("%s: first lock %.2f s, max |tuning| %.0f ppb\n", what, a.lockS, a.maxTuning);
-+    check(!memcmp(with, without, sizeof(with)) && a.lockS == b.lockS && !a.stepped && a.losses == 0,
++    check(!memcmp(with, without, sizeof(with)) && a.lockS >= 0 && a.lockS == b.lockS && !a.stepped && a.losses == 0,
 +          "%s: the same tuning at every Sync with the limit known or not, no step, no lock lost", what);
++}
++
++// A wound-up tuning held from before the change: the core's first tuning cuts it back to the limit while the servo
++// has produced nothing yet (kalman_filter_applied ignores that cut). The clock does not move by that cut, so a
++// servo that took it as its own tuning would predict a skew change of about 1 % that never came, and ring: 3 or 4
++// sign changes past 1 us at +-500 ns. The clock already at its limit, the wrong way at +500 ns, moves the time
++// error past zero once before the servo's first tuning: one crossing is the clock's, not the servo's.
++static void wound(double offsetMs) {
++    held = WOUND_TUNING_PPB;
++    Outcome o = run(offsetMs, false, NULL);
++    held = HELD_TUNING_PPB;
++    double bound = slew_s(offsetMs) + LOCK_AFTER_SLEW_S;
++    printf("%+6.4f ms, held %.0f ppb: first lock %.2f s (bound %.1f), losses %u, max |tuning| %.0f ppb, "
++           "overshoot %.0f ns, crossings %u, final %.0f ns\n", offsetMs, WOUND_TUNING_PPB, o.lockS, bound, o.losses,
++           o.maxTuning, o.overshoot, o.crossings, o.finalNs);
++    check(o.maxTuning <= MAX_ADJ_PPB && !o.stepped, "%+.4f ms, held past the limit: within the limit, no step",
++          offsetMs);
++    check(o.lockS >= 0 && o.lockS <= bound && o.losses == 0 && o.finalNs < 100,
++          "%+.4f ms, held past the limit: locked within %.1f s, none lost", offsetMs, bound);
++    check(o.crossings <= 1, "%+.4f ms, held past the limit: no oscillation", offsetMs);
 +}
 +
 +int main(int argc, char **argv) {
@@ -407,6 +434,10 @@ slave correction, servo and lock.
 +    }
 +    unchanged(-0.0005, "clean handover, -500 ns, then tracking");
 +    unchanged(0.0005, "clean handover, +500 ns, then tracking");
++    wound(-0.0005);
++    wound(0.0005);
++    wound(-8.8);
++    wound(8.8);
 +    const double offsets[] = {1, 5, 8.8, 19.9, 27.7, 50};
 +    for (unsigned i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
 +        scenario(-offsets[i]);
