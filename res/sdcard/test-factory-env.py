@@ -45,10 +45,16 @@ def parse(blob):
 envs = {}
 for name, bootcmd in BOOTCMD.items():
     path = HERE / name
+    copies = []
     for flag in (1, 0):
         ok, got_flag, env = parse(build_sdcard.environment(path, flag))
         check(f"{name} copy {flag}: CRC and flag", ok and got_flag == flag and len(build_sdcard.environment(path, flag))
               == 0x1f000, f"crc {'ok' if ok else 'bad'}, flag {got_flag}")
+        copies.append(env)
+    # U-Boot reads either copy: the checks below hold for both only if they agree
+    differ = sorted(k for k in copies[0].keys() | copies[1].keys() if copies[0].get(k) != copies[1].get(k))
+    check(f"{name}: both copies hold the same variables", not differ, f"differ: {differ}")
+    env = copies[0]
     envs[name] = env
     check(f"{name}: bootdelay 0, no autoboot wait", env.get("bootdelay") == "0", f"bootdelay={env.get('bootdelay')}")
     check(f"{name}: the bootchooser's start, BOOT_ORDER 'A B' and 3 attempts each",

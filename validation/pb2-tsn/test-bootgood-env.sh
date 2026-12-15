@@ -6,17 +6,23 @@
 # S99bootgood's env_migrate() on a fake U-Boot environment: the board data's
 # UBOOT_ENV_MIGRATE (avb.env) moves a stored variable from a former factory
 # value to the board's current one, after the slot is marked good, and nothing
-# else. fw_printenv and fw_setenv are faked on a NAME=VALUE file.
+# else. fw_printenv and fw_setenv are faked on a NAME=VALUE file, as the
+# image's libubootenv 0.3.7 answers: a variable not stored prints an empty
+# line and exits 0.
 #
 #   - the SK-AM62B-P1 (bootdelay:2:0, as its post-build.sh adds it), a card
 #     made before 4.0.4: bootdelay 2 becomes 0, one write, and the
 #     bootchooser's BOOT_ORDER, BOOT_A_LEFT and BOOT_B_LEFT stay as they were;
 #   - the same board once more: nothing left to write;
-#   - a bootdelay set by hand (5): left alone; none stored (fw_printenv
-#     fails): logged as not read, nothing written;
+#   - a bootdelay set by hand (5): left alone; none stored (an empty value):
+#     logged as not set, nothing written;
+#   - fw_printenv failing (exit 1), or exiting 0 with "using default" on
+#     stderr (the stored environment unreadable, its default 2): logged as
+#     not read, nothing written;
 #   - the PocketBeagle 2 (no UBOOT_ENV_MIGRATE in its avb.env), bootdelay 2
 #     or 0: no write at all;
-#   - a BOOT_* variable, a malformed entry: refused, nothing written;
+#   - a BOOT_* variable, a malformed entry (a field missing or empty, a
+#     fourth field): refused, nothing written;
 #   - fw_setenv failing: logged unconfirmed, the environment as it was;
 #   - fw_setenv returning 0 but the value not reading back: logged
 #     unconfirmed, never as done;
@@ -42,15 +48,19 @@ check() { # <label> <0|1> <detail>
 sed -n '/^env_migrate()/,/^}/p' "$S" > "$T/f.sh"
 grep -q '^env_migrate()' "$T/f.sh" || { echo "FAIL no env_migrate() in $S" >&2; exit 1; }
 
-# <env file> <UBOOT_ENV_MIGRATE or "-" for none> <setenv: ok|fail|lost>: runs env_migrate,
-# its log on stdout, each write in <env file>.writes
+# <env file> <UBOOT_ENV_MIGRATE or "-" for none> <setenv: ok|fail|lost> [<read: ok|fail|default>]:
+# runs env_migrate, its log on stdout, each write in <env file>.writes
 run() {
-	ENVF=$1 MIGRATE=$2 SETENV=$3 sh -c '
+	ENVF=$1 MIGRATE=$2 SETENV=$3 READ=${4:-ok} sh -c '
 		. "$1"
 		log() { echo "log: $*"; }
 		fw_printenv() {
 			[ "$1" = -n ] || return 2
-			grep -q "^$2=" "$ENVF" || { echo "## Error: \"$2\" not defined" >&2; return 1; }
+			case $READ in
+			fail) echo "Cannot read environment" >&2; return 1 ;;
+			default) echo "Cannot read environment, using default" >&2; echo 2; return 0 ;;
+			esac
+			grep -q "^$2=" "$ENVF" || { echo; return 0; }
 			sed -n "s/^$2=//p" "$ENVF"
 		}
 		fw_setenv() {
@@ -90,8 +100,17 @@ check "SK, bootdelay 5 set by hand: left alone" "$([ -z "$(writes "$E")" ] && gr
 	"writes: '$(writes "$E")'"
 store "$E" -
 out=$(run "$E" "$SK" ok)
-check "SK, no bootdelay stored: logged as not read, nothing written" \
-	"$([ -z "$(writes "$E")" ] && echo "$out" | grep -q 'bootdelay not read (## Error: "bootdelay" not defined); not changed'; echo $?)" \
+check "SK, no bootdelay stored (an empty value): logged as not set, nothing written" \
+	"$([ -z "$(writes "$E")" ] && echo "$out" | grep -qx 'log: U-Boot environment: bootdelay not set; not changed'; echo $?)" \
+	"writes: '$(writes "$E")' log: $out"
+store "$E" 2
+out=$(run "$E" "$SK" ok fail)
+check "SK, fw_printenv failing: logged as not read, nothing written" \
+	"$([ -z "$(writes "$E")" ] && echo "$out" | grep -q 'bootdelay not read (fw_printenv exit 1: Cannot read environment); not changed'; echo $?)" \
+	"writes: '$(writes "$E")' log: $out"
+out=$(run "$E" "$SK" ok default)
+check "SK, the stored environment unreadable, its default 2 read: logged as not read, nothing written" \
+	"$([ -z "$(writes "$E")" ] && echo "$out" | grep -q 'bootdelay not read (fw_printenv exit 0: Cannot read environment, using default); not changed'; echo $?)" \
 	"writes: '$(writes "$E")' log: $out"
 
 for d in 2 0; do
@@ -102,9 +121,9 @@ for d in 2 0; do
 done
 
 store "$E" 2
-out=$(run "$E" "BOOT_A_LEFT:0:3 bootdelay:2 bootdelay bad-name:2:0" ok)
+out=$(run "$E" "BOOT_A_LEFT:0:3 bootdelay:2 bootdelay bad-name:2:0 bootdelay:2: bootdelay::0 bootdelay:2:0:bad" ok)
 check "a BOOT_* variable and malformed entries: refused, nothing written" \
-	"$([ -z "$(writes "$E")" ] && [ "$(echo "$out" | grep -c 'refused\|is not NAME:FROM:TO')" = 4 ]; echo $?)" \
+	"$([ -z "$(writes "$E")" ] && grep -qx bootdelay=2 "$E" && [ "$(echo "$out" | grep -c 'refused\|is not NAME:FROM:TO')" = 7 ]; echo $?)" \
 	"writes: '$(writes "$E")' log: $(echo "$out" | tr '\n' '|')"
 
 store "$E" 2
