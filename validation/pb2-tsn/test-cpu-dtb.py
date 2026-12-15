@@ -111,7 +111,44 @@ faults = [
     ('vdd-gone', pb2, [['-t', 's', buck1, 'regulator-name', 'BUCK1']], 'regulators named VDD_CORE, not 1'),
     ('sk-vdd-750', sk, 'sk-vdd-750', 'not fixed at 0.85 V'),
     ('other-board', pb2, [['-t', 's', '/', 'compatible', 'ti,am62a7-sk']], 'not a PocketBeagle 2 or SK'),
+    # the thermal protection: the lower OPPs, both zones' trips and their CPU cooling maps
+    ('no-lower-opps', pb2, [['-r', f'/opp-table/opp-{m}000000'] for m in (200, 400, 600, 800, 1000, 1250)],
+     'needs the lower OPPs'),
+    ('no-1250', sk, [['-r', '/opp-table/opp-1250000000']], 'no /opp-table/opp-1250000000'),
+    ('lower-disabled', pb2, [['-t', 's', '/opp-table/opp-800000000', 'status', 'disabled']],
+     'opp-800000000 is disabled'),
+    ('no-zone', pb2, [['-r', '/thermal-zones/main1-thermal']], 'no /thermal-zones/main1-thermal'),
+    ('zone-disabled', sk, [['-t', 's', '/thermal-zones/main0-thermal', 'status', 'disabled']],
+     'main0-thermal is disabled'),
+    ('no-cooling-maps', pb2, [['-r', '/thermal-zones/main0-thermal/cooling-maps']],
+     'main0-thermal: no cooling map binds the passive trip'),
+    ('sk-no-cooling-maps', sk, [['-r', '/thermal-zones/main1-thermal/cooling-maps']],
+     'main1-thermal: no cooling map binds the passive trip'),
+    ('map-three-cpus', pb2, 'map-three-cpus', 'main0-thermal: no cooling map binds the passive trip'),
+    ('map-critical', pb2, 'map-critical', 'main1-thermal: no cooling map binds the passive trip'),
+    ('passive-115', pb2, [['-t', 'u', '/thermal-zones/main0-thermal/trips/main0-alert', 'temperature', '115000']],
+     'passive trip not at 95 C'),
+    ('no-passive', sk, [['-r', '/thermal-zones/main1-thermal/trips/main1-alert'],
+                        ['-r', '/thermal-zones/main1-thermal/cooling-maps']], 'main1-thermal: no passive trip'),
+    ('critical-120', pb2, [['-t', 'u', '/thermal-zones/main1-thermal/trips/main1-crit', 'temperature', '120000']],
+     'critical trip not at 105 C'),
 ]
+
+
+def fdt(dtb, *args):
+    return subprocess.run(['fdtget', str(dtb), *args], text=True, capture_output=True, check=True).stdout.split()
+
+
+def map_edit(dtb, name):
+    """cpu@3 dropped from main0's map; main1's map moved to the critical trip."""
+    if name == 'map-three-cpus':
+        node = '/thermal-zones/main0-thermal/cooling-maps/map0'
+        cells = fdt(dtb, '-t', 'u', node, 'cooling-device')[:9]
+        return [['-t', 'u', node, 'cooling-device', *cells]]
+    crit = fdt(dtb, '-t', 'u', '/thermal-zones/main1-thermal/trips/main1-crit', 'phandle')
+    return [['-t', 'u', '/thermal-zones/main1-thermal/cooling-maps/map0', 'trip', *crit]]
+
+
 def put(dtb, edits):
     """fdtput each edit: [-r|-c|-d, node...] or [-t, TYPE, node, property, value...]."""
     for e in edits:
@@ -129,7 +166,11 @@ def sk_vdd_core(uv):
 for name, base, edits, words in faults:
     dtb = work / f'fault-{name}.dtb'
     shutil.copyfile(base, dtb)
-    put(dtb, sk_vdd_core(750000) if edits == 'sk-vdd-750' else edits)
+    if edits == 'sk-vdd-750':
+        edits = sk_vdd_core(750000)
+    elif isinstance(edits, str):
+        edits = map_edit(dtb, edits)
+    put(dtb, edits)
     rc, err = verdict(dtb)
     print(f'fault {name}: rc {rc} {err}')
     if rc == 0 or words not in err:
@@ -155,5 +196,6 @@ for name, base, args in [('pb2', pb2, []), ('sk', sk, ['1'])]:
         failures.append(f'ethcap gate accepted the {name} tree without the 1.4 GHz OPP')
 
 assert not failures, failures
-print('PASS 1.4 GHz OPP, shared table, no cpu-supply or idle state, VDD_CORE fixed at 0.85 V, in every built '
-      'PocketBeagle 2 and SK tree; stock fallback and each fault refused')
+print('PASS 1.4 GHz OPP, the lower OPPs and both zones\' 95 C passive trip mapped to cpu@0-3, shared table, no '
+      'cpu-supply or idle state, VDD_CORE fixed at 0.85 V, in every built PocketBeagle 2 and SK tree; stock '
+      'fallback and each fault refused')

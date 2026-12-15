@@ -8,6 +8,10 @@
 #   - the table has opp-1400000000 (1.4 GHz, supported-hw <0x01 0x0004>,
 #     speed grade T), not disabled, not turbo, and no OPP above it; no OPP
 #     carries a voltage;
+#   - the lower OPPs (200 MHz to 1.25 GHz) are present: the thermal
+#     protection's steps, and nothing else's;
+#   - both thermal zones (main0, main1) have a 95 C passive trip bound to
+#     cpu@0-3 by a cooling map and a 105 C critical trip;
 #   - no idle state is described beyond WFI (no cpu-idle-states);
 #   - VDD_CORE is fixed at 0.85 V: on the PocketBeagle 2 its TPS65219 BUCK1,
 #     named VDD_CORE, min = max = 850000 and always on; on the SK, whose tree
@@ -49,6 +53,51 @@ for o in $(fdtget -l "$dtb" $table); do
 	[ "${hz%% *}" = 0 ] && [ "${hz#* }" -le 1400000000 ] || fail "$table/$o is above 1.4 GHz"
 	! fdtget "$dtb" $table/$o opp-microvolt >/dev/null 2>&1 || fail "$table/$o carries a voltage"
 done
+# The lower OPPs stay, for one user only: the thermal protection's cooling
+# steps. Without them the passive trip has nothing to lower the clock to.
+for mhz in 200 400 600 800 1000 1250; do
+	o=$table/opp-${mhz}000000
+	[ "$(fdtget -t u "$dtb" $o opp-hz 2>/dev/null)" = "0 ${mhz}000000" ] ||
+		fail "no $o: the thermal protection needs the lower OPPs"
+	[ "$(fdtget -t s "$dtb" $o status 2>/dev/null || echo okay)" = okay ] || fail "$o is disabled"
+done
+# The thermal protection (k3-am62-thermal.dtsi): both zones enabled, a passive
+# trip at 95 C and a critical one at 105 C, the passive trip mapped to all four
+# CPUs as the cooling device.
+cpus=
+for c in 0 1 2 3; do
+	p=$(fdtget -t u "$dtb" /cpus/cpu@$c phandle 2>/dev/null) || fail "/cpus/cpu@$c has no phandle: no cooling map can name it"
+	cpus="$cpus $p"
+done
+for z in main0-thermal main1-thermal; do
+	zn=/thermal-zones/$z
+	fdtget -l "$dtb" $zn >/dev/null 2>&1 || fail "no $zn: no thermal protection"
+	[ "$(fdtget -t s "$dtb" $zn status 2>/dev/null || echo okay)" = okay ] || fail "$zn is disabled"
+	passive= crit=
+	for t in $(fdtget -l "$dtb" $zn/trips 2>/dev/null); do
+		case "$(fdtget -t s "$dtb" $zn/trips/$t type 2>/dev/null)" in
+		passive) [ "$(fdtget -t u "$dtb" $zn/trips/$t temperature)" = 95000 ] ||
+				fail "$zn/trips/$t: passive trip not at 95 C"
+			passive=$(fdtget -t u "$dtb" $zn/trips/$t phandle 2>/dev/null) ||
+				fail "$zn/trips/$t: no phandle, no cooling map can use it" ;;
+		critical) [ "$(fdtget -t u "$dtb" $zn/trips/$t temperature)" = 105000 ] ||
+				fail "$zn/trips/$t: critical trip not at 105 C"
+			crit=$t ;;
+		esac
+	done
+	[ -n "$passive" ] || fail "$zn: no passive trip"
+	[ -n "$crit" ] || fail "$zn: no critical trip"
+	mapped=
+	for m in $(fdtget -l "$dtb" $zn/cooling-maps 2>/dev/null); do
+		[ "$(fdtget -t u "$dtb" $zn/cooling-maps/$m trip 2>/dev/null)" = "$passive" ] || continue
+		# <&cpuN min max> triples: the first cell of each is the device
+		devs=$(fdtget -t u "$dtb" $zn/cooling-maps/$m cooling-device 2>/dev/null | tr ' ' '\n' | awk 'NR % 3 == 1')
+		missing=
+		for p in $cpus; do echo "$devs" | grep -qx "$p" || missing=1; done
+		[ -n "$missing" ] || mapped=1
+	done
+	[ -n "$mapped" ] || fail "$zn: no cooling map binds the passive trip to cpu@0-3"
+done
 # Every node named VDD_CORE by its regulator-name, depth first.
 vdd_core() {
 	local n c
@@ -68,4 +117,4 @@ for r in $(vdd_core /); do
 done
 [ "$board" = sk ] || [ "$found" = 1 ] || fail "$found regulators named VDD_CORE, not 1 (the TPS65219 BUCK1)"
 if [ "$found" = 0 ]; then vdd='set by the PMIC, not in the tree'; else vdd='fixed at 0.85 V'; fi
-echo "cpu DTB policy: PASS $dtb ($board: 1.4 GHz, VDD_CORE $vdd)" >&2
+echo "cpu DTB policy: PASS $dtb ($board: 1.4 GHz, lower OPPs for the 95 C passive trip on both zones, VDD_CORE $vdd)" >&2

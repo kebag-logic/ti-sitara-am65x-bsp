@@ -15,9 +15,10 @@
  *     voltage the AM625 data sheet asks for 1.4 GHz;
  *   - speed grade: opp-supported-hw <0x01 0x0004> lets ti-cpufreq enable
  *     this OPP only on speed grade T silicon (the eFuse's grade field), the
- *     grade of the AM6254 on the PocketBeagle 2 rev A1. On any other grade
- *     the OPP is not offered, the CPU stays at 1.25 GHz and cpu-lock.sh
- *     fails the boot check loudly.
+ *     grade of the AM6254 on the PocketBeagle 2 rev A1. The 1.25 GHz OPP is
+ *     grade T only too: grade S silicon tops at 1 GHz, grade K at 800 MHz.
+ *     On any grade but T the CPU runs at the highest OPP its grade allows,
+ *     and cpu-lock.sh fails the boot check loudly.
  *
  * The lower OPPs stay in the table for the thermal passive trip (95 C) only.
  * res/tdm8-pb2/check-cpu-dtb.sh refuses a built tree without this OPP or
