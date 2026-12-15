@@ -143,7 +143,11 @@ The crash of a second `bootflow scan` that the owner saw came from mainline v202
 
 To boot another of the slot's trees: `fw_setenv sk_dtb k3-am625-sk-tdm8.dtb`.
 
-With `bootdelay=0` U-Boot boots at once, but first reads its console once. A key waiting there stops it at the prompt: the recovery path. The console's receive FIFO is reset when U-Boot probes it, so a single key typed before reset is lost: hold one, or send it repeatedly, from reset. Without the prompt, `fw_setenv bootdelay 2` from Linux, or a new card, brings the wait back.
+With `bootdelay=0` U-Boot boots at once, but first reads its console once. A key waiting there stops it at the prompt: the recovery path.
+
+The console's receive FIFO is reset when U-Boot probes it, so a single key typed before reset is lost: hold one, or send it repeatedly, from reset.
+
+Without the prompt, `fw_setenv bootdelay 2` from Linux, or a new card, brings the wait back.
 
 The bootchooser and the watchdog start after that, in `boot.scr`, so they are the same either way.
 

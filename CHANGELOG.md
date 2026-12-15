@@ -10,18 +10,28 @@
 
   On a card made before 4.0.4 (`bootdelay` 2), `S99bootgood` sets it to 0 once a slot is marked good. The SK's board data names that change (`UBOOT_ENV_MIGRATE`).
 
-  Only an exact 2 is changed; any other value stays. A 2 set by hand cannot be told from the old default and becomes 0 too: set 3 to keep a wait. A failed read is logged and nothing is written. A write counts as done only when it reads back 0; otherwise it is logged as unconfirmed. Both are tried again at the next good boot.
+  Only an exact 2 is changed; any other value stays. A 2 set by hand looks like the old default and becomes 0 too: set 3 to keep a wait.
 
-  U-Boot still reads its console once before it boots. A single key typed before reset is lost: hold a key, or send it repeatedly, on the XDS110 console from reset to stop at the prompt. The bootchooser and the watchdog are unchanged.
+  A failed read is logged, nothing written. A write is done only when it reads back 0, else it is logged unconfirmed. Both are retried at the next good boot.
+
+  U-Boot still reads its console once before it boots. A single key typed before reset is lost: hold a key, or send it repeatedly, on the XDS110 console from reset.
+
+  The bootchooser and the watchdog are unchanged.
 - The SK-AM62B-P1's streams no longer wait for its headset codec, about 4 s sooner after a boot.
 
   `milan-mediad -j` started its media plane only once the codec's PCMs opened, up to 10 s; the codec registers from udev after the AVB stack starts.
 
-  The jack's playout and microphone tap now start without the codec, silent. Each PCM is attached once it opens, with no lock on the real-time threads. Each direction is retried on its own, once a second for 30 s, then up to 10 s apart, and never given up; one still closed after 30 s is logged once.
+  The jack's playout and microphone tap now start without the codec, silent. Each PCM is attached once it opens, with no lock on the real-time threads.
 
-  Until its codec is attached, the jack's playout is not placed and refuses its inputs' frames, so the first placement never clears the ring under a write. The microphone's backlog is skipped when the capture is attached, and any rest at most 256 frames per 125 us slot, so the outputs already streaming keep their timing.
+  Each direction is retried on its own: each second for 30 s, then up to 10 s apart, never given up. One still closed after 30 s is logged once.
 
-  A saved jack map is restored automatically and plays once the streams and the jack's playback are ready after a reboot. A codec removed while streaming is not reopened until the daemon restarts, as in 4.0.3. The PocketBeagle 2, which has no jack (no `-j`), runs as before.
+  Until its codec is attached, the jack's playout is not placed and refuses its inputs' frames, so the first placement never clears the ring under a write.
+
+  The microphone's backlog is skipped when the capture is attached, then at most 256 frames per 125 us slot, so the outputs already streaming keep their timing.
+
+  A saved jack map is restored automatically and plays once the streams and the jack's playback are ready after a reboot.
+
+  A codec removed while streaming is not reopened until the daemon restarts, as in 4.0.3. The PocketBeagle 2, which has no jack (no `-j`), runs as before.
 
 ## 4.0.3
 
