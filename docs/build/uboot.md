@@ -22,7 +22,7 @@ Build loaders on the host. The [release container](container.md) covers the shar
 
 [build.sh](../../build.sh) expects `CC64=aarch64-linux-gnu-` and `CC32=arm-none-linux-gnueabihf-`. The R5 and OP-TEE builds need the 32-bit compiler.
 
-On Arch put the Arm GNU Linux hard-float toolchain's `bin` directory on `PATH`. For the Debian prefix use `make loaders-myir CC32=arm-linux-gnueabihf-` with the MYIR port present.
+On Arch put the Arm GNU Linux hard-float toolchain's `bin` directory on `PATH`. On Debian or Ubuntu pass `CC32=arm-linux-gnueabihf-` to any `loaders-*` target, for example `make loaders-sk CC32=arm-linux-gnueabihf-`.
 
 Check binman's Python environment with `python3 -c 'import setuptools, elftools, jsonschema, yamllint'`. A missing import names the dependency to install.
 

@@ -53,7 +53,7 @@
 # HS-FS is authenticated but not encrypted and not tied to a customer key: the
 # signing key is U-Boot's own arch/arm/mach-k3/keys/custMpk.pem, so no
 # TI_SECURE_DEV_PKG and no eFuse programming are involved.  See
-# docs/audio/tdm8-pb2.md §5.  Everything else this script touches is the
+# docs/boards/silicon.md.  Everything else this script touches is the
 # kernel, the device trees and extlinux.conf, which is all a TDM8 link needs.
 #
 # Usage: build-tdm8-uac2-pb2.sh [fetch|shim|dts|config|dtb|build|stage|deploy|probe|bootloader|all|image]

@@ -46,7 +46,7 @@ Each defect is kept with its wall-clock time, to lay against the events of the s
 
 The host's own xruns are counted apart: they are the host's, not the board's.
 
-Exit 0 means the ramp came back bit-exact for the whole run with no host xrun.
+Exit 0 means the checked ramp was bit-exact with no host xrun. The checker accepts `checked_seconds` up to one second short of the requested duration.
 
 The summary (`--out soak.json`) has the counts, the loop's latency, and up to 10000 defects as
 `[time, recorded frame, kind, detail]`.
