@@ -12,6 +12,7 @@ Synthetic unicast addresses and protocol-defined multicast destinations occur in
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import struct
@@ -555,14 +556,69 @@ def usb0():
     return int((net / "ifindex").read_text()), int((net / "flags").read_text(), 16) & 1
 
 
+def eth0_half():
+    """What a usb0 return must leave as it is: eth0's filters, their counters,
+    eth0's promiscuous mode and the devices of the relay's eth0 half."""
+    filters = {d: subprocess.check_output(["tc", "filter", "show", "dev", "eth0", d], text=True)
+               for d in ("ingress", "egress")}
+    counted = "".join(subprocess.check_output(["tc", "-s", "filter", "show", "dev", "eth0", d], text=True)
+                      for d in ("ingress", "egress"))
+    sent = [int(n) for n in re.findall(r"Sent \d+ bytes (\d+) pkt", counted)]
+    link = json.loads(subprocess.check_output(["ip", "-d", "-j", "link", "show", "dev", "eth0"], text=True))[0]
+    devices = {dev: int(Path(f"/sys/class/net/{dev}/ifindex").read_text()) for dev in ("cr-br", "cr-eth", "cr-e")}
+    return dict(filters=filters, sent=sent, promiscuity=link["promiscuity"],
+                promisc="PROMISC" in link["flags"], devices=devices)
+
+
+class Monitors:
+    """tc monitor and ip monitor link while usb0 drops and returns: every
+    filter and link change the relay makes, eth0's included if it made one."""
+
+    def __init__(self, out, name):
+        self.paths = [out / f"{name}.tc-monitor", out / f"{name}.link-monitor"]
+        self.procs = [subprocess.Popen(cmd, stdout=path.open("w"), stderr=subprocess.STDOUT)
+                      for cmd, path in zip((["tc", "monitor"], ["ip", "-o", "monitor", "link"]), self.paths)]
+        time.sleep(0.3)
+
+    def stop(self):
+        time.sleep(0.3)
+        for proc in self.procs:
+            proc.terminate()
+            proc.wait(timeout=5)
+        return [path.read_text().splitlines() for path in self.paths]
+
+
+def check_eth0_untouched(before, monitors, when, failures):
+    """eth0's filters and promiscuous mode untouched: no tc or link event names
+    eth0, the same filters, counters that only grew, the same promiscuity and
+    the same eth0-half devices. The monitors saw usb0's half made again."""
+    tc_lines, link_lines = monitors.stop()
+    if not any("dev usb0" in line for line in tc_lines):
+        failures.append(f"usb0 returned, {when}: tc monitor saw no usb0 filter change; it proves nothing")
+    touched = [line for line in tc_lines if re.search(r"\bdev eth0\b", line)]
+    touched += [line for line in link_lines if re.search(r"^(Deleted )?\d+: eth0[:@]", line)]
+    if touched:
+        failures.append(f"usb0 returned, {when}: eth0 changed: {touched[:4]}")
+    after = eth0_half()
+    for key in ("filters", "promiscuity", "promisc", "devices"):
+        if after[key] != before[key]:
+            failures.append(f"usb0 returned, {when}: eth0 {key} {before[key]} became {after[key]}")
+    if len(after["sent"]) != len(before["sent"]) or any(a < b for a, b in zip(after["sent"], before["sent"])):
+        failures.append(f"usb0 returned, {when}: eth0 filter counters {before['sent']} became {after['sent']}")
+    if not before["promisc"]:
+        failures.append("the relay did not set eth0 promiscuous")
+
+
 def check_usb_return(args, fixture, failures):
     """usb0 drops and comes back, the same device or another one, as the USB
     host goes away and returns or the gadget is set up again: the relay's
     watcher attaches the relay to it again by itself, both ways, and never
     changes usb0. The first carrier, as the host first connects, attaches
-    nothing again."""
+    nothing again. Only the relay's usb0 half is attached again: eth0's
+    filters and promiscuous mode are never touched (check_eth0_untouched)."""
     idx = next(i for i, (name, _, _) in enumerate(fixture) if name == "ADP-multicast")
     adp = fixture[idx][1]
+    ipv4 = next(i for i, (name, _, _) in enumerate(fixture) if name == "plain/IPv4")
     log = args.output / "relay.log"
     state = args.output / "state"
 
@@ -576,6 +632,8 @@ def check_usb_return(args, fixture, failures):
         for src, dst in (("wire", "host"), ("host", "wire")):
             if not crosses(src, dst, adp, idx):
                 failures.append(f"usb0 returned, {when}: ADP {src} -> {dst} not relayed")
+            if not crosses(src, dst, fixture[ipv4][1], ipv4):
+                failures.append(f"usb0 returned, {when}: IPv4 {src} -> {dst} not relayed")
 
     def attached_again(n, when, seconds=5.0):
         deadline = time.monotonic() + seconds
@@ -588,14 +646,19 @@ def check_usb_return(args, fixture, failures):
     both_ways("before")
     # the USB host goes away and comes back: usb0 the same device, its carrier off, then on
     before = usb0()
+    eth0_before = eth0_half()
+    monitors = Monitors(args.output, "same-device")
     run("ip", "link", "set", "host", "down")
     time.sleep(2.5)
     run("ip", "link", "set", "host", "up")
     attached_again(1, "the same device")
+    check_eth0_untouched(eth0_before, monitors, "the same device", failures)
     both_ways("the same device")
     if usb0() != before:
         failures.append(f"the watcher changed usb0: ifindex and IFF_UP {before}, now {usb0()}")
     # the gadget set up again: a new usb0, as tdm8-uac2.sh gadget-up makes it
+    eth0_before = eth0_half()
+    monitors = Monitors(args.output, "another-device")
     run("ip", "link", "del", "usb0")
     time.sleep(1.5)
     add_port("usb0", "host", "8")
@@ -603,6 +666,7 @@ def check_usb_return(args, fixture, failures):
         env=dict(os.environ, USB_NET_RULES_DIR=str(OVERLAY / "etc/avb")))
     Path("/sys/class/net/usb0/queues/rx-0/rps_cpus").write_text("1\n")
     attached_again(2, "another device")
+    check_eth0_untouched(eth0_before, monitors, "another device", failures)
     both_ways("another device")
     if saved("usb0.ifindex") != str(usb0()[0]):
         failures.append("the relay not recorded on the new usb0")
