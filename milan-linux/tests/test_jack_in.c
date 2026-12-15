@@ -18,7 +18,12 @@
 //   - a lost stretch of the codec's frames (an xrun of its PCM) is counted and
 //     the tap primes again; the ramp jumps there and the converter, started
 //     over, rings for at most a few times its taps, then every step is right;
-//   - a codec that stops is an underrun: silence, then primes again.
+//   - a codec that stops is an underrun: silence, then primes again;
+//   - a tap made before its codec registered (jack_in_detached): silence, no
+//     prime counted, while it has none; the capture handed over
+//     (jack_in_attach) is taken up at the next slot, what the codec captured
+//     before it goes, the tap primes and the ramp follows, every step right
+//     once locked; a second capture is refused.
 //
 // Built and run by make check. Exit 0 = pass, 1 = fail.
 
@@ -232,12 +237,66 @@ static void drift(double ppm)
 	jack_in_close(j);
 }
 
+// The codec registers after the talker started: the tap runs silent until its
+// capture is handed over, then as one opened with it
+static void late(double ppm)
+{
+	char d[200];
+	struct jack_in *j = jack_in_detached(TARGET, MAX);
+	if (j == NULL) {
+		check("jack_in_detached", 0, "NULL");
+		return;
+	}
+	j->tap.restart(&j->tap);
+	struct run r = {0};
+	slots(j, &r, 2u * SLOTS_PER_S);
+	struct jack_in_counts n;
+	jack_in_report(j, &n);
+	snprintf(d, sizeof d, "%llu silent slots of %u, attached %d, primes %llu", (unsigned long long)r.silent,
+		 2u * SLOTS_PER_S, jack_in_attached(j), (unsigned long long)n.primes);
+	check("no codec yet: silence, nothing primed", r.silent == 2u * SLOTS_PER_S && !jack_in_attached(j) &&
+	      n.primes == 0 && !n.running, d);
+
+	// 1 s captured before the handover reaches the tap: stale, it goes
+	struct audio_src *raw = codec_open(ppm);
+	for (unsigned s = 0; s < SLOTS_PER_S; ++s) {
+		codec_slot();
+	}
+	int rc = jack_in_attach(j, raw);
+	static struct codec other;
+	other.src = (struct audio_src){codec_avail, codec_read, codec_pitch, codec_close, 2, 1000000, 1000000, 0, 4096};
+	int again = jack_in_attach(j, &other.src);
+	snprintf(d, sizeof d, "attach %d, attached %d, a second attach %d", rc, jack_in_attached(j), again);
+	check("the capture handed over once, a second refused", rc == 0 && jack_in_attached(j) && again == -1, d);
+
+	double step = STEP * (1.0 + ppm * 1e-6);
+	r = (struct run){.f = r.f, .lo = step - 2.0, .hi = step + 2.0};
+	slots(j, &r, 15u);
+	jack_in_report(j, &n);
+	snprintf(d, sizeof d, "%llu silent slots of 15, running %d, primes %llu, overruns %llu, codec taken %llu of %llu",
+		 (unsigned long long)r.silent, n.running, (unsigned long long)n.primes, (unsigned long long)n.overruns,
+		 (unsigned long long)codec.taken, (unsigned long long)codec.made);
+	check("taken up at the next slot: the stale capture gone, primes", r.silent == 15 && !n.running && n.primes == 1 &&
+	      n.overruns == 0, d);
+	slots(j, &r, 20u * SLOTS_PER_S);
+	r.steps = r.bad = 0;
+	slots(j, &r, 5u * SLOTS_PER_S);
+	jack_in_report(j, &n);
+	snprintf(d, sizeof d, "%+.0f ppm: locked %d pitch %ld, %llu of %llu steps outside %.2f +/- 2", ppm, n.locked, n.pitch,
+		 (unsigned long long)r.bad, (unsigned long long)r.steps, step);
+	check("then the ramp, locked on the crystal, every step right", n.locked && fabs((double)n.pitch - (1e6 - ppm)) <= 10.0 &&
+	      r.bad == 0 && r.steps > 0 && n.running, d);
+	jack_in_close(j);
+}
+
 int main(void)
 {
 	check("refused: a target under two slots", jack_in_open(codec_open(0), 11, 64) == NULL, "target 11");
 	check("refused: max not above target", jack_in_open(codec_open(0), 96, 96) == NULL, "96, 96");
 	drift(150.0);
 	drift(-150.0);
+	late(150.0);
+	late(-150.0);
 	printf("test_jack_in: %s\n", failures ? "FAIL" : "all passed");
 	return failures ? 1 : 0;
 }

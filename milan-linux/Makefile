@@ -259,7 +259,11 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 # the SK-AM62B-P1's headphone jack (config/sk-am62b): its model built into
 # $(O)/sk, its cluster names, maps and drift on two bridges (run-netns-jack.sh),
 # and its microphone mapped into a stream, a crystal fast and slow
-# (run-netns-jack-in.sh). Their drift is timed against the host clock, so check
+# (run-netns-jack-in.sh). The codec registering after milan-mediad, as on the
+# board: the streams run without it and the jack is attached when it appears,
+# with a map that survived a reboot (run-netns-jack-late.sh, both orders), and
+# the microphone's capture the same way (run-netns-jack-in.sh JAPPEAR). Their
+# drift is timed against the host clock, so check
 # runs them last, from the end of its recipe, with no other test beside them.
 # The USB loopback's clusters mapped onto a stream on this model too, with and
 # without the microphone: they stay the port's last two (run-netns-loopback-map.sh).
@@ -289,8 +293,11 @@ check: $(PREVIOUS)/build/milan-ctrld
 check-sk-jack: $(PREVIOUS)/build/sk/milan-ctrld
 	$(MAKE) CFG=config/sk-am62b O=$(O)/sk all
 	tests/run-netns-jack.sh $(O)/sk
+	JAPPEAR=0 tests/run-netns-jack-late.sh $(O)/sk
+	JAPPEAR=20000 tests/run-netns-jack-late.sh $(O)/sk
 	JPPM=150 tests/run-netns-jack-in.sh $(O)/sk
 	JPPM=-150 tests/run-netns-jack-in.sh $(O)/sk
+	JPPM=150 JAPPEAR=5000 tests/run-netns-jack-in.sh $(O)/sk
 	tests/run-netns-loopback-map.sh $(O)/sk sk
 	tests/run-netns-loopback-map.sh $(O)/sk sk-mic
 	tests/run-netns-model-change.sh $(O)/sk/milan-ctrld config/sk-am62b/entity.conf \

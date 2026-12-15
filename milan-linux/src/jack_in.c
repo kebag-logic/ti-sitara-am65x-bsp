@@ -74,11 +74,22 @@ static void steer(struct jack_in *j, long level)
 	publish(j);
 }
 
+static void jack_restart(struct talker_tap *t);
+
 static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned frames)
 {
 	(void)f;
 	struct jack_in *j = (struct jack_in *)t;
 	memset(buf, 0, sizeof(int32_t) * frames);
+	if (j->src == NULL) {
+		// no codec yet: silence; a capture handed over since is taken up
+		// here, at the start of a slot, as the talker's restart takes one
+		j->src = atomic_load_explicit(&j->attach, memory_order_acquire);
+		if (j->src != NULL) {
+			jack_restart(t);
+		}
+		return;
+	}
 	long level = j->src->avail(j->src);
 	if (level < 0) {
 		j->n.lost++;
@@ -114,6 +125,9 @@ static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fr
 static void jack_restart(struct talker_tap *t)
 {
 	struct jack_in *j = (struct jack_in *)t;
+	if (j->src == NULL) {
+		return;
+	}
 	for (unsigned k = 0; k < RESTART_DRAINS; ++k) {
 		long level = j->src->avail(j->src);
 		if (level == 0) {
@@ -124,19 +138,14 @@ static void jack_restart(struct talker_tap *t)
 	start_over(j);
 }
 
-struct jack_in *jack_in_open(struct audio_src *raw, unsigned target, unsigned max)
+struct jack_in *jack_in_detached(unsigned target, unsigned max)
 {
-	struct audio_src *src = audio_asrc_src_open(raw, JACK_IN_RANGE_PPM);
 	struct jack_in *j = NULL;
-	if (src == NULL || target < 2u * 6u || max <= target || max > src->buffer_frames ||
-	    (j = calloc(1, sizeof *j)) == NULL) {
-		if (src != NULL) {
-			src->close(src);
-		}
+	if (target < 2u * 6u || max <= target || (j = calloc(1, sizeof *j)) == NULL) {
 		return NULL;
 	}
 	j->tap = (struct talker_tap){.channels = 1, .read = jack_read, .restart = jack_restart};
-	j->src = src;
+	atomic_init(&j->attach, NULL);
 	j->target = target;
 	j->max = max;
 	j->n.pitch = NOMINAL;
@@ -145,10 +154,60 @@ struct jack_in *jack_in_open(struct audio_src *raw, unsigned target, unsigned ma
 	return j;
 }
 
+// raw behind the converter, if `max` frames fit it; NULL with raw closed
+static struct audio_src *converter(struct audio_src *raw, unsigned max)
+{
+	struct audio_src *src = audio_asrc_src_open(raw, JACK_IN_RANGE_PPM);
+	if (src != NULL && max > src->buffer_frames) {
+		src->close(src);
+		src = NULL;
+	}
+	return src;
+}
+
+int jack_in_attach(struct jack_in *j, struct audio_src *raw)
+{
+	struct audio_src *src = converter(raw, j->max);
+	struct audio_src *none = NULL;
+	if (src == NULL) {
+		return -1;
+	}
+	if (!atomic_compare_exchange_strong_explicit(&j->attach, &none, src, memory_order_release,
+						     memory_order_relaxed)) {
+		src->close(src);
+		return -1;
+	}
+	return 0;
+}
+
+bool jack_in_attached(struct jack_in *j)
+{
+	return atomic_load_explicit(&j->attach, memory_order_acquire) != NULL;
+}
+
+struct jack_in *jack_in_open(struct audio_src *raw, unsigned target, unsigned max)
+{
+	struct jack_in *j = jack_in_detached(target, max);
+	struct audio_src *src = j != NULL ? converter(raw, max) : NULL;
+	if (src == NULL) {
+		if (j == NULL) {
+			raw->close(raw);
+		}
+		free(j);
+		return NULL;
+	}
+	j->src = src;
+	atomic_store_explicit(&j->attach, src, memory_order_relaxed);
+	return j;
+}
+
 void jack_in_close(struct jack_in *j)
 {
 	if (j != NULL) {
-		j->src->close(j->src);
+		struct audio_src *src = atomic_load(&j->attach);
+		if (src != NULL) {
+			src->close(src);
+		}
 		free(j);
 	}
 }

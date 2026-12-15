@@ -44,6 +44,21 @@ void playout_want(struct playout *p, int delta)
 	atomic_fetch_add(&p->want, delta);
 }
 
+int playout_attach(struct playout *p, struct audio_sink *snk)
+{
+	struct audio_sink *none = NULL;
+	if (p->cfg.snk != NULL || snk == NULL ||
+	    !atomic_compare_exchange_strong_explicit(&p->attach, &none, snk, memory_order_release, memory_order_relaxed)) {
+		return EBUSY;
+	}
+	return 0;
+}
+
+bool playout_has_sink(struct playout *p)
+{
+	return p->cfg.snk != NULL || atomic_load_explicit(&p->attach, memory_order_acquire) != NULL;
+}
+
 void playout_drained(struct playout *p, int64_t t)
 {
 	atomic_store_explicit(&p->drained, t, memory_order_release);
@@ -205,10 +220,9 @@ void playout_diag_bind(struct playout *p, unsigned path)
 
 // Take frames [from, to) out of the ring into the PCM, leaving their cells
 // silent for the frames that come round next. False on an underrun.
-static bool take(struct playout *p, int64_t from, int64_t to, struct milan_media_playout *rep)
+static bool take(struct playout *p, struct audio_sink *snk, int64_t from, int64_t to, struct milan_media_playout *rep)
 {
 	const unsigned ch = p->cfg.channels;
-	struct audio_sink *snk = p->cfg.snk;
 	// one per writer thread: milan-mediad runs a second playout for the jack
 	static _Thread_local int32_t buf[CHUNK * PLAYOUT_MAX_CHANNELS];
 	bool ok = true;
@@ -317,6 +331,22 @@ static void *playout_main(void *arg)
 			media_tick_align(&tick, PLAYOUT_TICK_PHASE_NS);
 		}
 
+		if (snk == NULL) {
+			// a sink handed over (playout_attach): its pitch range, and a
+			// placement afresh, which starts it and measures its latency
+			snk = atomic_load_explicit(&p->attach, memory_order_acquire);
+			if (snk != NULL) {
+				lo = (double)snk->pitch_min - 1e6;
+				hi = (double)snk->pitch_max - 1e6;
+				if (running) {
+					running = false;
+					atomic_store_explicit(&p->running, false, memory_order_release);
+					rep.locked = 0;
+				}
+				hold_until = 0;
+			}
+		}
+
 		int64_t now = gptp_now(c->clk);
 		if (atomic_load(&p->want) <= 0) {
 			if (running) {
@@ -353,7 +383,7 @@ static void *playout_main(void *arg)
 			w = media_clock_frame_at(&clock, now + c->in_flight_ns - c->post_ns) + 1;
 			atomic_store_explicit(&p->next, w, memory_order_release);
 			int64_t end = media_clock_frame_at(&clock, now + c->in_flight_ns + c->queue_ns - c->post_ns);
-			(void)take(p, w, end, &rep);
+			(void)take(p, snk, w, end, &rep);
 			w = end > w ? end : w;
 			if (snk != NULL) {
 				snk->start(snk);
@@ -426,7 +456,7 @@ static void *playout_main(void *arg)
 
 		int64_t end = media_clock_frame_at(&clock, take_until(p, now) + c->in_flight_ns + c->queue_ns - c->post_ns);
 		if (end > w) {
-			if (!take(p, w, end, &rep)) {
+			if (!take(p, snk, w, end, &rep)) {
 				rep.underruns++;
 				if (snk != NULL) {
 					snk->stop(snk);

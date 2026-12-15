@@ -21,10 +21,17 @@
 //
 // The codec's channel 0 is the microphone (the codec's left ADC; the board's
 // mixer set routes the jack's microphone there).
+//
+// The codec may register after the talker has started (its driver probes from
+// udev, after the AVB stack): jack_in_detached makes the tap with no capture
+// yet, silent, so the talker starts at once and its clusters are numbered as
+// with the codec; jack_in_attach hands the capture over later. The talker
+// thread takes it up at its next slot through one atomic pointer: no lock.
 
 #ifndef MILAN_JACK_IN_H
 #define MILAN_JACK_IN_H
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -48,7 +55,9 @@ struct jack_in_counts {
 
 struct jack_in {
 	struct talker_tap tap;          // first: what the talker holds
-	struct audio_src *src;          // the codec's capture behind the converter
+	struct audio_src *src;          // the codec's capture behind the converter; the talker thread's,
+					// NULL until it takes up `attach`
+	_Atomic(struct audio_src *) attach; // jack_in_attach's capture, set once
 	unsigned target, max;           // frames
 	struct servo servo;
 	double level_sum;
@@ -65,6 +74,18 @@ struct jack_in {
 // with raw closed on a bad argument or without memory.
 struct jack_in *jack_in_open(struct audio_src *raw, unsigned target, unsigned max);
 void jack_in_close(struct jack_in *j);
+
+// The tap with no capture yet: silence until jack_in_attach. NULL on a bad
+// argument or without memory.
+struct jack_in *jack_in_detached(unsigned target, unsigned max);
+
+// Hand `raw` (as jack_in_open's) to a tap from jack_in_detached, from any one
+// thread but the talker's: 0, or -1 with raw closed if the tap already has a
+// capture or `max` frames do not fit raw's converter.
+int jack_in_attach(struct jack_in *j, struct audio_src *raw);
+
+// Whether the tap has a capture (jack_in_attach, or jack_in_open's).
+bool jack_in_attached(struct jack_in *j);
 
 // A consistent copy of the counts, from any thread.
 void jack_in_report(struct jack_in *j, struct jack_in_counts *out);
