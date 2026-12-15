@@ -439,7 +439,8 @@ static const struct acmp_env acmp_env = {
 // PAAD-AE owns its startup and link-up draws. Source destinations remain
 // unavailable to ACMP and the media plane until MAAP grants them.
 // -A: the caller opened the port for this start, so a link already up at
-// enable is that open's link-up (IEEE 1722.1-2021 Figure 6-3), not a startup.
+// enable is that open's link-up, with its 0 to 4 s draw (Milan v1.2 5.6.3.5.3),
+// not a startup.
 static void enable_ethernet_adp(bool enable)
 {
 	if (enable && opt.adp_link_up) {
@@ -1458,7 +1459,7 @@ static void usage(FILE *to)
 		"             number, TDM8_SERIAL. Each field holds 64 octets; a longer value is cut\n"
 		"             there, at a UTF-8 character's boundary, with a warning\n"
 		"  -A         the port was opened for this start: a link up when ADP is enabled is announced\n"
-		"             as a link-up (at once, then the burst), not after the 0 to 2 s startup draw\n"
+		"             as a link-up, after the 0 to 4 s LINK_UP draw, not as a startup\n"
 		"  -s         log to syslog\n"
 		"  -v         more logging (twice: the firmware's own prints)\n"
 		"SIGUSR1 logs the state; SIGTERM or SIGINT departs (ENTITY_DEPARTING) and exits.\n");
