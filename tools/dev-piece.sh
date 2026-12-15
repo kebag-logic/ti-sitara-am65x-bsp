@@ -39,7 +39,7 @@ config|kernel|dtb|module)
 	CROSS=${CROSS_COMPILE:-aarch64-linux-gnu-}
 	. res/kernel-build-stamps.sh
 	if [[ $1 == deploy-* && $board != myir || $piece == module ]]; then
-		grep -Fxq "$DEV_ROOT" linux/.dev-profile || die "build this profile first"
+		[[ -f linux/.dev-profile ]] && grep -Fxq "$DEV_ROOT" linux/.dev-profile || die "build this profile first"
 	fi
 	if [[ $piece == module ]]; then
 		safe_path "${MODULE:?set MODULE to a kernel-relative .ko path}"
@@ -140,12 +140,13 @@ case $piece in
 kernel|dtb|slot)
 	if [[ $board == myir ]]; then
 		[[ $piece == kernel && ${EXTLINUX:-} == yes ]] || die "MYIR only supports deploy-kernel EXTLINUX=yes on the legacy card"
-		grep -Fxq "$DEV_ROOT" linux/.dev-profile || die "build this profile first"
+		[[ -f linux/.dev-profile ]] && grep -Fxq "$DEV_ROOT" linux/.dev-profile || die "build this profile first"
 		ssh -T "$HOST" "grep -Fxq 'compatible=$DEV_ID' /etc/rauc/system.conf && test ! -e /run/board" ||
 			die "cannot confirm MYIR identity"
 		exec env BOARD="$HOST" "$script" deploy
 	fi
 	if [[ $piece == slot ]]; then remote </dev/null; exit; fi
+	sh res/tdm8-pb2/check-ethcap-dtb.sh "$DTB_DIR/$dt" "$DEV_PHY"
 	args=(-C "$root/$DTB_DIR" "$dt")
 	if [[ $piece == kernel ]]; then
 		rel=$(cat linux/include/config/kernel.release)
@@ -153,6 +154,8 @@ kernel|dtb|slot)
 		[[ -f $stage/lib/modules/$rel/modules.order && $stage/lib/modules/$rel/modules.order -nt linux/arch/arm64/boot/Image.gz ]] ||
 			die "build dev-kernel first"
 		args+=(-C "$KSRC/arch/arm64/boot" Image.gz -C "$root/$stage/lib/modules" "$rel")
+		# Keep this last. The receiver checks it before replacing the module tree.
+		args+=(-C "$KSRC/include/config" kernel.release)
 	fi
 	tar --owner=0 --group=0 --exclude=build --exclude=source -cf - "${args[@]}" | remote "$dt" "${rel:-}"
 	exit ;;

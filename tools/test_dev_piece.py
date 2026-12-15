@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Exercise developer dispatch without an SSH connection or a kernel build."""
+import io
 import os
 from pathlib import Path
 import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -133,7 +135,8 @@ mv() {
         (self.root / "proc/cmdline").write_text("ro rauc.slot=" + active)
         self.info = self.root / "proc/self/mountinfo"
         self.info.write_text(f"1 0 179:{5 - self.spare} / / rw\n")
-        self.files = ["boot/" + self.dt, "boot/Image.gz", "lib/modules/release/modules.order"]
+        self.files = ["boot/" + self.dt, "boot/Image.gz", "lib/modules/release/modules.order",
+                      "lib/modules/release/kernel/sample.ko"]
         for name in self.files + ["etc/rauc/system.conf"]:
             path = self.slot / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -146,11 +149,13 @@ mv() {
 
     def archive(self, piece="kernel"):
         upload = self.root / "upload"
-        paths = [self.dt] if piece == "dtb" else [self.dt, "Image.gz", "release/modules.order"]
+        paths = [self.dt] if piece == "dtb" else [
+            self.dt, "Image.gz", "release/modules.order", "release/kernel/sample.ko", "kernel.release"
+        ]
         for name in paths:
             path = upload / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("replacement " + name + " " * 2048)
+            path.write_text("release\n" if name == "kernel.release" else "replacement " + name + " " * 2048)
         return subprocess.check_output(["tar", "-cf", "-", *paths], cwd=upload)
 
     def receive(self, piece, error=None, stop="", data=None):
@@ -200,6 +205,21 @@ mv() {
                         self.receive("kernel")
                     self.receive(piece, "injected failure", stop=name)
                     self.receive("slot")
+                    self.assertEqual(self.snapshot(), self.before)
+
+    def test_incomplete_module_transfer(self):
+        for active, board in (("A", "pb2"), ("B", "sk")):
+            for cut in ("during module", "before module", "before trailer"):
+                with self.subTest(board=board, cut=cut):
+                    self.fixture(active, board)
+                    data = self.archive()
+                    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                        module = archive.getmember("release/kernel/sample.ko")
+                        offsets = {"during module": module.offset_data + 512,
+                                   "before module": module.offset,
+                                   "before trailer": archive.getmember("kernel.release").offset}
+                    error = "tar:" if cut == "during module" else "incomplete kernel upload"
+                    self.receive("kernel", error, data=data[:offsets[cut]])
                     self.assertEqual(self.snapshot(), self.before)
 
     def test_rejected_archives(self):

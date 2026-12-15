@@ -70,6 +70,9 @@ kernel|dtb|slot)
 	if [ "$piece" = kernel ]; then
 		[ -s "$new/Image.gz" ] && [ -s "$new/$2/modules.order" ] ||
 			fail "use a populated spare with matching module release"
+		# tar can accept EOF between members, even before the first module.
+		[ -f "$new/kernel.release" ] && [ "$(cat "$new/kernel.release")" = "$2" ] ||
+			fail "incomplete kernel upload"
 	fi
 	mkdir -p "$old/boot" "$old/lib/modules" "$old/discard"
 	echo "$id" > "$old/board"
@@ -87,16 +90,17 @@ kernel|dtb|slot)
 esac
 
 dir=$(mktemp -d /run/bsp-dev.XXXXXX)
-tar -C "$dir" -xf -
 mounted=
 restart() {
 	case $piece in milan|flexptpd) /etc/init.d/S95avb restart ;; esac
 }
 undo() {
 	for path in $mounted; do umount "/$path"; done
+	rm -rf "$dir"
 	if [ -n "$mounted" ]; then restart; fi
 }
 trap undo EXIT
+tar -C "$dir" -xf -
 for path do
 	case $piece in
 	milan|flexptpd) file=$dir/$path ;;
