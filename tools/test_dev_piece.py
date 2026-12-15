@@ -52,7 +52,27 @@ if piece != "slot":
             self.assertIn(path, self.invoke("dev-overlay", *args))
             self.assertIn(path, self.invoke("deploy-overlay", "HOST=fixture", *args))
 
+    def select_profile(self, board):
+        config = subprocess.check_output(["tools/board-conf.sh", board, "DEV_ROOT"], cwd=ROOT, text=True).strip()
+        (self.out / ".config").write_text(f'BR2_DEFCONFIG="{ROOT}/br2-external/configs/{config}"\n')
+
+    def test_package_ownership(self):
+        self.select_profile("pb2")
+        file = "usr/sbin/ethtool"
+        binary = self.out / "target" / file
+        binary.parent.mkdir(parents=True)
+        binary.write_text("fixture")
+        manifest = self.out / "build/ethtool-version/.files-list.txt"
+        manifest.parent.mkdir(parents=True)
+        args = ["deploy-pkg", "HOST=fixture", "PKG=ethtool", f"FILE={file}"]
+        manifest.write_text("")
+        self.invoke(*args, "BOARD=pb2", ok=False)
+        manifest.write_text(f"ethtool,./{file}\n")
+        self.assertIn(file, self.invoke(*args, "BOARD=sk"))
+        self.invoke(*args, "BOARD=myir", ok=False)
+
     def test_sk_uses_board_binaries(self):
+        self.select_profile("sk")
         ident = subprocess.check_output(["tools/board-conf.sh", "sk", "DEV_ID"], cwd=ROOT, text=True).strip()
         directory = self.out / "target/usr/share/board" / ident / "usr/sbin"
         directory.mkdir(parents=True)

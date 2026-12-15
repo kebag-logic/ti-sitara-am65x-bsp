@@ -56,12 +56,14 @@ Keep that export for deployment on the host. Pass `BOARD` on make's command line
 
 | Piece | Build | Output under BR_OUT and warm time scale | Deploy |
 |---|---|---|---|
-| One enabled package, all boards | `make dev-pkg BOARD=myir PKG=ethtool` | Runs `ethtool-rebuild`. Installed files in `target/`. Seconds to minutes, depending on package. | `make deploy-pkg BOARD=myir PKG=ethtool FILE=usr/sbin/ethtool HOST=target` |
+| One enabled package, all boards | `make dev-pkg BOARD=myir PKG=ethtool` | Runs `ethtool-reconfigure`, which rebuilds and reinstalls ethtool. Installed files in `target/`. Seconds to minutes, depending on package. | `make deploy-pkg BOARD=myir PKG=ethtool FILE=usr/sbin/ethtool HOST=target` |
 | Milan on PB2 or SK | `make dev-milan BOARD=sk` | Rebuilds `milan-bridge` for both profiles. Seconds to minutes. PB2 uses `target/usr/sbin`, SK uses `target/usr/share/board/sk-am62b/usr/sbin`. | `make deploy-milan BOARD=sk HOST=target` |
 | Clock on PB2 or SK | `make dev-flexptpd BOARD=pb2` | Rebuilds `flexptp-gptp`. Seconds to minutes. See `target/usr/sbin/flexptpd` and `target/usr/bin/flexptpd-status`. | `make deploy-flexptpd BOARD=pb2 HOST=target` |
 | Overlay on any board | `make dev-overlay BOARD=pb2 FILE=usr/sbin/avb-gptp.sh` | Immediate syntax check and source path for shell scripts. No image build. | `make deploy-overlay BOARD=pb2 FILE=usr/sbin/avb-gptp.sh HOST=target` |
 
 For SK try `FILE=usr/sbin/sk-jack-mixer.sh`. For MYIR try `FILE=usr/sbin/setup-uac2-gadget.sh`. Use the same board and file for both targets. MYIR has no shared Milan or flexptpd package profile.
+
+Use the developer targets for repeated builds. They rerun configuration for the selected package so Buildroot can record its installed files. A plain `make ethtool-rebuild` can leave an empty file list and block deployment.
 
 Edit the extracted clock source under `build/flexptp-gptp-*/linux` for a quick experiment. Keep permanent patches in the [package](../../br2-external/package/flexptp-gptp). A rebuild alone skips patch application.
 

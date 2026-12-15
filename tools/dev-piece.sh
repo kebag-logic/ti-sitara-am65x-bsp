@@ -26,6 +26,10 @@ out=${BR_OUT:-$root/../buildroot-dev-${DEV_ROOT%_defconfig}}
 target=$out/target
 base=br2-external/board
 jobs=${JOBS:-$(nproc)}
+check_profile() {
+	grep -Fxq "BR2_DEFCONFIG=\"$root/br2-external/configs/$DEV_ROOT\"" "$out/.config" ||
+		die "BR_OUT belongs to another configuration or checkout"
+}
 safe_path() {
 	[[ $1 =~ ^[a-zA-Z0-9_][a-zA-Z0-9._+/-]*$ && $1 != *..* && $1 != */./* ]] || die "bad relative path: $1"
 }
@@ -102,9 +106,10 @@ if [[ $1 == dev-* ]]; then
 	pkg|milan|flexptpd)
 		br=(make -C "${BR_SRC:-../buildroot}" "O=$out" "BR2_EXTERNAL=$root/br2-external" "BR2_JLEVEL=${BR2_JLEVEL:-$jobs}")
 		[[ -f $out/.config ]] || "${br[@]}" "$DEV_ROOT"
-		grep -Fxq "BR2_DEFCONFIG=\"$root/br2-external/configs/$DEV_ROOT\"" "$out/.config" ||
-			die "BR_OUT belongs to another configuration or checkout"
-		"${br[@]}" "$PKG-rebuild"
+		check_profile
+		# Buildroot takes the "before" file list at configure time.
+		# A plain -rebuild leaves an empty install manifest on a warm tree.
+		"${br[@]}" "$PKG-reconfigure"
 		echo "$target"
 		;;
 	overlay) echo "$src -> /$FILE" ;;
@@ -112,6 +117,7 @@ if [[ $1 == dev-* ]]; then
 	exit
 fi
 
+case $piece in pkg|milan|flexptpd) check_profile ;; esac
 [[ ${HOST:-} =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.@-]*$ ]] || die "set HOST to a root SSH alias"
 # Pack only named files. The remote shell reads its program from the command
 # argument, leaving stdin for tar. Single-quote it for the login shell.
