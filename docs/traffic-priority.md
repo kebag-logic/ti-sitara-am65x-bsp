@@ -262,6 +262,58 @@ The register checker expects P2 addresses by default. Use `awk -v port=1` for ot
 An older dump containing only P1 cannot establish the active map or CBS rate.
 FIFO packet counters belong to the queried netdev's port.
 
+## Reading and debugging the filters
+
+Every classic BPF program the board runs comes from `validation/pb2-tsn/prio_bpf.py`. Each is labelled assembly there, in `SOURCES`, with a comment saying what it matches.
+
+`avb-prio.sh`, `control-relay.sh` and `usb-net-priority.sh` carry bytecode strings. The four `/etc/avb/*.bpf` files hold the others. A `# prio_bpf.py [--list] NAME` comment names each one's program.
+
+`validation/pb2-tsn/test-prio-bpf.py`, run by `tools/local-ci.sh`, fails when a string or file differs from its program. It prints the program's name and a diff of the two listings.
+
+Print a program's bytecode, or regenerate a file:
+
+```sh
+python3 validation/pb2-tsn/prio_bpf.py NAME
+python3 validation/pb2-tsn/prio_bpf.py 'MIRROR_SHARED' \
+    > br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/control-relay.bpf
+```
+
+A script's string is replaced by the printed line.
+
+Read a program: one line per instruction, `L<n>`, with the source's labels, both jump targets, and EtherType, AVTP subtype and PCP names:
+
+```sh
+python3 validation/pb2-tsn/prio_bpf.py --list 'MIRROR_AVDECC'
+```
+
+See what the board runs, on the board. Each `bpf` filter shows its `pref`, its `bytecode '...'` string and, with `-s`, its actions' counters:
+
+```sh
+tc -s filter show dev eth0 ingress
+tc -s filter show dev eth0 egress
+tc -s filter show dev usb0 ingress
+tc -s filter show dev usb0 egress
+tc -s filter show dev cr-u ingress
+```
+
+Match a string to the source: give `--list` the `bytecode` field as printed. It names the program when the string equals one; otherwise it prints `no program of prio_bpf.py` and still lists the instructions.
+
+```sh
+python3 validation/pb2-tsn/prio_bpf.py --list '4,32 0 0 4294963220,69 1 0 1073741824,6 0 0 1,6 0 0 0'
+```
+
+| Program | Device and hook | pref | Carried in |
+|---|---|---|---|
+| `UNTAGGED`, `TAGGED_NOT_SR`, `NETCTL`, `AVDECC`, `MRP` | `eth0` egress | 48001 to 48005 | `avb-prio.sh` |
+| `RELAY_AVDECC` | `eth0` egress | 49150 | `control-relay.sh` |
+| `UNMARKED` | `usb0` egress | 49151 | `control-relay.sh` |
+| `MIRROR_AVDECC` | `eth0` ingress and egress, `usb0` ingress | 49152 | `control-relay-avdecc.bpf` |
+| `MIRROR_SHARED` | `eth0` ingress and egress, `usb0` ingress | 49153 | `control-relay.bpf` |
+| `USB_AVDECC`, then `NOT_PRIORITY_TAGGED` | `cr-u` ingress | 49151, 49152 | `control-relay.sh` |
+| `RELAY_CONTROL` | `cr-u.0` ingress | 49151 | `control-relay.sh` |
+| `USB_CONTROL`, `USB_DATA` | `usb0` root `prio` qdisc | 1, 2 | `usb-net-control.bpf`, `usb-net-data.bpf` |
+| `MATCH_ALL` | `usb0` egress; root `prio` qdisc | 10; 3 | `usb-net-priority.sh` |
+
 ## Fresh-card clock and recovery checks
 
 The optional BusyBox NTP client disciplines CLOCK_REALTIME only; flexptpd continues to discipline the PHC only.

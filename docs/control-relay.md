@@ -14,7 +14,8 @@ The start script fills the `board` set in `control-relay.nft`. See [finding 3](f
 
 | File | Path |
 |---|---|
-| Filters | `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/control-relay-avdecc.bpf` and `control-relay.nft` beside it |
+| Filters | `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/control-relay-avdecc.bpf`, and `control-relay.bpf` and `control-relay.nft` beside it |
+| Filter source | `validation/pb2-tsn/prio_bpf.py`, programs `MIRROR_AVDECC` and `MIRROR_SHARED`: see [reading and debugging the filters](traffic-priority.md#reading-and-debugging-the-filters) |
 | Startup script | `br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/control-relay.sh` |
 | Host tests | `validation/control-relay/` |
 
