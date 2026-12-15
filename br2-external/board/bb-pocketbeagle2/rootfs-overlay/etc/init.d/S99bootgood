@@ -87,8 +87,12 @@ running() {
 
 # The board data's UBOOT_ENV_MIGRATE (avb.env): "NAME:FROM:TO ...". A stored
 # U-Boot variable NAME that still holds FROM, a former factory value, is set to
-# TO, once the slot is marked good; a value set by hand, anything but FROM,
-# stays. The SK-AM62B-P1's is bootdelay:2:0: its cards before 4.0.4 were made
+# TO, once the slot is marked good. Any value but FROM stays; a FROM set by hand
+# cannot be told from the factory's and is changed too (to keep a 2 s wait on
+# the SK, set 3). A read that fails is logged and nothing is written; a write
+# counts as done only once NAME reads back TO, else it is logged unconfirmed;
+# either is tried again at the next good boot. The SK-AM62B-P1's is
+# bootdelay:2:0: its cards before 4.0.4 were made
 # with a 2 s autoboot wait (res/sdcard/sk-factory-env.txt), and RAUC updates
 # the root file system only, never the environment's other variables. With 0,
 # U-Boot boots at once and still stops for a key already waiting on its
@@ -109,12 +113,18 @@ env_migrate() {
 			;;
 		esac
 		[ "$m" != "$name" ] && [ "$rest" != "$from" ] || { log "U-Boot environment: $m is not NAME:FROM:TO"; continue; }
-		now=$(fw_printenv -n "$name" 2>/dev/null) || continue
+		if ! now=$(fw_printenv -n "$name" 2>&1); then
+			log "U-Boot environment: $name not read ($(echo "$now" | head -n 1)); not changed"
+			continue
+		fi
 		[ "$now" = "$from" ] || continue
-		if fw_setenv "$name" "$to" 2>/dev/null; then
+		fw_setenv "$name" "$to" 2>/dev/null
+		rc=$?
+		back=$(fw_printenv -n "$name" 2>/dev/null) || back="(not read)"
+		if [ "$rc" = 0 ] && [ "$back" = "$to" ]; then
 			log "U-Boot environment: $name $from -> $to (the board's factory value)"
 		else
-			log "U-Boot environment: $name $from -> $to failed (fw_setenv); left as it was"
+			log "U-Boot environment: $name $from -> $to unconfirmed (fw_setenv exit $rc, reads back $back)"
 		fi
 	done
 }

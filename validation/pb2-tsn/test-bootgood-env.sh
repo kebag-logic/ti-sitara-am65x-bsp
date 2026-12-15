@@ -12,11 +12,14 @@
 #     made before 4.0.4: bootdelay 2 becomes 0, one write, and the
 #     bootchooser's BOOT_ORDER, BOOT_A_LEFT and BOOT_B_LEFT stay as they were;
 #   - the same board once more: nothing left to write;
-#   - a bootdelay set by hand (5), or none stored: left alone;
+#   - a bootdelay set by hand (5): left alone; none stored (fw_printenv
+#     fails): logged as not read, nothing written;
 #   - the PocketBeagle 2 (no UBOOT_ENV_MIGRATE in its avb.env), bootdelay 2
 #     or 0: no write at all;
 #   - a BOOT_* variable, a malformed entry: refused, nothing written;
-#   - fw_setenv failing: logged, the environment as it was;
+#   - fw_setenv failing: logged unconfirmed, the environment as it was;
+#   - fw_setenv returning 0 but the value not reading back: logged
+#     unconfirmed, never as done;
 #   - S99bootgood calls it only after the slot is marked good, in both ways
 #     of marking it;
 #   - the SK's post-build.sh adds the key, and the PocketBeagle 2's avb.env
@@ -39,14 +42,19 @@ check() { # <label> <0|1> <detail>
 sed -n '/^env_migrate()/,/^}/p' "$S" > "$T/f.sh"
 grep -q '^env_migrate()' "$T/f.sh" || { echo "FAIL no env_migrate() in $S" >&2; exit 1; }
 
-# <env file> <UBOOT_ENV_MIGRATE or "-" for none> <setenv: ok|fail>: runs env_migrate,
+# <env file> <UBOOT_ENV_MIGRATE or "-" for none> <setenv: ok|fail|lost>: runs env_migrate,
 # its log on stdout, each write in <env file>.writes
 run() {
 	ENVF=$1 MIGRATE=$2 SETENV=$3 sh -c '
 		. "$1"
 		log() { echo "log: $*"; }
-		fw_printenv() { [ "$1" = -n ] || return 2; v=$(sed -n "s/^$2=//p" "$ENVF"); grep -q "^$2=" "$ENVF" && echo "$v"; }
+		fw_printenv() {
+			[ "$1" = -n ] || return 2
+			grep -q "^$2=" "$ENVF" || { echo "## Error: \"$2\" not defined" >&2; return 1; }
+			sed -n "s/^$2=//p" "$ENVF"
+		}
 		fw_setenv() {
+			[ "$SETENV" != lost ] || return 0
 			[ "$SETENV" = ok ] || return 1
 			echo "$1=$2" >> "$ENVF.writes"
 			grep -v "^$1=" "$ENVF" > "$ENVF.new"; echo "$1=$2" >> "$ENVF.new"; mv "$ENVF.new" "$ENVF"
@@ -82,7 +90,9 @@ check "SK, bootdelay 5 set by hand: left alone" "$([ -z "$(writes "$E")" ] && gr
 	"writes: '$(writes "$E")'"
 store "$E" -
 out=$(run "$E" "$SK" ok)
-check "SK, no bootdelay stored: nothing written" "$([ -z "$(writes "$E")" ]; echo $?)" "writes: '$(writes "$E")'"
+check "SK, no bootdelay stored: logged as not read, nothing written" \
+	"$([ -z "$(writes "$E")" ] && echo "$out" | grep -q 'bootdelay not read (## Error: "bootdelay" not defined); not changed'; echo $?)" \
+	"writes: '$(writes "$E")' log: $out"
 
 for d in 2 0; do
 	store "$E" "$d"
@@ -99,8 +109,12 @@ check "a BOOT_* variable and malformed entries: refused, nothing written" \
 
 store "$E" 2
 out=$(run "$E" "$SK" fail)
-check "fw_setenv failing: logged, the environment as it was" \
-	"$(grep -qx bootdelay=2 "$E" && echo "$out" | grep -q 'failed (fw_setenv)'; echo $?)" "$out"
+check "fw_setenv failing: logged unconfirmed, the environment as it was" \
+	"$(grep -qx bootdelay=2 "$E" && echo "$out" | grep -q 'bootdelay 2 -> 0 unconfirmed (fw_setenv exit 1, reads back 2)'; echo $?)" "$out"
+store "$E" 2
+out=$(run "$E" "$SK" lost)
+check "fw_setenv returning 0, the value not reading back: unconfirmed, not logged as done" \
+	"$(echo "$out" | grep -q 'unconfirmed (fw_setenv exit 0, reads back 2)' && ! echo "$out" | grep -q "factory value"; echo $?)" "$out"
 
 # called only once the slot is marked good, in both ways of marking it
 calls=$(sed -n '/^commit()/,/^}/p' "$S" | grep -c '^[[:space:]]*env_migrate$')

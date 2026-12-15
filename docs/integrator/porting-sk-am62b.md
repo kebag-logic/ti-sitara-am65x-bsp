@@ -124,7 +124,7 @@ The SK boots exactly as the PocketBeagle 2 does: [boot path and A/B slots](image
 | Loaders | pinned [`pb2-loaders.sha256`](../../res/sdcard/pb2-loaders.sha256) | pinned [`sk-loaders.sha256`](../../res/sdcard/sk-loaders.sha256), `./build.sh SK` |
 | U-Boot environment | redundant, mmc 1 at 0x80000 and 0xC0000 | the same ([`pb2-ab-env.sh`](../../res/uboot/pb2-ab-env.sh) `sk`) |
 | Factory environment | [`factory-env.txt`](../../res/sdcard/factory-env.txt) | [`sk-factory-env.txt`](../../res/sdcard/sk-factory-env.txt) |
-| Autoboot | `bootdelay=0`: no wait | the same. Cards made before 4.0.4 have `bootdelay=2`; `S99bootgood` sets it to 0 once a slot is marked good (`UBOOT_ENV_MIGRATE`, SK board data) |
+| Autoboot | `bootdelay=0`: no wait | the same. Cards made before 4.0.4 have `bootdelay=2`; `S99bootgood` sets it to 0 once a slot is marked good (`UBOOT_ENV_MIGRATE`, SK board data). Only an exact 2 is changed: any other value stays, but a 2 set by hand cannot be told from the factory's and becomes 0 too (set 3 to keep a wait). A failed read is logged and nothing is written; a write counts as done only when it reads back 0, else it is logged as unconfirmed; both are tried again at the next good boot |
 | Into the U-Boot prompt | a SPACE waiting on the console at reset (`AUTOBOOT_KEYED`) | any key waiting on the XDS110 console at reset: hold one, or send it repeatedly, while the board resets |
 | `bootmeths` | `script extlinux efi pxe` | the same |
 | `boot.scr` | FIT, [`pb2-mkscr.sh`](../../res/ab/pb2-mkscr.sh) | the same wrapper |
@@ -143,7 +143,7 @@ The crash of a second `bootflow scan` that the owner saw came from mainline v202
 
 To boot another of the slot's trees: `fw_setenv sk_dtb k3-am625-sk-tdm8.dtb`.
 
-With `bootdelay=0` U-Boot boots at once, but first reads its console once. A key waiting there stops it at the prompt: the recovery path.
+With `bootdelay=0` U-Boot boots at once, but first reads its console once. A key waiting there stops it at the prompt: the recovery path. The console's receive FIFO is reset when U-Boot probes it, so a single key typed before reset is lost: hold one, or send it repeatedly, from reset. Without the prompt, `fw_setenv bootdelay 2` from Linux, or a new card, brings the wait back.
 
 The bootchooser and the watchdog start after that, in `boot.scr`, so they are the same either way.
 
