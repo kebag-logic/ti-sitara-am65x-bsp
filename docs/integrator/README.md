@@ -20,9 +20,9 @@ By task:
 | Flash and provision a board | [Flashing the SD image](../FLASH.md), [Owner provisioning](../owner-provisioning.md), [Bosphorus bridge](../bosphorus-bridge.md), [USB audio names](../usb-names.md), [The USB loopback as a Talker source](../usb-loopback-map.md) |
 | Build a release image | `make help` lists one target per build step; [Rebuilding a release from its tag](../build/reproducible-build.md) runs them in order; [Building in a container](../build/container.md) runs them with pinned host tools and writes a receipt |
 | Set up the build host | [Build container](../build/container.md), [Configuration map](../build/config-map.md) |
-| Build the loaders | [U-Boot build and recovery](../build/uboot.md), [Silicon variants](../boards/silicon.md), [Boot flow](../build/boot-flow.md) |
-| Build the kernel and root | [Kernel installation](../build/install-kernel.md), [Buildroot external tree](../build/buildroot.md) |
-| Update and recover | [A/B updates and recovery design](../build/safe-update.md) |
+| Build the loaders | [Loader sources](../build/uboot.md), [Silicon variants](../boards/silicon.md), [Boot flow](../build/boot-flow.md) |
+| Build the kernel and root | [Kernel and device trees](../build/install-kernel.md), [Buildroot external tree](../build/buildroot.md) |
+| Update and recover | [Slot updates](../build/safe-update.md) |
 | Audio per board | [PocketBeagle 2](../audio/tdm8-pb2.md), [SK-AM62B-P1](../audio/tdm8-sk-am62b.md), [MYIR](../audio/tdm8-uac2.md), [MYIR hardware facts](../boards/myir-am62x.md) |
 | Network | [Ethernet Cap](../network/pb2-ethcap.md), [Traffic priority](../traffic-priority.md), [Link policy](../link-policy.md) |
 | Publish a release | [Versioning](../versioning.md), [Release notes template](../release-notes-template.md) |

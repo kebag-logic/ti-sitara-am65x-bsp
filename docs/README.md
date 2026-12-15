@@ -10,7 +10,7 @@ Uppercase names in commands stand for values of your own setup; replace them bef
 
 | Placeholder | Stands for |
 |---|---|
-| `TARGET`, `BOARD` | an ssh host alias that reaches the board; `BOARD` is the variable the `build-tdm8-uac2*.sh` scripts read for their live-board phases (default `pb2`, `sk` or, for the MYIR board, `board`) |
+| `BOARD` | an ssh host alias that reaches the board; `BOARD` is the variable the `build-tdm8-uac2*.sh` scripts read for their live-board phases (default `pb2`, `sk` or, for the MYIR board, `board`) |
 | `KERNEL_DIR` | a Linux tree with the BSP's kernel patches applied |
 | `FLEXPTP_DIR` | a clone of the flexPTP fork that holds the pinned revision |
 | `NEWDIR` | a directory that does not exist yet, for test receipts |

@@ -63,6 +63,8 @@ USB OUT feeds board capture and the Talker. Board playback feeds USB IN. The hos
 | Board `cat /sys/kernel/config/usb_gadget/g/functions/uac2.0/c_sync` | `async` | Asynchronous OUT with feedback on the bridge. | Unexpected mode or absent function. |
 | Board `milan-dp \| grep -E 'pitch=\|level_\|underruns=\|overruns='` | `talker_level_target=144` | Level stays near the [target](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env) in steady playback. Pitch can move. | Running dry, growing overruns or level drifting to a limit. |
 
+The [UAC2 patches](../../res/tdm8-pb2/uac2-patches) expose one module parameter, `diagnostics`. Completion counters live in debugfs. See [glitch checks](#where-is-a-glitch).
+
 ## What does the stream map look like?
 
 | Command | Example output | Normal | Investigate |
@@ -75,11 +77,20 @@ USB OUT feeds board capture and the Talker. Board playback feeds USB IN. The hos
 
 The [map fixtures](../../milan-linux/tests/aecp.py) use zero-based indices. The [ACMP reader](../../milan-linux/tests/acmp.py) prints the endpoint IDs. Keep captures private.
 
-For the [USB loopback](../usb-loopback-map.md), inspect output port 3. The example routing puts `3.0>8.0` on PB2 or `3.0>9.0` on SK.
+For the [USB loopback](../usb-names.md), inspect output port 3. The example routing puts `3.0>8.0` on PB2 or `3.0>9.0` on SK.
 
 For the [AVB stream-port loopback proposed in #72](https://github.com/kebag-logic/ti-sitara-am65x-bsp/pull/72), check **both** maps.
 
-Follow a Listener channel to Loopback In, then the matching Loopback Out to a Talker channel. Use the cluster offsets for that model.
+Follow a Listener channel to Loopback In, then the matching Loopback Out to a Talker channel. Read cluster offsets from the [model table](https://github.com/kebag-logic/ti-sitara-am65x-bsp/blob/avb-loopback-404/docs/avb-loopback.md#clusters-per-board).
+
+For a wire check, run the following on an isolated controller host with raw socket access. Substitute its interface and the board's hexadecimal `entity_id` from `milan-dp`.
+
+| Host command | Example output | Normal | Investigate |
+|---|---|---|---|
+| `python3 milan-linux/tests/acmp.py IFACE rx-state ENTITY 0` | `rx-state: SUCCESS` | Input zero reports the intended Talker. | `no response in 1 s` or unexpected peer. |
+| `python3 milan-linux/tests/acmp.py IFACE tx-state ENTITY 0` | `tx-state: SUCCESS` | Output zero reports expected stream and VLAN. | Missing reply or unexpected destination. |
+
+Keep the full [AECP exerciser](../../milan-linux/tests/aecp.py) in a namespace. It changes state.
 
 ## Where is a glitch?
 
@@ -97,6 +108,7 @@ A sequence mismatch can mean reordering. A late timestamp alone does not prove a
 | `avb-trace.sh status` | `avb-trace: running` | Recorder active after diagnostic boot. | Recorder absent or stale tail. |
 | `tail /var/lib/avb-trace/trace.log` | `no status block` | Fresh log, scheduler and observer entries. | Missing clock block, long waits or a daemon restart near the glitch. |
 | `milan-obs summary` | `faults=0` | Healthy rings and recorder. | Drops, missed anchors or faults compromise evidence. |
+| `milan-obs dump` | `# trigger` | A triggered capture shows the recorder window and task snapshot. | No trigger or missing records. The trace service can already have saved and rearmed it. |
 | `avb-diag off && reboot` | Silent setter | Confirm `off` after boot. | Recorder still running after reboot. |
 
 [DIAG](diag-switch.md) adds timing, recording and card writes. [Event definitions](../media-diagnostics.md) distinguish lost frames from protocol counters. [Observer notes](../../milan-obs/README.md) explain frozen captures.
@@ -115,7 +127,9 @@ Use a quiet bench. Disconnect loudspeakers and headphones before playing a full-
 
 For a physical round trip, use a 32 × 32 profile and an unchanged return path on all 32 channels.
 
-On the [USB loopback model](../usb-names.md), disable the extra two return channels first. Record the original setting and restore it afterwards.
+On the [USB loopback model](../usb-names.md), set `TDM8_LOOPBACK_CHANNELS=0` in `etc/avb/local.env` on the persistent partition and reboot. Restore the original setting and reboot afterwards.
+
+Bind all four eight-channel Talkers to a returning peer and bind its outputs back to the corresponding Listeners. Keep channel order unchanged.
 
 With ALSA utilities installed, replace `CARD_ID` with the host's gadget card ID from `cat /proc/asound/cards`.
 Close other audio applications.
@@ -126,3 +140,16 @@ Example [summary](../../validation/pb2-tsn/usb-ramp.py) field, `"pass": true`. C
 A false verdict or nonzero exit needs investigation. Compare the first defect with the board counters.
 
 The [host guide](../../validation/pb2-tsn/USB-SOAK.md) covers Windows and Linux. A clean file self-check alone exercises no USB hardware.
+
+## Did the error reach the wire?
+
+Use a host capture with VLAN tags intact. Replace `capture.pcap` with that file and `STREAM` with the stream ID from the first report.
+
+| Host command | Example output | Normal | Investigate |
+|---|---|---|---|
+| `python3 -I validation/pb2-tsn/aaf-analyze.py capture.pcap` | `sequence: gaps 0 (missing 0), duplicates 0` | Expected payload format and timestamp steps. | Gaps, duplicates or an unexpected rate. Verify the capture itself. |
+| `python3 -I validation/pb2-tsn/aaf-analyze.py capture.pcap --stream STREAM --wav payload.wav` | `RESULT: PASS` | One PCM stream extracted. | Unsupported or changing format. |
+| `python3 -I validation/pb2-tsn/ramp-check.py payload.wav` | `bit errors 0` | Known ramp counters and channel order survive. | Drops, repeats or changed bits. Match the ramp width to the stream being checked. |
+| `python3 -I validation/pb2-tsn/latency-peer.py capture.pcap` | `RESULT: PASS` | On a synchronized peer with hardware timestamps and matching presentation offset, delays fit the budget. | Check clock domain and offset before attributing delay to the sender. |
+
+Examples use the [capture fixtures](../../validation/pb2-tsn/samples). For live scheduling and queue checks see the [board scripts](../../validation/pb2-tsn/README.md#on-the-board).
