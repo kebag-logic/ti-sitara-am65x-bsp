@@ -70,6 +70,12 @@ In flexPTP with the patches, the command is `make -C tests/linux unit`.
 
 In the BSP, the command is `python3 tools/test_flexptp.py FLEXPTP_DIR NEWDIR` ([test_flexptp.py](../../tools/test_flexptp.py)); it prints the lines.
 
+Without the patch, the test fails every slewed case.
+
+The held row starts from a tuning a board kept after a slew under the old code.
+
+The core cuts it back before the servo has produced a tuning, so the servo ignores that cut.
+
 Host results: a simulated PHC (limit 488281 ppb, 28.6 ppm fast when free-running), with the real `slave.c`, Kalman servo and `stats.c`:
 
 | offset | before: max tuning, first lock | after: max tuning, first lock, overshoot |
@@ -80,6 +86,7 @@ Host results: a simulated PHC (limit 488281 ppb, 28.6 ppm fast when free-running
 | 19.9 ms | (not run before) | 488281 ppb, 53.4 to 58.0 s, 4 ns |
 | 27.7 and 50 ms | stepped: 28679 ppb, 8.6 s | unchanged: 28679 ppb, 8.6 s |
 | clean handover 500 ns | 8.0 s | identical tuning at every Sync |
+| -10.7 M ppb held, 500 ns and 8.8 ms | not run before | 488281 ppb from the first tuning, 11.1 s and 32.1 to 33.5 s, at most one zero crossing |
 
 The test replays the board's -5 ms case closely.
 

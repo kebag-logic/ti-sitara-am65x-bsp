@@ -11,7 +11,7 @@ The main changes, each detailed in the list below:
 - After a 1 s Ethernet link loss, Talker streams return in about 11 to 12 s instead of about 30 s: MAAP probes its held range again.
 - The Ethernet driver drops what the talker queued while the port was down; after a clean grandmaster handover, PDUs carry tu for 0.25 s.
 - flexptpd stays locked through a CPU load step: its servo follows the clock's frequency as board power moves it.
-- A new grandmaster a few ms off is followed at the clock's full rate, with no overshoot: flexptpd's servo no longer winds up past the clock's frequency limit.
+- A new grandmaster a few ms off is followed at the clock's full rate, no overshoot past 1 us: flexptpd's servo no longer winds up past the clock's limit.
 - The USB loopback is a Talker source a controller can map. Updating to 4.0.3 resets the controller settings once: the entity model changes.
 - The SK-AM62B-P1 runs the same image; its 3.5 mm jack plays at 0 dB, and its AVB stack starts when its PHY attaches late.
 - Maintainability, no change to what the boards run: one make target per build step, each board's facts in one file, the documentation in one place.
@@ -108,7 +108,7 @@ In detail:
 
   The tuning now stays within the limit the PHC reports, and the servo predicts with the tuning the clock took. Within the limit nothing changes.
 
-  On the host, 1, 5 and 8.8 ms lock in 16, 26 and 34 s with no overshoot; 50 ms is stepped as before.
+  On the host, 1, 5 and 8.8 ms lock in 16, 26 and 34 s, with an overshoot of 4 ns at most; 50 ms is stepped as before.
 
   The step threshold stays at 20 ms: no new steps.
 
