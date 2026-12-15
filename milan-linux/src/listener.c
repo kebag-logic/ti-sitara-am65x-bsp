@@ -601,6 +601,7 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 	int64_t missed = (int64_t)gap + (int64_t)in->skipped;
 	in->skipped = 0;
 	bool held = false;
+	bool late = false;              // LATE_TIMESTAMP (below)
 	if (in->state == L_WAITING) {
 		in->state = L_RUNNING;
 		in->jumping = false;
@@ -625,7 +626,15 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		// one PDU off the media clock by more than a frame, after a run on it:
 		// one stamp late or early, not the stream moved. It is placed where the
 		// stream leaves off, as a PDU without a stamp to steer by is, and the
-		// board's timeline does not follow it; a second in a row is a jump
+		// board's timeline does not follow it; a second in a row is a jump.
+		// Played there, it is still late if its own presentation time is
+		// past at the playout: the frame its stamp names is one the playout
+		// already took or will no longer take (playout_write_record), as a
+		// tester's stamp shifted into the past is (Milan v1.2 Table 5.6;
+		// IEEE 1722-2016 E.2.10). One stamped off but still ahead is not
+		late = atomic_load_explicit(&c->out->running, memory_order_acquire) &&
+		       f < atomic_load_explicit(&c->out->next, memory_order_acquire) +
+				   (int64_t)playout_guard(&c->out->cfg);
 		f = in->next_f + missed * (int64_t)frames;
 		held = true;
 	} else {
@@ -675,10 +684,12 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		// locked input playing silence (PTO401). Early PDUs never get here;
 		// frames lost with a stamp far enough ahead (the stream re-placed
 		// after a jump, an interruption) are the listener's, not the stamp's
-		if (pdu->tv && margin < playout_lead_ns(&c->out->cfg)) {
-			rep->late_timestamp++;
-			milan_obs_note(&in->obs, &rep->milan, MILAN_SI_LATE_TIMESTAMP, at);
-		}
+		late |= pdu->tv && margin < playout_lead_ns(&c->out->cfg);
+	}
+	if (late) {
+		// once for the PDU, however it was found late
+		rep->late_timestamp++;
+		milan_obs_note(&in->obs, &rep->milan, MILAN_SI_LATE_TIMESTAMP, at);
 	}
 }
 
