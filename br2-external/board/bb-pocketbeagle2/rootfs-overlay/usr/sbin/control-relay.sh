@@ -121,6 +121,9 @@ attach_eth0() {
     # Save flags before requesting promiscuity.
     cat /sys/class/net/eth0/flags > "$STATE/eth0.flags"
     nft -f "$RULES"
+    # The policy as loaded, without counters and set contents: eth0_whole
+    # compares the running table with it.
+    nft -s -t list table bridge control_relay > "$STATE/policy"
     # The board's own addresses: frames to them are never relayed
     # (control-relay.nft, set board). eth0's here, usb0's in attach_usb0.
     nft add element bridge control_relay board "{ $(cat /sys/class/net/eth0/address) }"
@@ -276,20 +279,24 @@ stop() {
 # The watcher's, when usb0 is back: the usb0 half again, eth0's left as it
 # is. Only when the eth0 half is not whole (a start that never finished, a
 # filter or device removed by hand), stop and start the whole relay, as
-# before. Whole: every part attach_eth0 makes is there.
+# before. Whole: every part attach_eth0 makes is there, and up.
 has_filter() { # device, direction, priority, text its listing must hold
     tc filter show dev "$1" "$2" pref "$3" 2>/dev/null | grep -qF "$4"
 }
 eth0_whole() {
     [ -r "$STATE/owned" ] && [ "$(cat "$STATE/owned")" = 1 ] || return 1
+    # eth0's own carrier is not checked: the USB side works without it.
     for dev in cr-br cr-eth cr-e; do
-        [ -e "/sys/class/net/$dev" ] || return 1
+        IFS= read -r flags 2>/dev/null < "/sys/class/net/$dev/flags" || return 1
+        [ $((flags & 1)) -ne 0 ] || return 1
     done
     master=$(readlink /sys/class/net/cr-eth/master 2>/dev/null) || return 1
     [ "${master##*/}" = cr-br ] || return 1
     flags=$(cat /sys/class/net/eth0/flags)
     [ $((flags & 256)) -ne 0 ] || return 1
-    nft list chain bridge control_relay forward >/dev/null 2>&1 || return 1
+    # Every chain and rule as start loaded them: the board drop, the
+    # direction checks and the budgets.
+    nft -s -t list table bridge control_relay 2>/dev/null | cmp -s - "$STATE/policy" || return 1
     nft list set bridge control_relay board 2>/dev/null | grep -qiF "$(cat /sys/class/net/eth0/address)" || return 1
     for dir in ingress egress; do
         for pref in "$PREF" "$SHARED"; do

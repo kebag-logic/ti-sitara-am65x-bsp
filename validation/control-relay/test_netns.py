@@ -672,6 +672,7 @@ def check_usb_return(args, fixture, failures):
         failures.append("the relay not recorded on the new usb0")
     check_requirement_on_return(args, fixture, adp, idx, both_ways, lines, failures)
     check_partial_eth0_on_return(both_ways, lines, failures)
+    check_eth0_down_on_return(args, both_ways, lines, failures)
     # stop ends the watcher; a relay started before the host connects is not
     # attached again at the host's first carrier
     pid = saved("watch.pid")
@@ -738,22 +739,52 @@ def check_requirement_on_return(args, fixture, adp, idx, both_ways, lines, failu
 
 
 def check_partial_eth0_on_return(both_ways, lines, failures):
-    """A part of the eth0 half missing when usb0 returns (eth0's shared mirror,
-    cr-e's redirect to eth0): the watcher restarts the whole relay, and both
-    classes cross both ways again."""
+    """A part of the eth0 half missing or down when usb0 returns (eth0's shared
+    mirror, cr-e's redirect to eth0, the nft forward chain's rules, a relay
+    device down): the watcher restarts the whole relay. Both classes cross
+    both ways again, and frames to the board's own MACs cross neither way."""
     for what, cmd in [("eth0's ingress mirror pref 49153", ("tc", "filter", "del", "dev", "eth0", "ingress", "pref", "49153")),
                       ("eth0's egress mirror pref 49152", ("tc", "filter", "del", "dev", "eth0", "egress", "pref", "49152")),
-                      ("cr-e's redirect to eth0", ("tc", "filter", "del", "dev", "cr-e", "ingress", "pref", "49153"))]:
+                      ("cr-e's redirect to eth0", ("tc", "filter", "del", "dev", "cr-e", "ingress", "pref", "49153")),
+                      ("the nft forward chain flushed", ("nft", "flush", "chain", "bridge", "control_relay", "forward")),
+                      ("cr-e down", ("ip", "link", "set", "cr-e", "down")),
+                      ("cr-br down", ("ip", "link", "set", "cr-br", "down"))]:
         run(*cmd)
         n = bounce_host(lines)
         if not wait_attached(lines, n):
-            failures.append(f"{what} removed, usb0 returned: not attached again: {lines()[n:]}")
-        both_ways(f"{what} removed")
+            failures.append(f"{what}, usb0 returned: not attached again: {lines()[n:]}")
+        both_ways(what)
         for direction in ("ingress", "egress"):
             for pref in ("49152", "49153"):
                 listing = subprocess.check_output(["tc", "filter", "show", "dev", "eth0", direction, "pref", pref], text=True)
                 if "Egress Mirror to device cr-e" not in listing:
-                    failures.append(f"{what} removed, usb0 returned: eth0's {direction} mirror {pref} not made again")
+                    failures.append(f"{what}, usb0 returned: eth0's {direction} mirror {pref} not made again")
+        fresh = {name: sock(name) for name in ("host", "wire")}
+        try:
+            board = []
+            check_board_addressed(fresh, board)
+            failures.extend(f"{what}, usb0 returned: {f}" for f in board)
+        finally:
+            for s in fresh.values():
+                s.close()
+
+
+def check_eth0_down_on_return(args, both_ways, lines, failures):
+    """eth0 without a carrier (no Ethernet cable) when usb0 returns: the eth0
+    half is whole, so only the usb0 half is attached again and eth0 is left
+    alone. USB-only operation does not need eth0's carrier."""
+    run("ip", "link", "set", "wire", "down")
+    try:
+        eth0_before = eth0_half()
+        monitors = Monitors(args.output, "eth0-no-carrier")
+        n = bounce_host(lines)
+        if not wait_attached(lines, n):
+            failures.append(f"eth0 without carrier, usb0 returned: not attached again: {lines()[n:]}")
+        check_eth0_untouched(eth0_before, monitors, "eth0 without carrier", failures)
+    finally:
+        run("ip", "link", "set", "wire", "up")
+    time.sleep(1)
+    both_ways("eth0's carrier back")
 
 
 def check_cleanup(args, env, failures):
