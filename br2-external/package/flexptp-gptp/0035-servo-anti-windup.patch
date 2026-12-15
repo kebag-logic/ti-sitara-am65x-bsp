@@ -15,8 +15,17 @@ The core now keeps the tuning within the limit the driver reports
 the virtual clock), and tells the servo the tuning the clock took when the
 limit cut it short (PTP_SERVO_APPLIED, kalman_filter_applied: the filter's
 control input is replaced, back-calculation). Within the limit nothing
-changes. tests/linux/test_servo_windup replays the case through the real
-slave correction, servo and lock.
+changes.
+
+A grandmaster change while SLAVE (set_grandmaster) carried the servo's
+state over: the first skew spanned the step between the two grandmasters'
+times, and the time overshot by about a third of the step (174 us at
+0.5 ms, 324 ns at 1 us). The first Sync from the new grandmaster now starts
+the servo and the Sync cycles afresh, keeping the tuning, when the time
+error stepped more than 1 us; under 1 us, a clean handover, nothing changes.
+
+tests/linux/test_servo_windup replays both through the real slave
+correction, grandmaster selection, servo and lock.
 
 --- a/linux/flexptp_options.h
 +++ b/linux/flexptp_options.h
@@ -36,6 +45,18 @@ slave correction, servo and lock.
  
  // ---- CLI: the core registers its commands with flexptpd's ----
  
+--- a/src/flexptp/gptp_bmca.c
++++ b/src/flexptp/gptp_bmca.c
+@@ -144,6 +144,9 @@ static void set_grandmaster(uint64_t gm, const PtpGptpPriorityVector *v) {
+         // (to or from this system itself, or none), so this covers both.
+         ptp_stats_master_changed();
+ 
++        // The servo too: it holds the time error and the skew against the previous grandmaster
++        ptp_slave_master_changed();
++
+         CLILOG(S.logging.logid && S.logging.bmca, "[LOG-BMCA] ");
+         CLILOG(S.logging.bmca, "grandmaster %02x%02x%02x.%02x%02x.%02x%02x%02x\n",
+                ((uint8_t *)&gm)[0], ((uint8_t *)&gm)[1], ((uint8_t *)&gm)[2], ((uint8_t *)&gm)[3],
 --- a/src/flexptp/port/example_netstack_drivers/nsd_linux.c
 +++ b/src/flexptp/port/example_netstack_drivers/nsd_linux.c
 @@ -1292,6 +1292,10 @@ void ptp_nsd_get_interface_address(uint8_t *hwa) {
@@ -144,7 +165,51 @@ slave correction, servo and lock.
  #endif
  }
  
-@@ -269,8 +286,15 @@ static void ptp_perform_correction() {
+@@ -68,6 +85,24 @@ static void ptp_slave_restart_cycles() {
+     S.slave.fastCompCntr = 0;
+ }
+ 
++/**
++ * A grandmaster change while SLAVE (gptp_bmca.c set_grandmaster) leaves the next Sync to decide (below): what the
++ * servo holds, the time error, the skew and their covariances, is against the previous grandmaster.
++ */
++static bool sMasterChanged;
++
++void ptp_slave_master_changed() {
++    sMasterChanged = true;
++}
++
++// The time error moving more than this between the last Sync from the previous grandmaster and the first from the
++// new one: the servo starts afresh. Carried over, the first skew spans that step (1 ms over a 125 ms Sync reads 8000
++// ppm), and the time overshoots by about a third of it: 324 ns at 1 us, 1.8 us at 5 us, 174 us at 0.5 ms
++// (tests/linux/test_servo_windup.c). Started afresh, it overshoots by 4 ns at any step from 1 us up. Under 1 us,
++// a clean handover, the servo carries on unchanged: started afresh, it would read its first skew from one Sync's
++// timestamp noise (82 ns of time error for a handover with no step, against 4 ns).
++#define PTP_GM_CHANGE_RESTART_NS (1000)
++
+ /**
+  * Perform clock correction based on gathered timestamps.
+  */
+@@ -250,6 +285,18 @@ static void ptp_perform_correction() {
+ 
+     // ------------------------------
+ 
++    // the first Sync from a new grandmaster through the servo: a step from the previous one's time starts the
++    // servo and the Sync cycles afresh, as the coarse correction does, keeping the tuning (the clock's frequency);
++    // this Sync starts the new cycles
++    if (sMasterChanged) {
++        sMasterChanged = false;
++        if (llabs(d_ns - nsI(&S.slave.prevTimeError)) > PTP_GM_CHANGE_RESTART_NS) {
++            ptp_slave_restart_cycles();
++            PTP_SERVO_RESET();
++            goto retain_cycle_data;
++        }
++    }
++
+     // prepare data to pass to the controller
+     PtpServoAuxInput saux = {S.slave.scd,
+                              S.slave.messaging.logSyncPeriod,
+@@ -269,8 +316,15 @@ static void ptp_perform_correction() {
      }
  #endif
  
@@ -162,6 +227,29 @@ slave correction, servo and lock.
  
  #ifdef PTP_HLT_INTERFACE
      // the grandmaster's rate, should we take over from it (IEEE 802.1AS-2011 10.2.8.2.1 l))
+@@ -593,6 +647,7 @@ void ptp_slave_reset() {
+     // reset the controller
+     PTP_SERVO_RESET();
+     ptp_gptp_sync_history_clear();
++    sMasterChanged = false;
+ 
+     // reset fast correction state
+     S.slave.fastCompState = PTP_FC_IDLE;
+--- a/src/flexptp/slave.h
++++ b/src/flexptp/slave.h
+@@ -52,6 +52,12 @@ void ptp_slave_disable();
+  */
+ void ptp_slave_tick();
+ 
++/**
++ * The grandmaster changed: the next Sync through the servo starts the servo and the Sync cycles afresh, from the
++ * clock's present tuning, if the time error stepped more than 1 us from the previous grandmaster's.
++ */
++void ptp_slave_master_changed();
++
+ #ifdef __cplusplus
+ }
+ #endif
 --- a/tests/linux/Makefile
 +++ b/tests/linux/Makefile
 @@ -30,7 +30,7 @@ all: check
@@ -208,9 +296,19 @@ slave correction, servo and lock.
  
  float kalman_filter_run(int32_t d, PtpServoAuxInput *a) {
      (void)a;
+--- a/tests/linux/test_lock_gm_change.c
++++ b/tests/linux/test_lock_gm_change.c
+@@ -22,6 +22,7 @@ static unsigned locks, losses, failures;
+ 
+ int flexptpd_printf(const char *fmt, ...) { (void)fmt; return 0; }
+ void ptp_gptp_new_time_base(void) {}
++void ptp_slave_master_changed(void) {}
+ uint32_t ptp_gptp_log_to_ticks(int8_t logInterval) { (void)logInterval; return 32; }
+ void ptp_gptp_set_port_state(PtpBmcaFsmState state) { S.bmca.state = state; }
+ uint64_t ptp_get_current_master_clock_identity(void) { return S.bmca.masterProps.grandmasterClockIdentity; }
 --- /dev/null
 +++ b/tests/linux/test_servo_windup.c
-@@ -0,0 +1,235 @@
+@@ -0,0 +1,309 @@
 +/* SPDX-License-Identifier: MIT
 + * A new grandmaster whose time is some milliseconds from ours, through the real slave correction (slave.c), the
 + * real Kalman servo and the real lock (stats.c), on a PHC that clamps its frequency adjustment at the limit the
@@ -220,10 +318,13 @@ slave correction, servo and lock.
 + * overshoot, and the lock must come when the slew at the limit allows. Over the threshold the clock is stepped,
 + * as before. Within the limit nothing changes: a clean handover (500 ns) and the tracking after it give the same
 + * tuning, Sync for Sync, whether the core knows the limit or not. A tuning held from before the change past the
-+ * limit (one board held -10.7 M ppb when it lost its grandmaster mid-slew) is cut back to the limit on the first
-+ * Sync, before the servo has produced a tuning: the servo must not take that cut as a tuning of its own.
++ * limit (one board held -10.7 M ppb when it lost its grandmaster mid-slew) is cut back to the limit by the core's
++ * first tuning, before the servo has produced one: the servo must not take that cut as a tuning of its own.
++ * A grandmaster change while SLAVE, after 60 s locked to the previous one (set_grandmaster() in gptp_bmca.c), with
++ * the servo's state as it was: steps of 0.5 to 19.9 ms meet the same bounds as a first acquisition, and handovers
++ * of up to 10 us do not overshoot past 1 us.
 + *
-+ * test_servo_windup          the checks, for 1, 5, 8.8, 19.9, 27.7 and 50 ms of either sign
++ * test_servo_windup          the checks, for 1, 5, 8.8, 19.9, 27.7 and 50 ms of either sign, and the rest above
 + * test_servo_windup -t MS    the trajectory for one offset, one line per 0.75 s
 + */
 +#include <stdarg.h>
@@ -232,6 +333,7 @@ slave correction, servo and lock.
 +#include "slave.c"
 +#include "gptp.c"
 +#include "stats.c"
++#include "gptp_bmca.c"
 +#include <flexptp/servo/kalman_filter.h>
 +
 +PtpCoreState gPtpCoreState;
@@ -249,6 +351,7 @@ slave correction, servo and lock.
 +static double now, local, applied;
 +static double knownLimit = MAX_ADJ_PPB; // what the core is told of the limit (0: none)
 +static double held = HELD_TUNING_PPB;    // the tuning held from before the change
++static bool gmChange; // the change is a grandmaster change while SLAVE, after 60 s locked to the previous one
 +static double maxCommanded;
 +static uint32_t noiseState;
 +static unsigned failures;
@@ -301,6 +404,9 @@ slave correction, servo and lock.
 +    unsigned crossings; // sign changes of the time error beyond +-1 us
 +    bool stepped;       // the coarse correction set the clock
 +    double finalNs;     // |time error| at the end, ns
++    double maxTeNs;     // the largest |time error| after the change, ns
++    double maxStepPpb;  // the largest change of tuning from one Sync to the next after the change, ppb
++    bool lockedBefore;  // locked to the previous grandmaster when it changed
 +} Outcome;
 +
 +static Outcome run(double offsetMs, bool trace, float *tunings) {
@@ -314,8 +420,15 @@ slave correction, servo and lock.
 +    kalman_filter_reset();
 +    noiseState = 7;
 +    now = 0;
-+    local = 100.0 + offsetMs * 1e-3;
++    local = 100.0 + (gmChange ? 0 : offsetMs * 1e-3);
 +    S.hwclock.tuning_ppb = held;
++    // A port SLAVE to grandmaster 1; this system is clock 3 (gptp_bmca.c)
++    PtpGptpPriorityVector gm1 = {.gmIdentity = 1}, gm2 = {.gmIdentity = 2};
++    if (gmChange) {
++        S.bmca.state = PTP_BMCA_SLAVE;
++        S.hwoptions.clockIdentity = 3;
++        set_grandmaster(1, &gm1);
++    }
 +    applied = fmax(-MAX_ADJ_PPB, fmin(MAX_ADJ_PPB, held)); // the PHC never took more than its limit
 +    maxCommanded = fabs(applied);
 +
@@ -323,17 +436,31 @@ slave correction, servo and lock.
 +    int sign = offsetMs < 0 ? -1 : 1, lastSign = sign;
 +    bool wasLocked = false;
 +    double nextTrace = 0;
-+    for (int k = 0; k * SYNC_S <= RUN_S; ++k) {
++    float lastTuning = S.hwclock.tuning_ppb;
++    for (int k = gmChange ? -480 : 0; k * SYNC_S <= RUN_S; ++k) {
 +        double t = k * SYNC_S;
++        // after a grandmaster change, the new grandmaster's time is offsetMs behind ours
++        double gmS = 100.0 + t - ((gmChange && k >= 0) ? offsetMs * 1e-3 : 0);
++        if (gmChange && k == 0) {
++            o.lockedBefore = ptp_get_stats()->locked;
++            set_grandmaster(2, &gm2);
++        }
 +        advance(t);
 +        double before = local;
-+        nsToTsI(&S.slave.scd.t[T1], llround((100.0 + t) * 1e9));
++        nsToTsI(&S.slave.scd.t[T1], llround(gmS * 1e9));
 +        nsToTsI(&S.slave.scd.t[T2], llround(local * 1e9) + noise_ns());
 +        advance(t + PROCESSING_S);
 +        ptp_perform_correction();
++        if (k < 0) {
++            lastTuning = S.hwclock.tuning_ppb;
++            continue; // locking to the previous grandmaster
++        }
 +        o.stepped |= fabs(local - before - PROCESSING_S) > 1e-5; // a slew moves it 1 ns here, a step ms
 +
-+        double te = (local - (100.0 + now)) * 1e9; // the true time error after this Sync's correction
++        double te = (local - (gmS + PROCESSING_S)) * 1e9; // the true time error after this Sync's correction
++        o.maxTeNs = fmax(o.maxTeNs, fabs(te));
++        o.maxStepPpb = fmax(o.maxStepPpb, fabs(S.hwclock.tuning_ppb - lastTuning));
++        lastTuning = S.hwclock.tuning_ppb;
 +        if (k > 0) { // the core first tunes on the second Sync: the first only starts the cycles
 +            o.maxTuning = fmax(o.maxTuning, fabs(S.hwclock.tuning_ppb));
 +        }
@@ -424,6 +551,39 @@ slave correction, servo and lock.
 +    check(o.crossings <= 1, "%+.4f ms, held past the limit: no oscillation", offsetMs);
 +}
 +
++// A grandmaster change while the port stays SLAVE (set_grandmaster() in gptp_bmca.c): 60 s locked to grandmaster
++// 1, then grandmaster 2, offsetMs behind it. The same bounds as a first acquisition.
++static void gm_scenario(double offsetMs) {
++    gmChange = true;
++    Outcome o = run(offsetMs, false, NULL);
++    gmChange = false;
++    bool slewed = fabs(offsetMs) * 1e6 <= PTP_DEFAULT_COARSE_TRIGGER_NS;
++    double bound = slewed ? slew_s(offsetMs) + LOCK_AFTER_SLEW_S : 12.0;
++    printf("%+6.1f ms, grandmaster change: %s, first lock %.2f s (bound %.1f), losses %u, max |tuning| %.0f ppb, "
++           "overshoot %.0f ns, crossings %u, final %.0f ns\n", offsetMs, o.stepped ? "stepped" : "slewed", o.lockS,
++           bound, o.losses, o.maxTuning, o.overshoot, o.crossings, o.finalNs);
++    check(o.lockedBefore, "%+.1f ms, grandmaster change: locked to the previous one", offsetMs);
++    check(o.stepped == !slewed && o.maxTuning <= MAX_ADJ_PPB, "%+.1f ms, grandmaster change: %s, within the limit",
++          offsetMs, slewed ? "slewed" : "stepped");
++    check(o.lockS >= 0 && o.lockS <= bound && o.losses == 0 && o.finalNs < 100,
++          "%+.1f ms, grandmaster change: locked within %.1f s, none lost", offsetMs, bound);
++    check(o.overshoot <= 1000 && o.crossings <= 1, "%+.1f ms, grandmaster change: no overshoot past 1 us", offsetMs);
++}
++
++// A handover while SLAVE to a grandmaster whose time is within 10 us of the previous one's. Up to 1 us the servo
++// carries on (slave.c, PTP_GM_CHANGE_RESTART_NS), past it it starts afresh: no overshoot past 1 us either way. Also
++// printed: the largest time error and the largest Sync-to-Sync tuning step after the change.
++static void handover(double offsetNs) {
++    gmChange = true;
++    Outcome o = run(offsetNs * 1e-6, false, NULL);
++    gmChange = false;
++    printf("%+5.0f ns, handover while SLAVE: first lock %.2f s, max |te| %.0f ns, overshoot %.0f ns, "
++           "max tuning step %.1f ppb\n", offsetNs, o.lockS, o.maxTeNs, o.overshoot, o.maxStepPpb);
++    check(o.lockedBefore && !o.stepped && o.lockS >= 0 && o.lockS <= 10.0 && o.losses == 0,
++          "%+.0f ns, handover while SLAVE: no step, locked within 10 s, none lost", offsetNs);
++    check(o.overshoot <= 1000 && o.crossings <= 1, "%+.0f ns, handover while SLAVE: no overshoot past 1 us", offsetNs);
++}
++
 +int main(int argc, char **argv) {
 +    kalman_filter_init();
 +    if (argc == 3 && !strcmp(argv[1], "-t")) {
@@ -434,6 +594,18 @@ slave correction, servo and lock.
 +    }
 +    unchanged(-0.0005, "clean handover, -500 ns, then tracking");
 +    unchanged(0.0005, "clean handover, +500 ns, then tracking");
++    const double steps[] = {0.5, 1, 2.5, 5, 8.8, 19.9};
++    for (unsigned i = 0; i < sizeof(steps) / sizeof(steps[0]); ++i) {
++        gm_scenario(-steps[i]);
++        gm_scenario(steps[i]);
++    }
++    const double clean[] = {0, 100, 500, 1000, 2000, 5000, 10000};
++    for (unsigned i = 0; i < sizeof(clean) / sizeof(clean[0]); ++i) {
++        handover(-clean[i]);
++        if (clean[i]) {
++            handover(clean[i]);
++        }
++    }
 +    wound(-0.0005);
 +    wound(0.0005);
 +    wound(-8.8);
