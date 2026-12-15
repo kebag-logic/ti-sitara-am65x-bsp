@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+VERSION reads 4.0.4-rc8 for the documentation audit. The [audio guide](docs/developer/audio-debug.md) covers signal flow, clock lock, maps and glitches.
+
+### Earlier changes through 4.0.2-rc20
 
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
