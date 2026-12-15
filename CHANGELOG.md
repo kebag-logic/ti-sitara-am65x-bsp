@@ -11,7 +11,7 @@ The main changes, each detailed in the list below:
 - After a 1 s Ethernet link loss, Talker streams return in about 11 to 12 s instead of about 30 s: MAAP probes its held range again.
 - The Ethernet driver drops what the talker queued while the port was down; after a clean grandmaster handover, PDUs carry tu for 0.25 s.
 - flexptpd stays locked through a CPU load step: its servo follows the clock's frequency as board power moves it.
-- A new grandmaster a few ms off is followed at the clock's full rate, no overshoot past 1 us on the host: flexptpd's servo no longer winds up.
+- A new grandmaster a few ms off is followed at the clock's full rate: flexptpd's servo no longer winds up. Some grandmaster-change orderings still overshoot ([#83](https://github.com/kebag-logic/ti-sitara-am65x-bsp/issues/83)).
 - The USB loopback is a Talker source a controller can map. Updating to 4.0.3 resets the controller settings once: the entity model changes.
 - The SK-AM62B-P1 runs the same image; its 3.5 mm jack plays at 0 dB, and its AVB stack starts when its PHY attaches late.
 - Maintainability, no change to what the boards run: one make target per build step, each board's facts in one file, the documentation in one place.
@@ -114,9 +114,17 @@ In detail:
 
   A grandmaster change while tracking carried the servo's state over: a step of 0.5 to 2.5 ms overshot by up to 174 us on the host.
 
-  When the time steps more than 1 us at a grandmaster change, the servo now starts afresh from the clock's frequency. A clean handover under 1 us is unchanged.
+  The servo now starts afresh from the clock's frequency on the first Sync after the grandmaster change, if that Sync's time error moved more than 1 us.
 
-  On the host, every step from 1 us to 19.9 ms then overshoots 4 ns at most. Lock times after a change are informational.
+  Host cases, 8 Sync/s, new time with that Sync: +-2, 5 and 10 us, and +-0.5, 1, 2.5, 5, 8.8 and 19.9 ms.
+
+  Each overshoots 4 ns at most.
+
+  At the 1 us threshold, -1 us is carried over (324 ns overshoot) and +1 us restarts (4 ns). Both are within the 1 us bound the test holds.
+
+  If the new time arrives a Sync later, the same grandmaster steps, or a short gap rejects that Sync, 0.5 to 2.5 ms still overshoot as before ([#83](https://github.com/kebag-logic/ti-sitara-am65x-bsp/issues/83)).
+
+  That is up to 174 us, with 2 zero crossings. Lock times after a change are informational.
 
   flexptpd's binary changes.
 - The release build in a pinned container, no change to what the boards run. A container build and a host build of one commit give the same images.
