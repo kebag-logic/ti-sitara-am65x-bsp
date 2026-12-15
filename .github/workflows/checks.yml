@@ -38,10 +38,11 @@ jobs:
           fi
       - name: The kernel tree make check reads, patched
         run: ./build-tdm8-uac2-pb2.sh shim
+      # Under act only the workspace is writable, not its parent, so the clone goes to RUNNER_TEMP.
       - name: The flexPTP fork at its pin, where make check reads it
         run: |
           . br2-external/package/flexptp-gptp/flexptp.pin
-          git clone -q "$FLEXPTP_REPO" ../flexptp
-          git -C ../flexptp checkout -q "$FLEXPTP_REV"
+          git clone -q "$FLEXPTP_REPO" "$RUNNER_TEMP/flexptp"
+          git -C "$RUNNER_TEMP/flexptp" checkout -q "$FLEXPTP_REV"
       - name: make check
-        run: make check
+        run: make check FLEXPTP_TREE="$RUNNER_TEMP/flexptp"
