@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * 1.4 GHz on the PocketBeagle 2's AM6254: the top OPP the SK-AM62B-P1 has
+ * from mainline (k3-am625-sk-common.dtsi), with the same values.
+ *
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+ *
+ * Why: the bridge runs both boards at one fixed 1.4 GHz, all the time
+ * (usr/sbin/cpu-lock.sh, docs/integrator/cpu-frequency.md). Mainline's
+ * k3-am62-pocketbeagle2.dts stops at k3-am625.dtsi's 1.25 GHz.
+ *
+ * Why it is safe on this board:
+ *   - VDD_CORE: the board's TPS65219 BUCK1 is fixed at 0.85 V
+ *     (k3-am62-pocketbeagle2.dts, buck1 min = max = 850000, always on), the
+ *     voltage the AM625 data sheet asks for 1.4 GHz;
+ *   - speed grade: opp-supported-hw <0x01 0x0004> lets ti-cpufreq enable
+ *     this OPP only on speed grade T silicon (the eFuse's grade field), the
+ *     grade of the AM6254 on the PocketBeagle 2 rev A1. On any other grade
+ *     the OPP is not offered, the CPU stays at 1.25 GHz and cpu-lock.sh
+ *     fails the boot check loudly.
+ *
+ * The lower OPPs stay in the table for the thermal passive trip (95 C) only.
+ * res/tdm8-pb2/check-cpu-dtb.sh refuses a built tree without this OPP or
+ * with VDD_CORE not fixed at 0.85 V.
+ */
+
+&a53_opp_table {
+	/* Add 1.4GHz OPP for the PocketBeagle 2. Requires VDD_CORE to be at 0.85V */
+	opp-1400000000 {
+		opp-hz = /bits/ 64 <1400000000>;
+		opp-supported-hw = <0x01 0x0004>;
+		clock-latency-ns = <6000000>;
+	};
+};

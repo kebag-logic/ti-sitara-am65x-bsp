@@ -44,6 +44,32 @@ config_require() {
 	done
 }
 
+# config_forbid WHY SYMBOL...: each SYMBOL is not set, or the build stops
+# saying WHY.
+config_forbid() {
+	local why=$1 s
+	shift
+	for s; do
+		! grep -q "^$s=" "$KSRC/.config" || { echo "$s $why" >&2; exit 1; }
+	done
+}
+
+# No power steering (docs/integrator/cpu-frequency.md): the performance
+# governor alone, cpufreq and thermal statistics, no cpuidle, and the thermal
+# protection built in, as res/kl-pb2-am62.config sets them.
+config_require_cpu_lock() {
+	config_require y 'must be =y (fixed 1.4 GHz, no power steering)' CONFIG_CPU_FREQ \
+		CONFIG_CPU_FREQ_STAT CONFIG_CPU_FREQ_GOV_PERFORMANCE CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE \
+		CONFIG_ARM_TI_CPUFREQ CONFIG_CPUFREQ_DT
+	config_forbid 'must not be set (performance governor only)' CONFIG_CPU_FREQ_GOV_POWERSAVE \
+		CONFIG_CPU_FREQ_GOV_USERSPACE CONFIG_CPU_FREQ_GOV_ONDEMAND CONFIG_CPU_FREQ_GOV_CONSERVATIVE \
+		CONFIG_CPU_FREQ_GOV_SCHEDUTIL
+	config_forbid 'must not be set (no idle state beyond WFI)' CONFIG_CPU_IDLE
+	config_require y 'must be =y (thermal protection, counted)' CONFIG_THERMAL CONFIG_THERMAL_OF \
+		CONFIG_THERMAL_STATISTICS CONFIG_THERMAL_GOV_STEP_WISE CONFIG_THERMAL_DEFAULT_GOV_STEP_WISE \
+		CONFIG_CPU_THERMAL CONFIG_CPU_FREQ_THERMAL CONFIG_K3_THERMAL
+}
+
 # The kernel and its modules, staged for the root file system.
 kernel_build() {
 	M -j"$JOBS" Image.gz modules

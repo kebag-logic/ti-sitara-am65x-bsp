@@ -27,8 +27,10 @@ cpsw = '/bus@f0000/ethernet@8000000'
 # strict TX DMA priority at probe: dropping a property or widening the channels fails
 strict = ['ti,tx-dma-strict-priority', 'ti,host-port-fixed-priority', 'ti,tx-dma-channels', 'tx-dma-channels=8',
           'ti,dma-bus-priority-levels', 'ti,rx-dma-bus-priority', 'rx-dma-bus-priority=0']
-# the security accelerator enabled again: a packet DMA TX channel in class A's bin
-variants = [None, 'eee-broken-100tx', 'eee-broken-1000t', 'compatible', 'wrong-node'] + strict + ['crypto-okay']
+# the security accelerator enabled again: a packet DMA TX channel in class A's bin;
+# the CPU's 1.4 GHz OPP gone (check-cpu-dtb.sh, through the ethcap gate)
+variants = [None, 'eee-broken-100tx', 'eee-broken-1000t', 'compatible', 'wrong-node'] + strict + ['crypto-okay',
+                                                                                                  'opp-1400']
 for missing in variants:
     case = work / (missing or 'good').replace(',', '-')
     case.mkdir()
@@ -37,6 +39,8 @@ for missing in variants:
     if missing == 'wrong-node':
         subprocess.run(['fdtput', '-d', str(dtb), node, 'eee-broken-100tx'], check=True)
         subprocess.run(['fdtput', str(dtb), '/', 'eee-broken-100tx'], check=True)
+    elif missing == 'opp-1400':
+        subprocess.run(['fdtput', '-r', str(dtb), '/opp-table/opp-1400000000'], check=True)
     elif missing == 'crypto-okay':
         subprocess.run(['fdtput', '-t', 's', str(dtb), '/bus@f0000/crypto@40900000', 'status', 'okay'], check=True)
     elif missing == 'rx-dma-bus-priority=0':
@@ -100,4 +104,4 @@ mke2fs() {{ touch {q(str(packaged))}; }}
         if packaged.exists() != (missing is None) or (missing is None and result.returncode):
             failures.append(f'{action} overlay: {missing or "good"}')
 assert not failures, failures
-print('PASS compiled DTB properties, PHY identity, strict TX DMA properties, DMA bus levels, security accelerator disabled, input and final overlay gates')
+print('PASS compiled DTB properties, PHY identity, strict TX DMA properties, DMA bus levels, security accelerator disabled, 1.4 GHz OPP, input and final overlay gates')

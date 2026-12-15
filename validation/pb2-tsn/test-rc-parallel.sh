@@ -30,7 +30,7 @@ shift 2
 exec "$@"
 STUB
 for cmd in usr/sbin/bridge-provision.sh usr/sbin/tdm8-uac2.sh \
-	etc/init.d/S00hostname etc/init.d/S01seedrng etc/init.d/S01syslogd \
+	etc/init.d/S00hostname etc/init.d/S01cpu-lock etc/init.d/S01seedrng etc/init.d/S01syslogd \
 	etc/init.d/S02klogd etc/init.d/S02sysctl etc/init.d/S04watchdog \
 	etc/init.d/S05growrootfs bin/start-stop-daemon bin/udevadm etc/init.d/S11modules \
 	etc/init.d/S30dbus-daemon etc/init.d/S35nftables etc/init.d/S40network \
@@ -76,6 +76,11 @@ boot() {
 }
 boot
 before 'bridge-provision.sh network' 'avb-shaper.sh queues'
+# the CPU at 1.4 GHz before any other step; the data path's runtime PM after the modules
+before 'S01cpu-lock start' 'bridge-provision.sh identity'
+before 'S01cpu-lock start' 'S00hostname start'
+before 'S11modules start' 'S01cpu-lock rpm'
+[ "$(grep -cFx 'S01cpu-lock start' "$TRACE")" = 1 ]
 before 'S00hostname start' 'S01syslogd start'
 queue='udevadm trigger --type=devices --action=add'
 settle='udevadm settle --timeout=30'

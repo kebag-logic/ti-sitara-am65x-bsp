@@ -75,6 +75,8 @@
  */
 
 #include "k3-am62-pocketbeagle2.dts"
+/* the CPU at a fixed 1.4 GHz: the OPP mainline gives the SK only */
+#include "k3-am62-pocketbeagle2-opp1400.dtsi"
 
 / {
 	model = "BeagleBoard.org PocketBeagle 2 + Kebag-Logic TDM8 8x8 (McASP0 on P1/P2)";

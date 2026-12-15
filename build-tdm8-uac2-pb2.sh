@@ -219,6 +219,19 @@ config() {
 	config_require y 'must be =y (Ethernet Cap)' CONFIG_TI_K3_AM65_CPSW_NUSS \
 		CONFIG_TI_DAVINCI_MDIO CONFIG_PHY_TI_GMII_SEL CONFIG_DP83867_PHY CONFIG_TI_K3_AM65_CPTS \
 		CONFIG_TI_AM65_CPSW_QOS
+	# both boards at a fixed 1.4 GHz: no power steering (cpu-lock.sh)
+	config_require_cpu_lock
+}
+
+# cpu_dtbs DIR TREE...: each tree at the fixed 1.4 GHz (check-cpu-dtb.sh), but
+# the PocketBeagle 2's stock tree: mainline's, kept untouched for the fallback
+# boot entry, it stops at 1.25 GHz (and cpu-lock.sh fails that boot loudly).
+cpu_dtbs() {
+	local dir=$1 d
+	shift
+	for d; do
+		[ "$d" = "$DTB_STOCK" ] || sh "$HERE/res/tdm8-pb2/check-cpu-dtb.sh" "$dir/$d.dtb" || return 1
+	done
 }
 
 # Build both TDM8 trees, the Ethernet Cap tree, and the stock tree used by the
@@ -234,6 +247,7 @@ dtb() {
 		cp "$KSRC/arch/arm64/boot/dts/ti/$d.dtb" "$OUTDIR/$d.dtb"
 	done
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$OUTDIR/$DTB_ETHCAP_NAME.dtb"
+	cpu_dtbs "$OUTDIR" $KERNEL_DTBS
 	ls -l "$OUTDIR"/*.dtb
 	# the SK-AM62B-P1's, for the same slots; its bridge PHY is at MDIO address 1
 	M $(for d in $SK_DTBS; do echo "ti/$d.dtb"; done)
@@ -242,6 +256,7 @@ dtb() {
 		cp "$KSRC/arch/arm64/boot/dts/ti/$d.dtb" "$SK_OUTDIR/$d.dtb"
 	done
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$SK_OUTDIR/$SK_DTB_USB_NAME.dtb" 1
+	cpu_dtbs "$SK_OUTDIR" $SK_DTBS
 	ls -l "$SK_OUTDIR"/*.dtb
 }
 
@@ -631,6 +646,7 @@ ab_inputs() {
 	for d in $KERNEL_DTBS; do
 		[ -s "$OUTDIR/$d.dtb" ] || { echo "missing: $OUTDIR/$d.dtb" >&2; miss=1; }
 	done
+	[ "$miss" -ne 0 ] || cpu_dtbs "$OUTDIR" $KERNEL_DTBS || return 1
 	for d in $SK_DTBS; do
 		[ -s "$SK_OUTDIR/$d.dtb" ] || { echo "missing: $SK_OUTDIR/$d.dtb" >&2; miss=1; }
 	done
