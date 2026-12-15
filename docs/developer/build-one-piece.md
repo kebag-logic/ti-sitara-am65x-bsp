@@ -63,7 +63,7 @@ Keep that export for deployment on the host. Pass `BOARD` on make's command line
 
 For SK try `FILE=usr/sbin/sk-jack-mixer.sh`. For MYIR try `FILE=usr/sbin/setup-uac2-gadget.sh`. Use the same board and file for both targets. MYIR has no shared Milan or flexptpd package profile.
 
-Use the developer targets for repeated builds. They rerun configuration for the selected package so Buildroot can record its installed files. A plain `make ethtool-rebuild` can leave an empty file list and block deployment.
+Developer targets rerun package configuration to record installed files. A plain `make ethtool-rebuild` can leave an empty file list and block deployment.
 
 Edit the extracted clock source under `build/flexptp-gptp-*/linux` for a quick experiment. Keep permanent patches in the [package](../../br2-external/package/flexptp-gptp). A rebuild alone skips patch application.
 
