@@ -95,7 +95,16 @@ if [[ $1 == dev-* ]]; then
 			STAGE=$root/$stage
 			kernel_build
 		elif [[ $piece == module ]]; then
-			M -j"$jobs" "$MODULE"
+			# A direct in-tree .ko target replaces modules.order with a single
+			# entry. That loses symbols supplied by other modules at modpost.
+			# Build just this object, then link against the full module list.
+			stem=${MODULE%.ko}
+			grep -Fxq "$stem.o" linux/modules.order || die "module not enabled in the last kernel build"
+			M -j"$jobs" "$stem.o" "$stem.mod"
+			touch linux/modules.order
+			# Keep -o on the top-level make (it is lost across recursion).
+			M -j"$jobs" --no-print-directory -o modules.order modules
+			[[ -s linux/$MODULE ]] || die "module not produced"
 		else
 			"$script" dts
 			M -j"$jobs" "ti/$dt"
