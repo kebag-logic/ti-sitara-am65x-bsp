@@ -1,6 +1,6 @@
 # Kernel and device trees
 
-Use a fresh checkout for each kernel configuration. [Build prerequisites](container.md) include the cross compiler.
+Use a fresh checkout for each kernel configuration. Use the [container](container.md) for the shared kernel. Check [host prerequisites](uboot.md#host-prerequisites-for-loaders-and-myir) for loaders or MYIR.
 
 | Board | Host command | Result |
 |---|---|---|
@@ -9,6 +9,6 @@ Use a fresh checkout for each kernel configuration. [Build prerequisites](contai
 
 Leave `BOARD` unset for an offline build. A reachable SSH alias can replace the base configuration. See the [configuration map](config-map.md).
 
-The MYIR `stage` phase reuses the first extlinux append line or falls back to the [script defaults](../../build-tdm8-uac2.sh). Check console and root partition before booting.
+The MYIR `stage` phase reuses the first extlinux append line or falls back to the [script defaults](../../build-tdm8-uac2.sh). Check the [MYIR console and boot switches](../boards/myir-am62x.md#find-the-console-and-boot-medium) and the root partition before booting.
 
 For PB2 and SK follow the [release recipe](reproducible-build.md) to package a matching kernel, modules and root file system.

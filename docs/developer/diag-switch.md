@@ -6,6 +6,8 @@ Release images ship with it off.
 
 ## Commands
 
+Schedule an interruption. Record the initial setting. The setters are silent on success. Check after reboot, then restore and verify the original mode after the trial.
+
 | Task | Command | Source |
 |---|---|---|
 | Read the setting | `avb-diag enabled && echo on \|\| echo off` | [`avb-diag`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-diag) |
@@ -47,7 +49,7 @@ See [Runtime diagnostics](../runtime-diagnostics.md).
 |---|---|
 | Turn it on only for a qualification run | it adds load and writes to the card |
 | Check `avb-diag enabled` before a release test | release tests measure the release mode |
-| Turn it off and reboot afterwards | the setting outlives slot updates |
+| Restore the initial mode and reboot after a change | the setting outlives slot updates |
 
 ## References
 

@@ -14,6 +14,8 @@ Examples below are output excerpts from the linked formatters and fixtures. They
 | SK-AM62B-P1 | Same bridge plus the 3.5 mm headset jack. [sk-jack-mixer.sh](../../br2-external/board/ti-sk-am62b/rootfs-overlay/usr/sbin/sk-jack-mixer.sh) sets up the TLV320AIC3106 at registration or stack start. |
 | [MYIR](../boards/myir-am62x.md) | Check PCM and TDM8 gadget state. The shared Milan image and its diagnostics have yet to be ported. |
 
+The live checks end after [glitch diagnosis](#where-is-a-glitch). Use an isolated network for controller queries and a separate bench for playback tests.
+
 ## Is audio flowing?
 
 | Board command | Example output | Normal | Investigate |
@@ -21,13 +23,12 @@ Examples below are output excerpts from the linked formatters and fixtures. They
 | `cat /proc/asound/cards` | `MilanUSB` | Gadget present. SK also has `AM62xSKEVM` once registered. | Missing card after startup. Check gadget binding or codec probe. |
 | `cat /proc/asound/card*/pcm*/sub*/status` | `state: RUNNING` | On the expected PCM, `hw_ptr` and `appl_ptr` advance. Idle devices can show `closed`. | `XRUN`, stalled pointers or unexpected close. |
 | `milan-dp` | `listener_locked=1` | Active paths advance `talker_frames_tx`, `listener_frames_rx` and `playout_frames` as applicable. | Bound but idle, repeated stops, or a control block with no media rows. |
-| `milan-bridge.sh status` | `milan-mediad: running` | Both daemons running. Requests a syslog snapshot from each via SIGUSR1. | `milan-ctrld: not running` or missing media process. |
-| `/etc/init.d/S95avb status` | `--- gPTP ---` | Admitted link, time service and stack present. Includes the preceding status request. | Missing port or stopped service. Check the first failed section. |
-| `grep -E 'milan-ctrld\|milan-mediad\|S95avb' /var/log/messages` | `gPTP rate` | Fresh summaries after a status request. | `no AVB stack` or repeated restarts. |
+| `grep -E 'milan-ctrld\|milan-mediad\|S95avb' /var/log/messages` | `gPTP rate` | Recent stack messages. | `no AVB stack` or repeated restarts. |
 | `grep sk-jack-mixer /var/log/messages` (SK) | `the jack at 0 dB` | Setup completed after registration. | `did not take` or only the initial missing-card message. Check the [jack map](../integrator/bring-up-sk-am62b.md). |
 
 [PCM status](../../milan-linux/src/alsa_port.c) tells you a device is running. Advancing [media counters](../../milan-linux/src/milan_dp.c) can still represent silence.
-The [status script](../../milan-linux/scripts/milan-bridge.sh) logs both daemons. Use it once per incident.
+
+The [optional status requests](tools.md#request-a-daemon-log-snapshot) send SIGUSR1 to the daemons. Skip them for passive observation.
 
 ## Which clock and rate?
 
@@ -71,26 +72,12 @@ The [UAC2 patches](../../res/tdm8-pb2/uac2-patches) expose one module parameter,
 |---|---|---|---|
 | Board `milan-dp \| grep -E '^(source\|sink)[0-9]'` | `bound:1`, `started:1` | Expected sink bound and started. Check its `format:` and the source's `declared:` separately. | Wrong binding, stopped stream or mismatched format. |
 | Board `milan-dp \| grep -E 'map[0-9]=\|map_seq=\|output_clusters'` | `input_map0=count:8 0.0>0.0` | Rows cover intended channels. Media and Talker sequence numbers catch up to the control map. | Missing rows after a format change or persistently stale maps. |
-| Controller AECP `GET_STREAM_FORMAT` on STREAM_INPUT and STREAM_OUTPUT | `SUCCESS` | Both ends agree on rate and channel count. | A reduced format can trim mappings. Restoring width alone leaves holes. |
-| Controller AECP `GET_AUDIO_MAP` on each STREAM_PORT_INPUT and STREAM_PORT_OUTPUT | `(0, 0, 0, 0)` | Read all pages. Compare stream, channel, cluster offset and cluster channel with the board. | Unmapped output channel gives silence. |
-| Controller ACMP `GET_RX_STATE` and `GET_TX_STATE` | `rx-state: SUCCESS`, `tx-state: SUCCESS` | Check the returned peer and stream against the intended binding. | A successful reply alone does not establish flow. |
 
-The [map fixtures](../../milan-linux/tests/aecp.py) use zero-based indices. The [ACMP reader](../../milan-linux/tests/acmp.py) prints the endpoint IDs. Keep captures private.
+For the [USB loopback](../usb-loopback-map.md#clusters-per-board), inspect output port 3. The example routing puts `3.0>8.0` on PB2 or `3.0>9.0` on SK.
 
-For the [USB loopback](../usb-names.md), inspect output port 3. The example routing puts `3.0>8.0` on PB2 or `3.0>9.0` on SK.
+For the [proposed AVB stream-port loopback](https://github.com/kebag-logic/ti-sitara-am65x-bsp/pull/72), follow a Listener channel to Loopback In, then matching Loopback Out to the Talker.
 
-For the [AVB stream-port loopback proposed in #72](https://github.com/kebag-logic/ti-sitara-am65x-bsp/pull/72), check **both** maps.
-
-Follow a Listener channel to Loopback In, then the matching Loopback Out to a Talker channel. Read cluster offsets from the [model table](https://github.com/kebag-logic/ti-sitara-am65x-bsp/blob/avb-loopback-404/docs/avb-loopback.md#clusters-per-board).
-
-For a wire check, run the following on an isolated controller host with raw socket access. Substitute its interface and the board's hexadecimal `entity_id` from `milan-dp`.
-
-| Host command | Example output | Normal | Investigate |
-|---|---|---|---|
-| `python3 milan-linux/tests/acmp.py IFACE rx-state ENTITY 0` | `rx-state: SUCCESS` | Input zero reports the intended Talker. | `no response in 1 s` or unexpected peer. |
-| `python3 milan-linux/tests/acmp.py IFACE tx-state ENTITY 0` | `tx-state: SUCCESS` | Output zero reports expected stream and VLAN. | Missing reply or unexpected destination. |
-
-Keep the full [AECP exerciser](../../milan-linux/tests/aecp.py) in a namespace. It changes state.
+Use that model's offsets only with that proposal. See [controller readback](#controller-readback-on-an-isolated-network) for both maps.
 
 ## Where is a glitch?
 
@@ -101,7 +88,6 @@ A sequence mismatch can mean reordering. A late timestamp alone does not prove a
 |---|---|---|---|
 | `dmesg \| grep -E 'wMaxPacketSize\|config_ep_by_speed\|usb_ep_enable\|dwc3\|u_audio'` | `may drop data!` | No endpoint failures. | Packet size capped, endpoint configuration or enable failed. Correlate with host open and close. |
 | `avb-diag enabled && echo on \|\| echo off` | `off` | Off in release operation. | Unexpectedly enabled across boots. |
-| `avb-diag on && reboot` | Silent setter | After an agreed interruption, confirm `on` after boot. | Setter failed or no fresh boot. |
 | `cat /sys/module/u_audio/parameters/diagnostics` | `Y` | The module's diagnostics switch agrees with the boot setting after gadget setup. | Missing module or stale setting. |
 | `cat /sys/kernel/debug/uac2-card*/completions` | `ep=usb_in status=0 count=0 last_ns=0` | Coverage rows for USB IN, OUT and feedback. Zero rows do not count successes. | Growing negative statuses during steady traffic. Separate normal teardown from faults. Verify debugfs if missing. |
 | `milan-dp \| grep -E '^(MEDIA_DIAG\|DIAG_CLOCK\|COUNTER_SAMPLE)'` | `MEDIA_DIAG v=1` | With diagnostics enabled, compare each event's count and last time within one epoch. | New `rx_late_drop`, ring errors or PCM xruns. Compare monotonic times with USB errors. |
@@ -109,9 +95,31 @@ A sequence mismatch can mean reordering. A late timestamp alone does not prove a
 | `tail /var/lib/avb-trace/trace.log` | `no status block` | Fresh log, scheduler and observer entries. | Missing clock block, long waits or a daemon restart near the glitch. |
 | `milan-obs summary` | `faults=0` | Healthy rings and recorder. | Drops, missed anchors or faults compromise evidence. |
 | `milan-obs dump` | `# trigger` | A triggered capture shows the recorder window and task snapshot. | No trigger or missing records. The trace service can already have saved and rearmed it. |
-| `avb-diag off && reboot` | Silent setter | Confirm `off` after boot. | Recorder still running after reboot. |
 
-[DIAG](diag-switch.md) adds timing, recording and card writes. [Event definitions](../media-diagnostics.md) distinguish lost frames from protocol counters. [Observer notes](../../milan-obs/README.md) explain frozen captures.
+Changing [DIAG](diag-switch.md#commands) requires a planned reboot. It adds timing, recording and card writes.
+
+[Event definitions](../media-diagnostics.md) distinguish lost frames from protocol counters. [Observer notes](../../milan-obs/README.md) explain frozen captures.
+
+## Controller readback on an isolated network
+
+These queries send control packets. Keep the live checks above passive.
+
+| Query | Example output | Normal | Investigate |
+|---|---|---|---|
+| Controller AECP `GET_STREAM_FORMAT` on STREAM_INPUT and STREAM_OUTPUT | `SUCCESS` | Both ends agree on rate and channel count. | A narrower format can require unmapping channels first. Restoring width alone leaves holes. |
+| Controller AECP `GET_AUDIO_MAP` on each STREAM_PORT_INPUT and STREAM_PORT_OUTPUT | `(0, 0, 0, 0)` | Read all pages. Compare stream, channel, cluster offset and cluster channel with the board. | Unmapped output channel gives silence. |
+| Controller ACMP `GET_RX_STATE` and `GET_TX_STATE` | `rx-state: SUCCESS`, `tx-state: SUCCESS` | Check the returned peer and stream against the intended binding. | A successful reply alone does not establish flow. |
+
+The [map fixtures](../../milan-linux/tests/aecp.py) use zero-based indices. The [ACMP reader](../../milan-linux/tests/acmp.py) prints the endpoint IDs. Keep captures private.
+
+For a wire check, run the following on an isolated controller host with raw socket access. Substitute its interface and the board's hexadecimal `entity_id` from `milan-dp`.
+
+| Host command | Example output | Normal | Investigate |
+|---|---|---|---|
+| `python3 milan-linux/tests/acmp.py IFACE rx-state ENTITY 0` | `rx-state: SUCCESS` | Input zero reports the intended Talker. | `no response in 1 s` or unexpected peer. |
+| `python3 milan-linux/tests/acmp.py IFACE tx-state ENTITY 0` | `tx-state: SUCCESS` | Output zero reports expected stream and VLAN. | Missing reply or unexpected destination. |
+
+Keep the full [AECP exerciser](../../milan-linux/tests/aecp.py) in a namespace. It changes state.
 
 ## Did every sample come back?
 
@@ -125,21 +133,7 @@ Use a quiet bench. Disconnect loudspeakers and headphones before playing a full-
 | `python3 validation/pb2-tsn/ramp-stream.py gen 1 32 \| python3 validation/pb2-tsn/ramp-stream.py check 32` | `"checked_frames": 48000` | Raw stream self-check, `"ok": true`. | Missing or corrupt frames. |
 | `python3 milan-linux/tests/loopback_map.py --selftest` | `[PASS] selftest: a clean recording passes` | Also rejects an early replay. | Either assertion fails. |
 
-For a physical round trip, use a 32 × 32 profile and an unchanged return path on all 32 channels.
-
-On the [USB loopback model](../usb-names.md), set `TDM8_LOOPBACK_CHANNELS=0` in `etc/avb/local.env` on the persistent partition and reboot. Restore the original setting and reboot afterwards.
-
-Bind all four eight-channel Talkers to a returning peer and bind its outputs back to the corresponding Listeners. Keep channel order unchanged.
-
-With ALSA utilities installed, replace `CARD_ID` with the host's gadget card ID from `cat /proc/asound/cards`.
-Close other audio applications.
-
-`python3 validation/pb2-tsn/usb-ramp.py run --backend alsa --device CARD_ID --channels 32 --rate 48000 --seconds 60 --out soak.json`
-
-Example [summary](../../validation/pb2-tsn/usb-ramp.py) field, `"pass": true`. Check the duration and both host xrun counts.
-A false verdict or nonzero exit needs investigation. Compare the first defect with the board counters.
-
-The [host guide](../../validation/pb2-tsn/USB-SOAK.md) covers Windows and Linux. A clean file self-check alone exercises no USB hardware.
+For physical playback, follow the [isolated bench procedure](../../validation/pb2-tsn/USB-SOAK.md#prepare-and-restore-the-bench). A file check alone exercises no USB hardware.
 
 ## Did the error reach the wire?
 

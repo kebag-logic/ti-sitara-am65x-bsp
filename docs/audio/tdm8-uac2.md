@@ -17,7 +17,15 @@ Check the [TDM8 nodes](../../res/tdm8/k3-am625x-myd-6254-tdm8.dtsi) against the 
 | 5 | **13** | `GND` | ground | — |
 | 6 | **23** | `GND` | ground | — |
 
-## 2. The clock and framing contract with the FPGA
+### Before connecting J11
+
+These notes apply to the MYD-YM62X routing above. Verify the baseboard revision and schematic before wiring.
+
+- Match the 3.3 V GPMC bank. Leave supply pins 1 and 2 disconnected. Limit ribbon length to 15 cm. Use 22–33 Ω series resistors at the drivers.
+- **Open JP2** to disconnect J11-15 from the LVDS branch. Otherwise the extra stub loads FSYNC.
+- Leave pins **6, 8, 10, 12, 16, 18, 20 and 22** disconnected. GPMC0_AD0 through AD7 select BOOTMODE00 through BOOTMODE07. Never drive these pins during reset.
+
+## The clock and framing contract with the FPGA
 
 The FPGA is **bit-clock and frame master**.
 
@@ -30,8 +38,17 @@ The FPGA is **bit-clock and frame master**.
 
 Set `TDM8_RATE` to match the external clock. McASP receives and transmits in the same clock domain.
 
-## 11. iPhone and iPad (USB profile)
+## Bring-up and troubleshooting
 
-On the PB2 and SK bridge, set `TDM8_USB_PROFILE=ios` in `etc/avb/local.env` on the persistent partition and reboot.
+Use these checks for the McASP trees on MYIR, [PB2](tdm8-pb2.md) and [SK](tdm8-sk-am62b.md). Confirm the wiring and card names for the selected tree first.
 
-The [bridge profile](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/uac2-milan.env) selects the channel count. The [gadget builder](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh) handles the channel mask and clock requests.
+| Symptom | Check |
+|---|---|
+| PCM opens block | Start FPGA BCLK and FSYNC before opening the PCM. Scope both at the receiver. Check both pairs on split and asynchronous trees. |
+| Slots rotated or samples shifted | Compare the first bit with FSYNC. `dsp_a` delays data by one clock. `dsp_b` starts on the edge. Also check slot width and order. |
+| Capture is zero | Check data on the selected AXR pin and FSYNC polarity. Compare `simple-audio-card,frame-inversion` with the FPGA waveform. |
+| Repeated xruns on the USB bridge | Check clock drift and the [alsaloop settings](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh). Increase `TDM8_LATENCY_US` from 8000 per direction to test for scheduling delays. |
+
+For the alsaloop path, `TDM8_SYNC=samplerate` uses rate conversion. `none` copies directly and can drift. `captshift` requires capture rate adjustment support.
+
+See the [MYIR settings](../../br2-external/board/myir-am62x/rootfs-overlay/etc/tdm8/tdm8.env) and [PB2 settings](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/tdm8/tdm8.env). The Milan daemon uses its own servo.

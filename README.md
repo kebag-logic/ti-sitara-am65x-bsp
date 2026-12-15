@@ -17,14 +17,9 @@ Run `make help` at the repository root for build targets. See the [guide index](
 
 [VERSION](VERSION) identifies this checkout. [CHANGELOG](CHANGELOG.md) records changes.
 
-# License
+## License
 
-
-Copyright 2025-2026 Alexandre Malki <alexandremalki89@gmail.com>
-
-Unless a file says otherwise, this repository is licensed under the
-[Apache License 2.0](LICENSE); see also [NOTICE](NOTICE). A file's own
-`SPDX-License-Identifier` header takes precedence:
+See [NOTICE](NOTICE) for copyright and attribution. The [Apache License 2.0](LICENSE) applies unless a file's own `SPDX-License-Identifier` specifies other terms.
 
 | Files | License |
 |---|---|

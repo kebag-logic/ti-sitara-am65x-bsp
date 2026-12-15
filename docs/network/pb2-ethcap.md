@@ -4,7 +4,7 @@ Use the [PB2 release card](../FLASH.md). Its [boot script](../../res/ab/pb2-boot
 
 The cap shares P1.02, P1.04, P2.01 and P2.03 with [McASP0](../audio/tdm8-pb2.md). Remove the cap before wiring TDM8.
 
-## 2. Header pins
+## Header pins
 
 Read from the cap's PCB pad nets (`U1` pad *k* = P1.*k*, pad 36+*k* = P2.*k*)
 and checked against the PocketBeagle 2 SRM §4.2 tables:
@@ -34,3 +34,20 @@ RGMII2 is in the PocketBeagle 2's 3.3 V `VDDSHV2` domain, which matches the PHY'
 Every other P1/P2 pin passes straight through to the cap's stacking headers (J2/J3) and is left exactly as the stock tree has it.
 
 See the [Ethernet Cap DTS](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts) for PHY timing, reset and pin configuration. Check [link policy](../link-policy.md) after startup.
+
+## Bring-up and fault isolation
+
+Check `cat /proc/device-tree/model` for the cap and `dmesg | grep -iE 'cpsw|mdio|dp83867|eth0'` for the DP83867 at address 0. Check `ethtool eth0` for 1000 Mb/s full duplex.
+
+On an isolated bench with audio stopped, record `ethtool -S eth0` before and after each load. Start `iperf3 -s` on the board. Stop the server after both tests.
+
+On the peer, substitute the board address for `HOST`. Run `iperf3 -c HOST -t 30` and then `iperf3 -c HOST -t 30 -R`. Compare CRC, alignment, error and drop counts.
+
+| Symptom | Check |
+|---|---|
+| No `eth0` | Confirm the loaded DT selects the cap and enables CPSW port 2. |
+| No PHY attachment or MDIO response | Check P2.01 and P2.03 seating, reset on P1.08 and address straps. A declared PHY ID can precede a successful bus read. |
+| Link but no traffic, or CRC errors rising at gigabit | Check RGMII timing and wiring. The rev B DTS sets `ti,rx-internal-delay` to 1.75 ns. Compare adjacent 0.25 ns steps only on a bench build. |
+| Only 100 Mb/s | Check all four cable pairs and peer advertisements. Check [link policy](../link-policy.md) before expecting AVB startup. |
+| `Use random MAC address` | Check the eFuse read and the address supplied to `cpsw_port2` by the loader and DT. Confirm stable identity across boots. |
+| `ethtool -T eth0` lacks a PTP hardware clock | Check `CONFIG_TI_K3_AM65_CPTS` in the running kernel and CPTS probe messages. |

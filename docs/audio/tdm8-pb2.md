@@ -4,6 +4,8 @@ These connections apply to the TDM8 trees. The PB2 and SK release cards boot the
 
 See [configuration](../build/config-map.md), [kernel builds](../build/install-kernel.md) and [audio checks](../developer/audio-debug.md).
 
+**Never drive a PB2 I/O pin while the board is unpowered.** Match 3.3 V I/O levels and connect ground first.
+
 Remove the [Ethernet Cap](../network/pb2-ethcap.md) first. Its Ethernet signals use the same pins.
 
 ## Synchronous duplex
@@ -20,6 +22,8 @@ The [synchronous tree](../../res/tdm8-pb2/k3-am62-pocketbeagle2-tdm8.dts) shares
 
 ## Independent receive clocks
 
-The [asynchronous tree](../../res/tdm8-pb2/k3-am62-pocketbeagle2-tdm8-async.dts) adds AFSR on P1.06 and ACLKR on P1.08. Check for UART activity before connecting external drivers.
+The [asynchronous tree](../../res/tdm8-pb2/k3-am62-pocketbeagle2-tdm8-async.dts) adds AFSR on P1.06 and ACLKR on P1.08. Scope P1.08 for firmware UART traffic before driving it. Leave it disconnected if active.
 
-See the [clock and framing contract](tdm8-uac2.md#2-the-clock-and-framing-contract-with-the-fpga).
+See the [clock and framing contract](tdm8-uac2.md#the-clock-and-framing-contract-with-the-fpga).
+
+See [TDM8 bring-up and troubleshooting](tdm8-uac2.md#bring-up-and-troubleshooting) before opening a PCM.

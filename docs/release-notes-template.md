@@ -77,7 +77,7 @@ rauc info bosphorus-{{VERSION}}.raucb
 rauc install bosphorus-{{VERSION}}.raucb && reboot
 ```
 
-The bundle installs into the inactive slot, and the previous slot stays as a fallback. The board keeps its identity, SSH host keys and settings on `/data`.
+The bundle installs into the inactive slot, and the previous slot stays as a fallback. The board keeps its identity, SSH host keys and settings on the persistent partition.
 
 ## Boot and log in
 
@@ -88,7 +88,7 @@ The bundle installs into the inactive slot, and the previous slot stays as a fal
 | USB-C | **CDC-NCM** network `usb0`, with **no IP address** by default, plus **UAC2** audio |
 | USB device revision | `{{BCD}}` (`lsusb` shows it as `bcdDevice`) |
 | Login | `root` / `root`, over the console or ssh. SSH password login is enabled. A changed password lasts until the next update. |
-| Identity | Created on first boot under `/data`, and kept across updates |
+| Identity | Created on first boot on the persistent partition, and kept across updates |
 
 > ⚠️ The default root password is not secret, and SSH accepts it on `eth0`. Run `passwd` at first login, before the board sits on any network you do not control.
 
