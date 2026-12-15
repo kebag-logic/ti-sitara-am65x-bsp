@@ -11,7 +11,9 @@
 #   - the lower OPPs (200 MHz to 1.25 GHz) are present: the thermal
 #     protection's steps, and nothing else's;
 #   - both thermal zones (main0, main1) have a 95 C passive trip bound to
-#     cpu@0-3 by a cooling map and a 105 C critical trip;
+#     cpu@0-3 by a cooling map whose limits leave room to cool, and a 105 C
+#     critical trip (the tree's value: the boot loader rewrites it by the
+#     chip's temperature grade, 95/105/125 C; cpu-lock.sh checks the live one);
 #   - no idle state is described beyond WFI (no cpu-idle-states);
 #   - VDD_CORE is fixed at 0.85 V: on the PocketBeagle 2 its TPS65219 BUCK1,
 #     named VDD_CORE, min = max = 850000 and always on; on the SK, whose tree
@@ -90,13 +92,28 @@ for z in main0-thermal main1-thermal; do
 	mapped=
 	for m in $(fdtget -l "$dtb" $zn/cooling-maps 2>/dev/null); do
 		[ "$(fdtget -t u "$dtb" $zn/cooling-maps/$m trip 2>/dev/null)" = "$passive" ] || continue
-		# <&cpuN min max> triples: the first cell of each is the device
-		devs=$(fdtget -t u "$dtb" $zn/cooling-maps/$m cooling-device 2>/dev/null | tr ' ' '\n' | awk 'NR % 3 == 1')
+		# <&cpuN lower upper> triples (#cooling-cells = 2). A CPU counts only
+		# if its limits leave the cooler room to act: upper THERMAL_NO_LIMIT
+		# or at least 1 (state 0 is no cooling), lower no limit or not above
+		# upper. "0 0" binds the CPU and forbids every cooling step.
+		cells=$(fdtget -t u "$dtb" $zn/cooling-maps/$m cooling-device 2>/dev/null) || cells=
+		set -- $cells
+		[ $(($# % 3)) = 0 ] || fail "$zn/cooling-maps/$m: cooling-device has $# cells, not whole <device lower upper> triples"
+		effective=
+		while [ $# -ge 3 ]; do
+			lo=$2 up=$3
+			if [ "$up" = 4294967295 ] || { [ "$up" -ge 1 ] && { [ "$lo" = 4294967295 ] || [ "$lo" -le "$up" ]; }; }; then
+				effective="$effective $1"
+			fi
+			shift 3
+		done
 		missing=
-		for p in $cpus; do echo "$devs" | grep -qx "$p" || missing=1; done
+		for p in $cpus; do
+			case "$effective " in *" $p "*) ;; *) missing=1 ;; esac
+		done
 		[ -n "$missing" ] || mapped=1
 	done
-	[ -n "$mapped" ] || fail "$zn: no cooling map binds the passive trip to cpu@0-3"
+	[ -n "$mapped" ] || fail "$zn: no cooling map binds the passive trip to cpu@0-3 with room to cool (upper limit no limit or >= 1)"
 done
 # Every node named VDD_CORE by its regulator-name, depth first.
 vdd_core() {

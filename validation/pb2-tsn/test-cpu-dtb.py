@@ -126,6 +126,12 @@ faults = [
      'main1-thermal: no cooling map binds the passive trip'),
     ('map-three-cpus', pb2, 'map-three-cpus', 'main0-thermal: no cooling map binds the passive trip'),
     ('map-critical', pb2, 'map-critical', 'main1-thermal: no cooling map binds the passive trip'),
+    # bound but with no room to cool: limits <0 0> keep the cooler at state 0
+    ('map-zero-limits', pb2, 'map-zero-limits', 'main0-thermal: no cooling map binds the passive trip to cpu@0-3 with room'),
+    ('sk-map-zero-limits', sk, 'map-zero-limits', 'main0-thermal: no cooling map binds the passive trip to cpu@0-3 with room'),
+    ('map-cpu3-zero', pb2, 'map-cpu3-zero', 'main1-thermal: no cooling map binds the passive trip to cpu@0-3 with room'),
+    ('map-lower-above', pb2, 'map-lower-above', 'main1-thermal: no cooling map binds the passive trip to cpu@0-3 with room'),
+    ('map-cells', pb2, 'map-cells', 'cooling-device has 11 cells, not whole'),
     ('passive-115', pb2, [['-t', 'u', '/thermal-zones/main0-thermal/trips/main0-alert', 'temperature', '115000']],
      'passive trip not at 95 C'),
     ('no-passive', sk, [['-r', '/thermal-zones/main1-thermal/trips/main1-alert'],
@@ -140,7 +146,23 @@ def fdt(dtb, *args):
 
 
 def map_edit(dtb, name):
-    """cpu@3 dropped from main0's map; main1's map moved to the critical trip."""
+    """cpu@3 dropped from main0's map; main1's map moved to the critical trip; limits that forbid cooling."""
+    maps = [f'/thermal-zones/{z}-thermal/cooling-maps/map0' for z in ('main0', 'main1')]
+    if name == 'map-zero-limits':
+        edits = []
+        for node in maps:
+            cells = fdt(dtb, '-t', 'u', node, 'cooling-device')
+            edits.append(['-t', 'u', node, 'cooling-device', *[c for d in cells[0::3] for c in (d, '0', '0')]])
+        return edits
+    if name in ('map-cpu3-zero', 'map-lower-above', 'map-cells'):
+        cells = fdt(dtb, '-t', 'u', maps[1], 'cooling-device')
+        if name == 'map-cpu3-zero':
+            cells[10:12] = ['0', '0']
+        elif name == 'map-lower-above':
+            cells[10:12] = ['3', '2']
+        else:
+            cells = cells[:11]
+        return [['-t', 'u', maps[1], 'cooling-device', *cells]]
     if name == 'map-three-cpus':
         node = '/thermal-zones/main0-thermal/cooling-maps/map0'
         cells = fdt(dtb, '-t', 'u', node, 'cooling-device')[:9]
@@ -175,6 +197,17 @@ for name, base, edits, words in faults:
     print(f'fault {name}: rc {rc} {err}')
     if rc == 0 or words not in err:
         failures.append(f'fault {name}: rc {rc}, {err!r} lacks {words!r}')
+
+# limits that leave room to cool pass: <0 1> on every CPU in both zones
+dtb = work / 'map-limited.dtb'
+shutil.copyfile(pb2, dtb)
+for node in [f'/thermal-zones/{z}-thermal/cooling-maps/map0' for z in ('main0', 'main1')]:
+    cells = fdt(dtb, '-t', 'u', node, 'cooling-device')
+    put(dtb, [['-t', 'u', node, 'cooling-device', *[c for d in cells[0::3] for c in (d, '0', '1')]]])
+rc, err = verdict(dtb)
+print(f'map-limited: rc {rc} {err}')
+if rc != 0:
+    failures.append(f'map-limited (limits 0 1) refused: {err}')
 
 # the SK with a VDD_CORE described and fixed at 0.85 V passes
 dtb = work / 'sk-vdd-850.dtb'
