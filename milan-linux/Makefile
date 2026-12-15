@@ -674,6 +674,35 @@ check-playout-backoff: $(O)/test_playout_backoff
 
 check: check-playout-backoff
 
+# A sinkless playout is not placed and refuses writes until its sink is attached.
+$(O)/test_playout_attach: tests/test_playout_attach.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_playout_attach.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
+
+check-playout-attach: $(O)/test_playout_attach
+	$(O)/test_playout_attach
+
+check: check-playout-attach
+
+# The same handover on real threads under ThreadSanitizer: no input write may
+# overlap the writer's clear of the ring at the first placement. Skipped where
+# the compiler has no ThreadSanitizer runtime.
+TSAN_OK = $(shell printf 'int main(void){return 0;}' | $(CC) -fsanitize=thread -x c -o /dev/null - 2>/dev/null && echo 1)
+$(O)/test_playout_attach_race: tests/test_playout_attach_race.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -O1 -g -fsanitize=thread -Wno-tsan -o $@ tests/test_playout_attach_race.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
+
+.PHONY: check-playout-attach-race
+ifeq ($(TSAN_OK),1)
+check-playout-attach-race: $(O)/test_playout_attach_race
+	TSAN_OPTIONS=halt_on_error=1 $(O)/test_playout_attach_race
+else
+check-playout-attach-race:
+	@echo "check-playout-attach-race: SKIP, $(CC) has no ThreadSanitizer"
+endif
+
+check: check-playout-attach-race
+
 # A codec path's fixed latency is measured at placement; a 3 ms step still jumps.
 $(O)/test_playout_latency: tests/test_playout_latency.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c
 	@mkdir -p $(O)

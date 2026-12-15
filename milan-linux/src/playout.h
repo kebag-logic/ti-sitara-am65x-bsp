@@ -30,11 +30,13 @@
 // measure_latency, the first measurement after a placement takes it: that
 // many frames are skipped, and the 1 ms reset applies from there.
 //
-// A playout started with no sink runs its ring all the same (its inputs write
-// and its writer takes on the media clock, into nothing): playout_attach
-// hands it one later, a codec that registered after the streams started. The
-// writer takes it up at its next tick through one atomic pointer, no lock,
-// and places itself again with it.
+// A playout started with no sink is not placed: it keeps its inputs' demand
+// (playout_want), but refuses their writes (-1) and its writer touches nothing
+// until playout_attach hands it one, a codec that registered after the streams
+// started. The writer takes it up at its next tick through one atomic pointer,
+// no lock, and makes its first placement with it: the ring is cleared before
+// running is published, so no input has written it before, and none writes it
+// while it is cleared.
 
 #ifndef MILAN_PLAYOUT_H
 #define MILAN_PLAYOUT_H
@@ -71,8 +73,7 @@ struct playout_cfg {
 	int64_t ahead_ns;               // how far ahead of its presentation a frame may arrive (milan-mediad -e)
 	int rt_priority;
 	int cpu;
-	struct audio_sink *snk;         // NULL: nothing is written anywhere (the ring still runs),
-					// until playout_attach
+	struct audio_sink *snk;         // NULL: not placed, writes refused, until playout_attach
 	struct gptp_time *clk;
 	const struct media_clock *mc;   // the board's media clock; NULL for INTERNAL's
 };

@@ -332,19 +332,18 @@ static void *playout_main(void *arg)
 		}
 
 		if (snk == NULL) {
-			// a sink handed over (playout_attach): its pitch range, and a
-			// placement afresh, which starts it and measures its latency
+			// No sink yet: never placed, so running stays false and every
+			// input's write is refused; nothing but this thread touches the
+			// ring. A sink handed over (playout_attach) is taken up here:
+			// its pitch range, then the first placement below, which clears
+			// the ring before running is published (no input writes it
+			// before), starts the sink and measures its latency.
 			snk = atomic_load_explicit(&p->attach, memory_order_acquire);
-			if (snk != NULL) {
-				lo = (double)snk->pitch_min - 1e6;
-				hi = (double)snk->pitch_max - 1e6;
-				if (running) {
-					running = false;
-					atomic_store_explicit(&p->running, false, memory_order_release);
-					rep.locked = 0;
-				}
-				hold_until = 0;
+			if (snk == NULL) {
+				continue;
 			}
+			lo = (double)snk->pitch_min - 1e6;
+			hi = (double)snk->pitch_max - 1e6;
 		}
 
 		int64_t now = gptp_now(c->clk);
