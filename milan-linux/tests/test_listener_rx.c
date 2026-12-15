@@ -39,6 +39,10 @@
 //      its presentation time but still ahead of the playout is played and not
 //      counted (the board at PTO 125 us, 12-12); one the playout already
 //      passed is counted once.
+//   7. A PDU of a locked stream stamped 100 ms in the past (a tester's shifted
+//      stamp, on four inputs bound to the stream): one LATE_TIMESTAMP on each
+//      input, no other counter moves, the playback bit-exact; one stamped a
+//      few frames off the media clock but still ahead (jitter) counts nothing.
 
 #include "../src/listener.c"
 
@@ -181,6 +185,8 @@ struct talker {
 	uint64_t s;                     // the next PDU's first sample
 	uint64_t sent;
 	uint64_t tu_from, tu_to;        // PDUs [tu_from, tu_to) carry tu (the REFERENCE's, around a GM change)
+	int64_t shift_ns;               // added to the AVTP timestamp of its next shift_n PDUs (a tester's shifted stamp)
+	unsigned shift_n;
 	int64_t last_arrival;
 	uint32_t rng;
 };
@@ -223,7 +229,12 @@ static void talker_pdu(struct talker *t, int64_t now)
 	}
 	p.src[0] = 0x3c;
 	uint8_t frame[1600];
-	size_t len = aaf_build(frame, sizeof frame, &p, t->seq, true, (uint32_t)pres_of(t, t->s), samples);
+	int64_t stamp = pres_of(t, t->s);
+	if (t->shift_n > 0u) {
+		stamp += t->shift_ns;
+		t->shift_n--;
+	}
+	size_t len = aaf_build(frame, sizeof frame, &p, t->seq, true, (uint32_t)stamp, samples);
 	dispatch(&ls, &st, frame, len, now, true);
 	t->seq++;
 	t->s += 6;
@@ -683,6 +694,82 @@ static void test_late(void)
 	      d);
 }
 
+// ---- 7. LATE_TIMESTAMP for one PDU stamped in the past on a locked stream
+//
+// One PDU's stamp off the media clock after a run on it is held where the
+// stream leaves off and played there; a held PDU whose own presentation time
+// the playout has already passed is late all the same, counted once (the
+// tester's avtp_timestamp shifted 100 ms back). Stamps a few frames off but
+// still ahead of the playout are not late.
+
+static void shift_one(int64_t shift_ns, const char *what, uint32_t late_add)
+{
+	uint32_t v0[4][MILAN_COUNTERS];
+	uint64_t raw0[4], jumps0[4];
+	uint64_t slips0[4], holes0[4], wrong0[4];
+	for (unsigned k = 0; k < 4; ++k) {
+		milan_obs_close(&st.in[k].obs, &st.in[k].rep.milan, -1);
+		memcpy(v0[k], st.in[k].rep.milan.value, sizeof v0[k]);
+		raw0[k] = st.in[k].rep.late_timestamp;
+		jumps0[k] = st.in[k].rep.jumps;
+		slips0[k] = usb[st.in[k].offset].slips;
+		holes0[k] = usb[st.in[k].offset].holes;
+		wrong0[k] = usb[st.in[k].offset].wrong;
+	}
+	tk[0].shift_ns = shift_ns;
+	tk[0].shift_n = 1;
+	run_ms(1000);
+	char d[256];
+	for (unsigned k = 0; k < 4; ++k) {
+		milan_obs_close(&st.in[k].obs, &st.in[k].rep.milan, -1);
+		unsigned moved = 0;
+		for (unsigned i = 0; i < MILAN_COUNTERS; ++i) {
+			if (i != MILAN_SI_FRAMES_RX && i != MILAN_SI_LATE_TIMESTAMP &&
+			    st.in[k].rep.milan.value[i] != v0[k][i]) {
+				++moved;
+			}
+		}
+		snprintf(d, sizeof d,
+			 "input %u: LATE_TIMESTAMP %u -> %u (raw %llu -> %llu), other quadlets moved %u, "
+			 "jumps %llu -> %llu, USB ch %u: %llu slips, %llu holes, %llu wrong",
+			 k, v0[k][MILAN_SI_LATE_TIMESTAMP], q(k, MILAN_SI_LATE_TIMESTAMP),
+			 (unsigned long long)raw0[k], (unsigned long long)st.in[k].rep.late_timestamp, moved,
+			 (unsigned long long)jumps0[k], (unsigned long long)st.in[k].rep.jumps, st.in[k].offset,
+			 (unsigned long long)(usb[st.in[k].offset].slips - slips0[k]),
+			 (unsigned long long)(usb[st.in[k].offset].holes - holes0[k]),
+			 (unsigned long long)(usb[st.in[k].offset].wrong - wrong0[k]));
+		check(what,
+		      q(k, MILAN_SI_LATE_TIMESTAMP) == v0[k][MILAN_SI_LATE_TIMESTAMP] + late_add &&
+			      st.in[k].rep.late_timestamp == raw0[k] + late_add && moved == 0 &&
+			      st.in[k].rep.jumps == jumps0[k] && usb[st.in[k].offset].slips == slips0[k] &&
+			      usb[st.in[k].offset].holes == holes0[k] && usb[st.in[k].offset].wrong == wrong0[k],
+		      d);
+	}
+}
+
+static void test_late_shift(void)
+{
+	const unsigned runs[4] = {8, 8, 8, 8};
+	setup(4, runs);
+	reset_talkers();
+	clock_source = MEDIA_CLOCK_AAF0 + 0;
+	dpb.clock_source = MEDIA_CLOCK_AAF0 + 0;
+	for (unsigned k = 0; k < 4; ++k) {
+		sink_set(k, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);
+		expect_usb(st.in[k].offset, 4, 1);
+	}
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, 0.0);
+	run_ms(3000);
+	shift_one(-100000000,
+		  "a PDU of a locked stream stamped 100 ms in the past: one LATE_TIMESTAMP, nothing else moves, bit-exact",
+		  1u);
+	shift_one(-100000000, "a second such PDU a second later: one more LATE_TIMESTAMP", 1u);
+	shift_one(62500, "a PDU stamped 3 frames late on the media clock, still ahead of the playout: no LATE_TIMESTAMP",
+		  0u);
+	shift_one(-62500,
+		  "a PDU stamped 3 frames early on the media clock, still ahead of the playout: no LATE_TIMESTAMP", 0u);
+}
+
 int main(void)
 {
 	test_fanout();
@@ -699,6 +786,7 @@ int main(void)
 	test_narrowed();
 	test_destination();
 	test_late();
+	test_late_shift();
 	free(pob.ring);
 	printf("test_listener_rx: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
 	return failures == 0 ? 0 : 1;
