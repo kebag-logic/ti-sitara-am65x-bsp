@@ -1022,8 +1022,8 @@ static void test_loop_cut(void)
 //
 // The talker takes the maps at the end of the slot in which they change, the
 // listener within 10 ms: while one has a Loopback In row the other has not yet,
-// the talker reads silence on that channel (loopback.h), so no command's
-// SUCCESS is followed by audio of a route it removed or replaced.
+// the talker reads silence on that channel (loopback.h), so a Loopback Out
+// newly mapped never carries a route removed before it.
 
 enum agree_case { AG_REMOVED, AG_MOVED, AG_UNRELATED, AG_N };
 static const char *const agree_name[AG_N] = {

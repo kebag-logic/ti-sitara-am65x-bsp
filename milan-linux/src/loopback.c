@@ -79,6 +79,12 @@ void loopback_write(struct loopback *l, unsigned k, int64_t f, const int32_t *sa
 // LOOPBACK_DELAY_FRAMES before them; a frame the line does not hold is silence,
 // and so is one the talker has passed under the same generation (its timeline
 // put back): it went out once
+// Where tests/test_loopback.c runs the listener's thread inside the talker's
+// read, to order the two exactly; nothing in milan-mediad
+#ifndef LOOPBACK_TEST_POINT
+#define LOOPBACK_TEST_POINT(l, k, at) ((void)0)
+#endif
+
 static void tap_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned frames)
 {
 	struct loopback *l = (struct loopback *)t;
@@ -91,6 +97,7 @@ static void tap_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fra
 		// the cut, so the generation read next is that cut's or a later one, and
 		// no frame of the source it replaced is read under the new selection
 		const bool agreed = c->wanted == atomic_load(&c->applied);
+		LOOPBACK_TEST_POINT(l, k, 0);
 		const unsigned generation = atomic_load(&c->generation);
 		const int64_t passed = c->floor_gen == generation ? c->read_floor : INT64_MIN;
 		unsigned sent = 0;
@@ -104,6 +111,19 @@ static void tap_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fra
 					  atomic_load(&c->tag[at]) == want;
 			buf[(size_t)j * LOOPBACK_CLUSTERS + k] = held ? s : 0;
 			sent += held ? 1u : 0u;
+		}
+		LOOPBACK_TEST_POINT(l, k, 1);
+		// The two loads above are not one: between them, or during the reads,
+		// the listener may have cut and applied another selection (and back),
+		// and written its frames under the generation taken. The listener only
+		// changes a selection right after a cut, so frames read under a
+		// generation that is still current, with the talker's selection still
+		// applied, are that selection's; otherwise the slot is silence here
+		if (sent != 0u && (atomic_load(&c->applied) != c->wanted || atomic_load(&c->generation) != generation)) {
+			for (unsigned j = 0; j < frames; ++j) {
+				buf[(size_t)j * LOOPBACK_CLUSTERS + k] = 0;
+			}
+			sent = 0;
 		}
 		if (c->floor_gen != generation || end > c->read_floor) {
 			c->floor_gen = generation;

@@ -102,17 +102,21 @@ A frame that reaches the bridge more than 2 ms after its presentation time is to
 
 - nothing is mapped onto "Loopback In";
 - the stream that feeds it is not bound, stopped, or not locked to the media clock;
-- the mapping onto "Loopback In" was just removed, or changed until the bridge's talker and listener both have the new map;
+- the mapping onto "Loopback In" was removed, from the talker's next slot (below), or changed, until the bridge's talker and listener both have the new map;
 - the stream that feeds it stopped being locked;
 - the bridge's talker timeline stepped back (a gPTP step), over frames it had already sent.
 
-When a mapping goes or a stream unlocks, what the loopback held of it is dropped before a controller sees the change: the map, or the stream's `MEDIA_UNLOCKED` counter.
+When a stream unlocks, what the loopback held of it is dropped before its `MEDIA_UNLOCKED` counter shows it.
 
 That happens before the next packet is received, so the next 125 us slot is already silent.
 
-The talker takes a new map at once, the listener within 10 ms. Until both have it, a "Loopback In" whose source the map changes is silent.
+A map change takes effect from the talker's next slot after the command's `SUCCESS`.
 
-So after a command's `SUCCESS`, no sample of a route it removed or replaced is sent.
+On a "Loopback Out" that was already mapped, the slot in progress can still leave with the old route: one packet, rarely two.
+
+The listener takes a map change within 10 ms. Until it has, a "Loopback In" whose source the map changes is silent.
+
+So a newly mapped "Loopback Out" never carries a source removed before it.
 
 A map change that leaves a "Loopback In" source as it was does not interrupt it.
 

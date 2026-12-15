@@ -23,7 +23,8 @@
 //     writes again: what it has sent is not sent again, the gap is silence,
 //     and the frames written after the listener steps back too play 96 late;
 //   - a listener thread moving a channel's source against a talker thread
-//     whose maps name the new one: never a sample of the old;
+//     whose maps name the new one: never a sample of the old, also with the
+//     move forced between the talker's loads and inside its read;
 //   - a listener thread writing and cutting against a talker thread reading:
 //     every sample read is silence or the sample of the frame asked for;
 //   - the tap is the model's: two channels, every port's last two clusters.
@@ -31,6 +32,13 @@
 // Built and run by make check. Exit 0 = pass, 1 = fail.
 
 #include "loopback.h"
+
+// the line's code itself, with the listener's thread run at two points inside
+// the talker's read (interleave_checks)
+struct loopback;
+static void test_point(struct loopback *l, unsigned k, int at);
+#define LOOPBACK_TEST_POINT(l, k, at) test_point(l, k, at)
+#include "../src/loopback.c"
 
 #include <errno.h>
 #include <pthread.h>
@@ -493,8 +501,9 @@ static void *sel_reader(void *arg)
 {
 	struct sel_race *r = arg;
 	r->l.ch[0].wanted = SEL_B;
-	while (!atomic_load(&r->stop)) {
-		const int64_t F = atomic_load(&r->at) - (int64_t)FPP + DELAY;
+	for (unsigned long n = 0; !atomic_load(&r->stop); ++n) {
+		// the last PDU written, or the one being written (the listener ahead)
+		const int64_t F = atomic_load(&r->at) - (n % 2u == 0u ? (int64_t)FPP : 0) + DELAY;
 		int32_t out[FPP * LOOPBACK_CLUSTERS];
 		fresh_talker(&r->l);
 		r->l.tap.read(&r->l.tap, F, out, FPP);
@@ -529,6 +538,78 @@ static void selection_checks(void)
 	      r.a == 0 && r.wrong == 0);
 	check("and the talker did read B's frames", r.b > 1000);
 	loopback_close(&r.l);
+}
+
+// The same move forced at the worst moment: the talker, on maps that name B,
+// has loaded the selection (B, agreed) and not yet the generation when the
+// listener cuts, applies A and writes A's frames where the talker reads. Then
+// the same, and the listener back on B (a cut, B applied) before the talker
+// checks: the selection agrees again, only the generation tells. Either way
+// the talker's slot is silence on that channel, never A's frames.
+static struct {
+	struct loopback *l;
+	int64_t y;
+	bool back;
+	int stage;
+} tp;
+
+static void test_point(struct loopback *l, unsigned k, int at)
+{
+	if (tp.l != l || k != 0u) {
+		return;
+	}
+	if (at == 0 && tp.stage == 0) {
+		const unsigned a[LOOPBACK_CLUSTERS] = {SEL_A, LOOPBACK_NONE};
+		loopback_cut(l, 0);
+		loopback_applied(l, a);
+		put_as(l, 0, tp.y, FPP, sample_of);
+		tp.stage = 1;
+	} else if (at == 1 && tp.stage == 1 && tp.back) {
+		const unsigned b[LOOPBACK_CLUSTERS] = {SEL_B, LOOPBACK_NONE};
+		loopback_cut(l, 0);
+		loopback_applied(l, b);
+		tp.stage = 2;
+	}
+}
+
+static void interleave_checks(void)
+{
+	static struct loopback l;
+	for (int back = 0; back < 2; ++back) {
+		(void)loopback_init(&l, 103);
+		const unsigned b[LOOPBACK_CLUSTERS] = {SEL_B, LOOPBACK_NONE};
+		loopback_applied(&l, b);
+		l.ch[0].wanted = SEL_B;
+		const int64_t y = BASE + 50000;
+		put_as(&l, 0, y - (int64_t)FPP, FPP, sample2_of);
+		int32_t out[FPP * LOOPBACK_CLUSTERS];
+		l.tap.read(&l.tap, y - (int64_t)FPP + DELAY, out, FPP);
+		int b_plays = 1;
+		for (unsigned j = 0; j < FPP; ++j) {
+			b_plays = b_plays && out[j * LOOPBACK_CLUSTERS] == sample2_of(y - (int64_t)FPP + (int64_t)j, 0);
+		}
+		tp.l = &l;
+		tp.y = y;
+		tp.back = back != 0;
+		tp.stage = 0;
+		l.tap.read(&l.tap, y + DELAY, out, FPP);
+		const int forced = tp.stage == (back ? 2 : 1);
+		tp.l = NULL;
+		unsigned of_a = 0, other = 0;
+		for (unsigned j = 0; j < FPP; ++j) {
+			const int32_t v = out[j * LOOPBACK_CLUSTERS];
+			of_a += v != 0 && v == sample_of(y + (int64_t)j, 0) ? 1u : 0u;
+			other += v != 0 && v != sample_of(y + (int64_t)j, 0) ? 1u : 0u;
+		}
+		printf("      the move inside the talker's read%s: %u samples of A, %u else\n",
+		       back ? ", and back to B" : "", of_a, other);
+		check(back ? "the listener moves B to A, writes A's frames and moves back to B, all inside the talker's read "
+			     "of B: silence, never A's frames"
+			   : "the listener moves B to A and writes A's frames between the talker's two loads: silence, never "
+			     "A's frames",
+		      b_plays && forced && of_a == 0u && other == 0u);
+		loopback_close(&l);
+	}
 }
 
 // What a slot costs each thread: the listener's write of a PDU's 6 frames into
@@ -596,6 +677,7 @@ int main(void)
 	step_checks();
 	race_checks();
 	selection_checks();
+	interleave_checks();
 	cost();
 	printf("test_loopback: %s\n", failures ? "FAIL" : "PASS");
 	return failures ? 1 : 0;

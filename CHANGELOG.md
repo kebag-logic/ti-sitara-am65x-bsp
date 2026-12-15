@@ -22,9 +22,9 @@ Hosts see USB device revision 40.04 (`0x4004`).
 
   A frame is never sent twice, also when the bridge's time steps back.
 
-  While the talker and the listener take a changed map, up to 10 ms, the "Loopback In" it changes is silent.
+  A map change takes effect from the talker's next slot after the command's `SUCCESS`: the slot in progress, one packet (rarely two), can still carry the old route.
 
-  So after a command's `SUCCESS`, no sample of a route it removed is sent.
+  While the listener takes the change, up to 10 ms, the "Loopback In" it changes is silent, so a newly mapped "Loopback Out" never carries a removed source.
 
   A media clock restart (`mr` toggled) unlocks the stream also on a packet that is not played.
 

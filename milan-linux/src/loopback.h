@@ -49,8 +49,11 @@
 // the talker's own snapshot of the maps names (loopback_select on both). While
 // the two differ the talker reads the channel as silence: no output the
 // talker's maps connect ever carries a source those maps do not, whichever
-// thread sees the change first. A change that leaves a channel's selection as
-// it was (another port's run, an output map) mutes nothing.
+// thread sees the change first. The talker checks both again after a slot's
+// reads, so a change while it reads silences that slot too. A change that
+// leaves a channel's selection as it was (another port's run, an output map)
+// mutes nothing. The talker takes a change at the end of its slot: the slot in
+// progress still leaves on the maps before it.
 //
 // No lock and no wait on either thread: the writer's three stores a sample and
 // the reader's three loads are sequentially consistent, so a reader that finds

@@ -326,7 +326,7 @@ check-loopback: $(O)/test_loopback
 	python3 tests/loopback_map.py --selftest
 $(O)/test_loopback: tests/test_loopback.c src/loopback.c src/loopback.h src/talker_tap.h src/datapath.h
 	@mkdir -p $(O)
-	$(CC) $(OWN_CFLAGS) -o $@ tests/test_loopback.c src/loopback.c -lpthread
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_loopback.c -lpthread
 
 # the headphone jack's rate converter (asrc.h) on a fake codec: its rate, response, delay and errors
 .PHONY: check-asrc
