@@ -101,7 +101,27 @@ The codec's sample clock is its own 12.288 MHz crystal, not the AVB media clock:
 | Latency | a constant 4 ms (`AVB_JACK_QUEUE_NS`, `-q`) after the presentation time, the converter's 16-frame hold included, plus the McASP FIFO and the codec's DAC filters (not measured). The jack is therefore about 3 ms behind the USB host's capture and is not sample-aligned with other listeners | [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) |
 | Mixer | set by `sk-jack-mixer.sh` when the codec's card registers (`82-sk-jack-mixer.rules`), after the driver's -23.5 dB defaults; again at a stack start that finds the card (`AVB_JACK_SETUP`). 0 dB from the PCM to the jack; logged (`sk-jack-mixer`); nothing else reads or writes an ALSA control; no controller volume | [`sk-jack-mixer.sh`](../../br2-external/board/ti-sk-am62b/rootfs-overlay/usr/sbin/sk-jack-mixer.sh), [`82-sk-jack-mixer.rules`](../../br2-external/board/ti-sk-am62b/rootfs-overlay/etc/udev/rules.d/82-sk-jack-mixer.rules) |
 | Optional | only with `AVB_JACK_PCM` set (the SK post-build sets it); without it, `milan-mediad` runs as on the PocketBeagle 2 | [SK post-build](../../br2-external/board/ti-sk-am62b/post-build.sh) |
-| Start order | the codec's card registers from udev a few seconds after the AVB stack starts. `milan-mediad` does not wait for it: the streams start at once, and the jack's playout and microphone run silent until each PCM opens. Each direction is tried on its own, once a second for 30 s, then up to 10 s apart, and never given up: a PCM that one direction opens says nothing of the other's, which may be busy for a while. Then it logs `the codec's playback attached` (`capture attached`) and the time since its start; a direction still closed after 30 s is logged once, as a warning. The jack's playout is not placed and takes no input's frames until its sink is attached. The capture's backlog is skipped where it is attached, and what came since at most 256 frames a slot, unconverted, so the other outputs keep their slot time. The maps a controller set apply once the jack plays, saved maps after a reboot too. A codec removed while streaming is not reopened: it needs a daemon restart, as on 4.0.3 | [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) `jack_codec`, [`playout.h`](../../milan-linux/src/playout.h) `playout_attach`, [`jack_in.h`](../../milan-linux/src/jack_in.h) `jack_in_attach` |
+| Start order | the codec's card registers from udev a few seconds after the AVB stack starts; `milan-mediad` does not wait for it ([Start, retries and recovery](#start-retries-and-recovery)) | [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) `jack_codec`, [`playout.h`](../../milan-linux/src/playout.h) `playout_attach`, [`jack_in.h`](../../milan-linux/src/jack_in.h) `jack_in_attach` |
+
+#### Start, retries and recovery
+
+Start:
+
+- The streams start at once. The jack's playout and microphone run silent until each PCM opens.
+- The jack's playout is not placed, and takes no input's frames, until its sink is attached.
+- The capture's backlog is skipped where it is attached. What came since goes at most 256 frames a slot, unconverted, so the other outputs keep their slot time.
+- The maps a controller set apply once the jack plays; saved maps do too, after a reboot.
+
+Retries:
+
+- Each direction is tried on its own: once a second for 30 s, then up to 10 s apart, never given up. One direction opening says nothing of the other.
+- A capture the converter refuses, or one that loses its device as it is handed over, is tried again the same way, at the start too.
+- Once attached, it logs `the codec's playback attached` (`capture attached`) and the time since its start. A direction still closed after 30 s is logged once, as a warning.
+
+Recovery:
+
+- A capture that loses its device later (the codec unbound) is let go by the talker and logged: `the codec's capture lost its device`. It is then opened again as above.
+- A playback that loses its device is not reopened: it needs a daemon restart, as on 4.0.3 ([#80](https://github.com/kebag-logic/ti-sitara-am65x-bsp/issues/80)).
 
 ### On the board
 

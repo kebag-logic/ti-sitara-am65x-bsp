@@ -10,9 +10,11 @@
 
   On a card made before 4.0.4 (`bootdelay` 2), `S99bootgood` sets it to 0 once a slot is marked good. The SK's board data names that change (`UBOOT_ENV_MIGRATE`).
 
-  Only an exact 2 is changed; any other value stays. A 2 set by hand looks like the old default and becomes 0 too: set 3 to keep a wait.
+  Only an exact 2 is changed; any other value stays. A 2 set by hand looks like the old default and becomes 0 too: set 3 to keep a countdown.
 
-  A failed read is logged, nothing written. A write is done only when it reads back 0, else it is logged unconfirmed. Both are retried at the next good boot.
+  A failed or empty read is logged, nothing written. A write counts only once it reads back 0, else it is logged unconfirmed.
+
+  Both are retried at the next good boot.
 
   U-Boot still reads its console once before it boots. A single key typed before reset is lost: hold a key, or send it repeatedly, on the XDS110 console from reset.
 
@@ -25,13 +27,17 @@
 
   Each direction is retried on its own: each second for 30 s, then up to 10 s apart, never given up. One still closed after 30 s is logged once.
 
+  A capture the converter refuses, or that loses its device as it is attached, is retried the same way, at the start too.
+
   Until its codec is attached, the jack's playout is not placed and refuses its inputs' frames, so the first placement never clears the ring under a write.
 
   The microphone's backlog is skipped when the capture is attached, then at most 256 frames per 125 us slot, so the outputs already streaming keep their timing.
 
   A saved jack map is restored automatically and plays once the streams and the jack's playback are ready after a reboot.
 
-  A codec removed while streaming is not reopened until the daemon restarts, as in 4.0.3. The PocketBeagle 2, which has no jack (no `-j`), runs as before.
+  A capture that loses its device later is let go, logged (`the codec's capture lost its device`) and opened again.
+
+  A playback that loses its device is not reopened until the daemon restarts, as in 4.0.3 (#80). The PocketBeagle 2, which has no jack (no `-j`), runs as before.
 
 ## 4.0.3
 
