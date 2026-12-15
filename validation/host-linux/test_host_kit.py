@@ -26,6 +26,7 @@ Run: python3 validation/host-linux/test_host_kit.py - exit 0 when all cases pass
 
 import configparser
 import fnmatch
+import hashlib
 import ipaddress
 import json
 import re
@@ -371,8 +372,8 @@ def networkd_applies(cfg, device):
 
 
 def managed_devices():
-    """The cases both managers face (Astra, PR #81 R1): our board under its
-    name, under a kernel name, and three links that only look like it."""
+    """The cases both managers face: our board under its name, under a
+    kernel name, and links that only look like it."""
     ours = evaluate(R, usb_device())["env"]
     return [
         ("our board", dict(name="bosphorus", driver="cdc_ncm", mac=SAMPLE_MAC, env=ours), True),
@@ -538,9 +539,10 @@ def _fake_sysfs(tmp):
 
 
 def case_install_root():
-    """install.sh --root: the files and modes, one NetworkManager profile per
-    board found (our board only), per-board names replaced by name, and
-    --uninstall removing ours only."""
+    """install.sh --root: the files and modes; no NetworkManager profile
+    without --enroll (a package has no board), with it one per board found
+    (our board only); per-board names replaced by name; --uninstall removing
+    ours only."""
     script = ["sh", str(KIT / "install.sh"), "--root"]
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / "root"
@@ -551,6 +553,8 @@ def case_install_root():
         subprocess.run([*script, str(root), "--board", "bosphorus-a", "MODEL-0123456789ab",
                         "--board", "bosphorus-b", "MODEL-bbbbbbbbbbbb"], check=True, capture_output=True, env=env)
         profiles = "etc/NetworkManager/system-connections"
+        assert not (root / profiles).exists(), "--root without --enroll enrolled the build computer's boards"
+        subprocess.run([*script, str(root), "--enroll"], check=True, capture_output=True, env=env)
         want = {"etc/udev/rules.d/70-bosphorus-usb.rules": 0o644,
                 "etc/udev/rules.d/69-bosphorus-boards.rules": 0o644,
                 f"{profiles}/bosphorus-usb-{SAMPLE_MAC.replace(':', '')}.nmconnection": 0o600,
@@ -576,9 +580,81 @@ def case_install_root():
         assert left == ["etc/udev/rules.d/70-other.rules"], f"after --uninstall: {left}"
 
 
+def case_uninstall_keeps_other_profiles():
+    """--uninstall removes a profile only when enrolment wrote it (its file
+    name and the uuid enrolment gives that MAC): a hand-made profile with a
+    similar name, or one with a MAC-like name and another uuid, stays."""
+    script = ["sh", str(KIT / "install.sh"), "--root"]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        env = dict(PATH="/usr/bin:/bin", BOSPHORUS_SYSFS=str(_fake_sysfs(tmp)))
+        subprocess.run([*script, str(root), "--enroll"], check=True, capture_output=True, env=env)
+        profiles = root / "etc/NetworkManager/system-connections"
+        hand = "[connection]\nid=lab\nuuid=0b0b0b0b-0000-4000-8000-000000000001\ntype=ethernet\n"
+        kept = ["bosphorus-usb-lab.nmconnection", "bosphorus-usb-0211223344aa.nmconnection",
+                "bosphorus-usb.nmconnection"]
+        for name in kept:
+            (profiles / name).write_text(hand)
+        done = subprocess.run([*script, str(root), "--uninstall"], capture_output=True, text=True, env=env)
+        assert done.returncode == 0, done.stderr
+        left = sorted(p.name for p in profiles.iterdir())
+        assert left == sorted(kept), f"after --uninstall: {left}"
+
+
+def case_install_root_is_live():
+    """A staging directory that is the live root by another path (a symlink
+    to /, "//") is refused, for install, --uninstall and --enroll, before
+    anything is written or reloaded."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path, calls = _stub_bin(tmp)
+        link = Path(tmp) / "stage"
+        link.symlink_to("/")
+        for root in (str(link), "//", str(link) + "/."):
+            for extra in ([], ["--uninstall"], ["--enroll"]):
+                done = subprocess.run(["sh", str(KIT / "install.sh"), "--root", root, *extra],
+                                      capture_output=True, text=True,
+                                      env={"PATH": path, "BOSPHORUS_SYSFS": str(Path(tmp) / "nosys")})
+                assert not calls.exists(), f"--root {root} {extra} went to the live system: {calls.read_text()}"
+                assert done.returncode != 0, f"--root {root} {extra}: exit 0"
+                assert "live system" in done.stderr, f"--root {root} {extra}: {done.stderr!r}"
+
+
+def case_install_option_conflicts():
+    """--enroll writes profiles only: given with --board or --uninstall it is
+    refused, before anything is written, rather than one of them ignored."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        env = dict(PATH="/usr/bin:/bin", BOSPHORUS_SYSFS=str(_fake_sysfs(tmp)))
+        for args in (["--enroll", "--board", "bosphorus-a", "S1"], ["--board", "bosphorus-a", "S1", "--enroll"],
+                     ["--enroll", "--uninstall"], ["--uninstall", "--enroll"]):
+            done = subprocess.run(["sh", str(KIT / "install.sh"), "--root", str(root), *args],
+                                  capture_output=True, text=True, env=env)
+            assert done.returncode != 0 and "separately" in done.stderr, f"{args}: {done.returncode} {done.stderr!r}"
+            assert not any(root.iterdir()), f"{args} wrote {sorted(root.rglob('*'))}"
+
+
+def case_enroll_set_mac():
+    """Enrolment warns when the board's MAC was set on this computer (cloned
+    or random, addr_assign_type not 0): the profile follows that MAC."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        sysfs = _fake_sysfs(tmp)
+        env = dict(PATH="/usr/bin:/bin", BOSPHORUS_SYSFS=str(sysfs))
+        assign = sysfs / "class/net/bosphorus/addr_assign_type"
+        for value, warned in (("0", False), ("3", True)):
+            assign.write_text(value + "\n")
+            done = subprocess.run(["sh", str(KIT / "install.sh"), "--root", str(root), "--enroll"],
+                                  capture_output=True, text=True, env=env)
+            assert done.returncode == 0, done.stderr
+            assert ("set on this computer" in done.stderr) == warned, f"addr_assign_type {value}: {done.stderr!r}"
+
+
 def case_install_empty_root():
     """--root "" is refused, installing and uninstalling: an empty staging
-    directory must never mean the live system (Astra, PR #81 R1)."""
+    directory never means the live system."""
     with tempfile.TemporaryDirectory() as tmp:
         path, calls = _stub_bin(tmp)
         for extra in ([], ["--uninstall"], ["--enroll"]):
@@ -663,6 +739,30 @@ def case_check_script():
         assert done.returncode == 1 and "No Bosphorus board" in done.stdout, done.stdout
 
 
+# sha256 of internal tool and reviewer names that public material never
+# carries; kept as digests so this file does not name them either.
+INTERNAL_NAME_DIGESTS = {
+    "693b286515bd1dd00865e7b60e4e53556537bbe4b1cc90ab608d94eb7c56fdc6",
+    "e12ce8285efc67c6d93d3a122e2589ed95089bcbb775ba5634d94e2b8385db07",
+    "09cf980b5ff304ac11b7f6d2c5c263da2a867425798ef5cc5d2ebcf55c4fcd23",
+    "8cfde6efdfc4ed5ab1f6acbbd1ba49bf31932f84d0a4c090eb41c7d151e8b180",
+}
+
+
+def case_public_wording():
+    """The kit, its guide and this test cite no internal reviewer or tool
+    name and no review-round citation: a public reader cannot follow
+    them."""
+    files = sorted(KIT.iterdir()) + [KIT.parents[1] / "docs/linux-hosts.md", Path(__file__)]
+    for path in files:
+        text = path.read_text()
+        for word in set(re.findall(r"[A-Za-z]+", text)):
+            digest = hashlib.sha256(word.lower().encode()).hexdigest()
+            assert digest not in INTERNAL_NAME_DIGESTS, f"{path.name}: an internal name ({digest[:8]})"
+        cite = re.search(r"PR #\d+ R\d", text)
+        assert not cite, f"{path.name}: a review-round citation {cite.group(0)!r}"
+
+
 CASES = [
     ("kebag-gadget-add", case_kebag_add),
     ("kebag-gadget-change", case_kebag_change),
@@ -683,7 +783,12 @@ CASES = [
     ("nmcli-keyfile-verify", case_nmcli_keyfile),
     ("udevadm-test-real-devices", case_udevadm_test_real_devices),
     ("install-root", case_install_root),
+    ("public-wording", case_public_wording),
     ("install-empty-root", case_install_empty_root),
+    ("install-root-is-live", case_install_root_is_live),
+    ("uninstall-keeps-other-profiles", case_uninstall_keeps_other_profiles),
+    ("install-option-conflicts", case_install_option_conflicts),
+    ("enroll-set-mac", case_enroll_set_mac),
     ("board-names-by-field", case_board_fields),
     ("check-script", case_check_script),
 ]

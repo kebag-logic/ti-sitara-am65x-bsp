@@ -4,10 +4,11 @@
 #
 # Usage:
 #   sudo host/linux/install.sh                        install or update; enrol the boards plugged in
-#   sudo host/linux/install.sh --enroll               enrol the boards plugged in now (NetworkManager)
+#   sudo host/linux/install.sh --enroll               only enrol the boards plugged in now (NetworkManager)
 #   sudo host/linux/install.sh --board NAME SERIAL    also name one board NAME
 #   sudo host/linux/install.sh --uninstall            remove what this installs
-#   host/linux/install.sh --root DIR [...]            write under DIR, reload nothing
+#   host/linux/install.sh --root DIR [...]            write under DIR, reload nothing; no profile
+#                                                     unless --enroll (a package has no board)
 #   host/linux/install.sh --print-board-rule NAME SERIAL
 #
 # What it installs (see docs/linux-hosts.md):
@@ -17,7 +18,7 @@
 #     /etc/NetworkManager/system-connections/bosphorus-usb-<MAC>.nmconnection
 #   otherwise, with systemd-networkd:
 #     /etc/systemd/network/70-bosphorus-usb.network     for every device with BOSPHORUS_USB=1
-#   With --root: the networkd file, and a profile for each board plugged in.
+#   With --root: the networkd file; with --root DIR --enroll, only the profiles.
 #
 # A board is one USB device with vendor 1d6b, product 0104 and manufacturer
 # Kebag-Logic (host/linux/check.sh --list). Profiles are bound to that board,
@@ -27,6 +28,8 @@
 #
 # It never touches another adapter's settings, and changes no running
 # interface: a new name applies the next time the board's USB comes up.
+# --uninstall removes only the files it wrote: a profile only when its file
+# name and uuid are the ones enrolment gives that MAC.
 set -eu
 
 KIT=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
@@ -75,6 +78,31 @@ board_rule() { # NAME SERIAL
     printf '%s, ATTRS{serial}=="%s", NAME="%s"\n' "$MATCH" "$2" "$1"
 }
 
+# The profile's uuid for a MAC: a name-based UUID (version 3 layout), so the
+# same board always gets the same profile, and uninstall knows its own.
+profile_uuid() {
+    printf 'bosphorus-usb %s' "$1" | md5sum |
+        sed 's/^\(.\{8\}\)\(.\{4\}\).\(.\{3\}\).\(.\{3\}\)\(.\{12\}\).*/\1-\2-3\3-8\4-\5/'
+}
+
+# Whether FILE is a profile enrolment wrote: bosphorus-usb-<12 hex digits>
+# and the uuid enrolment gives that MAC. The kit's first, single profile carried a
+# fixed uuid. A hand-made profile with a similar name is never ours.
+our_profile() {
+    base=${1##*/}
+    if [ "$base" = bosphorus-usb.nmconnection ]; then
+        grep -qx 'uuid=6f1d5a3e-2b7c-4e0a-9c1d-b0b05e0a4b04' "$1"
+        return
+    fi
+    hex=${base#bosphorus-usb-}
+    hex=${hex%.nmconnection}
+    case "$base" in bosphorus-usb-*.nmconnection) ;; *) return 1 ;; esac
+    [ "${#hex}" -eq 12 ] || return 1
+    case "$hex" in *[!0-9a-f]*) return 1 ;; esac
+    mac=$(printf '%s' "$hex" | sed 's/../&:/g; s/:$//')
+    grep -qx "uuid=$(profile_uuid "$mac")" "$1"
+}
+
 # "SERIAL NAME" of each rule in a per-board rules file.
 board_fields() {
     sed -n 's/.*ATTRS{serial}=="\([^"]*\)", NAME="\([^"]*\)"$/\1 \2/p' "$1"
@@ -90,6 +118,7 @@ while [ $# -gt 0 ]; do
         shift 2 ;;
     --board)
         [ $# -ge 3 ] || fail "--board needs NAME and SERIAL"
+        [ "$ENROLL_ONLY" = 0 ] || fail "--board and --enroll: run them separately"
         board_rule "$2" "$3" > /dev/null
         # One name per serial and one serial per name, in this call.
         printf '%s' "$BOARDS" | while read -r name serial; do
@@ -100,6 +129,7 @@ while [ $# -gt 0 ]; do
 "
         shift 3 ;;
     --enroll)
+        [ -z "$BOARDS" ] || fail "--board and --enroll: run them separately"
         ENROLL_ONLY=1
         shift ;;
     --uninstall)
@@ -121,9 +151,13 @@ if [ "$STAGED" = 0 ]; then
     DEST=
 else
     [ -d "$ROOT" ] || fail "--root $ROOT: no such directory"
-    DEST=$(CDPATH='' cd -- "$ROOT" && pwd)
-    [ "$DEST" != / ] || fail "--root /: that is the live system; run without --root"
+    # The physical directory: a symlink to /, or //, is the live system too.
+    DEST=$(CDPATH='' cd -P -- "$ROOT" && pwd -P)
+    if [ "$DEST" = / ] || [ "$DEST" -ef / ]; then
+        fail "--root $ROOT: that is the live system; run without --root"
+    fi
 fi
+[ "$UNINSTALL" = 0 ] || [ "$ENROLL_ONLY" = 0 ] || fail "--uninstall and --enroll: run them separately"
 
 running() { # a service manager unit name
     [ "$STAGED" = 0 ] && command -v systemctl > /dev/null 2>&1 &&
@@ -149,10 +183,12 @@ enroll() {
         *) fail "board on $ifname: unexpected MAC \"$mac\"" ;;
         esac
         hex=$(printf '%s' "$mac" | tr -d :)
-        # A name-based UUID (version 3 layout) from the MAC: the same board
-        # always gets the same profile.
-        uuid=$(printf 'bosphorus-usb %s' "$mac" | md5sum |
-            sed 's/^\(.\{8\}\)\(.\{4\}\).\(.\{3\}\).\(.\{3\}\)\(.\{12\}\).*/\1-\2-3\3-8\4-\5/')
+        uuid=$(profile_uuid "$mac")
+        # 0: the MAC the board gave. Another value: set on this computer
+        # (cloned, random); the profile follows that MAC, not the board's.
+        assign=$(cat "${BOSPHORUS_SYSFS:-/sys}/class/net/$ifname/addr_assign_type" 2>/dev/null || echo 0)
+        [ "$assign" = 0 ] ||
+            echo "install.sh: warning: $ifname's MAC $mac was set on this computer (addr_assign_type $assign), not given by the board; the profile follows it" >&2
         tmp=$(mktemp)
         sed "/^#/!{s/@MACHEX@/$hex/g; s/@MAC@/$mac/g; s/@UUID@/$uuid/g;}" \
             "$KIT/bosphorus-usb.nmconnection.in" > "$tmp"
@@ -163,10 +199,16 @@ enroll() {
 }
 
 if [ "$UNINSTALL" = 1 ]; then
-    for f in "$RULES" "$BOARD_RULES" "$NETWORKD" "$PROFILES/bosphorus-usb.nmconnection" \
-        "$DEST/$PROFILES"/bosphorus-usb-*.nmconnection; do
-        f=${f#"$DEST/"}
+    for f in "$RULES" "$BOARD_RULES" "$NETWORKD"; do
         [ ! -e "$DEST/$f" ] || { rm -f "$DEST/$f" && echo "removed /$f"; }
+    done
+    for f in "$DEST/$PROFILES"/bosphorus-usb*.nmconnection; do
+        [ -e "$f" ] || continue
+        if our_profile "$f"; then
+            rm -f "$f" && echo "removed /${f#"$DEST/"}"
+        else
+            echo "install.sh: kept /${f#"$DEST/"}: not a profile this kit wrote" >&2
+        fi
     done
     reload "udev reload" udevadm control --reload
     if running NetworkManager; then reload "NetworkManager reload" nmcli connection reload; fi
@@ -220,7 +262,9 @@ reload "udev reload" udevadm control --reload
 # One manager owns the board's interface: NetworkManager when it runs,
 # otherwise systemd-networkd. With --root, both files, for a package.
 installed=0
-if [ "$STAGED" = 1 ] || running NetworkManager; then
+if [ "$STAGED" = 1 ]; then
+    echo "staged: no NetworkManager profile (a package has no board); install.sh --root DIR --enroll adds them"
+elif running NetworkManager; then
     enroll
     reload "NetworkManager reload" nmcli connection reload
     installed=1
