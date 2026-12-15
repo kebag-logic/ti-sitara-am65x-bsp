@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-VERSION reads 4.0.4-rc7 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
+VERSION reads 4.0.4-rc10 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
 
 - Both boards run their CPU at a fixed 1.4 GHz, all the time: no power steering ([CPU frequency](docs/integrator/cpu-frequency.md)).
 
@@ -18,13 +18,19 @@ VERSION reads 4.0.4-rc7 for board tests: not a release, no tag. Hosts see USB de
 
   The thermal sensor is built in. Both zones' 95 C passive trip, bound to the CPU cooler, stays as the last resort.
 
-  The build refuses a tree without that trip or without the lower operating points.
+  The build refuses a tree without that trip, without the lower operating points, or with cooling limits that forbid cooling.
+
+  The boot loader sets the critical trip by the chip's temperature grade: 95, 105 or 125 C. The check accepts those three, the same in both zones.
+
+  One PocketBeagle 2 held 1.4 GHz for 1 h under full load, no throttle, at 87 C: 8 C below the passive trip, above the 85 C WARN.
 
   `cpu-lock.sh check` and `validation/pb2-tsn/board-cpu-check.sh` fail on any frequency change or throttle since boot. A soak samples temperature and throttle with `cpu-lock.sh watch --count N`.
 
   A watch cut short or with a missing sample fails. A boot verdict that cannot be written fails in the kernel log.
 
 - `usb-ramp.py --capture-channels 34` records the gadget's default 34 capture channels and checks the 32 played.
+
+  Exit 0 now needs the whole ramp checked: no more than `--max-short` (10 ms) missing, was 1 s.
 
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 

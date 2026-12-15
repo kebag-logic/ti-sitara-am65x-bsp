@@ -8,7 +8,15 @@ No power steering: the same performance all the time.
 
 From 4.0.4, both boards run their four Cortex-A53 cores at one fixed 1.4 GHz.
 
-The speed holds from the first boot step to power-off.
+The fixed speed starts at the boot pin, the first rcS step, and holds to power-off.
+
+Before it, the boot loader and the kernel run at the boot clock, 1.25 GHz on the PocketBeagle 2.
+
+cpufreq then switches once to 1.4 GHz, before user space starts.
+
+So `stats/total_trans` already reads 1 at the pin: that switch, not a throttle.
+
+The pin keeps that count, and any change after it is a FAIL.
 
 This is a requirement, with two exceptions only.
 
@@ -100,7 +108,7 @@ It also refuses VDD_CORE not fixed at 0.85 V.
 
 It also refuses a tree without the lower operating points.
 
-It also refuses a thermal zone without its 95 C passive trip mapped to all four cores.
+It also refuses a thermal zone without its 95 C passive trip mapped to all four cores, with room to cool.
 
 ### Boot
 
@@ -153,9 +161,31 @@ The AM625 has two thermal trips.
 | Trip | Temperature | Action |
 |---|---|---|
 | passive | 95 C | The kernel's step_wise governor lowers the CPU clock to cool the chip |
-| critical | 105 C | The board shuts down |
+| critical | 95, 105 or 125 C, by temperature grade | The board shuts down |
 
 The lower operating points stay in the table only for this protection.
+
+The device tree sets the critical trip at 105 C.
+
+The boot loader then rewrites it from the chip's temperature grade, read from the eFuse.
+
+That is U-Boot's AM625 fixup, `ft_system_setup` in `arch/arm/mach-k3/am62x/am625_fdt.c`.
+
+| Temperature grade | Critical trip |
+|---|---|
+| commercial | 95 C |
+| industrial | 105 C |
+| automotive | 125 C |
+
+The tested PocketBeagle 2 reads 125 C, an automotive grade part.
+
+Linux cannot read the grade, so the check accepts any of the three, the same in both zones.
+
+Any other value is a FAIL.
+
+On a commercial part the critical trip equals the passive one, and the check prints a WARN.
+
+The 95 C passive trip is the one that matters for the lock: it is the same on every grade.
 
 ## Reading a throttle FAIL
 
@@ -187,9 +217,43 @@ That is 10 C or less of margin.
 
 A soak logs the maximum temperature.
 
-Keep the worst-case maximum below 85 C.
+The target: a worst-case maximum below 85 C, at the highest ambient temperature the installation sees.
 
-Do this at the highest ambient temperature the installation sees.
+A frequency PASS with a WARN means the clock held, but the margin is under 10 C.
+
+That is not proof of enough cooling.
+
+### Measured on a PocketBeagle 2
+
+One PocketBeagle 2 ran at 1.4 GHz for 1 h, with no heatsink, at bench ambient.
+
+The load kept all four cores about 100 % busy.
+
+The ambient temperature was not recorded.
+
+| Item | Result |
+|---|---|
+| Frequency | 1.4 GHz in every sample, no transition during the hour |
+| Throttle | none |
+| Maximum temperature | 87.0 C |
+| Margin to the 95 C passive trip | 8.0 C |
+| Against the 85 C WARN | above it |
+
+That run used the 1.4 GHz device tree on a development image.
+
+It did not run `cpu-lock.sh`, so it does not test the pin or the cooling counters.
+
+There is no loaded baseline at 1.25 GHz with the same load.
+
+So the temperature cost of the 1.4 GHz step is not measured yet.
+
+On a PocketBeagle 2 under a sustained high CPU load, about 8 C is left for enclosure and ambient.
+
+A warmer installation needs a heatsink or airflow, or the chip will throttle, and a throttle is a FAIL.
+
+Whether the board needs cooling is the owner's decision.
+
+Record the bench ambient in every soak report.
 
 ## Board check
 
@@ -237,7 +301,8 @@ The check verifies all of this:
 - no cpufreq transition, no time below 1.4 GHz since the boot pin
 - no idle state beyond WFI
 - the CPU cooling device is present, at state 0, and never moved since boot
-- both thermal zones are enabled with step_wise, a 95 C passive and a 105 C critical trip
+- both thermal zones are enabled with step_wise and a 95 C passive trip
+- one critical trip per zone, at a temperature grade's value, the same in both zones
 - the CPU cooling device is bound to each zone's passive trip
 - each enabled data-path device is bound, held on and active
 
@@ -265,9 +330,11 @@ On the PocketBeagle 2 only the clock rises, from 1.25 to 1.4 GHz.
 
 VDD_CORE stays at 0.85 V, so the cores' dynamic power rises about 12 %.
 
+That figure is an estimate, at equal activity, from the clock ratio alone.
+
 The PocketBeagle 2 has no heatsink.
 
-So compare its temperature with a 4.0.3 baseline at the same ambient.
+So compare its temperature with a 4.0.3 baseline at the same load and ambient.
 
 ## References
 

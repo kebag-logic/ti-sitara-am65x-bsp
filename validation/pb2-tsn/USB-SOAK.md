@@ -39,7 +39,9 @@ Each defect is kept with its wall-clock time, to lay against the events of the s
 
 The host's own xruns are counted apart: they are the host's, not the board's.
 
-Exit 0 means the ramp came back bit-exact for the whole run with no host xrun.
+Exit 0 means the ramp came back bit-exact with no host xrun, and the whole ramp was checked.
+
+"Whole" allows `--max-short` seconds missing, 10 ms by default; the summary's `short_frames` gives the shortfall.
 
 The exit code knows nothing of injection windows: a defect anywhere in the run makes it 1.
 
@@ -107,11 +109,11 @@ Outside those windows, a pass is:
 
   On the board, start the watch before the ramp: `cpu-lock.sh watch --interval 10 --count 375 > cpu-soak.txt`.
 
-  That is 62.5 min, so it ends after a one-hour ramp; size `--count` to the run.
+  375 samples are 374 intervals of 10 s plus the sampling time: a little over 62 min. Size `--count` to the run.
 
   It logs each CPU's frequency, each thermal zone's temperature and each cooling device's state every 10 s.
 
-  Its `SUMMARY` line gives the start and end times: they must cover the ramp's start and end.
+  Its `SUMMARY` line gives the actual start and end times: they, not the count, must cover the ramp's start and end.
 
   It ends with the maximum temperature and the board check: `RESULT: PASS` is required.
 

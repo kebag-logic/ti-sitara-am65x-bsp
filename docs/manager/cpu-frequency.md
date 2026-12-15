@@ -2,11 +2,17 @@
 
 Since 4.0.4, both boards (PocketBeagle 2 and SK-AM62B-P1) hold their four cores at 1.4 GHz.
 
-The speed never changes, from the first boot step to power-off.
+The fixed speed starts early in the boot, when the board's own check sets it, and holds to power-off.
 
-A speed change would shift the timings the audio and clock services depend on.
+Before that, during the first seconds of the boot, the cores start slower and switch up once.
 
-So the board never changes speed.
+That switch is expected.
+
+A speed change after it would shift the timings the audio and clock services depend on.
+
+So any later slowdown is a FAIL.
+
+The recovery boot entry is the one exception: it runs slower.
 
 ## What PASS looks like
 
@@ -20,9 +26,25 @@ The bench check also covers the boot's verdicts and the booted device tree.
 
 PASS means every core runs at 1.4 GHz.
 
-It means no core ever slowed down since boot.
+It means no core slowed down since the board's check set the speed.
 
 It means the heat protection is present and idle.
+
+A PASS can come with a WARN line: the chip was at 85 C or more.
+
+PASS with WARN means the speed held, but the cooling margin is small.
+
+It does not prove the cooling is enough for a warmer room.
+
+Example of a PASS with WARN:
+
+```text
+TEMP thermal_zone1 (main1-thermal): 87.0 C, passive trip 95.0 C, margin 8.0 C
+WARN thermal_zone1 (main1-thermal): 87.0 C, within 10 C of the passive trip
+RESULT: PASS
+```
+
+Report every WARN to the Integrator with the room temperature.
 
 ## What a throttle FAIL means
 
@@ -45,6 +67,14 @@ A WARN appears at 85 C or more.
 During a soak, keep the worst maximum below 85 C.
 
 Do this at the warmest temperature the installation sees.
+
+This is a target, not something the board meets by default.
+
+A PocketBeagle 2 without a heatsink reached 87 C at bench room temperature, under a full CPU load for one hour.
+
+That left 8 C before the board slows itself down.
+
+The owner decides whether the board needs extra cooling.
 
 ## Words used
 
