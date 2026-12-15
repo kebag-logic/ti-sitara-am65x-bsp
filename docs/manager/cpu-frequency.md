@@ -30,7 +30,7 @@ It means no core slowed down since the board's check set the speed.
 
 It means the heat protection is present and idle.
 
-A PASS can come with a WARN line: the chip was at 85 C or more.
+A PASS can come with a WARN line; a temperature WARN means the chip was at 85 C or more.
 
 PASS with WARN means the speed held, but the cooling margin is small.
 
