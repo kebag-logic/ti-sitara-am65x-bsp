@@ -84,7 +84,7 @@ build() {
 	$C -d AUTOBOOT_ENCRYPTION -d AUTOBOOT_SHA256_FALLBACK -d AUTOBOOT_NEVER_TIMEOUT -d AUTOBOOT_STOP_STR_ENABLE
 	if [ "$1" = pb2 ]; then
 		D=$UB/configs/$(sh "$BSP/tools/board-conf.sh" pb2 UBOOT_A53_CONFIG)
-		[ -f "$D" ] || D=$UB/configs/am6232_pocketbeagle2_a53_defconfig
+		[ -f "$D" ] || { echo "no $D" >&2; return 1; }
 		grep -qx CONFIG_AUTOBOOT_KEYED=y "$D" || { echo "no AUTOBOOT_KEYED in $D" >&2; return 1; }
 		$C -e AUTOBOOT_KEYED \
 			--set-str AUTOBOOT_PROMPT "$(sed -n 's/^CONFIG_AUTOBOOT_PROMPT="\(.*\)"$/\1/p' "$D" | sed 's/\\/\\\\/g')" \
