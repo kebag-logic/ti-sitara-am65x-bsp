@@ -390,6 +390,26 @@ static long src_read(struct audio_src *src, int32_t *buf, unsigned frames)
 	return (long)n;
 }
 
+long audio_asrc_src_skip(struct audio_src *src, unsigned most)
+{
+	struct asrc_src *s = (struct asrc_src *)src;
+	s->head = s->count = 0;
+	converter_reset(&s->cv);
+	long avail = s->raw->avail(s->raw);
+	unsigned left = avail <= 0 ? 0 : (unsigned long)avail < most ? (unsigned)avail : most;
+	while (left > 0) {
+		long got = s->raw->read(s->raw, s->in, left < IN_CHUNK ? left : IN_CHUNK);
+		if (got <= 0) {
+			break;
+		}
+		left -= (unsigned)got;
+	}
+	avail = s->raw->avail(s->raw);
+	// a loss while skipping is no loss: what it lost was to go
+	s->raw_overruns = s->raw->overruns;
+	return avail < 0 ? 0 : avail;
+}
+
 static int src_set_pitch(struct audio_src *src, long pitch)
 {
 	struct asrc_src *s = (struct asrc_src *)src;

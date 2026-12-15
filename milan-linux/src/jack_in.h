@@ -25,8 +25,11 @@
 // The codec may register after the talker has started (its driver probes from
 // udev, after the AVB stack): jack_in_detached makes the tap with no capture
 // yet, silent, so the talker starts at once and its clusters are numbered as
-// with the codec; jack_in_attach hands the capture over later. The talker
-// thread takes it up at its next slot through one atomic pointer: no lock.
+// with the codec; jack_in_attach hands the capture over later, having skipped
+// what the codec captured until then. The talker thread takes it up at its
+// next slot through one atomic pointer, no lock, and skips what came since at
+// most JACK_IN_SKIP_FRAMES a slot, unconverted, silent, before it primes: the
+// other outputs' slots keep their time.
 
 #ifndef MILAN_JACK_IN_H
 #define MILAN_JACK_IN_H
@@ -41,6 +44,7 @@
 #include "talker.h"
 
 #define JACK_IN_RANGE_PPM 1000          // how far off the media clock the codec's crystal may run
+#define JACK_IN_SKIP_FRAMES 256u        // the codec's frames a slot drops at most, skipping a backlog
 
 struct jack_in_counts {
 	bool running, locked;
@@ -58,6 +62,7 @@ struct jack_in {
 	struct audio_src *src;          // the codec's capture behind the converter; the talker thread's,
 					// NULL until it takes up `attach`
 	_Atomic(struct audio_src *) attach; // jack_in_attach's capture, set once
+	bool skipping;                  // the talker thread's: a capture taken up, its backlog not yet skipped
 	unsigned target, max;           // frames
 	struct servo servo;
 	double level_sum;
@@ -80,8 +85,9 @@ void jack_in_close(struct jack_in *j);
 struct jack_in *jack_in_detached(unsigned target, unsigned max);
 
 // Hand `raw` (as jack_in_open's) to a tap from jack_in_detached, from any one
-// thread but the talker's: 0, or -1 with raw closed if the tap already has a
-// capture or `max` frames do not fit raw's converter.
+// thread but the talker's: what raw holds is skipped first, here. 0, or -1
+// with raw closed if the tap already has a capture or `max` frames do not fit
+// raw's converter (or without memory).
 int jack_in_attach(struct jack_in *j, struct audio_src *raw);
 
 // Whether the tap has a capture (jack_in_attach, or jack_in_open's).

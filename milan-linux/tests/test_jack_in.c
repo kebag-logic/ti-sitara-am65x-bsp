@@ -23,7 +23,15 @@
 //     prime counted, while it has none; the capture handed over
 //     (jack_in_attach) is taken up at the next slot, what the codec captured
 //     before it goes, the tap primes and the ramp follows, every step right
-//     once locked; a second capture is refused.
+//     once locked; a second capture is refused;
+//   - the handover skips the codec's backlog in the caller's thread (the
+//     housekeeping loop), not in a slot: the codec read to its position at
+//     jack_in_attach, and no slot reads more than JACK_IN_SKIP_FRAMES of its
+//     frames, as the outputs bound before the codec share each slot;
+//   - a backlog that came after the handover, before the talker took it up
+//     (that thread held off between the two), is skipped in silence at most
+//     JACK_IN_SKIP_FRAMES a slot, none converted; then the tap primes and
+//     the ramp follows, every step right once locked.
 //
 // Built and run by make check. Exit 0 = pass, 1 = fail.
 
@@ -42,6 +50,9 @@
 #define STEP 32                         // the codec's left channel: 32 a frame
 #define TARGET 96u                      // 2 ms queued for the talker
 #define MAX (2u * TARGET)
+#ifndef JACK_IN_SKIP_FRAMES
+#define JACK_IN_SKIP_FRAMES 256u        // the bound this test holds the tap to
+#endif
 
 static int failures;
 
@@ -128,6 +139,7 @@ struct run {
 	uint64_t steps, bad;            // steps checked, and outside the bound
 	double lo, hi;                  // the bound of a good step
 	uint64_t silent;                // slots of silence
+	uint64_t most;                  // the codec's frames read in one slot, at most
 };
 
 static void slots(struct jack_in *j, struct run *r, unsigned n)
@@ -135,7 +147,9 @@ static void slots(struct jack_in *j, struct run *r, unsigned n)
 	int32_t buf[FPP];
 	for (unsigned s = 0; s < n; ++s, r->f += FPP) {
 		codec_slot();
+		uint64_t before = codec.taken;
 		j->tap.read(&j->tap, r->f, buf, FPP);
+		r->most = codec.taken - before > r->most ? codec.taken - before : r->most;
 		bool silent = true;
 		for (unsigned k = 0; k < FPP; ++k) {
 			silent = silent && buf[k] == 0;
@@ -263,6 +277,10 @@ static void late(double ppm)
 		codec_slot();
 	}
 	int rc = jack_in_attach(j, raw);
+	uint64_t left = codec.made - codec.taken;
+	snprintf(d, sizeof d, "%llu of the codec's %llu frames left after jack_in_attach", (unsigned long long)left,
+		 (unsigned long long)codec.made);
+	check("the backlog skipped by the attaching thread, not in a slot", rc == 0 && left == 0, d);
 	static struct codec other;
 	other.src = (struct audio_src){codec_avail, codec_read, codec_pitch, codec_close, 2, 1000000, 1000000, 0, 4096};
 	int again = jack_in_attach(j, &other.src);
@@ -278,6 +296,9 @@ static void late(double ppm)
 		 (unsigned long long)codec.taken, (unsigned long long)codec.made);
 	check("taken up at the next slot: the stale capture gone, primes", r.silent == 15 && !n.running && n.primes == 1 &&
 	      n.overruns == 0, d);
+	snprintf(d, sizeof d, "at most %llu of the codec's frames read in a slot (bound %u)", (unsigned long long)r.most,
+		 JACK_IN_SKIP_FRAMES);
+	check("the take-up slot bounded", r.most <= JACK_IN_SKIP_FRAMES, d);
 	slots(j, &r, 20u * SLOTS_PER_S);
 	r.steps = r.bad = 0;
 	slots(j, &r, 5u * SLOTS_PER_S);
@@ -285,6 +306,44 @@ static void late(double ppm)
 	snprintf(d, sizeof d, "%+.0f ppm: locked %d pitch %ld, %llu of %llu steps outside %.2f +/- 2", ppm, n.locked, n.pitch,
 		 (unsigned long long)r.bad, (unsigned long long)r.steps, step);
 	check("then the ramp, locked on the crystal, every step right", n.locked && fabs((double)n.pitch - (1e6 - ppm)) <= 10.0 &&
+	      r.bad == 0 && r.steps > 0 && n.running, d);
+	jack_in_close(j);
+}
+
+// The codec's frames pile up between the handover and the talker's take-up
+// (the attaching thread held off between them): they go a bounded share a
+// slot, in silence, before the tap primes
+static void held(double ppm)
+{
+	char d[200];
+	struct jack_in *j = jack_in_detached(TARGET, MAX);
+	struct run r = {0};
+	slots(j, &r, 100u);
+	struct audio_src *raw = codec_open(ppm);
+	int rc = jack_in_attach(j, raw);
+	for (unsigned s = 0; s < SLOTS_PER_S; ++s) {
+		codec_slot();
+	}
+	double step = STEP * (1.0 + ppm * 1e-6);
+	r = (struct run){.f = r.f, .lo = step - 2.0, .hi = step + 2.0};
+	uint64_t backlog = codec.made - codec.taken;
+	slots(j, &r, SLOTS_PER_S / 4u);
+	struct jack_in_counts n;
+	jack_in_report(j, &n);
+	snprintf(d, sizeof d, "attach %d, %llu frames waiting at the take-up; at most %llu read in a slot (bound %u), "
+		 "%llu silent slots of %u, running %d, overruns %llu", rc, (unsigned long long)backlog,
+		 (unsigned long long)r.most, JACK_IN_SKIP_FRAMES, (unsigned long long)r.silent, SLOTS_PER_S / 4u, n.running,
+		 (unsigned long long)n.overruns);
+	check("a backlog after the handover: skipped a bounded share a slot, then primes",
+	      rc == 0 && backlog >= SLOTS_PER_S * FPP * 99u / 100u && r.most <= JACK_IN_SKIP_FRAMES &&
+	      r.silent >= backlog / JACK_IN_SKIP_FRAMES && r.silent < SLOTS_PER_S / 4u && n.running && n.overruns == 0, d);
+	slots(j, &r, 20u * SLOTS_PER_S);
+	r.steps = r.bad = 0;
+	slots(j, &r, 5u * SLOTS_PER_S);
+	jack_in_report(j, &n);
+	snprintf(d, sizeof d, "%+.0f ppm: locked %d pitch %ld, %llu of %llu steps outside %.2f +/- 2", ppm, n.locked, n.pitch,
+		 (unsigned long long)r.bad, (unsigned long long)r.steps, step);
+	check("then the ramp, every step right once locked", n.locked && fabs((double)n.pitch - (1e6 - ppm)) <= 10.0 &&
 	      r.bad == 0 && r.steps > 0 && n.running, d);
 	jack_in_close(j);
 }
@@ -297,6 +356,8 @@ int main(void)
 	drift(-150.0);
 	late(150.0);
 	late(-150.0);
+	held(150.0);
+	held(-150.0);
 	printf("test_jack_in: %s\n", failures ? "FAIL" : "all passed");
 	return failures ? 1 : 0;
 }

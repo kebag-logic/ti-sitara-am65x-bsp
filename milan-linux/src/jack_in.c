@@ -82,12 +82,21 @@ static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fr
 	struct jack_in *j = (struct jack_in *)t;
 	memset(buf, 0, sizeof(int32_t) * frames);
 	if (j->src == NULL) {
-		// no codec yet: silence; a capture handed over since is taken up
-		// here, at the start of a slot, as the talker's restart takes one
+		// No codec yet: silence. A capture handed over (jack_in_attach,
+		// which skipped what it held then) is taken up here, at the start
+		// of a slot; what the codec captured since is skipped below
 		j->src = atomic_load_explicit(&j->attach, memory_order_acquire);
-		if (j->src != NULL) {
-			jack_restart(t);
+		if (j->src == NULL) {
+			return;
 		}
+		j->skipping = true;
+		start_over(j);
+	}
+	if (j->skipping) {
+		// silence while a backlog goes: at most JACK_IN_SKIP_FRAMES of the
+		// codec's frames a slot, dropped unconverted, so that the other
+		// outputs' slots keep their time; then it primes as after a restart
+		j->skipping = audio_asrc_src_skip(j->src, JACK_IN_SKIP_FRAMES) > (long)frames;
 		return;
 	}
 	long level = j->src->avail(j->src);
@@ -117,10 +126,18 @@ static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fr
 	steer(j, level);
 }
 
-// The talker starts its slots: what the codec captured while it did not run
-// goes, all of it (the converter's queue refills from the codec's buffer as it
-// drains), and none of it counts as an overrun.
-#define RESTART_DRAINS 64u              // queues of up to 2048 frames: seconds of backlog
+// The talker starts its slots (before the first, no output sends yet): what
+// the codec captured while it did not run goes, all of it, unconverted, and
+// none of it counts as an overrun.
+#define SKIP_ROUNDS 64u                 // of 4096 frames: seconds of backlog
+
+// Skip src's backlog to the codec's current position, from a thread that sends
+// no slot: the talker's restart, or jack_in_attach before the handover
+static void skip_all(struct audio_src *src)
+{
+	for (unsigned k = 0; k < SKIP_ROUNDS && audio_asrc_src_skip(src, 4096u) > 0; ++k) {
+	}
+}
 
 static void jack_restart(struct talker_tap *t)
 {
@@ -128,13 +145,8 @@ static void jack_restart(struct talker_tap *t)
 	if (j->src == NULL) {
 		return;
 	}
-	for (unsigned k = 0; k < RESTART_DRAINS; ++k) {
-		long level = j->src->avail(j->src);
-		if (level == 0) {
-			break;
-		}
-		drop(j, level);
-	}
+	skip_all(j->src);
+	j->skipping = false;
 	start_over(j);
 }
 
@@ -172,6 +184,9 @@ int jack_in_attach(struct jack_in *j, struct audio_src *raw)
 	if (src == NULL) {
 		return -1;
 	}
+	// what the codec captured since its PCM opened goes here, not in the
+	// talker's slots: the tap takes up the capture at the codec's position
+	skip_all(src);
 	if (!atomic_compare_exchange_strong_explicit(&j->attach, &none, src, memory_order_release,
 						     memory_order_relaxed)) {
 		src->close(src);
