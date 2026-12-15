@@ -124,6 +124,8 @@ The SK boots exactly as the PocketBeagle 2 does: [boot path and A/B slots](image
 | Loaders | pinned [`pb2-loaders.sha256`](../../res/sdcard/pb2-loaders.sha256) | pinned [`sk-loaders.sha256`](../../res/sdcard/sk-loaders.sha256), `./build.sh SK` |
 | U-Boot environment | redundant, mmc 1 at 0x80000 and 0xC0000 | the same ([`pb2-ab-env.sh`](../../res/uboot/pb2-ab-env.sh) `sk`) |
 | Factory environment | [`factory-env.txt`](../../res/sdcard/factory-env.txt) | [`sk-factory-env.txt`](../../res/sdcard/sk-factory-env.txt) |
+| Autoboot | `bootdelay=0`: no wait | the same. Cards made before 4.0.4 have `bootdelay=2`; `S99bootgood` sets it to 0 once a slot is marked good (`UBOOT_ENV_MIGRATE`, SK board data) |
+| Into the U-Boot prompt | a SPACE waiting on the console at reset (`AUTOBOOT_KEYED`) | any key waiting on the XDS110 console at reset: hold one, or send it repeatedly, while the board resets |
 | `bootmeths` | `script extlinux efi pxe` | the same |
 | `boot.scr` | FIT, [`pb2-mkscr.sh`](../../res/ab/pb2-mkscr.sh) | the same wrapper |
 | Bootchooser | `BOOT_ORDER="A B"`, three attempts each | the same |
@@ -141,6 +143,15 @@ The crash of a second `bootflow scan` that the owner saw came from mainline v202
 
 To boot another of the slot's trees: `fw_setenv sk_dtb k3-am625-sk-tdm8.dtb`.
 
+With `bootdelay=0` U-Boot boots at once, but first reads its console once. A key waiting there stops it at the prompt: the recovery path.
+
+The bootchooser and the watchdog start after that, in `boot.scr`, so they are the same either way.
+
+Tests:
+
+- [`test-autoboot-sandbox.sh`](../../res/uboot/test-autoboot-sandbox.sh) runs both boards' autoboot on U-Boot's sandbox, built from the pinned tree with each factory environment: no wait without a key, the prompt with one.
+- [`test-factory-env.py`](../../res/sdcard/test-factory-env.py) checks the environments the card builder writes.
+
 ## The jack output
 
 The SK adds one thing the PocketBeagle 2 cannot have: its 3.5 mm jack, the headphones a Milan output and the microphone a Milan input.
@@ -155,7 +166,7 @@ The PocketBeagle 2's model and AEM are unchanged by the jack. Both models carry 
 | Entity model | STREAM_PORT_INPUT 3 has 10 AUDIO_CLUSTERs: "AVB In 25" to "AVB In 32", then "Jack Out L" and "Jack Out R" (descriptors 32 and 33); the outputs' clusters follow at 34 to 65 | [`endstation_sk_am62b_bridge.yaml`](../../milan-linux/config/sk-am62b/endstation_sk_am62b_bridge.yaml) |
 | Entity model, input | STREAM_PORT_OUTPUT 3 has 11 AUDIO_CLUSTERs: "AVB Out 25" to "AVB Out 32", then "Jack In" (descriptor 66), then "Loopback 01" and "Loopback 02" (descriptors 67 and 68) | [`endstation_sk_am62b_bridge.yaml`](../../milan-linux/config/sk-am62b/endstation_sk_am62b_bridge.yaml) |
 | Media plane | `milan-mediad -j PCM`: a second playout on the board's media clock, into the codec through a software rate converter the playout's servo steers; the codec's capture through another converter, a talker tap for "Jack In" ([`jack_in.h`](../../milan-linux/src/jack_in.h)); every PCM through the ALSA glue ([`alsa_port.h`](../../milan-linux/src/alsa_port.h)) | [`asrc.h`](../../milan-linux/src/asrc.h), [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) |
-| Start | `AVB_JACK_PCM`, `AVB_JACK_SETUP` in `avb.env` (SK post-build); `milan-bridge.sh` sets the mixer if the card is there, then passes `-j`; at boot the card registers later and `82-sk-jack-mixer.rules` sets it | [SK post-build](../../br2-external/board/ti-sk-am62b/post-build.sh), [`sk-jack-mixer.sh`](../../br2-external/board/ti-sk-am62b/rootfs-overlay/usr/sbin/sk-jack-mixer.sh) |
+| Start | `AVB_JACK_PCM`, `AVB_JACK_SETUP` in `avb.env` (SK post-build); `milan-bridge.sh` sets the mixer if the card is there, then passes `-j`; at boot the card registers later and `82-sk-jack-mixer.rules` sets it. The streams do not wait for it: `milan-mediad` attaches the jack when its PCMs open | [SK post-build](../../br2-external/board/ti-sk-am62b/post-build.sh), [`sk-jack-mixer.sh`](../../br2-external/board/ti-sk-am62b/rootfs-overlay/usr/sbin/sk-jack-mixer.sh) |
 | USB names | `TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2`, `TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS=1`: the gadget skips the jack's three names in the cluster-names file | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh) |
 
 How to connect it from a controller, its latency and its clocking: [bring-up checklist, the jack output](bring-up-sk-am62b.md#the-jack-output) and [the jack input](bring-up-sk-am62b.md#the-jack-input).

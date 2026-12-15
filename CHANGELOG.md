@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+4.0.4-rc3: a faster boot to streams on the SK-AM62B-P1. The PocketBeagle 2 boots as before. Hosts see USB device revision 40.04 (`0x4004`).
+
+- The SK-AM62B-P1 boots with no U-Boot autoboot wait (`bootdelay` 0, as the PocketBeagle 2), 2 s sooner.
+
+  New SK cards get it from `res/sdcard/sk-factory-env.txt`.
+
+  On a card made before 4.0.4 (`bootdelay` 2), `S99bootgood` sets it to 0 once a slot is marked good. The SK's board data names that change (`UBOOT_ENV_MIGRATE`).
+
+  A value set by hand stays.
+
+  U-Boot still reads its console once before it boots: a key waiting on the XDS110 console at reset stops it at the prompt. The bootchooser and the watchdog are unchanged.
+- The SK-AM62B-P1's streams no longer wait for its headset codec, about 4 s sooner after a boot.
+
+  `milan-mediad -j` started its media plane only once the codec's PCMs opened, up to 10 s; the codec registers from udev after the AVB stack starts.
+
+  The jack's playout and microphone tap now start without the codec, silent. Each PCM is attached once it opens, tried once a second, with no lock on the real-time threads.
+
+  A saved jack map plays from the codec's first frame after a reboot. The PocketBeagle 2, which has no jack (no `-j`), runs as before.
+
 ## 4.0.3
 
 The first release since 4.0.1. 4.0.2 was not released: its release candidates, 4.0.2-rc0 to rc20, were for testing.
