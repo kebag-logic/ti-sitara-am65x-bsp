@@ -4,13 +4,17 @@
 
 VERSION reads 4.0.4-rc4 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
 
-- Every packet filter the board runs has readable source, no change to what the boards run: the bytecode is identical.
+- Every packet filter the board attaches with `tc` has readable source, no change to what the boards run: the bytecode is identical.
 
   `validation/pb2-tsn/prio_bpf.py` now also names the control relay's two mirror filters, `control-relay.bpf` and `control-relay-avdecc.bpf`, and the relay's catch-all for the USB host.
 
   `prio_bpf.py --list NAME` prints a program with its labels and EtherType and subtype names. Given a string from `tc filter show`, it names the program.
 
   Each bytecode string in the scripts has a comment naming its program. `test-prio-bpf.py` fails, with a diff, when a string or file differs from its program.
+
+  The test checks each known string whole, exactly once, and every `.bpf` file in `br2-external` byte for byte. A copy with each past miss must fail.
+
+  The eth0 filter for marked ATDECC is named `MARKED_AVDECC`: the mark means "do not mirror again", on relay copies and on the board's own ATDECC alike.
 
   `validation/control-relay/gen_filter.py` is removed: `prio_bpf.py MIRROR_SHARED` and `MIRROR_AVDECC` print the same two files ([reading and debugging the filters](docs/traffic-priority.md#reading-and-debugging-the-filters)).
 
