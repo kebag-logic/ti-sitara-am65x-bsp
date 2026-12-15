@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+VERSION reads 4.0.4-rc8 for the documentation audit. The [audio guide](docs/developer/audio-debug.md) covers signal flow, clock lock, maps and glitches.
+
+### Earlier changes through 4.0.2-rc20
 
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
@@ -141,7 +143,7 @@ VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB d
   The latency is constant (about 6 ms by design), with or without Milan streams ([docs/usb-names.md](docs/usb-names.md#the-usb-loopback)).
 - The USB descriptors change only by that: 34 input channels and their 2 names. The output side, the AVDECC model, the streams and the `ios` profile (still 32 × 32) are unchanged.
 
-  `TDM8_LOOPBACK_CHANNELS=0` in `/data/etc/avb/local.env` turns the loopback off.
+  `TDM8_LOOPBACK_CHANNELS=0` in `etc/avb/local.env` on the persistent partition turns the loopback off.
 - On the SK-AM62B-P1, the 3.5 mm jack's microphone is an AVDECC audio cluster, "Jack In", after the 32 outputs.
 
   A controller maps it into any channel of the last stream output with ADD_AUDIO_MAPPINGS. Unmapped, it carries nothing.
@@ -153,7 +155,7 @@ VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB d
 
 Release candidate for testing, not qualified. It includes the 4.0.2-rc2 changes, which were not published on their own (the first three lines).
 
-- A boot that the deadline reboots first saves its evidence to `/data/log/failed-boot`: the failed health criterion, `dmesg`, syslog and the failed init steps. The newest three are kept.
+- A boot that the deadline reboots first saves its evidence to `log/failed-boot` on the persistent partition: the failed health criterion, `dmesg`, syslog and the failed init steps. The newest three are kept.
 - The kernel has no GPU or display drivers. The board no longer loads the PowerVR driver and its display helpers (about 1.2 MB), whose probe failed at every boot.
 - The M4F's remoteproc driver loads only with diagnostics on, for the observer. A release boot no longer logs a failed firmware load for `am62-mcu-m4f0_0-fw`.
 - CLOCK_DOMAIN 0 stays LOCKED while the media clock holds over for a disconnected AAF clock-source stream (5 s).
@@ -189,7 +191,7 @@ Release candidate for testing, not qualified.
 - CLOCK_DOMAIN 0 stays LOCKED on its INTERNAL source; it no longer flaps between LOCKED and UNLOCKED (Milan v1.2 5.3.11.2).
 - USB audio names follow the AVDECC names: the streams are "AVB In" and "AVB Out", the channels "AVB In 01".."AVB In 32" and "AVB Out 01".."AVB Out 32".
 - Hosts no longer show "Playback Inactive" / "Capture Inactive". A controller's rename of a channel reaches USB at the next boot ([docs/usb-names.md](docs/usb-names.md)).
-- New optional USB profile for iPhone and iPad hosts: `TDM8_USB_PROFILE=ios` in `/data/etc/avb/local.env`.
+- New optional USB profile for iPhone and iPad hosts: `TDM8_USB_PROFILE=ios` in `etc/avb/local.env` on the persistent partition.
 - The iOS profile gives the first two computer-to-network channels front left/right. Apart from that and the names above, the default USB descriptors are those of 4.0.1.
 - VERSION accepts a release-candidate suffix `-rcN`. Hosts see USB device revision 40.02 (`0x4002`).
 

@@ -6,7 +6,7 @@ Each observability tool in the image, with its command.
 
 | Tool or log | Shows | Command | Needs DIAG | Source |
 |---|---|---|---|---|
-| `S95avb status` | interrupts, shaper, traffic order, link, gPTP, stack | `/etc/init.d/S95avb status` | no | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L243) |
+| `S95avb status` | interrupts, shaper, traffic order, link, gPTP, stack and a [log request](#request-a-daemon-log-snapshot) | `/etc/init.d/S95avb status` | no | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L243) |
 | Boot state | where the AVB start is | `cat /run/avb.boot` | no | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L10) |
 | udev events | each port reopen to admit | `udevadm monitor --kernel --property --subsystem-match=net` | no | [`81-avb-resume.rules`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/udev/rules.d/81-avb-resume.rules) |
 | `milan-dp` | control-to-media handover, stream state, counters | `milan-dp` | no | [`milan_dp.c`](../../milan-linux/src/milan_dp.c#L179) |
@@ -20,6 +20,15 @@ Each observability tool in the image, with its command.
 | Media diagnostics | `MEDIA_DIAG` rows, `DIAG_CLOCK` | `milan-dp` | yes | [Media diagnostics](../media-diagnostics.md) |
 | UAC2 completions | USB request errors | `cat /sys/kernel/debug/uac2-card*/completions` | yes | [Media diagnostics](../media-diagnostics.md) |
 | `milan-obs` | outside view of the A53 cores | `milan-obs summary`, `milan-obs dump` | yes | [milan-obs README](../../milan-obs/README.md) |
+
+## Request a daemon log snapshot
+
+Both commands send SIGUSR1 through [milan-bridge.sh](../../milan-linux/scripts/milan-bridge.sh) to request syslog output. Choose one once per incident. Skip both during passive monitoring.
+
+| Board command | Example output | Normal | Investigate |
+|---|---|---|---|
+| `milan-bridge.sh status` | `milan-mediad: running` | Both daemons running. Requests a syslog snapshot from each via SIGUSR1. | `milan-ctrld: not running` or missing media process. |
+| `/etc/init.d/S95avb status` | `--- gPTP ---` | Admitted link, time service and stack present. Includes the bridge request. | Missing port or stopped service. Check the first failed section. |
 
 ## Boot state: `/run/avb.boot`
 
@@ -98,14 +107,7 @@ Lines are flushed every 5 s to `/var/lib/avb-trace/trace.log`.
 
 A reboot loses at most the last 5 s.
 
-```text
-812.44 gptp portState SLAVE -> DISABLED; linkUp 1 -> 0; asCapable 1 -> 0; locked 1 -> 0;
-821.97 gptp portState DISABLED -> LISTENING; linkUp 0 -> 1;
-823.05 gptp portState LISTENING -> SLAVE; asCapable 0 -> 1;
-833.61 gptp locked 0 -> 1;
-```
-
-The trace above is made up but realistic.
+See [Debug audio](audio-debug.md) for examples and fault isolation.
 
 ## Saved state
 

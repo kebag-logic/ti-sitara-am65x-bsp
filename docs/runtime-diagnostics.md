@@ -2,7 +2,7 @@
 
 Diagnostics are off by default. Run `avb-diag on` and reboot to enable them. Run `avb-diag off` and reboot to restore release operation.
 
-The helper writes `DIAG=1` or `DIAG=0` to `/data/etc/avb/diag.env`. A missing file selects release operation. The setting persists across reboots and slot updates.
+The helper writes `DIAG=1` or `DIAG=0` to `etc/avb/diag.env` on the persistent partition. A missing file selects release operation. The setting persists across reboots and slot updates.
 
 For qualification, run `validation/pb2-tsn/with-board-diagnostics.sh HOST COMMAND [ARG ...]` while holding exclusive access. It waits for a new healthy boot before running the command, then restores release operation.
 
