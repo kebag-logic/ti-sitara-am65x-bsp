@@ -13,7 +13,7 @@ The kit is in `host/linux/`. It changes nothing on the board.
 | `70-bosphorus-usb.rules` | `/etc/udev/rules.d/` | names our gadget's interface "bosphorus"; sets `BOSPHORUS_USB=1`; tells NetworkManager its automatic profile is link-local only |
 | `bosphorus-usb.nmconnection.in` | `/etc/NetworkManager/system-connections/` as `bosphorus-usb-<MAC>.nmconnection` (mode 0600) | one profile per enrolled board, tied to its MAC and the USB network drivers: IPv4 off, IPv6 link-local only, no DHCP, no router advertisements, never a default route |
 | `70-bosphorus-usb.network` | `/etc/systemd/network/` | the same for systemd-networkd, for every device with `BOSPHORUS_USB=1`; installed only when NetworkManager is not running |
-| `install.sh` | - | installs the above for the manager that runs; `--board`, `--enroll`, `--uninstall`, `--root DIR` for a package |
+| `install.sh` | - | installs the above for the manager that runs; `--board`, `--enroll`, `--uninstall`, `--root DIR` for a package (profiles only with `--enroll`) |
 | `check.sh` | - | read-only: lists each board, its interface, its address and the computer's state; `--list` for scripts |
 
 Only a USB device with vendor `1d6b`, product `0104` and manufacturer `Kebag-Logic` matches. The rule sets `BOSPHORUS_USB=1` on it.
@@ -29,6 +29,8 @@ sudo host/linux/install.sh
 ```
 
 A board plugged in later: run `sudo host/linux/install.sh --enroll`.
+
+Enrolment warns when the computer changed the board's MAC (a cloned or random address): the profile follows the MAC it saw.
 
 Until then, NetworkManager's automatic profile serves it, link-local only: IPv6 and also IPv4 (`169.254.x.x`). The enrolled profile gives IPv6 only.
 
@@ -46,6 +48,8 @@ sudo host/linux/install.sh --board bosphorus-b USB_SERIAL
 Names are `bosphorus-` plus 1 to 5 lowercase letters or digits. Replug the board after naming it. `USB_SERIAL` is a placeholder; see [README placeholders](README.md#placeholders).
 
 Remove: `sudo host/linux/install.sh --uninstall`
+
+It removes only the profiles enrolment wrote, recognised by file name and uuid. Hand-made profiles stay, even with a similar name.
 
 ## Which profile is active
 

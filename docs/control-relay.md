@@ -95,6 +95,10 @@ When usb0 is back, up with a carrier, after it dropped or as another device, the
 
 If the eth0 half is not whole, the watcher stops and starts the whole relay instead.
 
+Whole means: its devices exist and are up, every eth0 mirror and classifier and the `cr-e` redirect are there, and the nft table matches the policy loaded at start.
+
+eth0's own carrier is not part of it: with no Ethernet cable, a replug still attaches only the usb0 half.
+
 The watcher only reads usb0: it never changes the gadget or usb0's link. The USB host's first connection after the start is no drop. `control-relay.sh stop` ends the watcher.
 
 `validation/control-relay/test_netns.py` drops usb0 and brings it back, both as the same device and as a new one.

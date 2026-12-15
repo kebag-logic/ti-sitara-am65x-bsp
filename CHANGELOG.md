@@ -16,7 +16,9 @@ VERSION reads 4.0.4-rc5 for board tests: not a release, no tag. Hosts see USB de
 
   `validation/host-linux/test_host_kit.py` checks that a link named like the board, a USB Ethernet adapter, or a link with the board's MAC but another driver gets neither profile.
 
-  `install.sh` refuses `--root ""` and conflicting `--board` names. It replaces a board's name by its serial or name field only.
+  `install.sh` refuses `--root ""`, a staging directory that is `/` by another path, and conflicting `--board` names. It replaces a board's name by its serial or name field only.
+
+  `--uninstall` removes only the profiles enrolment wrote (file name and uuid); hand-made profiles stay. `--root` writes profiles only with `--enroll`.
 
 - A USB replug no longer touches eth0. The relay's watcher attaches only the relay's usb0 half again; eth0's filters and promiscuous mode stay as they are.
 
@@ -24,7 +26,7 @@ VERSION reads 4.0.4-rc5 for board tests: not a release, no tag. Hosts see USB de
 
   The watcher first checks the start requirements again: IP forwarding off, the PCP policy, the filter files. While one fails, usb0 stays detached and the watcher retries.
 
-  It also checks that eth0's half is whole: mirrors, classifiers, the redirect, the bridge port, promiscuous mode and the nft table. If not, it restarts the relay.
+  It also checks eth0's half: mirrors, classifiers, the redirect, the bridge port, devices up, promiscuity, the nft table as loaded. If one is off, it restarts the relay.
 
   `test_netns.py` watches `tc monitor` and `ip monitor link` while usb0 drops and returns. No event may name eth0. What crosses the relay is unchanged.
 
