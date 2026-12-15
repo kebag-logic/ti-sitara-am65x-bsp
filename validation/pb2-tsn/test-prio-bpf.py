@@ -7,11 +7,14 @@
   - every .bpf file in br2-external is in FILES and holds, byte for byte, its
     program and one LF, as `prio_bpf.py NAME > FILE` writes it; a script
     comment "FILE: prio_bpf.py [--list] NAME" names each one's program;
-  - every bytecode site of a script, an assignment or a tc command's
-    `bytecode '...'`, is in SITES (script, variable or "pref N"), exactly
-    once; its whole quoted value is its program, and the nearest comment
-    line above it says "prio_bpf.py [--list] NAME"; no bytecode-like text is
-    anywhere else;
+  - every bytecode site of a script is in SITES (script, variable or
+    "pref N"), exactly once, in one of two fixed forms: NAME="BYTECODE" on
+    one line, or a tc command whose bytecode argument is one quoted literal
+    word (the word the shell builds is compared: no concatenation); it is
+    its program, and the nearest comment line above it says
+    "prio_bpf.py [--list] NAME"; no bytecode-like text is anywhere else;
+  - each file-backed hook loads its file: FILE_LOADS binds the tc command's
+    "pref P" to its whole $(cat ...) word, FILE_PATHS the paths it reads;
   - docs/traffic-priority.md shows how to see each program on the board
     (SHOW), and each bytecode string it quotes is a program;
   - each listing names every EtherType it compares, and its header names a
@@ -26,6 +29,7 @@ import contextlib
 import difflib
 import io
 import re
+import shlex
 import shutil
 import tempfile
 from pathlib import Path
@@ -60,6 +64,23 @@ SITES = {
     (f"{SBIN}/usb-net-priority.sh", "pref 10"): "MATCH_ALL",
     (f"{SBIN}/usb-net-priority.sh", "pref 3"): "MATCH_ALL",
 }
+# the file-backed hooks: (script, the tc command's "pref P"): its whole
+# bytecode word, as the shell builds it
+FILE_LOADS = {
+    (f"{SBIN}/usb-net-priority.sh", "pref 1"): "$(cat $rules/usb-net-control.bpf)",
+    (f"{SBIN}/usb-net-priority.sh", "pref 2"): "$(cat $rules/usb-net-data.bpf)",
+    (f"{SBIN}/control-relay.sh", "pref $PREF"): "$(cat $AVDECC_BPF)",
+    (f"{SBIN}/control-relay.sh", "pref $SHARED"): "$(cat $BPF)",
+}
+# the paths those loads, and avb-prio.sh's check of the relay's filters,
+# read: (script, variable): its assignment's text
+FILE_PATHS = {
+    (f"{SBIN}/usb-net-priority.sh", "rules"): "${USB_NET_RULES_DIR:-/etc/avb}",
+    (f"{SBIN}/control-relay.sh", "BPF"): "${CONTROL_RELAY_BPF:-/etc/avb/control-relay.bpf}",
+    (f"{SBIN}/control-relay.sh", "AVDECC_BPF"): "${CONTROL_RELAY_AVDECC_BPF:-${BPF%.bpf}-avdecc.bpf}",
+    (f"{SBIN}/avb-prio.sh", "relay_file"): "${CONTROL_RELAY_BPF:-/etc/avb/control-relay.bpf}",
+    (f"{SBIN}/avb-prio.sh", "adp_file"): "${CONTROL_RELAY_AVDECC_BPF:-${relay_file%.bpf}-avdecc.bpf}",
+}
 # where `tc -s filter show` lists each program on the board
 SHOW = {
     "UNTAGGED": ["dev eth0 egress"], "TAGGED_NOT_SR": ["dev eth0 egress"],
@@ -76,9 +97,13 @@ SHOW = {
 BYTECODE = re.compile(r"\d+,\s*\d+\s+\d+\s+\d+\s+\d+")
 NAMED = re.compile(r"prio_bpf\.py \[--list\] (\w+)")
 FILE_NAMED = re.compile(r"#\s*([\w.-]+\.bpf): prio_bpf\.py \[--list\] (\w+)")
-ASSIGNMENT = re.compile(r"\s*([A-Za-z_]\w*)=([\"'])(.*)\2\s*")
-INLINE = re.compile(r"\bbytecode\s+([\"'])(\d[^\"']*)\1")
-PREF = re.compile(r"\bpref\s+[\"']?(\d+)")
+# the fixed forms a site may take: NAME="BYTECODE" on one line, and a tc
+# command whose bytecode argument is one quoted literal word
+ASSIGNMENT = re.compile(r"\s*([A-Za-z_]\w*)=([\"'])([^\"']*)\2\s*")
+PATH_ASSIGNMENT = re.compile(r"\s*([A-Za-z_]\w*)=(\S*)\s*")
+TC = re.compile(r"\s*(tc|\$TC)\s")
+LITERAL = re.compile(r"\bbytecode\s+([\"'])([^\"']*)\1(?=\s|$)")
+VARIABLE = re.compile(r"\$\w+")
 
 
 def diff(name, code):
@@ -107,7 +132,7 @@ def check_files(br2, failures):
         regenerate = f"python3 validation/pb2-tsn/prio_bpf.py {name} > br2-external/{rel}"
         text = got.decode(errors="replace")
         if text.strip() == prio_bpf.PROGRAMS[name]:
-            at = next(i for i, (a, b) in enumerate(zip(got, want + b"\0" * len(got))) if a != b)
+            at = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
             failures.append(f"{rel}: the program {name}, but its line ending or spacing differs at byte {at}"
                             f" ({got[at:at + 4]!r}); regenerate: {regenerate}")
         else:
@@ -116,17 +141,32 @@ def check_files(br2, failures):
 
 
 def logical_lines(text):
-    """(its physical line numbers, text) per shell logical line: backslash
-    continuations joined"""
+    """(its physical line numbers, text) per shell logical line: each
+    backslash-newline removed, as the shell removes it outside single
+    quotes"""
     out, numbers, parts = [], [], []
     for n, line in enumerate(text.split("\n")):
         numbers.append(n)
         if line.endswith("\\"):
             parts.append(line[:-1])
             continue
-        out.append((numbers, " ".join(parts + [line])))
+        out.append((numbers, "".join(parts + [line])))
         numbers, parts = [], []
     return out
+
+
+def tc_bytecode(logical):
+    """(the "pref P" key, the bytecode word as the shell builds it, the
+    literal as written or None) of a tc command"""
+    try:
+        words = shlex.split(logical, comments=True)
+    except ValueError:
+        return None, None, None
+    if "bytecode" not in words[:-1]:
+        return None, None, None
+    pref = words[words.index("pref") + 1] if "pref" in words[:-1] else "?"
+    literal = LITERAL.search(logical)
+    return f"pref {pref}", words[words.index("bytecode") + 1], literal and literal.group(2)
 
 
 def comment_above(lines, n):
@@ -135,6 +175,8 @@ def comment_above(lines, n):
 
 def check_strings(br2, failures):
     seen = {key: 0 for key in SITES}
+    loads = {key: 0 for key in FILE_LOADS}
+    paths = {key: 0 for key in FILE_PATHS}
     files_named = set()
     for path in sorted(p for p in br2.rglob("*") if p.is_file() and p.suffix != ".bpf"):
         try:
@@ -157,12 +199,41 @@ def check_strings(br2, failures):
             if logical.lstrip().startswith("#"):
                 continue
             found = []
+            p = PATH_ASSIGNMENT.fullmatch(logical)
+            if p and (rel, p.group(1)) in FILE_PATHS:
+                paths[(rel, p.group(1))] += 1
+                if p.group(2) != FILE_PATHS[(rel, p.group(1))]:
+                    failures.append(f"{rel}:{start + 1} {p.group(1)}={p.group(2)}: the filter files' path"
+                                    f" must be {FILE_PATHS[(rel, p.group(1))]}")
             a = ASSIGNMENT.fullmatch(logical)
             if a and ((rel, a.group(1)) in SITES or BYTECODE.search(a.group(3))):
+                if len(numbers) > 1:
+                    failures.append(f"{rel}:{start + 1} {a.group(1)}: a bytecode assignment must be one line")
                 found.append((a.group(1), a.group(3)))
-            for m in INLINE.finditer(logical):
-                pref = PREF.search(logical)
-                found.append((f"pref {pref.group(1)}" if pref else "a tc command with no pref", m.group(2)))
+            if TC.match(logical) and "bytecode" in logical:
+                key, word, literal = tc_bytecode(logical)
+                if word is None:
+                    failures.append(f"{rel}:{start + 1}: a tc command test-prio-bpf.py cannot read")
+                elif word.startswith("$(cat"):
+                    if (rel, key) not in FILE_LOADS:
+                        failures.append(f"{rel}:{start + 1} {key}: a new file-backed hook {word!r};"
+                                        " name it in test-prio-bpf.py FILE_LOADS")
+                        continue
+                    loads[(rel, key)] += 1
+                    if word != FILE_LOADS[(rel, key)]:
+                        failures.append(f"{rel}:{start + 1} {key}: loads {word!r},"
+                                        f" not {FILE_LOADS[(rel, key)]!r}")
+                elif word.startswith("$"):
+                    # a variable: its assignment is the site; the word is "$NAME" alone
+                    if not VARIABLE.fullmatch(word) or literal != word:
+                        failures.append(f"{rel}:{start + 1} {key}: a bytecode variable must be one quoted"
+                                        f" \"$NAME\" word; the shell passes {word!r}")
+                else:
+                    # a literal: no expansion, no concatenation, one quoted word
+                    if literal != word:
+                        failures.append(f"{rel}:{start + 1} {key}: the bytecode argument must be one quoted"
+                                        f" literal word; the shell passes {word!r}")
+                    found.append((key, word))
             if not found:
                 continue
             covered.update(numbers)
@@ -188,6 +259,10 @@ def check_strings(br2, failures):
     for (rel, key), count in seen.items():
         if count != 1:
             failures.append(f"{rel} {key}: found {count} times, expected once ({SITES[(rel, key)]})")
+    for table, counts in ((FILE_LOADS, loads), (FILE_PATHS, paths)):
+        for (rel, key), count in counts.items():
+            if count != 1:
+                failures.append(f"{rel} {key}: found {count} times, expected once ({table[(rel, key)]})")
     for rel in sorted(set(FILES) - files_named):
         failures.append(f"{rel}: no script comment '# {rel.rsplit('/', 1)[1]}: prio_bpf.py [--list] {FILES[rel]}'")
 
@@ -258,6 +333,19 @@ MUTATIONS = [
      "bytecode outside"),
     (DOC, "tc -s filter show dev usb0 parent 51:\n", "", "parent 51:"),
     (DOC, "1073741824,6 0 0 1,6 0 0 0'", "1073741824,6 0 0 2,6 0 0 0'", "no program of prio_bpf.py"),
+    # the shell joins "..."0 into one word: pref 3 would load 1,6 0 0 42949672950
+    (f"br2-external/{SBIN}/usb-net-priority.sh", 'bytecode "1,6 0 0 4294967295" action drop',
+     'bytecode "1,6 0 0 4294967295"0 action drop', "one quoted literal word"),
+    # the shell removes a backslash-newline inside double quotes: 45,320 0 ...
+    (f"br2-external/{SBIN}/avb-prio.sh", 'BPF_NETCTL="45,32 0 0 ', 'BPF_NETCTL="45,32\\\n0 0 ',
+     "a bytecode assignment must be one line"),
+    (f"br2-external/{SBIN}/usb-net-priority.sh", 'bytecode "$(cat "$rules/usb-net-control.bpf")"',
+     'bytecode "$(cat "$rules/usb-net-data.bpf")"', "pref 1: loads"),
+    (f"br2-external/{SBIN}/control-relay.sh", 'bytecode "$NOT_PRIORITY_TAGGED_BPF_PROG"',
+     'bytecode "$NOT_PRIORITY_TAGGED_BPF_PROG"0', "one quoted \"$NAME\" word"),
+    (f"br2-external/{SBIN}/control-relay.sh", "BPF=${CONTROL_RELAY_BPF:-/etc/avb/control-relay.bpf}",
+     "BPF=${CONTROL_RELAY_BPF:-/etc/avb/usb-net-data.bpf}", "the filter files' path"),
+    (f"br2-external/{OVERLAY}/etc/avb/control-relay.bpf", "\n", "", "line ending"),
 ]
 
 
