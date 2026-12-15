@@ -98,14 +98,7 @@ Lines are flushed every 5 s to `/var/lib/avb-trace/trace.log`.
 
 A reboot loses at most the last 5 s.
 
-```text
-812.44 gptp portState SLAVE -> DISABLED; linkUp 1 -> 0; asCapable 1 -> 0; locked 1 -> 0;
-821.97 gptp portState DISABLED -> LISTENING; linkUp 0 -> 1;
-823.05 gptp portState LISTENING -> SLAVE; asCapable 0 -> 1;
-833.61 gptp locked 0 -> 1;
-```
-
-The trace above is made up but realistic.
+See [Debug audio](audio-debug.md) for examples and fault isolation.
 
 ## Saved state
 

@@ -107,7 +107,7 @@ The codec's sample clock is its own 12.288 MHz crystal, not the AVB media clock:
 | # | Item | Verify with | Expect |
 |---|---|---|---|
 | 22 | The card | `aplay -l` | card `AM62xSKEVM`, one playback device; `arecord -l` lists no capture device on it |
-| 23 | The mixer | `amixer -c AM62xSKEVM cget name='Left HP Mixer DACL1 Switch'` | `values=on` |
+| 23 | Jack setup | `grep sk-jack-mixer /var/log/messages` | `the jack at 0 dB` after registration. [Keep controls idle](../developer/audio-debug.md) |
 | 24 | The jack's playout | `grep 'jack ' /var/log/messages` | `jack on hw:CARD=AM62xSKEVM,DEV=0: ...`, then, once an input listens, `jack active, locked` with a pitch near 1000000 |
 | 25 | Sound | steps 1 and 2 above with a talker playing a tone | the tone in headphones on the jack |
 

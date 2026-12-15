@@ -16,13 +16,15 @@ The looping peer binds its inputs to the device’s outputs and returns each inp
 
 Any loop that returns the 32 channels unchanged and in order will do.
 
+Use the [32-channel profile in both directions](../../docs/usb-names.md) and run these commands from `validation/pb2-tsn`.
+
 Before a run, check on the board (`milan-dp`) that each input's format and audio map carries all its channels.
 
 Reducing an AAF input’s channel count trims its map. Restoring the format does not restore mappings. Until repaired, that input returns only its initial channels.
 
 ## The checker
 
-`usb-ramp.py run` plays frame n with the value `(n mod W) * 24 + c` on channel c (W = 2^32 / 24), records, and holds
+`usb-ramp.py run` plays frame n with the value `(n mod W) * C + c` on channel c (C = channel count, W = 2^32 / C), records, and holds
 every recorded frame to the next counter on every channel:
 
 | Defect | Meaning |
@@ -47,7 +49,7 @@ no conversion.
 
 ```sh
 cat /proc/asound/cards                      # the board's card id, e.g. "bridge"
-python3 usb-ramp.py run --backend alsa --device <card id> --seconds 3600 --out soak.json --progress soak.log
+python3 usb-ramp.py run --backend alsa --device CARD_ID --channels 32 --seconds 3600 --out soak.json --progress soak.log
 ```
 
 ## Windows 10 (1703 or later) and Windows 11

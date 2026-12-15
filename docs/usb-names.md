@@ -34,7 +34,7 @@ Every board has 34 input channels and 32 output channels on USB. Input channels 
 
 Each loopback channel is also an AVDECC `AUDIO_CLUSTER`, so a controller can rename it and map it onto a Talker stream ([the USB loopback as a Talker source](usb-loopback-map.md)).
 
-`TDM8_LOOPBACK_CHANNELS=0` in `/data/etc/avb/local.env` turns the loopback off at the next boot: the bridge is then 32 × 32.
+`TDM8_LOOPBACK_CHANNELS=0` in `etc/avb/local.env` on the persistent partition turns the loopback off at the next boot: the bridge is then 32 × 32.
 
 The `ios` USB profile keeps 32 × 32 ([tdm8-uac2.md](audio/tdm8-uac2.md#11-iphone-and-ipad-usb-profile)).
 

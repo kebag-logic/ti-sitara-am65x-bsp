@@ -6,7 +6,7 @@ Read `milan-dp` for `MEDIA_DIAG v=1` rows and `DIAG_CLOCK`.
 
 SIGUSR1 also asks mediad to log its counters from the housekeeping thread.
 
-The media block is version 9. Install milan-ctrld, milan-mediad and milan-dp together.
+Check [MILAN_MEDIA_VERSION](../milan-linux/src/media.h) for the block version. Install milan-ctrld, milan-mediad and milan-dp together.
 
 Older readers reject the new layout.
 

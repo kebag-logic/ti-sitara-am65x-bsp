@@ -19,7 +19,7 @@ Consumers read it at startup; reboot after a change.
 
 | Item | Value | Source |
 |---|---|---|
-| File | `/data/etc/avb/diag.env`, holding `DIAG=1` or `DIAG=0` | [`avb-diag`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-diag) |
+| File | `etc/avb/diag.env` on the persistent partition, holding `DIAG=1` or `DIAG=0` | [`avb-diag`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-diag) |
 | Missing file | release operation, diagnostics off | [Runtime diagnostics](../runtime-diagnostics.md) |
 | Override for tests | `AVB_DIAG_FILE` | [`avb-diag`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-diag) |
 | Survives | reboots and slot updates | [Runtime diagnostics](../runtime-diagnostics.md) |

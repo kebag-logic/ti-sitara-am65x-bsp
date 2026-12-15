@@ -45,5 +45,4 @@ None. This is a measurement rule.
 | Source |
 |---|
 | [Developer tools: timestamps in the trace](../developer/tools.md#avb-tracesh-the-persistent-record) |
-| [Validation guide](../testing/tdm8-validation.md) |
 | [Findings index](README.md) |
