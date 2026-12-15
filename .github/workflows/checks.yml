@@ -26,7 +26,16 @@ jobs:
             e2fsprogs iproute2 nftables zlib1g-dev
       - name: Unprivileged user namespaces, which the veth checks need
         # Ubuntu 24.04's AppArmor refuses them by default; the checks would skip.
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        # Other kernels (act on a non-Ubuntu host) have no such sysctl and need nothing.
+        # Where it exists, a failed write or a value other than 0 fails the step.
+        run: |
+          knob=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$knob" ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            [ "$(cat "$knob")" = 0 ] || { echo "$knob is still $(cat "$knob")" >&2; exit 1; }
+          else
+            echo "$knob absent: no AppArmor user-namespace restriction to lift"
+          fi
       - name: The kernel tree make check reads, patched
         run: ./build-tdm8-uac2-pb2.sh shim
       - name: The flexPTP fork at its pin, where make check reads it
