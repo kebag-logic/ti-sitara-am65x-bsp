@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+# NetworkManager profile for the Bosphorus board's USB network interface.
+# host/linux/install.sh installs it in /etc/NetworkManager/system-connections/
+# (mode 0600). It applies to the names 70-bosphorus-usb.rules gives.
+
+[connection]
+id=bosphorus-usb
+# Fixed, so installing again updates this profile instead of adding another.
+uuid=6f1d5a3e-2b7c-4e0a-9c1d-b0b05e0a4b04
+# The gadget is a CDC-NCM network function: an Ethernet interface here.
+type=ethernet
+autoconnect=true
+# Chosen before NetworkManager's automatic "Wired connection N" profile.
+autoconnect-priority=100
+# Several boards at once: one activation per interface.
+multi-connect=3
+# No mDNS or LLMNR: their multicast would cross the board's relay to its
+# Ethernet network.
+mdns=0
+llmnr=0
+
+[match]
+# "bosphorus" and the per-board "bosphorus-xxxxx" names; nothing else.
+interface-name=bosphorus*
+
+[ethernet]
+# Keep the MAC the board gives this computer: its link-local address then
+# stays the same across reconnects.
+cloned-mac-address=preserve
+
+[ipv4]
+# No DHCP. The board serves none, and a DHCP server on the board's Ethernet
+# network must not configure this computer through the relay.
+method=disabled
+
+[ipv6]
+# Link-local only: no router advertisement, address autoconfiguration or
+# DHCPv6 from the board's Ethernet network, which the relay makes visible here.
+method=link-local
+# The address from the MAC, so it is the same after every reconnect.
+addr-gen-mode=eui64
+# Never a default route, route or DNS server through the USB link.
+never-default=true
+ignore-auto-routes=true
+ignore-auto-dns=true
+# The profile is up only with its link-local address; it waits for no server,
+# so it never times out.
+may-fail=false
