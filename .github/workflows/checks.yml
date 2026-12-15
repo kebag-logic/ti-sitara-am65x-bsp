@@ -26,8 +26,9 @@ jobs:
             e2fsprogs iproute2 nftables zlib1g-dev
       - name: Unprivileged user namespaces, which the veth checks need
         # Ubuntu 24.04's AppArmor refuses them by default; the checks would skip.
-        # Other kernels (act on a non-Ubuntu host) have no such sysctl and need nothing.
-        # Where it exists, a failed write or a value other than 0 fails the step.
+        # The sysctl depends on the kernel: Ubuntu's has it, others (act on a non-Ubuntu
+        # host) do not and need nothing. Where it exists, a failed write or a value
+        # other than 0 fails the step.
         run: |
           knob=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
           if [ -e "$knob" ]; then
@@ -38,7 +39,8 @@ jobs:
           fi
       - name: The kernel tree make check reads, patched
         run: ./build-tdm8-uac2-pb2.sh shim
-      # Under act only the workspace is writable, not its parent, so the clone goes to RUNNER_TEMP.
+      # Under act the workspace's parent can be read-only for the runner user, so the
+      # clone goes to RUNNER_TEMP, which is writable on act and hosted runners alike.
       - name: The flexPTP fork at its pin, where make check reads it
         run: |
           . br2-external/package/flexptp-gptp/flexptp.pin
