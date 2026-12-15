@@ -8,7 +8,10 @@ FLEXPTP_TREE is a clone of the fork that holds the pinned revision
 (docs/developer/offline-tests.md). NEWDIR must not exist; the test keeps the
 two source trees, the binaries and the replay traces there.
 
-1. The fork's unit tests run on the patched source.
+1. The fork's unit tests run on the patched source. Among them,
+   test_servo_windup (patch 0035): a new grandmaster 1 to 50 ms off, on a
+   PHC limited to +-488281 ppb; the test prints each offset's lock time and
+   largest commanded tuning.
 2. The servo is replayed against the oscillator of a PocketBeagle 2 through
    five load onsets (servo-replay/load-onsets.txt): with the patches, flexptpd
    stays locked through every onset, with a peak time error below 80 ns.
@@ -162,6 +165,11 @@ def main():
     subprocess.run(['make', '--no-print-directory', '-C', str(patched / 'tests/linux'), 'unit',
                     f'O={work / "unit"}'], check=True, stdout=subprocess.DEVNULL)
     print('PASS the fork\'s unit tests on the patched source')
+    windup = subprocess.run([str(work / 'unit/test_servo_windup')], check=True,
+                            capture_output=True, text=True).stdout
+    for line in windup.splitlines():
+        if not line.startswith('PASS '):
+            print('windup:', line.strip())
 
     onsets, syncs = load_record()
     oscillator, sigma = trajectory(syncs)

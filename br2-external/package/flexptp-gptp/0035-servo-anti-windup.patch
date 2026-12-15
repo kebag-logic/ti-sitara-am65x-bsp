@@ -1,0 +1,417 @@
+Subject: [PATCH] servo: anti-windup, the tuning stays within the PHC's limit and the servo learns what the clock took
+
+A new grandmaster whose time is a few ms from ours, under the coarse
+threshold (20 ms), is slewed. The servo's proportional term asks for far
+more than the PHC can do (8 M ppb at 5 ms), the PHC clamps at its limit
+(linux_adjust_clock), but the core kept adding the servo's corrections to
+the tuning and the Kalman filter predicted with the tuning it asked for.
+Both wound up: on an SK-AM62B-P1 (limit 488281 ppb) the commanded tuning
+reached 15.9 M ppb at 5 ms and 59 M ppb at 8.8 ms, the clock stayed at the
+limit after the time error crossed zero, overshot by 3.7 ms, and locked
+after 57.5 s (8.8 ms: no lock in 60 s).
+
+The core now keeps the tuning within the limit the driver reports
+(PTP_HW_MAX_TUNING_PPB, linux_max_tuning_ppb: the PHC's max_adj, none for
+the virtual clock), and tells the servo the tuning the clock took when the
+limit cut it short (PTP_SERVO_APPLIED, kalman_filter_applied: the filter's
+control input is replaced, back-calculation). Within the limit nothing
+changes. tests/linux/test_servo_windup replays the case through the real
+slave correction, servo and lock.
+
+--- a/linux/flexptp_options.h
++++ b/linux/flexptp_options.h
+@@ -58,6 +58,7 @@ extern char ptp_if_name[];
+ #define PTP_SET_CLOCK(s, ns) linux_set_time((s), (ns))
+ #define PTP_STEP_CLOCK_NS(delta) linux_step_time(delta)
+ #define PTP_SET_TUNING(tuning_ppb) linux_adjust_clock(tuning_ppb)
++#define PTP_HW_MAX_TUNING_PPB() linux_max_tuning_ppb()
+ #define PTP_HW_GET_TIME(pt) linux_get_time(pt)
+ 
+ // ---- servo ----
+@@ -78,6 +79,7 @@ extern char ptp_if_name[];
+ #define PTP_SERVO_DEINIT() kalman_filter_deinit()
+ #define PTP_SERVO_RESET() kalman_filter_reset()
+ #define PTP_SERVO_RUN(d, pscd) kalman_filter_run(d, pscd)
++#define PTP_SERVO_APPLIED(ppb) kalman_filter_applied(ppb)
+ 
+ // ---- CLI: the core registers its commands with flexptpd's ----
+ 
+--- a/src/flexptp/port/example_netstack_drivers/nsd_linux.c
++++ b/src/flexptp/port/example_netstack_drivers/nsd_linux.c
+@@ -1292,6 +1292,10 @@ void ptp_nsd_get_interface_address(uint8_t *hwa) {
+ /* man 2 clock_adjtime (ADJ_FREQUENCY) */
+ #define PPB_TO_TUNING_SCALER (((double)(1 << 16)) / 1000.0)
+ 
++double linux_max_tuning_ppb(void) {
++    return sw_mode ? 0.0 : (double)phc_max_adj_ppb;
++}
++
+ void linux_adjust_clock(double tuning_ppb) {
+     if (sw_mode) {
+         // rebase, so the virtual time stays continuous across the change
+--- a/src/flexptp/port/example_netstack_drivers/nsd_linux.h
++++ b/src/flexptp/port/example_netstack_drivers/nsd_linux.h
+@@ -111,6 +111,13 @@ void linux_step_time(int64_t delta_ns);
+  */
+ void linux_adjust_clock(double tuning_ppb);
+ 
++/**
++ * The PHC's frequency adjustment limit, the most linux_adjust_clock() applies.
++ *
++ * @return the limit in ppb, 0 when there is none: unknown, or the virtual clock of the software mode
++ */
++double linux_max_tuning_ppb(void);
++
+ /**
+  * Query PHC time.
+  *
+--- a/src/flexptp/servo/kalman_filter.c
++++ b/src/flexptp/servo/kalman_filter.c
+@@ -394,4 +394,14 @@ retain_cycle_data:
+     cycle++;
+ 
+     return tuning_ppb;
++}
++
++void kalman_filter_applied(float applied_ppb) {
++    // Back-calculation anti-windup. The prediction of the next Sync adds the last tuning to the skew and the
++    // phase (B * u), so it must be the tuning the clock took: one cut short at the clock's limit, taken as
++    // asked, has the filter believe in a skew the clock never had, and ask for ever more of it. Only a tuning
++    // this filter produced is replaced: in the first cycle it produced none.
++    if (cycle > 1 && isfinite(applied_ppb)) {
++        u[1] = applied_ppb * 1E-09;
++    }
+ }
+\ No newline at end of file
+--- a/src/flexptp/servo/kalman_filter.h
++++ b/src/flexptp/servo/kalman_filter.h
+@@ -37,6 +37,14 @@ void kalman_filter_reset();
+  */
+ float kalman_filter_run(int32_t dt, PtpServoAuxInput * pAux);
+ 
++/**
++ * Tell the Kalman-filter the tuning the clock took after its last run, when that differs from what the run
++ * returned (the clock's frequency adjustment limit cut it short).
++ *
++ * @param applied_ppb the change of tuning the clock took [ppb]
++ */
++void kalman_filter_applied(float applied_ppb);
++
+ #ifdef __cplusplus
+ }
+ #endif
+--- a/src/flexptp/slave.c
++++ b/src/flexptp/slave.c
+@@ -32,22 +32,39 @@
+  * Clock tuning.
+  *
+  * @param tuning_ppb clock tuning in PPB
++ * @return the change of tuning the clock took, in PPB: tuning_ppb, or less at the clock's limit
+  */
+-static void ptp_tune_clock(float tuning_ppb) {
++static float ptp_tune_clock(float tuning_ppb) {
+     // Refuse a non-finite tuning value. Converting NaN or infinity to an integer is
+     // unpredictable (ARM yields 0, x86 yields INT64_MIN), so a single poisoned sample
+     // would either freeze the addend for ever or destroy it outright.
+     if (!isfinite(tuning_ppb)) {
+-        return;
++        return 0.0f;
+     }
+ 
+ #ifdef PTP_ADDEND_INTERFACE
+     int64_t compAddend = (int64_t)S.hwclock.addend + (int64_t)(tuning_ppb * PTP_ADDEND_CORR_PER_PPB_F); // compute addend value
+     S.hwclock.addend = MIN(compAddend, 0xFFFFFFFF);                                                     // limit to 32-bit range
+     PTP_SET_ADDEND(S.hwclock.addend);                                                                   // write addend into hardware
++    return tuning_ppb;
+ #elif defined(PTP_HLT_INTERFACE)
++    // Anti-windup: the tuning stays within what the clock can apply. Past the limit the clock runs at the
++    // limit whatever is asked, so a tuning that went on adding up would wind up far past it (15.9 M ppb
++    // against a 488281 ppb limit, on a 5 ms slew): when the time error crosses zero the clock stays pinned at
++    // the limit until the tuning has unwound, and the time overshoots by about as much as it started off.
++    // Within the limit, nothing changes.
++    float previous = S.hwclock.tuning_ppb;
+     S.hwclock.tuning_ppb += tuning_ppb;
++#ifdef PTP_HW_MAX_TUNING_PPB
++    double limit = PTP_HW_MAX_TUNING_PPB();
++    if ((limit > 0) && (fabs(S.hwclock.tuning_ppb) > limit)) {
++        S.hwclock.tuning_ppb = (float)copysign(limit, S.hwclock.tuning_ppb);
++        PTP_SET_TUNING(S.hwclock.tuning_ppb);
++        return S.hwclock.tuning_ppb - previous;
++    }
++#endif
+     PTP_SET_TUNING(S.hwclock.tuning_ppb);
++    return tuning_ppb;
+ #endif
+ }
+ 
+@@ -269,8 +286,15 @@ static void ptp_perform_correction() {
+     }
+ #endif
+ 
+-    // set clock tuning
+-    ptp_tune_clock(corr_ppb);
++    // set clock tuning; the servo learns what the clock took, should the limit have cut its correction short
++    float applied_ppb = ptp_tune_clock(corr_ppb);
++#ifdef PTP_SERVO_APPLIED
++    if (applied_ppb != corr_ppb) {
++        PTP_SERVO_APPLIED(applied_ppb);
++    }
++#else
++    (void)applied_ppb;
++#endif
+ 
+ #ifdef PTP_HLT_INTERFACE
+     // the grandmaster's rate, should we take over from it (IEEE 802.1AS-2011 10.2.8.2.1 l))
+--- a/tests/linux/Makefile
++++ b/tests/linux/Makefile
+@@ -30,7 +30,7 @@ all: check
+ 
+ check: unit netns
+ 
+-unit: $(O)/test_txts $(O)/test_pdelay_negative $(O)/test_gmchange $(O)/test_servo_transient $(O)/test_servo_boot $(O)/test_lock_phase $(O)/test_lock_gm_change $(O)/test_servo_cli
++unit: $(O)/test_txts $(O)/test_pdelay_negative $(O)/test_gmchange $(O)/test_servo_transient $(O)/test_servo_boot $(O)/test_lock_phase $(O)/test_lock_gm_change $(O)/test_servo_cli $(O)/test_servo_windup
+ 	$(O)/test_txts
+ 	$(O)/test_pdelay_negative
+ 	$(O)/test_gmchange
+@@ -45,6 +45,8 @@ unit: $(O)/test_txts $(O)/test_pdelay_negative $(O)/test_gmchange $(O)/test_serv
+ 
+ 	$(O)/test_servo_cli
+ 
++	$(O)/test_servo_windup
++
+ $(O)/test_lock_gm_change: test_lock_gm_change.c $(TOP)/src/flexptp/stats.c $(wildcard $(TOP)/src/flexptp/*.[ch])
+ 	@mkdir -p $(O)
+ 	$(CC) $(PDELAY_FLAGS) -I$(TOP)/src/flexptp -ffunction-sections -fdata-sections \
+@@ -55,6 +57,14 @@ $(O)/test_lock_phase: test_lock_phase.c $(TOP)/src/flexptp/stats.c $(TOP)/linux/
+ 	@mkdir -p $(O)
+ 	$(CC) $(PDELAY_FLAGS) -o $@ $^ -lm
+ 
++# the real slave correction, servo and lock, on a PHC with a frequency adjustment limit
++$(O)/test_servo_windup: test_servo_windup.c $(TOP)/src/flexptp/servo/kalman_filter.c $(wildcard $(TOP)/src/flexptp/*.[ch])
++	@mkdir -p $(O)
++	$(CC) $(PDELAY_FLAGS) -I$(TOP)/src/flexptp -ffunction-sections -fdata-sections \
++		-o $@ test_servo_windup.c $(TOP)/src/flexptp/timeutils.c $(TOP)/src/flexptp/format_utils.c \
++		$(TOP)/src/flexptp/servo/kalman_filter.c $(TOP)/linux/cli/cli.c $(TOP)/linux/flexptpd_print.c \
++		-Wl,--gc-sections -lm
++
+ $(O)/test_servo_cli: test_servo_cli.c $(TOP)/src/flexptp/servo/kalman_filter.c $(TOP)/linux/cli/cli.c $(TOP)/linux/flexptpd_print.c
+ 	@mkdir -p $(O)
+ 	$(CC) $(PDELAY_FLAGS) -o $@ $^ -lm
+--- a/tests/linux/test_gmchange.c
++++ b/tests/linux/test_gmchange.c
+@@ -38,6 +38,8 @@ void linux_get_time(TimestampU *t) {
+ void linux_set_time(uint32_t s, uint32_t ns) { local = s + ns * 1e-9; }
+ void linux_step_time(int64_t delta_ns) { local += delta_ns * 1e-9; }
+ void linux_adjust_clock(double ppb) { applied = ppb; }
++double linux_max_tuning_ppb(void) { return 0; } // no limit: the tuning is never cut short here
++void kalman_filter_applied(float ppb) { (void)ppb; }
+ 
+ float kalman_filter_run(int32_t d, PtpServoAuxInput *a) {
+     (void)a;
+--- /dev/null
++++ b/tests/linux/test_servo_windup.c
+@@ -0,0 +1,204 @@
++/* SPDX-License-Identifier: MIT
++ * A new grandmaster whose time is some milliseconds from ours, through the real slave correction (slave.c), the
++ * real Kalman servo and the real lock (stats.c), on a PHC that clamps its frequency adjustment at the limit the
++ * kernel reports, as linux_adjust_clock() does. The PHC's limit and its free-running rate are those of the board
++ * the case was found on: +-488281 ppb, and 28.6 ppm fast against the grandmaster. Under the coarse threshold
++ * (20 ms) the clock is slewed: the commanded tuning must stay within the limit, the time error must not
++ * overshoot, and the lock must come when the slew at the limit allows. Over the threshold the clock is stepped,
++ * as before. Within the limit nothing changes: a clean handover (500 ns) and the tracking after it give the same
++ * tuning, Sync for Sync, whether the core knows the limit or not.
++ *
++ * test_servo_windup          the checks, for 1, 5, 8.8, 19.9, 27.7 and 50 ms of either sign
++ * test_servo_windup -t MS    the trajectory for one offset, one line per 0.75 s
++ */
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include "slave.c"
++#include "gptp.c"
++#include "stats.c"
++#include <flexptp/servo/kalman_filter.h>
++
++PtpCoreState gPtpCoreState;
++const TimestampI zeroTs = {0, 0};
++
++#define MAX_ADJ_PPB (488281.0)   // the PHC's limit (PTP_CLOCK_GETCAPS max_adj)
++#define FREE_RUN_PPB (28578.0)   // the PHC's free-running rate against the grandmaster
++#define HELD_TUNING_PPB (-28518.643) // the tuning held from before the change
++#define SYNC_S (0.125)
++#define PROCESSING_S (0.002)     // receipt to tuning
++#define RUN_S (90.0)
++#define SYNCS (721) // RUN_S / SYNC_S + 1
++
++static double now, local, applied;
++static double knownLimit = MAX_ADJ_PPB; // what the core is told of the limit (0: none)
++static double maxCommanded;
++static uint32_t noiseState;
++static unsigned failures;
++
++uint64_t ptp_get_current_master_clock_identity(void) { return 1; }
++void ptp_invoke_user_event_cb(PtpUserEventCode event) { (void)event; }
++
++static void advance(double t) {
++    local += (t - now) * (1.0 + FREE_RUN_PPB * 1e-9) * (1.0 + applied * 1e-9);
++    now = t;
++}
++
++void linux_get_time(TimestampU *t) {
++    int64_t n = llround(local * 1e9);
++    t->sec = n / 1000000000;
++    t->nanosec = n % 1000000000;
++}
++
++void linux_set_time(uint32_t s, uint32_t ns) { local = s + ns * 1e-9; }
++void linux_step_time(int64_t delta_ns) { local += delta_ns * 1e-9; }
++double linux_max_tuning_ppb(void) { return knownLimit; }
++
++// the driver's clamp (nsd_linux.c): the kernel refuses more
++void linux_adjust_clock(double ppb) {
++    maxCommanded = fmax(maxCommanded, fabs(ppb));
++    applied = fmax(-MAX_ADJ_PPB, fmin(MAX_ADJ_PPB, ppb));
++}
++
++// hardware stamp noise, uniform +-8 ns, the same sequence for every run
++static int64_t noise_ns(void) {
++    noiseState = noiseState * 1664525u + 1013904223u;
++    return (int64_t)(noiseState >> 28) - 8;
++}
++
++static void check(bool ok, const char *fmt, ...) {
++    va_list ap;
++    va_start(ap, fmt);
++    printf("%s ", ok ? "PASS" : "FAIL");
++    vprintf(fmt, ap);
++    printf("\n");
++    va_end(ap);
++    failures += !ok;
++}
++
++typedef struct {
++    double lockS;       // the first lock after the change, s (-1: none)
++    unsigned losses;    // locks lost after the first
++    double maxTuning;   // the largest commanded |tuning|, ppb
++    double overshoot;   // the largest |time error| of the sign opposite to the start, ns
++    unsigned crossings; // sign changes of the time error beyond +-1 us
++    bool stepped;       // the coarse correction set the clock
++    double finalNs;     // |time error| at the end, ns
++} Outcome;
++
++static Outcome run(double offsetMs, bool trace, float *tunings) {
++    memset(&S, 0, sizeof(S));
++    S.gptp.enabled = true;
++    S.gptp.pdelay.delayValid = true;
++    S.slave.coarseLimit = PTP_DEFAULT_COARSE_TRIGGER_NS;
++    S.slave.messaging.syncPeriodMs = SYNC_S * 1000;
++    S.slave.messaging.logSyncPeriod = -3;
++    ptp_clear_stats();
++    kalman_filter_reset();
++    noiseState = 7;
++    now = 0;
++    local = 100.0 + offsetMs * 1e-3;
++    applied = S.hwclock.tuning_ppb = HELD_TUNING_PPB;
++    maxCommanded = fabs(HELD_TUNING_PPB);
++
++    Outcome o = {.lockS = -1};
++    int sign = offsetMs < 0 ? -1 : 1, lastSign = sign;
++    bool wasLocked = false;
++    double nextTrace = 0;
++    for (int k = 0; k * SYNC_S <= RUN_S; ++k) {
++        double t = k * SYNC_S;
++        advance(t);
++        double before = local;
++        nsToTsI(&S.slave.scd.t[T1], llround((100.0 + t) * 1e9));
++        nsToTsI(&S.slave.scd.t[T2], llround(local * 1e9) + noise_ns());
++        advance(t + PROCESSING_S);
++        ptp_perform_correction();
++        o.stepped |= fabs(local - before - PROCESSING_S) > 1e-5; // a slew moves it 1 ns here, a step ms
++
++        double te = (local - (100.0 + now)) * 1e9; // the true time error after this Sync's correction
++        o.maxTuning = fmax(o.maxTuning, fabs(S.hwclock.tuning_ppb));
++        if (te * sign < 0) {
++            o.overshoot = fmax(o.overshoot, fabs(te));
++        }
++        if (fabs(te) > 1000) {
++            int s = te < 0 ? -1 : 1;
++            o.crossings += s != lastSign;
++            lastSign = s;
++        }
++        bool locked = ptp_get_stats()->locked;
++        if (locked && o.lockS < 0) {
++            o.lockS = t;
++        }
++        o.losses += wasLocked && !locked;
++        wasLocked = locked;
++        o.finalNs = fabs(te);
++        if (tunings) {
++            tunings[k] = S.hwclock.tuning_ppb;
++        }
++        if (trace && t >= nextTrace) {
++            printf("+%5.2fs te=%.0f ns tuning=%.1f ppb applied=%.1f ppb locked=%d\n", t, te,
++                   S.hwclock.tuning_ppb, applied, locked);
++            nextTrace += 0.75;
++        }
++    }
++    o.maxTuning = fmax(o.maxTuning, maxCommanded);
++    return o;
++}
++
++// The time a slew of offsetMs takes at the limit: the PHC moves at the limit less its own rate.
++static double slew_s(double offsetMs) {
++    return fabs(offsetMs) * 1e-3 / ((MAX_ADJ_PPB - FREE_RUN_PPB) * 1e-9);
++}
++
++// The lock (stats.c) filters the absolute time error at 0.1 Hz: once the slew is over, it takes
++// ln(1 ms / 100 ns) / (2 pi 0.1 Hz) = 14.7 s to forget the slew's milliseconds. One more second for the servo.
++#define LOCK_AFTER_SLEW_S (16.0)
++
++static void scenario(double offsetMs) {
++    Outcome o = run(offsetMs, false, NULL);
++    bool slewed = fabs(offsetMs) * 1e6 <= PTP_DEFAULT_COARSE_TRIGGER_NS;
++    // slewed: the slew at the limit, then the lock filter; stepped: as the 50 ms control on the board, which
++    // locked 10.1 s after its first Sync
++    double bound = slewed ? slew_s(offsetMs) + LOCK_AFTER_SLEW_S : 12.0;
++    printf("%+6.1f ms: %s, first lock %.2f s (bound %.1f), losses %u, max |tuning| %.0f ppb, overshoot %.0f ns, "
++           "crossings %u, final %.0f ns\n", offsetMs, o.stepped ? "stepped" : "slewed", o.lockS, bound, o.losses,
++           o.maxTuning, o.overshoot, o.crossings, o.finalNs);
++    check(o.stepped == !slewed, "%+.1f ms: %s", offsetMs, slewed ? "slewed, no step" : "stepped");
++    check(o.maxTuning <= MAX_ADJ_PPB, "%+.1f ms: the commanded tuning stays within the PHC's limit", offsetMs);
++    check(o.lockS >= 0 && o.lockS <= bound, "%+.1f ms: locked within %.1f s", offsetMs, bound);
++    check(o.losses == 0, "%+.1f ms: no lock lost after the first", offsetMs);
++    check(o.overshoot <= 1000 && o.crossings <= 1, "%+.1f ms: no overshoot past 1 us, no oscillation", offsetMs);
++    check(o.finalNs < 100, "%+.1f ms: under 100 ns at the end", offsetMs);
++}
++
++// Within the limit the anti-windup must not be seen: the same tuning, Sync for Sync, with and without the limit
++static void unchanged(double offsetMs, const char *what) {
++    static float with[SYNCS], without[SYNCS];
++    knownLimit = MAX_ADJ_PPB;
++    Outcome a = run(offsetMs, false, with);
++    knownLimit = 0;
++    Outcome b = run(offsetMs, false, without);
++    knownLimit = MAX_ADJ_PPB;
++    printf("%s: first lock %.2f s, max |tuning| %.0f ppb\n", what, a.lockS, a.maxTuning);
++    check(!memcmp(with, without, sizeof(with)) && a.lockS == b.lockS && !a.stepped && a.losses == 0,
++          "%s: the same tuning at every Sync with the limit known or not, no step, no lock lost", what);
++}
++
++int main(int argc, char **argv) {
++    kalman_filter_init();
++    if (argc == 3 && !strcmp(argv[1], "-t")) {
++        Outcome o = run(atof(argv[2]), true, NULL);
++        printf("first lock %.2f s, losses %u, max |tuning| %.0f ppb, overshoot %.0f ns, crossings %u\n", o.lockS,
++               o.losses, o.maxTuning, o.overshoot, o.crossings);
++        return 0;
++    }
++    unchanged(-0.0005, "clean handover, -500 ns, then tracking");
++    unchanged(0.0005, "clean handover, +500 ns, then tracking");
++    const double offsets[] = {1, 5, 8.8, 19.9, 27.7, 50};
++    for (unsigned i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i) {
++        scenario(-offsets[i]);
++        scenario(offsets[i]);
++    }
++    printf("test_servo_windup: %s\n", failures ? "FAIL" : "PASS");
++    return failures != 0;
++}
