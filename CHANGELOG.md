@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- GPTP_GM_CHANGED counts a grandmaster lost and back again: +2, as GET_AVB_INFO reports the grandmaster.
+
+  That is when its link is pulled, it reboots or its gPTP stops. The board is its own grandmaster meanwhile.
+
+  Boot still counts 0. A link flap while the board itself is grandmaster counts 0.
+
 ## 4.0.3
 
 The first release since 4.0.1. 4.0.2 was not released: its release candidates, 4.0.2-rc0 to rc20, were for testing.
