@@ -11,8 +11,9 @@
 #include <string.h>
 
 // A tag: the channel's generation over the frame's number. 48 bits hold the
-// frames of gPTP time for 180 years; generation GEN_NONE is never current, so
-// TAG_NONE is no frame's tag.
+// frames of gPTP time for 180 years. Generation GEN_NONE is current only while
+// a wrap voids the tags (loopback_cut), and no read takes it, so TAG_NONE is
+// no frame's tag.
 #define FRAME_BITS 48
 #define FRAME_MASK ((UINT64_C(1) << FRAME_BITS) - 1u)
 #define GEN_NONE 0xFFFFu
@@ -27,7 +28,18 @@ void loopback_cut(struct loopback *l, unsigned k)
 {
 	struct loopback_channel *c = &l->ch[k];
 	unsigned g = atomic_load_explicit(&c->generation, memory_order_relaxed) + 1u;
-	atomic_store(&c->generation, g >= GEN_NONE ? 0u : g);
+	if (g >= GEN_NONE) {
+		// generation 0 again: a cell still tagged under the old 0 would answer
+		// its frame. GEN_NONE first, which no read takes, then every tag void;
+		// a reader that takes 0 after its store finds them so. line_frames
+		// stores, once every 65535 cuts
+		atomic_store(&c->generation, GEN_NONE);
+		for (unsigned i = 0; i < l->line_frames; ++i) {
+			atomic_store_explicit(&c->tag[i], TAG_NONE, memory_order_relaxed);
+		}
+		g = 0u;
+	}
+	atomic_store(&c->generation, g);
 	c->last = INT64_MIN;
 	atomic_fetch_add_explicit(&c->cuts, 1, memory_order_relaxed);
 }
@@ -61,14 +73,18 @@ void loopback_write(struct loopback *l, unsigned k, int64_t f, const int32_t *sa
 }
 
 // The talker's slot of frames f .. f + frames - 1 carries the line's frames
-// LOOPBACK_DELAY_FRAMES before them; a frame the line does not hold is silence
+// LOOPBACK_DELAY_FRAMES before them; a frame the line does not hold is silence,
+// and so is one the talker has passed under the same generation (its timeline
+// put back): it went out once
 static void tap_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned frames)
 {
 	struct loopback *l = (struct loopback *)t;
 	const int64_t from = f - LOOPBACK_DELAY_FRAMES;
+	const int64_t end = from + (int64_t)frames;
 	for (unsigned k = 0; k < LOOPBACK_CLUSTERS; ++k) {
 		struct loopback_channel *c = &l->ch[k];
 		const unsigned generation = atomic_load(&c->generation);
+		const int64_t passed = c->floor_gen == generation ? c->read_floor : INT64_MIN;
 		unsigned sent = 0;
 		for (unsigned j = 0; j < frames; ++j) {
 			const int64_t g = from + (int64_t)j;
@@ -76,9 +92,14 @@ static void tap_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fra
 			const uint64_t want = tag_of(generation, g);
 			const uint64_t before = atomic_load(&c->tag[at]);
 			const int32_t s = atomic_load(&c->sample[at]);
-			const bool held = before == want && atomic_load(&c->tag[at]) == want;
+			const bool held = generation != GEN_NONE && g >= passed && before == want &&
+					  atomic_load(&c->tag[at]) == want;
 			buf[(size_t)j * LOOPBACK_CLUSTERS + k] = held ? s : 0;
 			sent += held ? 1u : 0u;
+		}
+		if (c->floor_gen != generation || end > c->read_floor) {
+			c->floor_gen = generation;
+			c->read_floor = end;
 		}
 		if (sent != 0u) {
 			atomic_fetch_add_explicit(&c->sent, sent, memory_order_relaxed);
@@ -87,7 +108,8 @@ static void tap_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fra
 	atomic_store_explicit(&l->read_next, from + (int64_t)frames, memory_order_relaxed);
 }
 
-// The talker starts its slots again: until its first read, no write is late
+// The talker starts its slots again: until its first read, no write is late.
+// The floors stay: a frame read before the restart is not read again
 static void tap_restart(struct talker_tap *t)
 {
 	struct loopback *l = (struct loopback *)t;
@@ -116,6 +138,7 @@ int loopback_init(struct loopback *l, unsigned ahead_frames)
 			atomic_init(&c->tag[i], TAG_NONE);
 		}
 		c->last = INT64_MIN;
+		c->read_floor = INT64_MIN;
 	}
 	atomic_init(&l->read_next, INT64_MIN);
 	l->tap = (struct talker_tap){

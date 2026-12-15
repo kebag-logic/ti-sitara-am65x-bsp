@@ -793,8 +793,11 @@ static int loop_in(const struct aecp_map *m, unsigned cluster)
 // feeds is refused, as the core refuses a second source for a cluster channel
 // of one port (aecp_maps.c: BAD_ARGUMENTS, no map changed; Milan v1.2
 // 5.4.2.27). The other port's row is removed first, or that port's cluster
-// used. Asked for each mapping of an ADD_AUDIO_MAPPINGS as it is validated,
-// and for the saved maps as they are restored (aecp_far.h add_allowed).
+// used. Asked for each mapping of an ADD_AUDIO_MAPPINGS as it is validated
+// (aecp_far.h add_allowed), and only then: the saved maps are restored by the
+// core (aecp_map_restore) without it. This milan-ctrld never saves two ports
+// on one Loopback In; should a journal hold them anyway, the listener takes
+// the first in port order (listener.c routes) and the other plays nothing.
 static bool loop_in_free(uint16_t type, uint16_t index, const struct milan_dp_mapping *row)
 {
 	if (type != STREAM_PORT_INPUT) {

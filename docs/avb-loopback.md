@@ -36,7 +36,9 @@ The loopback's clusters are the last of each port, so the SK's jack clusters kee
 
 The four "Loopback In 01" clusters, one per STREAM_PORT_INPUT, all feed the same loopback channel. The four "Loopback Out 01" clusters all read it.
 
-At boot nothing is mapped onto or from the loopback: each port's default map has its stream's 8 channels only.
+On factory defaults nothing is mapped onto or from the loopback: each port's default map has its stream's 8 channels only.
+
+Factory defaults are a first start, and the one reset of the update to 4.0.4. The mappings a controller makes are saved and kept across restarts.
 
 ## Map it from a controller
 
@@ -80,6 +82,12 @@ A sample leaves "Loopback Out" 96 frames, 2 ms at 48 kHz, after the presentation
 
 The stream that carries it away then adds its presentation time offset, as it does for every channel.
 
+The 96 frames are counted on the bridge's media clock, from the frame the sample's presentation time falls on.
+
+The talker stamps a slot at its media clock time, less its send lead (milan-mediad `-w`), plus its fixed delay (`-F`). At their defaults, 125 us each, the two cancel.
+
+With other values the delay is still the same every time, longer or shorter by their difference.
+
 With the default 2 ms offset, the sample is presented 4 ms after it was first due.
 
 The delay is the same every time: for every port, after a stream stops and starts again, and after a new mapping.
@@ -94,7 +102,14 @@ A frame that reaches the bridge more than 2 ms after its presentation time is to
 
 - nothing is mapped onto "Loopback In";
 - the stream that feeds it is not bound, stopped, or not locked to the media clock;
-- the mapping onto "Loopback In" was just removed or changed: what the loopback held is dropped at once.
+- the mapping onto "Loopback In" was just removed or changed, or the stream that feeds it stopped being locked;
+- the bridge's talker timeline stepped back (a gPTP step), over frames it had already sent.
+
+When a mapping goes or a stream unlocks, what the loopback held of it is dropped before a controller sees the change: the map, or the stream's `MEDIA_UNLOCKED` counter.
+
+That happens before the next packet is received, so the next 125 us slot is already silent.
+
+A frame is never sent twice. After a step back, the frames already sent are silent until the talker is past them, or until the feeding stream locks again.
 
 ## Names
 
@@ -109,7 +124,9 @@ The names file `/var/lib/milan/cluster-names-<model>` has a line for each of the
 
 ## Updating to 4.0.4
 
-Updating to 4.0.4 resets the controller settings (names, bindings, formats, maps) once because the entity model changes; the previous settings stay on the other slot for a rollback.
+Updating to 4.0.4 resets the controller settings (names, bindings, formats, maps) once, to factory defaults, because the entity model changes.
+
+The previous settings stay in the earlier model's journal, which 4.0.4 never writes, for a rollback.
 
 | Board | 4.0.2 | 4.0.3 | 4.0.4 |
 |---|---|---|---|
@@ -122,8 +139,8 @@ What changes for a controller and a computer:
 |---|---|---|
 | USB input channels | 34: the last two "Loopback 01", "Loopback 02" | 32 |
 | Loopback | USB output channels 1 and 2, back to the computer and onto STREAM_PORT_OUTPUT 3 | any stream input channel, onto any stream output channel |
-| AUDIO_CLUSTER indices | 8 per port | 10 per port: the indices after the first port's move up |
-| USB device revision (`bcdDevice`) | `0x4003` | `0x4004`: a computer reads the descriptors afresh |
+| Clusters per port | inputs 8 (SK input 3: 10); outputs 8, the last 10 (SK: 11) | inputs 10 (SK input 3: 12); outputs 10 (SK output 3: 11), see [Clusters per board](#clusters-per-board): the AUDIO_CLUSTER indices after the first port's move up |
+| USB device revision (`bcdDevice`) | `0x4003` | `0x4004`: it differs from 4.0.3's, so a computer that knew 4.0.3 should read the descriptors afresh (not yet seen on a real computer). Every 4.0.4 release candidate has `0x4004`: a computer that knew another 4.0.4 candidate keeps its cached descriptors until the device is removed on it |
 
 At its first start on the new model, milan-ctrld starts on the model's defaults in a new journal of its own, and saves as usual from then on.
 
@@ -149,9 +166,10 @@ The first boot after the update has no names file for the new model, so USB show
 |---|---|---|
 | Model | every `listeners` and `talkers` entry has `clusters: 10` (the SK's last ones 12 and 11); `cluster_names` lists every cluster in order | [`endstation_pb2_bridge.yaml`](../milan-linux/config/endstation_pb2_bridge.yaml), [`endstation_sk_am62b_bridge.yaml`](../milan-linux/config/sk-am62b/endstation_sk_am62b_bridge.yaml) |
 | Data path | one line per loopback channel, indexed by media clock frame. The listener writes each received frame at its presentation time; the talker reads the frame 96 earlier in every 125 us slot. Neither waits for the other, and neither takes a lock | [`loopback.h`](../milan-linux/src/loopback.h) |
-| Placement | a talker tap anchored at the last two clusters of every STREAM_PORT_OUTPUT; milan-ctrld publishes each port's cluster count in the datapath block | [`talker.h`](../milan-linux/src/talker.h) `from_end`, `all_ports`; [`datapath.h`](../milan-linux/src/datapath.h) |
+| Placement | a talker tap anchored at the last two clusters of every STREAM_PORT_OUTPUT; milan-ctrld publishes each port's cluster count in the datapath block | [`talker_tap.h`](../milan-linux/src/talker_tap.h) `from_end`, `all_ports`; [`datapath.h`](../milan-linux/src/datapath.h) |
 | One source | milan-ctrld refuses the mapping while it validates the command, before any map changes | [`milan_ctrld.c`](../milan-linux/src/milan_ctrld.c) `loop_in_free` |
-| CPU | 83 ns per received PDU and 13 ns per 125 us talker slot, 0.08 % of a slot, measured on an x86 build host, not on a board | [`test_loopback.c`](../milan-linux/tests/test_loopback.c) |
+| CPU | about 85 ns per received PDU with both channels mapped, and about 20 ns per 125 us talker slot that carries both channels (15 ns one that carries none), under 0.1 % of a slot, measured on an x86 build host, not on a board | [`test_loopback.c`](../milan-linux/tests/test_loopback.c) |
+| Counters | milan-mediad logs, per loopback channel, the frames written, those written after the talker read their place (`late`, a lower bound: a read during the write is not always counted), the cuts and the frames sent | [`loopback.h`](../milan-linux/src/loopback.h) |
 | Gadget names | `TDM8_CHANNEL_NAMES_PORT_CHANNELS=8`, `TDM8_CHANNEL_NAMES_PORT_EXTRA=2`: after every 8 names of a direction, the names file has 2 lines no USB channel takes | [`uac2-milan.env`](../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/uac2-milan.env), [`tdm8-uac2.sh`](../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh) |
 | Journal | a new model starts on its defaults; the earlier models' journals are named in a warning and left as they are | [`model_update.c`](../milan-linux/src/model_update.c) |
 
@@ -159,9 +177,10 @@ Tested on a host:
 
 | Target | Checks |
 |---|---|
-| `make check` | [`run-netns-loopback-map.sh`](../milan-linux/tests/run-netns-loopback-map.sh) `pb2`: the loopback fed from every STREAM_PORT_INPUT in turn and sent from every STREAM_PORT_OUTPUT; the samples bit-exact, 96 frames and one presentation time offset late, the same on all 16 pairs; silence while unmapped; a second source refused; Loopback In moved to another channel of the same stream: silence between the two, nothing of the first after it; the feeding stream dropped and back at the same delay; the maps kept across a milan-ctrld restart |
+| `make check` | [`run-netns-loopback-map.sh`](../milan-linux/tests/run-netns-loopback-map.sh) `pb2`: the loopback fed from every STREAM_PORT_INPUT in turn, in alternate rounds from another port's stream, and sent from every STREAM_PORT_OUTPUT; the samples bit-exact, 96 frames and one presentation time offset late, the same on all 16 pairs; silence while unmapped; a second source refused; Loopback In moved to another channel of the same stream: silence between the two, nothing of the first after it; the feeding stream dropped and back at the same delay; the maps kept across a milan-ctrld restart |
 | `make check` | `run-netns-loopback-map.sh` `pb2-mic`: the same with a microphone tap configured |
-| `make check` | [`test_loopback.c`](../milan-linux/tests/test_loopback.c): the line alone, written and read by two threads at once |
+| `make check` | [`test_loopback.c`](../milan-linux/tests/test_loopback.c): the line alone, written and read by two threads at once; a talker step back sends nothing twice; the generation wrap brings no old frame back |
+| `make check` | [`test_listener_rx.c`](../milan-linux/tests/test_listener_rx.c): the listener's own code; nothing written before the input locks; the old source silent in the very next slot after its mapping is removed or moved, its stream's mr toggle, a timestamp jump, an unbind or an interruption; the other loopback channel plays on |
 | `make check` | [`run-netns-model-change.sh`](../milan-linux/tests/run-netns-model-change.sh): beside the 4.0.3 model's journal, milan-ctrld starts on defaults, warns once, saves a renamed entity across a restart, and leaves the previous files byte for byte; the 4.0.3 milan-ctrld then starts on them |
 | `make check-sk-jack` | the same on the SK model, without and with the "Jack In" tap |
 | `make check` | [`aecp.py`](../milan-linux/tests/aecp.py): the cluster counts and names, `SET_NAME` and `GET_NAME`, the maps, an offset past the last cluster refused |

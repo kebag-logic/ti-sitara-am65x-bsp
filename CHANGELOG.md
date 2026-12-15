@@ -18,15 +18,27 @@ Hosts see USB device revision 40.04 (`0x4004`).
 
   "Loopback Out" is silent while nothing is mapped onto "Loopback In", and while the stream that feeds it is not locked.
 
+  When its source goes (the mapping removed or moved, the stream unlocked, unbound or stopped), the next slot is already silent.
+
+  A frame is never sent twice, also when the bridge's time steps back.
+
   A loopback channel takes one source: a mapping onto a "Loopback In" that another port already feeds is answered `BAD_ARGUMENTS`. 01 and 02 are independent.
 
-  Nothing is mapped at boot.
+  Nothing is mapped onto the loopback on factory defaults; the mappings a controller makes are saved.
 - USB is 32 × 32 again: input channels 33 and 34, "Loopback 01" and "Loopback 02", are gone ([USB audio names](docs/usb-names.md)).
 
   `TDM8_LOOPBACK_CHANNELS` in an owner's `local.env` no longer has any effect.
-- Updating to 4.0.4 resets the controller settings (names, bindings, formats, maps) once because the entity model changes; the previous settings stay on the other slot for a rollback.
 
-  The model IDs change to `0x024B4C4250420204` and `0x024B4C534B000104`. Each stream port has 10 clusters, so AUDIO_CLUSTER indices after the first port's move up. Cluster offsets within a port do not change.
+  As in 4.0.3, the talker keeps running with no stream on the default USB profile, and idles on the `ios` profile.
+
+  Every 4.0.4 release candidate has USB device revision `0x4004`. A computer that saw another 4.0.4 candidate must forget the device to see 32 x 32.
+- Updating to 4.0.4 resets the controller settings (names, bindings, formats, maps) once, to factory defaults, because the entity model changes.
+
+  The previous settings stay in the earlier model's journal, which 4.0.4 never writes, for a rollback.
+
+  The model IDs change to `0x024B4C4250420204` and `0x024B4C534B000104`.
+
+  Each stream port has two more clusters ([per port and board](docs/avb-loopback.md#clusters-per-board)). AUDIO_CLUSTER indices after the first port's move up; cluster offsets within a port do not.
 
   milan-ctrld logs one warning naming each earlier model's journal and never changes, renames or deletes them.
 

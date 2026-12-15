@@ -16,7 +16,11 @@
 //   - the two channels have their own source: one cut or stepped back leaves
 //     the other;
 //   - a frame written after the talker read its place is counted late;
-//   - the generation wraps without an old frame coming back;
+//   - the generation wraps without an old frame coming back, also at the exact
+//     cut that brings an old generation's number back;
+//   - the talker's slot put back (a gPTP step rebases it) before the listener
+//     writes again: what it has sent is not sent again, the gap is silence,
+//     and the frames written after the listener steps back too play 96 late;
 //   - a listener thread writing and cutting against a talker thread reading:
 //     every sample read is silence or the sample of the frame asked for;
 //   - the tap is the model's: two channels, every port's last two clusters.
@@ -50,9 +54,16 @@ static int32_t sample_of(int64_t frame, unsigned k)
 	return (int32_t)(((uint64_t)frame * 2654435761u + k * 40503u) | 1u);
 }
 
+// The same frame's sample from another write (after the timeline stepped
+// back): never 0, never the first's
+static int32_t sample2_of(int64_t frame, unsigned k)
+{
+	return sample_of(frame, k) ^ 0x7E000000;
+}
+
 // frames f .. f + n - 1 of channel k, as PDUs of 6 frames of 8 channels give
 // them: the channel is the PDU's fourth
-static void put(struct loopback *l, unsigned k, int64_t f, unsigned n)
+static void put_as(struct loopback *l, unsigned k, int64_t f, unsigned n, int32_t (*as)(int64_t, unsigned))
 {
 	enum { STRIDE = 8 };
 	for (unsigned done = 0; done < n; done += FPP) {
@@ -60,16 +71,32 @@ static void put(struct loopback *l, unsigned k, int64_t f, unsigned n)
 		const unsigned frames = n - done < FPP ? n - done : FPP;
 		for (unsigned j = 0; j < frames; ++j) {
 			for (unsigned c = 0; c < STRIDE; ++c) {
-				pdu[j * STRIDE + c] = c == 3u ? sample_of(f + (int64_t)(done + j), k) : 0x55555555;
+				pdu[j * STRIDE + c] = c == 3u ? as(f + (int64_t)(done + j), k) : 0x55555555;
 			}
 		}
 		loopback_write(l, k, f + (int64_t)done, &pdu[3], STRIDE, frames);
 	}
 }
 
+static void put(struct loopback *l, unsigned k, int64_t f, unsigned n)
+{
+	put_as(l, k, f, n, sample_of);
+}
+
+// The checks below read the same frames more than once, as no talker does: a
+// talker never sends a frame twice (loopback.h), so each of their reads is a
+// first talker's. step_checks reads as the one talker does.
+static void fresh_talker(struct loopback *l)
+{
+	for (unsigned k = 0; k < LOOPBACK_CLUSTERS; ++k) {
+		l->ch[k].read_floor = INT64_MIN;
+	}
+}
+
 // The slot of frames F .. F + 5: what channel k carries of line frame g
 static int32_t slot(struct loopback *l, int64_t F, int32_t out[FPP * LOOPBACK_CLUSTERS])
 {
+	fresh_talker(l);
 	l->tap.read(&l->tap, F, out, FPP);
 	return out[0];
 }
@@ -79,9 +106,10 @@ static int32_t slot(struct loopback *l, int64_t F, int32_t out[FPP * LOOPBACK_CL
 static int carried(struct loopback *l, unsigned k, int64_t F, unsigned span, int64_t from, unsigned n)
 {
 	int ok = 1;
+	fresh_talker(l);
 	for (int64_t s = F; s < F + (int64_t)span; s += FPP) {
 		int32_t out[FPP * LOOPBACK_CLUSTERS];
-		slot(l, s, out);
+		l->tap.read(&l->tap, s, out, FPP);
 		for (unsigned j = 0; j < FPP; ++j) {
 			const int64_t g = s + (int64_t)j - DELAY;
 			const int32_t want = g >= from && g < from + (int64_t)n ? sample_of(g, k) : 0;
@@ -211,6 +239,108 @@ static void cut_checks(void)
 	put(&l, 0, w + 12, 6);
 	check("and a frame written after them plays", carried(&l, 0, w + DELAY, 18, w + 12, 6));
 	loopback_close(&l);
+
+	// the exact cut that brings generation 0 back: 65535 cuts after a frame
+	// was written under 0, read for the first time, the same frame number
+	struct loopback a;
+	(void)loopback_init(&a, 103);
+	const int64_t x = BASE + 30000;
+	put(&a, 0, x, 6);
+	for (unsigned i = 0; i < 0xFFFFu; ++i) {
+		loopback_cut(&a, 0);
+	}
+	a.tap.read(&a.tap, x + DELAY, out, FPP);
+	int none = 1;
+	for (unsigned j = 0; j < FPP; ++j) {
+		none = none && out[j * LOOPBACK_CLUSTERS] == 0;
+	}
+	check("65535 cuts, generation 0 again: the frames written under the old 0 are silence", none);
+	// the same frame written again under the new generation: its own sample
+	loopback_cut(&a, 0);
+	put_as(&a, 0, x, 6, sample2_of);
+	a.tap.read(&a.tap, x + DELAY, out, FPP);
+	int again = 1;
+	for (unsigned j = 0; j < FPP; ++j) {
+		again = again && out[j * LOOPBACK_CLUSTERS] == sample2_of(x + (int64_t)j, 0);
+	}
+	check("and the same frames written again after one more cut: the new write's samples, not the old",
+	      again);
+	loopback_close(&a);
+}
+
+// The talker's timeline put back before the listener writes again, as
+// talker.c rebases its next slot on a gPTP step back (1 ms here: from slot F
+// the next is F + 6 - 48 + 12 = F - 30, its arithmetic). The line still holds
+// the frames the talker sent: none goes out again. The frames past what it
+// sent play when it gets there, 96 late; the listener's own step back (its
+// input relocked on the new timeline) cuts, and its new frames play 96 late.
+static void step_checks(void)
+{
+	struct loopback l;
+	(void)loopback_init(&l, 103);
+	int32_t out[FPP * LOOPBACK_CLUSTERS];
+	const int64_t F = BASE + 40000;     // the talker's last slot before the step
+	// the listener 2 ms ahead of the talker, as on the board: line frames up to F + 6
+	put(&l, 0, F - DELAY - 300, 300 + DELAY + 6);
+	put(&l, 1, F - DELAY - 300, 300 + DELAY + 6);
+	int ok = 1;
+	for (int64_t s = F - 300; s <= F; s += FPP) {
+		l.tap.read(&l.tap, s, out, FPP);
+		for (unsigned j = 0; j < FPP; ++j) {
+			ok = ok && out[j * LOOPBACK_CLUSTERS] == sample_of(s + (int64_t)j - DELAY, 0);
+		}
+	}
+	check("the talker up to slot F: every frame 96 late", ok);
+	// the step: slot F - 30, its line frames F - 126 .. F - 121 sent at slot F - 30 + 36 before
+	const int64_t back = F + FPP - 48 + 12;
+	l.tap.read(&l.tap, back, out, FPP);
+	unsigned again = 0;
+	for (unsigned j = 0; j < FPP; ++j) {
+		for (unsigned k = 0; k < LOOPBACK_CLUSTERS; ++k) {
+			again += out[j * LOOPBACK_CLUSTERS + k] != 0;
+		}
+	}
+	char d[160];
+	snprintf(d, sizeof d, "1 ms back, the first slot after it: %u frames sent a second time, first %d", again,
+		 (int)out[0]);
+	check(d, again == 0u);
+	// on through the gap, no write: silence up to what was sent, then the
+	// frames the talker had not reached, 96 late, each once
+	unsigned twice = 0, ahead = 0, wrong = 0;
+	for (int64_t s = back + FPP; s < F + 60; s += FPP) {
+		l.tap.read(&l.tap, s, out, FPP);
+		for (unsigned j = 0; j < FPP; ++j) {
+			const int64_t g = s + (int64_t)j - DELAY;
+			const int32_t v = out[j * LOOPBACK_CLUSTERS];
+			const int sent = g < F + FPP - DELAY;
+			const int held = g >= F + FPP - DELAY && g < F + FPP;
+			twice += sent && v != 0;
+			ahead += held && v == sample_of(g, 0);
+			wrong += !sent && v != (held ? sample_of(g, 0) : 0);
+		}
+	}
+	snprintf(d, sizeof d, "through the gap: %u frames sent again, %u frames not yet sent played 96 late, %u else",
+		 twice, ahead, wrong);
+	check(d, twice == 0u && wrong == 0u && ahead > 0u);
+	// the listener's input relocks on the new timeline and writes from 40
+	// frames before the slot frame: a step back, a cut; its new frames, 96 late
+	const int64_t r0 = F - 40, S = F + 60;
+	put_as(&l, 0, r0, 120, sample2_of);
+	struct loopback_counts n;
+	loopback_report(&l, &n);
+	ok = n.cuts[0] == 1 && n.cuts[1] == 0;
+	for (int64_t s = S; s < r0 + 120 + DELAY; s += FPP) {
+		l.tap.read(&l.tap, s, out, FPP);
+		for (unsigned j = 0; j < FPP; ++j) {
+			const int64_t g = s + (int64_t)j - DELAY;
+			ok = ok && out[j * LOOPBACK_CLUSTERS] == (g >= r0 && g < r0 + 120 ? sample2_of(g, 0) : 0);
+			// channel 1, not stepped: what it holds past what was sent, once
+			ok = ok && out[j * LOOPBACK_CLUSTERS + 1] == (g < F + FPP ? sample_of(g, 1) : 0);
+		}
+	}
+	check("the listener steps back too: one cut, its new frames bit for bit 96 late, none of the old; channel 1 "
+	      "plays on", ok);
+	loopback_close(&l);
 }
 
 // A listener against a talker, each on its own thread: the writer writes PDUs
@@ -288,31 +418,60 @@ static void race_checks(void)
 }
 
 // What a slot costs each thread: the listener's write of a PDU's 6 frames into
-// both channels, and the talker's read of a slot. Not a check: the build
-// host's figure, for the report.
+// both channels, the talker's read of a slot that finds them (a hit: three
+// loads a sample), and of one the line does not hold (a miss: two). The hits
+// are counted (sent) and checked: the read figure is a hit's. Not a check of
+// the time: the build host's figure, for the report.
+static double ns(const struct timespec *a, const struct timespec *b)
+{
+	return (double)(b->tv_sec - a->tv_sec) * 1e9 + (double)(b->tv_nsec - a->tv_nsec);
+}
+
 static void cost(void)
 {
 	struct loopback l;
 	(void)loopback_init(&l, 103);
-	enum { SLOTS = 2000000 };
-	int32_t pdu[FPP * 8] = {0}, out[FPP * LOOPBACK_CLUSTERS];
+	enum { SLOTS = 2000000, RUN = 128 };    // RUN slots written, then read: 768 frames, inside the line
+	int32_t pdu[FPP * 8], out[FPP * LOOPBACK_CLUSTERS];
+	for (unsigned i = 0; i < FPP * 8; ++i) {
+		pdu[i] = (int32_t)(i | 1u);
+	}
+	double w = 0, r = 0, m = 0;
+	uint64_t nonzero = 0;
 	struct timespec a, b, c;
+	for (int64_t s0 = 0; s0 < SLOTS; s0 += RUN) {
+		clock_gettime(CLOCK_MONOTONIC, &a);
+		for (int64_t s = s0; s < s0 + RUN; ++s) {
+			loopback_write(&l, 0, BASE + s * FPP, &pdu[0], 8, FPP);
+			loopback_write(&l, 1, BASE + s * FPP, &pdu[1], 8, FPP);
+		}
+		clock_gettime(CLOCK_MONOTONIC, &b);
+		for (int64_t s = s0; s < s0 + RUN; ++s) {
+			l.tap.read(&l.tap, BASE + s * FPP + DELAY, out, FPP);
+			nonzero += out[0] != 0;
+		}
+		clock_gettime(CLOCK_MONOTONIC, &c);
+		w += ns(&a, &b);
+		r += ns(&b, &c);
+	}
+	struct loopback_counts n;
+	loopback_report(&l, &n);
+	check("the read benchmark's slots all hit: every frame of both channels sent, with its sample",
+	      n.sent[0] == (uint64_t)SLOTS * FPP && n.sent[1] == (uint64_t)SLOTS * FPP && nonzero == SLOTS);
+	// misses: slots of frames nobody wrote, far past the writes
+	const int64_t past = BASE + (int64_t)SLOTS * FPP + 100000;
 	clock_gettime(CLOCK_MONOTONIC, &a);
 	for (int64_t s = 0; s < SLOTS; ++s) {
-		loopback_write(&l, 0, BASE + s * FPP, &pdu[0], 8, FPP);
-		loopback_write(&l, 1, BASE + s * FPP, &pdu[1], 8, FPP);
+		l.tap.read(&l.tap, past + s * FPP, out, FPP);
+		nonzero += out[0] != 0;
 	}
 	clock_gettime(CLOCK_MONOTONIC, &b);
-	int64_t sum = 0;
-	for (int64_t s = 0; s < SLOTS; ++s) {
-		l.tap.read(&l.tap, BASE + s * FPP + DELAY, out, FPP);
-		sum += out[0];
-	}
-	clock_gettime(CLOCK_MONOTONIC, &c);
-	const double w = ((double)(b.tv_sec - a.tv_sec) * 1e9 + (double)(b.tv_nsec - a.tv_nsec)) / SLOTS;
-	const double r = ((double)(c.tv_sec - b.tv_sec) * 1e9 + (double)(c.tv_nsec - b.tv_nsec)) / SLOTS;
-	printf("      cost on this host: write %.1f ns a PDU (2 channels), read %.1f ns a slot; %.3f %% of a 125 us slot "
-	       "in all (%lld)\n", w, r, (w + r) / 125000.0 * 100.0, (long long)sum);
+	m = ns(&a, &b);
+	loopback_report(&l, &n);
+	check("the miss benchmark's slots all miss", n.sent[0] == (uint64_t)SLOTS * FPP && nonzero == SLOTS);
+	printf("      cost on this host: write %.1f ns a PDU (2 channels), read %.1f ns a slot that hits, %.1f ns one "
+	       "that misses; %.3f %% of a 125 us slot in all\n", w / SLOTS, r / SLOTS, m / SLOTS,
+	       (w + r) / SLOTS / 125000.0 * 100.0);
 	loopback_close(&l);
 }
 
@@ -320,6 +479,7 @@ int main(void)
 {
 	delay_checks();
 	cut_checks();
+	step_checks();
 	race_checks();
 	cost();
 	printf("test_loopback: %s\n", failures ? "FAIL" : "PASS");

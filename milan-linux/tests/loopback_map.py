@@ -16,7 +16,8 @@ talker's presentation time offset once more.
 
 drive    the controller. It reads the ports' clusters and maps, maps Loopback Out 01 and 02 onto channels 6
          and 7 of every STREAM_OUTPUT, each from that stream's own port, and then feeds the loopback from every
-         STREAM_PORT_INPUT in turn, 01 and 02 from two different ports. With 01 and 02 fed, a mapping from
+         STREAM_PORT_INPUT in turn, 01 and 02 from two different ports, from the port's own stream in even rounds
+         and from the next port's stream in odd ones. With 01 and 02 fed, a mapping from
          another port onto either is refused (BAD_ARGUMENTS) and changes nothing. Then 02 is moved to another
          channel of the same stream: silence between the two. Last, the stream that feeds 01 is cut off the
          wire and let back. It writes what each recorded channel must hold, in order, to PLAN.
@@ -111,6 +112,12 @@ def source(r, k):
     return (r, r) if k == 0 else ((r + 1) % PORTS, 5 - r)
 
 
+def stream(r, p):
+    """Round r: the STREAM_INPUT whose channel STREAM_PORT_INPUT p maps onto Loopback In. Even rounds the port's
+    own, odd rounds the next port's: a port's map names any STREAM_INPUT (docs/avb-loopback.md)."""
+    return p if r % 2 == 0 else (p + 1) % PORTS
+
+
 def drive(dp_tool, dp, media, plan_path, hold, want_in, want_out):
     aecp, ctl = controller()
     pin, pout = aecp.D_STREAM_PORT_INPUT, aecp.D_STREAM_PORT_OUTPUT
@@ -159,15 +166,16 @@ def drive(dp_tool, dp, media, plan_path, hold, want_in, want_out):
         rows = []
         for k in (0, 1):
             p, c = source(r, k)
-            row = (p, c, lin[p] + k, 0)
+            row = (stream(r, p), c, lin[p] + k, 0)
             s = aecp.map_edit(ctl, add, pin, p, [row])
             got = audio_map(aecp, ctl, pin, p) or []
             check(s == ok and row in got,
-                  f"3.{r} STREAM_PORT_INPUT {p}: STREAM_INPUT {p} channel {c} mapped onto Loopback In 0{k + 1}",
+                  f"3.{r} STREAM_PORT_INPUT {p}: STREAM_INPUT {stream(r, p)} channel {c} mapped onto Loopback In "
+                  f"0{k + 1}",
                   f"{s} {got[8:]}")
             rows.append((p, row))
             for q in range(PORTS):
-                states[(q, k)].append(("src", 8 * p + c, hold - 0.5))
+                states[(q, k)].append(("src", 8 * stream(r, p) + c, hold - 0.5))
         # one source at a time: another port's mapping onto a fed Loopback In is refused, and changes nothing
         for k in (0, 1):
             p, _ = source(r, k)
@@ -195,14 +203,15 @@ def drive(dp_tool, dp, media, plan_path, hold, want_in, want_out):
             # the other: what the line held of the first is void at once, so silence comes between the two and no
             # frame of the first after the second began, as for a source on another stream
             p, c = source(r, 1)
-            s1 = aecp.map_edit(ctl, remove, pin, p, [(p, c, lin[p] + 1, 0)])
-            s2 = aecp.map_edit(ctl, add, pin, p, [(p, SWAP_CH, lin[p] + 1, 0)])
+            x = stream(r, p)
+            s1 = aecp.map_edit(ctl, remove, pin, p, [(x, c, lin[p] + 1, 0)])
+            s2 = aecp.map_edit(ctl, add, pin, p, [(x, SWAP_CH, lin[p] + 1, 0)])
             got = audio_map(aecp, ctl, pin, p) or []
-            check(s1 == ok and s2 == ok and (p, SWAP_CH, lin[p] + 1, 0) in got and (p, c, lin[p] + 1, 0) not in got,
-                  f"3.{r} STREAM_PORT_INPUT {p}: Loopback In 02 moved from STREAM_INPUT {p} channel {c} to its "
+            check(s1 == ok and s2 == ok and (x, SWAP_CH, lin[p] + 1, 0) in got and (x, c, lin[p] + 1, 0) not in got,
+                  f"3.{r} STREAM_PORT_INPUT {p}: Loopback In 02 moved from STREAM_INPUT {x} channel {c} to its "
                   f"channel {SWAP_CH}", f"{s1} {s2} {got[8:]}")
             for q in range(PORTS):
-                states[(q, 1)] += [("zero", None, 0.0), ("src", 8 * p + SWAP_CH, hold - 0.5)]
+                states[(q, 1)] += [("zero", None, 0.0), ("src", 8 * x + SWAP_CH, hold - 0.5)]
             time.sleep(hold)
             break
         for p, row in rows:
@@ -214,8 +223,8 @@ def drive(dp_tool, dp, media, plan_path, hold, want_in, want_out):
         time.sleep(0.5)
 
     # 4 the stream that feeds Loopback In 01 goes: silence on Loopback Out 01, and the same delay when it is back
-    cut, _ = source(PORTS - 1, 0)
-    kept, _ = source(PORTS - 1, 1)
+    cut = stream(PORTS - 1, source(PORTS - 1, 0)[0])
+    kept = stream(PORTS - 1, source(PORTS - 1, 1)[0])
     mac = (block(f"source{cut}") or "").split("dest_mac:")[-1].split()[0]
     mac = ":".join(mac[i:i + 2] for i in range(0, 12, 2))
     locked = "listener_locked" if cut == 0 else f"listener{cut}_locked"
@@ -244,7 +253,7 @@ def drive(dp_tool, dp, media, plan_path, hold, want_in, want_out):
     for k in (0, 1):
         p, c = source(PORTS - 1, k)
         c = SWAP_CH if k == 1 else c
-        s = aecp.map_edit(ctl, remove, pin, p, [(p, c, lin[p] + k, 0)])
+        s = aecp.map_edit(ctl, remove, pin, p, [(stream(PORTS - 1, p), c, lin[p] + k, 0)])
         check(s == ok, f"5 STREAM_PORT_INPUT {p}: the mapping onto Loopback In 0{k + 1} removed", str(s))
     for key in states:
         states[key].append(("zero", None, 1.0))

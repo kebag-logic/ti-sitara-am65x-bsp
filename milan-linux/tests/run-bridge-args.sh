@@ -105,8 +105,8 @@ case "$line" in
 *"[-j]"*) echo "FAIL no AVB_JACK_PCM: milan-mediad has no jack: $line"; fail=1 ;;
 *) echo "PASS no AVB_JACK_PCM: milan-mediad has no jack" ;;
 esac
-# the stream-port loopback is no USB channel: the gadget's profile changes nothing of milan-mediad's, whose
-# talker thread runs on with no output stream (-U) under either
+# the stream-port loopback is no USB channel: no -u under either profile. The talker thread runs on with no
+# output stream (-U) under the default profile, as 4.0.3's USB loopback kept it; under ios it idles, as in 4.0.3
 for profile in default ios; do
 	: > "$TMP/log"
 	{ [ "$profile" = default ] || echo TDM8_USB_PROFILE=ios; cat "$HERE/../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/uac2-milan.env"; } \
@@ -116,7 +116,11 @@ for profile in default ios; do
 	bridge stop
 	sed -i '/^AVB_GADGET_ENV=/d' "$TMP/avb.env"
 	line=$(grep '^milan-mediad ' "$TMP/log")
-	check "$profile profile: the gadget's channels, the talker thread running on (-U)" " [-c] [8] [-U] [-t] " "$line"
+	if [ "$profile" = default ]; then
+		check "default profile: the gadget's channels, the talker thread running on (-U)" " [-c] [8] [-U] [-t] " "$line"
+	else
+		check "ios profile: the gadget's channels, the talker thread idle with no stream (no -U)" " [-c] [8] [-t] " "$line"
+	fi
 	case "$line" in
 	*"[-u]"*) echo "FAIL $profile profile: no USB loopback channels (-u): $line"; fail=1 ;;
 	*) echo "PASS $profile profile: no USB loopback channels (-u)" ;;

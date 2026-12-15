@@ -166,8 +166,10 @@ static bool loop_routed(const struct input *in, unsigned k, unsigned channel)
 // or that channel of it no longer routed to the line's (another of the same
 // stream in its place included). What the line holds of it is void at
 // once (loopback_cut), so its stream falls silent with it and nothing of it
-// can come out later. Called after every batch of PDUs and every change of
-// the maps or the locks.
+// can come out later. Called where a lock goes (unlock) and a route changes
+// (routes), before the change shows (map_seq, the report) and before another
+// PDU is taken: the talker's next slot finds the channel cut. Again after
+// every batch of PDUs.
 static void loop_sources(const struct listener *ls, struct state *st)
 {
 	if (ls->cfg.loop == NULL) {
@@ -183,6 +185,16 @@ static void loop_sources(const struct listener *ls, struct state *st)
 			loopback_cut(ls->cfg.loop, k);
 			s->fed = false;
 		}
+	}
+}
+
+// Input `in` no longer synchronized (MEDIA_UNLOCKED), and what it fed of the
+// loopback's line cut at once (loop_sources), not at the next batch
+static void unlock(const struct listener *ls, struct input *in)
+{
+	set_locked(&in->rep, false);
+	if (in->owner != NULL) {
+		loop_sources(ls, in->owner);
 	}
 }
 
@@ -240,10 +252,10 @@ void listener_report(const struct listener *ls, struct milan_media_listener *out
 
 // nothing played for interrupt_ns: the playback stops, and is placed again
 // from the next PDU it can play
-static void stop_playback(struct input *in)
+static void stop_playback(const struct listener *ls, struct input *in)
 {
 	interrupted(&in->rep);
-	set_locked(&in->rep, false);
+	unlock(ls, in);
 	in->rep.active = 0;
 	in->state = L_WAITING;
 	in->have_seq = false;
@@ -519,6 +531,9 @@ static void routes(struct listener *ls, struct state *st, const struct milan_dp 
 			}
 		}
 	}
+	// a loopback channel whose route this change removed or moved is cut
+	// before milan-ctrld sees the change applied (map_seq)
+	loop_sources(ls, st);
 	atomic_store(&ls->map_seq, dp->map_seq);
 }
 
@@ -548,7 +563,7 @@ static unsigned follow(struct listener *ls, struct state *st)
 			continue;
 		}
 		if (in->state != L_NONE) {
-			set_locked(&in->rep, false);
+			unlock(ls, in);
 			in->rep.active = 0;
 			want(c, -1);
 			media_track_end(&in->track, in->ref);
@@ -643,7 +658,7 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		// interrupt_ns, though PDUs of another format arrive, interrupts it
 		in->skipped++;
 		if (in->state == L_RUNNING && now - in->last_rx > c->interrupt_ns) {
-			stop_playback(in);
+			stop_playback(ls, in);
 		}
 		if (media_diagnostics) {
 			trace.word[6] = MEDIA_TRACE_FORMAT;
@@ -657,7 +672,7 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		// playback as a gap would
 		in->skipped++;
 		if (in->state == L_RUNNING && now - in->last_rx > c->interrupt_ns) {
-			stop_playback(in);
+			stop_playback(ls, in);
 		}
 		if (media_diagnostics) {
 			trace.word[6] = MEDIA_TRACE_EARLY;
@@ -670,7 +685,7 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 	// a media clock restart: the stream is placed again, as after an
 	// interruption (4.4.4.3: the Listener adjusts quickly to the new clock)
 	if (restart && in->state == L_RUNNING) {
-		set_locked(rep, false);
+		unlock(ls, in);
 		in->state = L_WAITING;
 		in->on_clock = 0;
 	}
@@ -734,7 +749,7 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		if (!in->jumping) {
 			interrupted(rep);
 		}
-		set_locked(rep, false);
+		unlock(ls, in);
 		in->jumping = true;
 		in->on_clock = 0;
 	}
@@ -799,6 +814,8 @@ static void report_interval(struct listener *ls, struct state *st)
 		in->err_sum = 0;
 		in->err_n = 0;
 	}
+	// an input this report shows unlocked no longer feeds the loopback
+	loop_sources(ls, st);
 	live_update(ls, st);
 	for (unsigned i = 0; i < c->n_streams; ++i) {
 		struct milan_media_listener *rep = &st->in[i].rep;
@@ -830,7 +847,7 @@ static void pdu_other(struct listener *ls, struct input *in, uint8_t seq, int64_
 	// interrupt_ns, though PDUs of another format arrive, interrupts it
 	in->skipped++;
 	if (in->state == L_RUNNING && now - in->last_rx > ls->cfg.interrupt_ns) {
-		stop_playback(in);
+		stop_playback(ls, in);
 	}
 }
 
@@ -917,7 +934,7 @@ static void interruptions(struct listener *ls, struct state *st, int64_t now)
 	for (unsigned i = 0; i < ls->cfg.n_streams; ++i) {
 		struct input *in = &st->in[i];
 		if (in->state == L_RUNNING && now - in->last_rx > ls->cfg.interrupt_ns) {
-			stop_playback(in);
+			stop_playback(ls, in);
 		}
 	}
 }
@@ -1073,7 +1090,7 @@ static void *listener_main(void *arg)
 			for (unsigned i = 0; i < c->n_streams && !pending; ++i) {
 				struct input *in = &st.in[i];
 				if (in->state == L_RUNNING && now - in->last_rx > c->interrupt_ns) {
-					stop_playback(in);
+					stop_playback(ls, in);
 				}
 			}
 			continue;

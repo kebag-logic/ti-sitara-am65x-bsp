@@ -115,6 +115,14 @@ JACK_PCM=${AVB_JACK_PCM:-}
 JACK_QUEUE=${AVB_JACK_QUEUE_NS:-4000000}
 JACK_SETUP=${AVB_JACK_SETUP:-}
 
+# milan-mediad -U: the talker's slots run on while no output streams, as 4.0.3's
+# USB loopback kept them on the default profile. The gadget's ios profile
+# (AVB_GADGET_ENV, TDM8_USB_PROFILE) had no USB loopback, so its talker idled
+# without a stream, as it still does. The stream-port loopback needs neither:
+# it goes out in a stream, which runs the slots.
+RUN_ON=$( { [ -n "${AVB_GADGET_ENV:-}" ] && [ -r "$AVB_GADGET_ENV" ] && . "$AVB_GADGET_ENV"; } >/dev/null 2>&1
+	[ "${TDM8_USB_PROFILE:-}" = ios ] || echo -U)
+
 # milan-ctrld's datapath block (datapath.h MILAN_DP_NAME), which milan-mediad
 # waits for
 DP_SHM=${AVB_DP_SHM:-/dev/shm/milan-datapath}
@@ -253,7 +261,7 @@ start() {
 		-E "hw:CARD=$CARD,DEV=0" \
 		-C "hw:CARD=$CARD" \
 		-c "$USBCH" \
-		-U \
+		$RUN_ON \
 		-t "$TCH" \
 		-l "$LCH" \
 		-o "$PTO" \

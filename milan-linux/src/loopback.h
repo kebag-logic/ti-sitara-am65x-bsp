@@ -33,8 +33,14 @@
 // the listener cuts the channel: its generation moves on, and every frame
 // still in the line is void at once. A write at or before the last frame
 // written (the timeline stepped back) cuts it too, so no old cell answers a
-// frame number that comes round again. A frame the talker has read before the
-// listener wrote it is silence in the stream, and counted late.
+// frame number that comes round again. The talker never takes a frame twice:
+// a slot that the talker's timeline put back (a gPTP step rebases it) reads
+// silence for every frame of the current generation it has passed, until it
+// passes them again or the listener cuts. When the generation wraps the cut
+// voids every tag first, so a tag of the old generation 0 never answers. A
+// frame the talker has read before the listener wrote it is silence in the
+// stream, and counted late; a read that overlaps the write may miss it
+// uncounted, so late is a lower bound.
 //
 // No lock and no wait on either thread: the writer's three stores a sample and
 // the reader's three loads are sequentially consistent, so a reader that finds
@@ -62,7 +68,7 @@
 
 struct loopback_counts {
 	uint64_t frames[LOOPBACK_CLUSTERS];     // written by the listener
-	uint64_t late[LOOPBACK_CLUSTERS];       // of them, after the talker had read their frame
+	uint64_t late[LOOPBACK_CLUSTERS];       // of them, after the talker had read their frame (at least)
 	uint64_t cuts[LOOPBACK_CLUSTERS];       // times the channel's frames were voided
 	uint64_t sent[LOOPBACK_CLUSTERS];       // read by the talker with a sample
 };
@@ -72,6 +78,10 @@ struct loopback_channel {
 	_Atomic uint64_t *tag;          // line_frames of them
 	_Atomic int32_t *sample;
 	int64_t last;                   // the listener's: the last frame it wrote, INT64_MIN for none
+	// the talker's: under generation floor_gen, the frames before read_floor
+	// have been read; INT64_MIN for none
+	int64_t read_floor;
+	unsigned floor_gen;
 	atomic_ullong frames;
 	atomic_ullong late;
 	atomic_ullong cuts;
