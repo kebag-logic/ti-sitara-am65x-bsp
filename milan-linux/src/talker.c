@@ -306,6 +306,16 @@ static void route_samples(int32_t *samples, const int32_t *usb, const int32_t *t
 	}
 }
 
+// The snapshot of the datapath block the next slots route by, to every tap that follows it (talker_tap follow)
+static void follow_taps(const struct talker_cfg *c, const struct milan_dp *dp)
+{
+	for (unsigned i = 0; i < c->n_taps; ++i) {
+		if (c->taps[i]->follow != NULL) {
+			c->taps[i]->follow(c->taps[i], dp);
+		}
+	}
+}
+
 // Every tap's frames of the slot from frame f, side by side in one frame of tap_width.
 static void read_taps(const struct talker_cfg *c, int64_t f, int32_t *tap, unsigned frames, unsigned tap_width)
 {
@@ -485,6 +495,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 	streams_of(tk, &dp, now, n + 1u);
 	routes_t route;
 	routes_of(c, &dp, offset, route);
+	follow_taps(c, &dp);
 	report_settings(rep, now, n, dp.map_seq);
 	bool tu = uncertain(tk, &dp);
 	uint8_t srcmac[6];
@@ -912,6 +923,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		if ((milan_dp_seq(c->dp) != dp.seq || (k + 1) % DP_SLOTS == 0u) && milan_dp_snapshot(c->dp, &dp)) {
 			streams_of(tk, &dp, now, n + 1u);
 			routes_of(c, &dp, offset, route);
+			follow_taps(c, &dp);
 			report_settings(rep, now, n, dp.map_seq);
 			tu = uncertain(tk, &dp);
 			bool any = false;

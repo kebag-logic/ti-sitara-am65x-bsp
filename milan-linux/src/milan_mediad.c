@@ -989,6 +989,7 @@ int main(int argc, char **argv)
 			say(LOG_ERR, "the loopback's line: %s", strerror(rc));
 			return 1;
 		}
+		loopback_inputs(&loop, lcfg.n_streams, lcfg.channels);
 		looped = true;
 		lcfg.loop = &loop;
 		tcfg.taps[tcfg.n_taps++] = &loop.tap;

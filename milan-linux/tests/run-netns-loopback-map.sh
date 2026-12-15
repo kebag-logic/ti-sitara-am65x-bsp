@@ -33,21 +33,27 @@
 #   6. milan-ctrld stopped and started on its journal: every port's map as it
 #      was, the loopback's included, and still one source for a Loopback In
 #
+# With race in place of 1 to 6:
+#
+#   7. 20 times, Loopback In 01 fed, then its mapping removed and Loopback Out
+#      01 mapped at once, as a fast controller sends them: after the SUCCESS,
+#      no frame of the removed source on the wire (loopback_map.py race)
+#
 # The host's recording has 32 channels: the loopback is no USB channel.
 #
 # Runs in a private user and network namespace (unshare -rn); no SCHED_FIFO.
 #
-# usage: run-netns-loopback-map.sh <build dir> [pb2|pb2-mic|sk|sk-mic] [seconds]
+# usage: run-netns-loopback-map.sh <build dir> [pb2|pb2-mic|sk|sk-mic] [seconds] [race]
 #   pb2 (default), pb2-mic: a build of config/; sk, sk-mic: a build of config/sk-am62b
 
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 if [ "$1" != --inside ]; then
-	B=$(realpath "${1:?usage: run-netns-loopback-map.sh <build dir> [pb2|pb2-mic|sk|sk-mic] [seconds]}")
-	exec timeout --kill-after=10s 300s unshare -rn sh "$0" --inside "$B" "${2:-pb2}" "${3:-2}"
+	B=$(realpath "${1:?usage: run-netns-loopback-map.sh <build dir> [pb2|pb2-mic|sk|sk-mic] [seconds] [race]}")
+	exec timeout --kill-after=10s 300s unshare -rn sh "$0" --inside "$B" "${2:-pb2}" "${3:-2}" "${4:-}"
 fi
-B=$2; MODEL=$3; SECS=$4
+B=$2; MODEL=$3; SECS=$4; MODE=$5
 case "$MODEL" in
 pb2) E="$HERE/../config/entity.conf"; IN=10,10,10,10; OUT=10,10,10,10; JACK= ;;
 pb2-mic) E="$HERE/../config/entity.conf"; IN=10,10,10,10; OUT=10,10,10,10; JACK="-j sim:0" ;;
@@ -96,13 +102,26 @@ i=0
 while [ "$i" -lt 30 ] && [ "$(fb listener_locked)$(fb listener1_locked)$(fb listener2_locked)$(fb listener3_locked)$(fb playout_locked)" != 11111 ]; do
 	sleep 1; i=$((i + 1))
 done
-check "the four inputs and the playout locked" "$([ "$(fb playout_locked)" = 1 ]; echo $?)" "after ${i} s"
+check "the four inputs and the playout locked" \
+	"$([ "$(fb listener_locked)$(fb listener1_locked)$(fb listener2_locked)$(fb listener3_locked)$(fb playout_locked)" = 11111 ]; echo $?)" \
+	"after ${i} s"
 grep -q "loopback: the last 2 clusters of every STREAM_PORT_INPUT (Loopback In) to the last 2 of every STREAM_PORT_OUTPUT (Loopback Out), as mapped, 96 frames after" \
 	"$TMP/mediad.log"
 check "milan-mediad runs the loopback" "$?" "$(grep -c 'loopback:' "$TMP/mediad.log") lines"
 if [ -n "$JACK" ]; then
 	grep -q "jack in on sim:0: the cluster of STREAM_PORT_OUTPUT 3 past its 8 channels" "$TMP/mediad.log"
 	check "the microphone's tap beside the loopback's" "$?" "Jack In fed (-j sim:0)"
+fi
+
+if [ "$MODE" = race ]; then
+	python3 -I "$HERE/loopback_map.py" race 20 || fail=1
+	if [ "$fail" -ne 0 ]; then
+		for f in "$TMP"/*.log; do echo "--- $f"; tail -n 60 "$f"; done
+		echo "loopback-map race ($MODEL): FAIL"
+		exit 1
+	fi
+	echo "loopback-map race ($MODEL): PASS"
+	exit 0
 fi
 
 # 1 to 5: the controller, on the far end of the pair, while the host plays and records

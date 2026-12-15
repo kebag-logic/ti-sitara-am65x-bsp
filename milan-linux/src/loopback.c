@@ -11,33 +11,36 @@
 #include <string.h>
 
 // A tag: the channel's generation over the frame's number. 48 bits hold the
-// frames of gPTP time for 180 years. Generation GEN_NONE is current only while
-// a wrap voids the tags (loopback_cut), and no read takes it, so TAG_NONE is
-// no frame's tag.
+// frames of gPTP time for 180 years. The generation is the channel's count of
+// cuts modulo GEN_NONE; the count itself, 32 bits, tells the talker's read
+// floor one generation from another. The count is CUTTING only while a wrap
+// voids the tags (loopback_cut), and no read takes it, so TAG_NONE, generation
+// GEN_NONE, is no frame's tag.
 #define FRAME_BITS 48
 #define FRAME_MASK ((UINT64_C(1) << FRAME_BITS) - 1u)
 #define GEN_NONE 0xFFFFu
 #define TAG_NONE UINT64_MAX
+#define CUTTING UINT32_MAX
 
-static uint64_t tag_of(unsigned generation, int64_t frame)
+static uint64_t tag_of(unsigned cuts, int64_t frame)
 {
-	return (uint64_t)generation << FRAME_BITS | ((uint64_t)frame & FRAME_MASK);
+	return (uint64_t)(cuts % GEN_NONE) << FRAME_BITS | ((uint64_t)frame & FRAME_MASK);
 }
 
 void loopback_cut(struct loopback *l, unsigned k)
 {
 	struct loopback_channel *c = &l->ch[k];
 	unsigned g = atomic_load_explicit(&c->generation, memory_order_relaxed) + 1u;
-	if (g >= GEN_NONE) {
+	g = g == CUTTING ? 0u : g;
+	if (g % GEN_NONE == 0u) {
 		// generation 0 again: a cell still tagged under the old 0 would answer
-		// its frame. GEN_NONE first, which no read takes, then every tag void;
-		// a reader that takes 0 after its store finds them so. line_frames
-		// stores, once every 65535 cuts
-		atomic_store(&c->generation, GEN_NONE);
+		// its frame. CUTTING first, which no read takes, then every tag void;
+		// a reader that takes the new count after its store finds them so.
+		// line_frames stores, once every 65535 cuts
+		atomic_store(&c->generation, CUTTING);
 		for (unsigned i = 0; i < l->line_frames; ++i) {
 			atomic_store_explicit(&c->tag[i], TAG_NONE, memory_order_relaxed);
 		}
-		g = 0u;
 	}
 	atomic_store(&c->generation, g);
 	c->last = INT64_MIN;
@@ -83,6 +86,11 @@ static void tap_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fra
 	const int64_t end = from + (int64_t)frames;
 	for (unsigned k = 0; k < LOOPBACK_CLUSTERS; ++k) {
 		struct loopback_channel *c = &l->ch[k];
+		// the talker's maps and the listener's line on the same input selection.
+		// Loaded before the generation: the listener stores its selection after
+		// the cut, so the generation read next is that cut's or a later one, and
+		// no frame of the source it replaced is read under the new selection
+		const bool agreed = c->wanted == atomic_load(&c->applied);
 		const unsigned generation = atomic_load(&c->generation);
 		const int64_t passed = c->floor_gen == generation ? c->read_floor : INT64_MIN;
 		unsigned sent = 0;
@@ -92,7 +100,7 @@ static void tap_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fra
 			const uint64_t want = tag_of(generation, g);
 			const uint64_t before = atomic_load(&c->tag[at]);
 			const int32_t s = atomic_load(&c->sample[at]);
-			const bool held = generation != GEN_NONE && g >= passed && before == want &&
+			const bool held = agreed && generation != CUTTING && g >= passed && before == want &&
 					  atomic_load(&c->tag[at]) == want;
 			buf[(size_t)j * LOOPBACK_CLUSTERS + k] = held ? s : 0;
 			sent += held ? 1u : 0u;
@@ -106,6 +114,58 @@ static void tap_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fra
 		}
 	}
 	atomic_store_explicit(&l->read_next, from + (int64_t)frames, memory_order_relaxed);
+}
+
+// The talker's new snapshot of the maps: the selections they name
+static void tap_follow(struct talker_tap *t, const struct milan_dp *dp)
+{
+	struct loopback *l = (struct loopback *)t;
+	unsigned sel[LOOPBACK_CLUSTERS];
+	loopback_select(dp, l->n_inputs, l->run, sel);
+	for (unsigned k = 0; k < LOOPBACK_CLUSTERS; ++k) {
+		l->ch[k].wanted = sel[k];
+	}
+}
+
+void loopback_select(const struct milan_dp *dp, unsigned n, const unsigned *channels,
+		     unsigned sel[LOOPBACK_CLUSTERS])
+{
+	for (unsigned k = 0; k < LOOPBACK_CLUSTERS; ++k) {
+		sel[k] = LOOPBACK_NONE;
+	}
+	for (unsigned p = 0; p < dp->n_ports && p < MILAN_DP_MAX_PORTS && p < n; ++p) {
+		const struct milan_dp_map *m = &dp->input_maps[p];
+		// the port's last two clusters, past its run; none on a model whose
+		// port has only its run
+		if (m->clusters < channels[p] + LOOPBACK_CLUSTERS) {
+			continue;
+		}
+		const unsigned first = m->clusters - LOOPBACK_CLUSTERS;
+		for (unsigned r = 0; r < m->count && r < MILAN_DP_MAP_ROWS; ++r) {
+			const struct milan_dp_mapping *x = &m->rows[r];
+			if (x->stream >= n || x->channel >= LOOPBACK_STREAM_CHANNELS || x->cluster_channel != 0u ||
+			    x->cluster < first || x->cluster >= first + LOOPBACK_CLUSTERS) {
+				continue;
+			}
+			unsigned *s = &sel[x->cluster - first];
+			*s = *s == LOOPBACK_NONE ? LOOPBACK_SEL(x->stream, x->channel) : *s;
+		}
+	}
+}
+
+void loopback_applied(struct loopback *l, const unsigned sel[LOOPBACK_CLUSTERS])
+{
+	for (unsigned k = 0; k < LOOPBACK_CLUSTERS; ++k) {
+		atomic_store(&l->ch[k].applied, sel[k]);
+	}
+}
+
+void loopback_inputs(struct loopback *l, unsigned n, const unsigned *channels)
+{
+	l->n_inputs = n < MILAN_DP_MAX_PORTS ? n : MILAN_DP_MAX_PORTS;
+	for (unsigned p = 0; p < l->n_inputs; ++p) {
+		l->run[p] = channels[p];
+	}
 }
 
 // The talker starts its slots again: until its first read, no write is late.
@@ -147,6 +207,7 @@ int loopback_init(struct loopback *l, unsigned ahead_frames)
 		.all_ports = true,
 		.read = tap_read,
 		.restart = tap_restart,
+		.follow = tap_follow,
 	};
 	return 0;
 }

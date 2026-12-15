@@ -22,6 +22,12 @@ Hosts see USB device revision 40.04 (`0x4004`).
 
   A frame is never sent twice, also when the bridge's time steps back.
 
+  While the talker and the listener take a changed map, up to 10 ms, the "Loopback In" it changes is silent.
+
+  So after a command's `SUCCESS`, no sample of a route it removed is sent.
+
+  A media clock restart (`mr` toggled) unlocks the stream also on a packet that is not played.
+
   A loopback channel takes one source: a mapping onto a "Loopback In" that another port already feeds is answered `BAD_ARGUMENTS`. 01 and 02 are independent.
 
   Nothing is mapped onto the loopback on factory defaults; the mappings a controller makes are saved.

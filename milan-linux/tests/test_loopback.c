@@ -17,10 +17,13 @@
 //     the other;
 //   - a frame written after the talker read its place is counted late;
 //   - the generation wraps without an old frame coming back, also at the exact
-//     cut that brings an old generation's number back;
+//     cut that brings an old generation's number back, and the talker's read
+//     floor of the old one does not hold back the new source's frames;
 //   - the talker's slot put back (a gPTP step rebases it) before the listener
 //     writes again: what it has sent is not sent again, the gap is silence,
 //     and the frames written after the listener steps back too play 96 late;
+//   - a listener thread moving a channel's source against a talker thread
+//     whose maps name the new one: never a sample of the old;
 //   - a listener thread writing and cutting against a talker thread reading:
 //     every sample read is silence or the sample of the frame asked for;
 //   - the tap is the model's: two channels, every port's last two clusters.
@@ -225,6 +228,19 @@ static void cut_checks(void)
 	put(&l, 0, late - 600, 6);
 	loopback_report(&l, &n);
 	check("the talker's slots started again: nothing is late before its first read", n.late[0] == 6);
+	// the talker started again on a slot it has sent: its frames are not sent again
+	const int64_t resend = BASE + 12000;
+	put(&l, 0, resend, 12);
+	slot(&l, resend + DELAY, out);       // sent: line frames resend .. resend + 5
+	l.tap.restart(&l.tap);
+	l.tap.read(&l.tap, resend + DELAY, out, FPP);
+	int unsent = 1;
+	for (unsigned j = 0; j < FPP; ++j) {
+		unsent = unsent && out[j * LOOPBACK_CLUSTERS] == 0;
+	}
+	l.tap.read(&l.tap, resend + DELAY + FPP, out, FPP);
+	check("the talker's slots started again on a slot already sent: silence there, the next slot plays",
+	      unsent && out[0] == sample_of(resend + FPP, 0));
 
 	// more cuts than generations: an old frame's tag never comes back
 	const int64_t w = BASE + 20000;
@@ -266,6 +282,28 @@ static void cut_checks(void)
 	check("and the same frames written again after one more cut: the new write's samples, not the old",
 	      again);
 	loopback_close(&a);
+
+	// the talker's read floor belongs to the cut count, not to the generation
+	// the tags carry: 65535 cuts after a read, the same generation number is
+	// another source, whose frames below the old floor play
+	struct loopback b;
+	(void)loopback_init(&b, 103);
+	const int64_t y = BASE + 40000;
+	put(&b, 0, y, 6);
+	fresh_talker(&b);
+	b.tap.read(&b.tap, y + DELAY, out, FPP);    // the talker sends y .. y + 5: its floor y + 6
+	for (unsigned i = 0; i < 0xFFFFu; ++i) {
+		loopback_cut(&b, 0);
+	}
+	put_as(&b, 0, y, 6, sample2_of);            // the new source on the same frames
+	b.tap.read(&b.tap, y + DELAY, out, FPP);    // the same talker, no reset of its floor
+	int fresh = 1;
+	for (unsigned j = 0; j < FPP; ++j) {
+		fresh = fresh && out[j * LOOPBACK_CLUSTERS] == sample2_of(y + (int64_t)j, 0);
+	}
+	check("65535 cuts after a read, the same generation number: the new source's frames play, the old floor "
+	      "does not hold them back", fresh);
+	loopback_close(&b);
 }
 
 // The talker's timeline put back before the listener writes again, as
@@ -417,6 +455,82 @@ static void race_checks(void)
 	loopback_close(&r.l);
 }
 
+// The listener moving Loopback In 01 from source A to source B and back, a cut
+// and its selection each time, as routes() does; the talker on maps that name
+// B, as when it took a changed map first. It reads B's frames, or silence:
+// never one of A's, also when the move lands between its loads.
+struct sel_race {
+	struct loopback l;
+	atomic_bool stop;
+	_Atomic int64_t at;
+	unsigned long long reads, b, a, wrong, moves;
+};
+
+#define SEL_A LOOPBACK_SEL(0u, 1u)
+#define SEL_B LOOPBACK_SEL(0u, 2u)
+
+static void *sel_writer(void *arg)
+{
+	struct sel_race *r = arg;
+	int64_t f = BASE;
+	bool on_b = false;
+	for (unsigned long n = 0; !atomic_load(&r->stop); ++n) {
+		if (n % 3u == 0u) {
+			on_b = !on_b;
+			const unsigned sel[LOOPBACK_CLUSTERS] = {on_b ? SEL_B : SEL_A, LOOPBACK_NONE};
+			loopback_cut(&r->l, 0);
+			loopback_applied(&r->l, sel);
+			r->moves++;
+		}
+		put_as(&r->l, 0, f, FPP, on_b ? sample2_of : sample_of);
+		f += FPP;
+		atomic_store(&r->at, f);
+	}
+	return NULL;
+}
+
+static void *sel_reader(void *arg)
+{
+	struct sel_race *r = arg;
+	r->l.ch[0].wanted = SEL_B;
+	while (!atomic_load(&r->stop)) {
+		const int64_t F = atomic_load(&r->at) - (int64_t)FPP + DELAY;
+		int32_t out[FPP * LOOPBACK_CLUSTERS];
+		fresh_talker(&r->l);
+		r->l.tap.read(&r->l.tap, F, out, FPP);
+		for (unsigned j = 0; j < FPP; ++j) {
+			const int64_t g = F - DELAY + (int64_t)j;
+			const int32_t s = out[j * LOOPBACK_CLUSTERS];
+			r->reads++;
+			r->b += s != 0 && s == sample2_of(g, 0);
+			r->a += s != 0 && s == sample_of(g, 0);
+			r->wrong += s != 0 && s != sample2_of(g, 0) && s != sample_of(g, 0);
+		}
+	}
+	return NULL;
+}
+
+static void selection_checks(void)
+{
+	static struct sel_race r;
+	(void)loopback_init(&r.l, 103);
+	atomic_store(&r.at, BASE);
+	pthread_t w, rd;
+	pthread_create(&w, NULL, sel_writer, &r);
+	pthread_create(&rd, NULL, sel_reader, &r);
+	struct timespec ts = {0, 700000000};
+	nanosleep(&ts, NULL);
+	atomic_store(&r.stop, true);
+	pthread_join(w, NULL);
+	pthread_join(rd, NULL);
+	printf("      source moved against the talker: %llu moves, %llu samples read, %llu of B, %llu of A, %llu wrong\n",
+	       r.moves, r.reads, r.b, r.a, r.wrong);
+	check("the listener moving the source A to B and back against a talker on B: never a sample of A",
+	      r.a == 0 && r.wrong == 0);
+	check("and the talker did read B's frames", r.b > 1000);
+	loopback_close(&r.l);
+}
+
 // What a slot costs each thread: the listener's write of a PDU's 6 frames into
 // both channels, the talker's read of a slot that finds them (a hit: three
 // loads a sample), and of one the line does not hold (a miss: two). The hits
@@ -481,6 +595,7 @@ int main(void)
 	cut_checks();
 	step_checks();
 	race_checks();
+	selection_checks();
 	cost();
 	printf("test_loopback: %s\n", failures ? "FAIL" : "PASS");
 	return failures ? 1 : 0;

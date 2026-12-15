@@ -26,10 +26,14 @@ grade    the recording against PLAN: every recorded channel is the listed source
          straight channel at one offset from start to end.
 persist  maps the loopback on every port and saves every port's map to FILE; restored: after milan-ctrld
          started again on the same journal, the maps are FILE's, and the loopback still takes one source.
+race     TRIALS times: Loopback In 01 fed, then its mapping removed and Loopback Out 01 mapped onto STREAM_OUTPUT 0
+         channel 6 at once, as a fast controller sends them. After the SUCCESS of the last, the stream's channel 6
+         is silence: no frame of the removed source, whichever of the talker and the listener takes the maps first.
 
 usage: loopback_map.py drive MILAN-DP DP MEDIA PLAN HOLD-SECONDS IN-CLUSTERS OUT-CLUSTERS
        loopback_map.py grade WAV PLAN DELAY
        loopback_map.py persist FILE | restored FILE
+       loopback_map.py race TRIALS
        loopback_map.py --selftest   (a clean synthetic recording passes; a frame early, a stale frame, a
                                      missing silence and a wrong delay each fail)
 Exit 0 = pass, 1 = fail, 2 = usage.
@@ -306,6 +310,88 @@ def restored(path):
     return fail
 
 
+def race(trials):
+    import socket
+    aecp, ctl = controller()
+    aecp.peer.Wire.poll = 0.0001    # each command right after the last one's response
+    pin, pout = aecp.D_STREAM_PORT_INPUT, aecp.D_STREAM_PORT_OUTPUT
+    add, remove, ok = aecp.ADD_AUDIO_MAPPINGS, aecp.REMOVE_AUDIO_MAPPINGS, aecp.SUCCESS
+    lin = port_clusters(aecp, ctl, pin, 0)[0] - 2
+    lout = port_clusters(aecp, ctl, pout, 0)[0] - 2
+    feed = (0, 1, lin, 0)           # STREAM_INPUT 0 channel 1 (host channel 1) onto Loopback In 01
+    out = (0, LOOP_CH[0], lout, 0)  # Loopback Out 01 onto STREAM_OUTPUT 0 channel 6
+    sid = DUT + b"\x00\x00"         # STREAM_OUTPUT 0
+    # what the bridge sends: its AECP responses and its stream PDUs, in the order they leave
+    cap = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3))
+    cap.bind(("veth0", 0))
+    cap.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 22)
+    cap.setblocking(False)
+
+    def scan():
+        seen = []
+        while True:
+            try:
+                frame, addr = cap.recvfrom(2048)
+            except BlockingIOError:
+                return seen
+            if addr[2] != socket.PACKET_OUTGOING:
+                continue
+            pos = 18 if frame[12:14] == b"\x81\x00" else 14
+            x = frame[pos:]
+            if frame[pos - 2:pos] != b"\x22\xf0" or len(x) < 24:
+                continue
+            if x[0] == 0xFB and x[1] & 0x0F == 1:
+                seen.append(("response", struct.unpack_from(">H", x, 22)[0] & 0x7FFF, x[2] >> 3))
+            elif x[0] == 0x02 and x[4:12] == sid and len(x) >= 24 + 6 * 32:
+                seen.append(("pdu", [struct.unpack_from(">I", x, 24 + 32 * j + 4 * LOOP_CH[0])[0] for j in range(6)]))
+
+    def after_add(seen):
+        """Channel 6's samples in the PDUs sent after the ADD_AUDIO_MAPPINGS response; None without one."""
+        at = next((i for i, e in enumerate(seen) if e[0] == "response" and e[1] == add), None)
+        return None if at is None else [v for e in seen[at + 1:] if e[0] == "pdu" for v in e[1]]
+
+    s = aecp.map_edit(ctl, remove, pout, 0, [(0, LOOP_CH[0], LOOP_CH[0], 0)])
+    check(s == ok, "7 STREAM_OUTPUT 0 channel 6 freed for Loopback Out 01", str(s))
+    leaked, quiet, results = [], 0, []
+    for i in range(trials):
+        s1 = aecp.map_edit(ctl, add, pin, 0, [feed])
+        time.sleep(0.041 + 0.001 * (i % 10))    # the listener writes the line; the talker reads none of it
+        scan()
+        s2 = aecp.map_edit(ctl, remove, pin, 0, [feed])
+        s3 = aecp.map_edit(ctl, add, pout, 0, [out])
+        time.sleep(0.018)
+        samples = after_add(scan())
+        s4 = aecp.map_edit(ctl, remove, pout, 0, [out])
+        results.append((s1, s2, s3, s4))
+        if samples is None or not samples:
+            continue
+        quiet += 1
+        bad = [v for v in samples if v != 0]
+        if bad:
+            leaked.append((i, len(bad), bad[0] % NET))
+            quiet -= 1
+    check(all(r == (ok, ok, ok, ok) for r in results), f"7 {trials} times: Loopback In 01 fed, removed, Loopback Out 01 "
+          "mapped: every command SUCCESS", "" if all(r == (ok,) * 4 for r in results) else str(results))
+    check(not leaked and quiet == trials,
+          f"7 after Loopback In 01's mapping removed, Loopback Out 01 mapped at once: STREAM_OUTPUT 0 channel 6 "
+          f"silent after the SUCCESS, {trials} of {trials} times",
+          f"{quiet} silent, {len(leaked)} with samples (trial, samples, host channel): {leaked[:5]}")
+    # the same capture sees the loopback when it is fed: the check above can fail
+    s1 = aecp.map_edit(ctl, add, pout, 0, [out])
+    s2 = aecp.map_edit(ctl, add, pin, 0, [feed])
+    scan()
+    time.sleep(0.3)
+    seen = scan()
+    fed = [v for e in seen if e[0] == "pdu" for v in e[1] if v != 0]
+    check(s1 == ok and s2 == ok and fed and all(v % NET == 1 for v in fed),
+          "7 Loopback In 01 fed with Loopback Out 01 mapped: channel 6 carries host channel 1, in the same capture",
+          f"{s1} {s2}: {len(fed)} samples, host channels {sorted({v % NET for v in fed})}")
+    aecp.map_edit(ctl, remove, pin, 0, [feed])
+    aecp.map_edit(ctl, remove, pout, 0, [out])
+    aecp.map_edit(ctl, add, pout, 0, [(0, LOOP_CH[0], LOOP_CH[0], 0)])
+    return fail
+
+
 # ---- the recording --------------------------------------------------------------------------------------
 
 def read_wav(path):
@@ -466,6 +552,8 @@ def main():
         return persist(a[1])
     if len(a) == 2 and a[0] == "restored":
         return restored(a[1])
+    if len(a) == 2 and a[0] == "race":
+        return race(int(a[1]))
     print(__doc__, file=sys.stderr)
     return 2
 

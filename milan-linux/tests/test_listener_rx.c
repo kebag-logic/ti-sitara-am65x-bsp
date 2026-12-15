@@ -719,6 +719,7 @@ static void line_holds(struct loopback *l, unsigned k, unsigned chan, unsigned *
 	enum { N = 320 };
 	int32_t buf[N * LOOPBACK_CLUSTERS];
 	fresh_talker(l);
+	l->tap.follow(&l->tap, &dpb);   // the talker on the maps as they are
 	l->tap.read(&l->tap, media_clock_frame_at(&ls.clock, now_ns), buf, N);
 	*of = *other = 0;
 	for (unsigned j = 0; j < N; ++j) {
@@ -743,6 +744,7 @@ static void test_loop_moved(void)
 		return;
 	}
 	ls.cfg.loop = &line;
+	loopback_inputs(&line, 1, runs); // as milan-mediad sets it
 	st.in[0].owner = &st;           // as listener_main sets it
 	// STREAM_PORT_INPUT 0 with 10 clusters: its stream's 8, then Loopback In 01 and 02
 	dpb.n_ports = 1;
@@ -812,6 +814,7 @@ static bool loop_rig(bool first)
 		return false;
 	}
 	ls.cfg.loop = &rig_line;
+	loopback_inputs(&rig_line, 2, runs);    // as milan-mediad sets it
 	st.in[0].owner = st.in[1].owner = &st;  // as listener_main sets them
 	dpb.n_ports = 2;
 	for (unsigned p = 0; p < 2; ++p) {
@@ -850,11 +853,16 @@ static bool loop_rig(bool first)
 // What the talker's next slot (frames from now + 6 on) and the 320 frames from
 // it carry of line channel k: samples of stream `tag`'s channel `chan` in the
 // slot and in all, and samples of anything else
+static bool talker_follows = true;     // whether probe() gives the talker the current maps first
+
 static void probe(unsigned k, int tag, unsigned chan, unsigned *slot, unsigned *of, unsigned *other)
 {
 	enum { N = 320 };
 	int32_t buf[N * LOOPBACK_CLUSTERS];
 	fresh_talker(&rig_line);
+	if (talker_follows) {
+		rig_line.tap.follow(&rig_line.tap, &dpb);       // the talker on the maps as they are
+	}
 	rig_line.tap.read(&rig_line.tap, media_clock_frame_at(&ls.clock, now_ns) + 6, buf, N);
 	*slot = *of = *other = 0;
 	for (unsigned j = 0; j < N; ++j) {
@@ -868,14 +876,18 @@ static void probe(unsigned k, int tag, unsigned chan, unsigned *slot, unsigned *
 	}
 }
 
-enum loop_event { EV_REMOVED, EV_MOVED, EV_RESTART, EV_JUMP, EV_UNBOUND, EV_INTERRUPTED, EV_N };
+enum loop_event { EV_REMOVED, EV_MOVED, EV_RESTART, EV_RESTART_EARLY, EV_RESTART_FORMAT, EV_JUMP, EV_UNBOUND,
+		  EV_INTERRUPTED, EV_REPORT, EV_N };
 static const char *const loop_event_name[EV_N] = {
 	"its route removed (REMOVE_AUDIO_MAPPINGS, map_seq published)",
 	"moved to STREAM_INPUT 0 channel 3 (map_seq published)",
 	"an mr toggle on its stream (media clock restart: MEDIA_UNLOCKED)",
+	"an mr toggle on a PDU too early to play",
+	"an mr toggle on a PDU of another format",
 	"its stamps jumped 3 ms (MEDIA_UNLOCKED)",
 	"its STREAM_INPUT unbound",
 	"its stream stopped: interrupted",
+	"its lock gone at the report (its run on the media clock lost, as when holdover lapses)",
 };
 
 static void test_loop_cut(void)
@@ -918,6 +930,20 @@ static void test_loop_cut(void)
 			talker_pdu(&tk[1], now_ns);
 			applied = !st.in[1].rep.locked;
 			break;
+		case EV_RESTART_EARLY:
+			tk[1].mr = !tk[1].mr;
+			ls.cfg.early_ns = 1;    // this PDU alone EARLY_TIMESTAMP: not played
+			talker_pdu(&tk[1], now_ns);
+			ls.cfg.early_ns = 0;
+			applied = !st.in[1].rep.locked && st.in[1].rep.early_timestamp == 1u;
+			break;
+		case EV_RESTART_FORMAT:
+			tk[1].mr = !tk[1].mr;
+			tk[1].ch = 4;           // this PDU alone UNSUPPORTED_FORMAT: not played
+			talker_pdu(&tk[1], now_ns);
+			tk[1].ch = 8;
+			applied = !st.in[1].rep.locked && st.in[1].rep.unsupported_format == 1u;
+			break;
 		case EV_JUMP:
 			tk[1].t0 += 3000000;
 			talker_pdu(&tk[1], now_ns);     // one stamp off: held where the stream leaves off
@@ -941,6 +967,11 @@ static void test_loop_cut(void)
 			}
 			applied = !st.in[1].rep.locked && st.in[1].state == L_WAITING;
 			break;
+		case EV_REPORT:
+			st.in[1].on_clock = 0;  // still playing, no longer synchronized(): the report unlocks it
+			report_interval(&ls, &st);
+			applied = !st.in[1].rep.locked && st.in[1].state == L_RUNNING;
+			break;
 		}
 		probe(0, 2, 2, &slot, &of, &other);
 		probe(1, 1, 5, &slot2, &of2, &other2);
@@ -952,14 +983,16 @@ static void test_loop_cut(void)
 		snprintf(what, sizeof what, "Loopback In 01's source, %s: nothing of it in the talker's next slot or after, "
 			 "before another PDU; Loopback In 02 plays on", loop_event_name[e]);
 		check(what, applied && slot == 0u && of == 0u && other == 0u && of2 > 96u && other2 == 0u, d);
-		if (e == EV_RESTART) {
+		if (e == EV_RESTART || e == EV_RESTART_EARLY || e == EV_RESTART_FORMAT) {
 			// valid PDUs on, unlocked until the next report: none written
 			run_ms(5);
 			loopback_report(&rig_line, &n1);
 			snprintf(d, sizeof d, "locked %u, PDUs %llu -> %llu, Loopback In 01 frames %llu -> %llu",
 				 st.in[1].rep.locked, (unsigned long long)rx0, (unsigned long long)st.in[1].rep.frames_rx,
 				 (unsigned long long)n0.frames[0], (unsigned long long)n1.frames[0]);
-			check("after the mr toggle, 5 ms of valid PDUs before the input locks again: none written",
+			snprintf(what, sizeof what, "after %s, 5 ms of valid PDUs before the input locks again: none "
+				 "written", loop_event_name[e]);
+			check(what,
 			      !st.in[1].rep.locked && st.in[1].rep.frames_rx > rx0 + 30u && n1.frames[0] == n0.frames[0], d);
 		}
 		if (e == EV_MOVED) {
@@ -985,6 +1018,99 @@ static void test_loop_cut(void)
 	loopback_close(&rig_line);
 }
 
+// ---- 9. the talker's maps and the listener's line on the same selection
+//
+// The talker takes the maps at the end of the slot in which they change, the
+// listener within 10 ms: while one has a Loopback In row the other has not yet,
+// the talker reads silence on that channel (loopback.h), so no command's
+// SUCCESS is followed by audio of a route it removed or replaced.
+
+enum agree_case { AG_REMOVED, AG_MOVED, AG_UNRELATED, AG_N };
+static const char *const agree_name[AG_N] = {
+	"Loopback In 01's row removed",
+	"Loopback In 01 moved to STREAM_INPUT 0 channel 3",
+	"an unrelated row removed (STREAM_INPUT 0 channel 7)",
+};
+
+static void agree_edit(enum agree_case a)
+{
+	struct milan_dp_map *m = &dpb.input_maps[0];
+	switch (a) {
+	case AG_REMOVED:
+		m->count = 8;
+		break;
+	case AG_MOVED:
+		m->rows[8] = (struct milan_dp_mapping){0, 3, 8, 0};
+		break;
+	case AG_UNRELATED:
+		m->rows[7] = m->rows[8];
+		m->count = 8;
+		break;
+	case AG_N:
+		break;
+	}
+	dpb.map_seq++;
+}
+
+static void test_loop_agree(void)
+{
+	char d[320], what[240];
+	unsigned slot, of, other, slot2, of2, other2;
+	for (unsigned a = 0; a < AG_N; ++a) {
+		for (unsigned talker_first = 0; talker_first < 2u; ++talker_first) {
+			if (!loop_rig(false)) {
+				check("the loopback's two sources locked", 0, agree_name[a]);
+				continue;
+			}
+			struct loopback_counts n0, n1;
+			loopback_report(&rig_line, &n0);
+			rig_line.tap.follow(&rig_line.tap, &dpb);       // both on the maps before the edit
+			agree_edit((enum agree_case)a);
+			const bool live = a == AG_UNRELATED;
+			// one has the edit, the other not yet
+			if (talker_first) {
+				talker_follows = true;          // the talker's snapshot of the new maps
+			} else {
+				talker_follows = false;         // the talker still on the old maps
+				follow(&ls, &st);
+			}
+			probe(0, 2, 2, &slot, &of, &other);
+			probe(1, 1, 5, &slot2, &of2, &other2);
+			talker_follows = true;
+			snprintf(d, sizeof d, "Loopback In 01 the next slot %u, ahead %u of STREAM_INPUT 1 channel 2, %u else; "
+				 "Loopback In 02 ahead %u, %u else", slot, of, other, of2, other2);
+			snprintf(what, sizeof what, "%s, the %s first: Loopback In 01 %s, Loopback In 02 plays on",
+				 agree_name[a], talker_first ? "talker" : "listener",
+				 live ? "plays on" : "silent from the talker's next slot");
+			check(what, (live ? of > 96u : slot == 0u && of == 0u) && other == 0u && of2 > 96u && other2 == 0u,
+			      d);
+			// both on the new maps
+			if (talker_first) {
+				follow(&ls, &st);
+			}
+			run_ms(10);
+			loopback_report(&rig_line, &n1);
+			if (a == AG_MOVED) {
+				probe(0, 1, 3, &slot, &of, &other);
+			} else {
+				probe(0, 2, 2, &slot, &of, &other);
+			}
+			probe(1, 1, 5, &slot2, &of2, &other2);
+			snprintf(d, sizeof d, "10 ms on: Loopback In 01 ahead %u of its source, %u else; Loopback In 02 %u, %u "
+				 "else; Loopback In 01 cuts %llu -> %llu", of, other, of2, other2,
+				 (unsigned long long)n0.cuts[0], (unsigned long long)n1.cuts[0]);
+			snprintf(what, sizeof what, "%s, both on the new maps: Loopback In 01 %s, Loopback In 02 plays on",
+				 agree_name[a],
+				 a == AG_REMOVED ? "silent" : a == AG_MOVED ? "the new source's" : "uncut, plays on");
+			const bool one = a == AG_REMOVED ? of == 0u : of > 96u;
+			const bool cut = a == AG_UNRELATED ? n1.cuts[0] == n0.cuts[0] : n1.cuts[0] > n0.cuts[0];
+			check(what, one && cut && other == 0u && of2 > 96u && other2 == 0u, d);
+		}
+	}
+	ls.cfg.loop = NULL;
+	loopback_close(&rig_line);
+}
+
 int main(void)
 {
 	test_fanout();
@@ -1003,6 +1129,7 @@ int main(void)
 	test_late();
 	test_loop_moved();
 	test_loop_cut();
+	test_loop_agree();
 	free(pob.ring);
 	printf("test_listener_rx: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
 	return failures == 0 ? 0 : 1;

@@ -42,6 +42,16 @@
 // stream, and counted late; a read that overlaps the write may miss it
 // uncounted, so late is a lower bound.
 //
+// A controller's map change reaches the two threads apart: the talker reads
+// the datapath block at the end of the slot it changes in, the listener every
+// 10 ms. So each line channel carries its input selection twice: the one the
+// listener has applied (cut first, then published, before map_seq) and the one
+// the talker's own snapshot of the maps names (loopback_select on both). While
+// the two differ the talker reads the channel as silence: no output the
+// talker's maps connect ever carries a source those maps do not, whichever
+// thread sees the change first. A change that leaves a channel's selection as
+// it was (another port's run, an output map) mutes nothing.
+//
 // No lock and no wait on either thread: the writer's three stores a sample and
 // the reader's three loads are sequentially consistent, so a reader that finds
 // the tag before and after the sample has the sample that tag was written with.
@@ -65,6 +75,12 @@
 // rest, about 1.6 ms, is for a listener that runs late.
 #define LOOPBACK_DELAY_FRAMES 96
 #define LOOPBACK_MIN_FRAMES 1024u
+#define LOOPBACK_STREAM_CHANNELS 8u     // an AAF input's channels at most (Milan v1.2 6.4)
+// A line channel's input selection: none, or channel `channel` of STREAM_INPUT `stream`
+#define LOOPBACK_NONE 0u
+#define LOOPBACK_SEL(stream, channel) (0x80000000u | (unsigned)(stream) << 8 | (unsigned)(channel))
+#define LOOPBACK_SEL_STREAM(sel) ((sel) >> 8 & 0xFFu)
+#define LOOPBACK_SEL_CHANNEL(sel) ((sel) & 0xFFu)
 
 struct loopback_counts {
 	uint64_t frames[LOOPBACK_CLUSTERS];     // written by the listener
@@ -74,14 +90,16 @@ struct loopback_counts {
 };
 
 struct loopback_channel {
-	atomic_uint generation;         // the tags' that count; the listener's to move
+	atomic_uint generation;         // the cuts so far (the tags carry it modulo GEN_NONE); the listener's
+	atomic_uint applied;            // the input selection the listener has applied (LOOPBACK_SEL), its to move
+	unsigned wanted;                // the talker's: the selection its snapshot of the maps names
 	_Atomic uint64_t *tag;          // line_frames of them
 	_Atomic int32_t *sample;
 	int64_t last;                   // the listener's: the last frame it wrote, INT64_MIN for none
 	// the talker's: under generation floor_gen, the frames before read_floor
 	// have been read; INT64_MIN for none
 	int64_t read_floor;
-	unsigned floor_gen;
+	unsigned floor_gen;             // the cuts (generation) when read_floor was set
 	atomic_ullong frames;
 	atomic_ullong late;
 	atomic_ullong cuts;
@@ -92,6 +110,8 @@ struct loopback {
 	struct talker_tap tap;          // first: Loopback Out 01 and 02, on every output port
 	unsigned line_frames;           // a power of two
 	atomic_llong read_next;         // the frame after the last the talker read, INT64_MIN for none
+	unsigned n_inputs;              // the listener's AAF inputs and their runs, for the talker's selection
+	unsigned run[MILAN_DP_MAX_PORTS];
 	struct loopback_channel ch[LOOPBACK_CLUSTERS];
 };
 
@@ -99,6 +119,18 @@ struct loopback {
 // presentation time. 0 or ENOMEM. Allocates: before the threads start.
 int loopback_init(struct loopback *l, unsigned ahead_frames);
 void loopback_close(struct loopback *l);
+// The listener's inputs: n of them, input p's run of channels[p] clusters on
+// STREAM_PORT_INPUT p. Before the threads start, as the listener is configured.
+void loopback_inputs(struct loopback *l, unsigned n, const unsigned *channels);
+
+// Each line channel's input selection in the maps of `dp`: the first row, in
+// port order, that names a Loopback In cluster (a port's last two, past its
+// run of channels[p]) with a stream below n and a channel of an AAF stream;
+// LOOPBACK_NONE for none. The listener routes by it, the talker gates by it.
+void loopback_select(const struct milan_dp *dp, unsigned n, const unsigned *channels,
+		     unsigned sel[LOOPBACK_CLUSTERS]);
+// The listener's thread: the selections it has applied, after it cut what changed
+void loopback_applied(struct loopback *l, const unsigned sel[LOOPBACK_CLUSTERS]);
 
 // The listener's thread. Frames f .. f + frames - 1 of line channel k: frame
 // j's sample is samples[j * stride].

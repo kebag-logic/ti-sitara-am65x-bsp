@@ -11,6 +11,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct milan_dp;
+
 // Clusters past a STREAM_PORT_OUTPUT's run: sources of the talker's slots
 // besides the USB channels. Read once a slot while the talker runs, on the
 // talker's thread, so read() never waits.
@@ -31,5 +33,8 @@ struct talker_tap {
 	void (*read)(struct talker_tap *t, int64_t f, int32_t *buf, unsigned frames);
 	// The talker starts its slots again (after none of its outputs streamed).
 	void (*restart)(struct talker_tap *t);
+	// The talker's snapshot of the datapath block it routes its next slots by
+	// (after every read of the block); NULL for a tap that needs none.
+	void (*follow)(struct talker_tap *t, const struct milan_dp *dp);
 };
 #endif // MILAN_TALKER_TAP_H

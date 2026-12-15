@@ -59,6 +59,7 @@ struct input {
 	uint8_t last_seq;
 	bool have_seq;
 	bool last_mr, have_mr;
+	bool restart_owed;              // an mr toggle the board's timeline has not been told of (media_track_pdu)
 	bool jumping;                   // the last timed PDU was jumped: one interruption, however many
 	struct media_track track;       // the media clock its stamps carry (media_clock.h)
 	struct media_ref *ref;          // published there for the board's timeline; NULL for none
@@ -501,7 +502,6 @@ static void routes(struct listener *ls, struct state *st, const struct milan_dp 
 			add_route(in, j, in->offset + j);
 		}
 	}
-	bool loop_taken[LOOPBACK_CLUSTERS] = {false};
 	for (unsigned p = 0; p < dp->n_ports && p < MILAN_DP_MAX_PORTS && p < n; ++p) {
 		const struct milan_dp_map *m = &dp->input_maps[p];
 		// the loopback's clusters of this port, its last ones; none (past every
@@ -516,12 +516,7 @@ static void routes(struct listener *ls, struct state *st, const struct milan_dp 
 			if (x->cluster < c->channels[p]) {
 				add_route(&st->in[x->stream], x->channel, st->in[p].offset + x->cluster);
 			} else if (x->cluster >= loop_first && x->cluster < loop_first + LOOPBACK_CLUSTERS) {
-				const unsigned k = x->cluster - loop_first;
-				struct input *to = &st->in[x->stream];
-				if (!loop_taken[k] && to->n_loop < LOOPBACK_CLUSTERS) {
-					loop_taken[k] = true;
-					to->loop_routes[to->n_loop++] = (struct playout_route){(uint8_t)x->channel, (uint8_t)k};
-				}
+				// the loopback's: below, by the rule the talker gates by too
 			} else if (c->jack != NULL && p == c->jack_port && x->cluster - c->channels[p] < c->jack_channels) {
 				struct input *to = &st->in[x->stream];
 				if (to->n_jack < MILAN_DP_MAP_ROWS) {
@@ -531,9 +526,24 @@ static void routes(struct listener *ls, struct state *st, const struct milan_dp 
 			}
 		}
 	}
+	unsigned sel[LOOPBACK_CLUSTERS] = {LOOPBACK_NONE, LOOPBACK_NONE};
+	if (c->loop != NULL) {
+		loopback_select(dp, n, c->channels, sel);
+		for (unsigned k = 0; k < LOOPBACK_CLUSTERS; ++k) {
+			if (sel[k] != LOOPBACK_NONE) {
+				struct input *to = &st->in[LOOPBACK_SEL_STREAM(sel[k])];
+				to->loop_routes[to->n_loop++] =
+					(struct playout_route){(uint8_t)LOOPBACK_SEL_CHANNEL(sel[k]), (uint8_t)k};
+			}
+		}
+	}
 	// a loopback channel whose route this change removed or moved is cut
+	// before the talker may read it under the new selection (loopback.h) and
 	// before milan-ctrld sees the change applied (map_seq)
 	loop_sources(ls, st);
+	if (c->loop != NULL) {
+		loopback_applied(c->loop, sel);
+	}
 	atomic_store(&ls->map_seq, dp->map_seq);
 }
 
@@ -583,6 +593,7 @@ static unsigned follow(struct listener *ls, struct state *st)
 			in->state = L_WAITING;
 			in->have_seq = false;
 			in->have_mr = false;
+			in->restart_owed = false;
 			in->on_clock = 0;
 			in->skipped = 0;
 			in->held = false;
@@ -629,6 +640,17 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 	if (restart) {
 		rep->media_restarts++;
 		milan_obs_note(&in->obs, &rep->milan, MILAN_SI_MEDIA_RESET, at);
+		// the stream is placed again, as after an interruption (4.4.4.3: the
+		// Listener adjusts quickly to the new clock), at once: also when this
+		// PDU is not played (too early, another format), which would otherwise
+		// take the toggle with it. The board's timeline hears of the restart
+		// with the first stamp it can follow (restart_owed)
+		in->restart_owed = true;
+		if (in->state == L_RUNNING) {
+			unlock(ls, in);
+			in->state = L_WAITING;
+			in->on_clock = 0;
+		}
 	}
 	if (pdu->tu) {
 		rep->timestamp_uncertain++;
@@ -682,13 +704,6 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 	}
 	rep->frames_rx++;
 	in->last_rx = now;
-	// a media clock restart: the stream is placed again, as after an
-	// interruption (4.4.4.3: the Listener adjusts quickly to the new clock)
-	if (restart && in->state == L_RUNNING) {
-		unlock(ls, in);
-		in->state = L_WAITING;
-		in->on_clock = 0;
-	}
 	if (media_diagnostics && pdu->tv) {
 		rep->margin_min_ns = margin < rep->margin_min_ns ? (int32_t)margin : rep->margin_min_ns;
 	}
@@ -756,7 +771,8 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 	in->held = held;
 	in->next_f = f + (int64_t)frames;
 	if (timed && !held) {
-		media_track_pdu(&in->track, in->ref, restart, pdu->seq, t_pres, (unsigned)frames);
+		media_track_pdu(&in->track, in->ref, in->restart_owed, pdu->seq, t_pres, (unsigned)frames);
+		in->restart_owed = false;
 		// the input's share of the presentation error: where its first frame
 		// lands against its own stamp, plus the playout's
 		if (media_diagnostics) {
