@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-VERSION reads 4.0.4-rc9 for developer builds. [Build one piece](docs/developer/build-one-piece.md) and run a [host simulation](docs/developer/simulation.md).
+VERSION reads 4.0.4-rc9 for developer builds. Use `make dev-*` to [build one piece](docs/developer/build-one-piece.md), `deploy-*` to try it and `rollback-slot` to restore the spare on PB2 or SK. Run the [host simulation](docs/developer/simulation.md) with `make sim`.
 
 ### Earlier changes through 4.0.2-rc20
 

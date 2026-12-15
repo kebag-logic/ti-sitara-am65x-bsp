@@ -39,6 +39,8 @@ Use a separate checkout for MYIR. Keep `linux/` and the module stage in the deve
 
 The first shared kernel or DT build runs the offline configuration phase. Use `make dev-config BOARD=pb2` after changing config inputs. It replaces `linux/.config`. Rebuild the kernel before individual modules.
 
+Check `git status` after building trees. Output goes to `res/tdm8-pb2/` and `res/tdm8-sk/`. Some PB2 blobs are tracked. Keep locally generated DTBs out of commits.
+
 For module work edit the configured kernel source. Preserve the final change in the corresponding BSP patch or shim. Keep the running kernel ABI and module dependencies identical.
 
 ## One package or script
@@ -82,9 +84,19 @@ The [installer](../../tools/dev-remote.sh) cross-checks the boot slot and root d
 
 Boot selection and loader environment stay unchanged. A reboot alone need not select the spare. Use an existing bench boot selection procedure with console recovery available.
 
-From the original slot run `make rollback-slot BOARD=pb2 HOST=target` or substitute `sk`. Restore before staging again. After interrupted transfers inspect the spare before booting it.
+From the original slot run `make rollback-slot BOARD=pb2 HOST=target` or substitute `sk`. Restore before staging again.
 
-**MYIR kernel** needs its vendor blob and an existing extlinux card. Back up the boot files, menu and matching modules first.
+### Interrupted staging or rollback
+
+Stay on the original slot. An ordinary failure removes the current upload. Power loss may leave files on the spare.
+
+1. With updates stopped, identify the spare from the boot slot and root device. Inspect it offline. Leave `.bsp-previous` intact. Discard a `.bsp-upload.*` directory after confirming it belongs to the interrupted transfer.
+2. Unmount the spare. If a matching backup exists, run `rollback-slot` from the original slot. Retry it even if the spare lacks `boot/Image.gz` after an interrupted move.
+3. Check the original image, DTB and modules against the card copy before another trial. If recovery fails or contents are uncertain, restore the card copy before booting the spare.
+
+### MYIR kernel
+
+MYIR needs its vendor blob and an existing extlinux card. Back up the boot files, menu and matching modules first.
 
 The shared slot port is pending. The legacy deploy checks the MYIR RAUC identity first.
 

@@ -30,7 +30,8 @@ SD_WORK := $(IMAGES)/work-$(BSP_VERSION)
 	build-pb2 build-sk build-myir rootfs bundle sd sd-sk receipt release check
 
 help:
-	@echo 'Development: make dev-kernel, dev-dtb, dev-module, dev-pkg, dev-milan, dev-flexptpd, dev-overlay BOARD=pb2|sk|myir'
+	@echo 'Development: make dev-config, dev-kernel, dev-dtb, dev-module, dev-pkg, dev-overlay BOARD=pb2|sk|myir'
+	@echo '  PB2 and SK only: dev-milan, dev-flexptpd, rollback-slot HOST=alias'
 	@echo '  deploy-... adds HOST=alias. See docs/developer/build-one-piece.md. Host loop: make sim'
 	@echo 'The release images, in this order (docs/build/reproducible-build.md):'
 	@echo '  make kernel            the kernel and device trees of the PocketBeagle 2 and the SK'

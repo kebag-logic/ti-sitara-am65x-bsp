@@ -24,15 +24,30 @@ kernel|dtb|slot)
 	awk -v d="$spare_id" '$3==d{exit 1}' /proc/self/mountinfo || fail "spare mounted"
 	mnt=$(mktemp -d /run/dev-slot.XXXXXX)
 	mount -t ext4 "/dev/$dev" "$mnt"
-	trap 'sync; umount "$mnt"; rmdir "$mnt"' EXIT
-	[ -f "$mnt/boot/Image.gz" ] && [ -f "$mnt/etc/rauc/system.conf" ] || fail "unpopulated spare"
+	new=
+	cleanup() {
+		if [ -n "$new" ]; then rm -rf "$new"; fi
+		sync
+		umount "$mnt"
+		rmdir "$mnt"
+	}
+	trap cleanup EXIT
+	[ -f "$mnt/etc/rauc/system.conf" ] || fail "unpopulated spare"
 	for path in "$mnt/boot" "$mnt/lib/modules"; do
 		case $(readlink -f "$path") in "$mnt"/*) ;; *) fail "unsafe slot path" ;; esac
 	done
 	old=$mnt/.bsp-previous
 	[ ! -L "$old" ] || fail "invalid backup"
 	if [ "$piece" = slot ]; then
-		[ "$(cat "$old/board")" = "$id" ] || fail "no matching backup"
+		[ -f "$old/board" ] && [ "$(cat "$old/board")" = "$id" ] || fail "no matching backup"
+		for path in "$old/boot" "$old/lib" "$old/lib/modules" "$old/discard"; do
+			[ -d "$path" ] && [ ! -L "$path" ] || fail "invalid backup"
+		done
+		# Either move pair can stop with the only image in the backup.
+		if [ ! -f "$mnt/boot/Image.gz" ]; then
+			saved=$old/boot/Image.gz
+			[ -f "$saved" ] && [ -s "$saved" ] && [ ! -L "$saved" ] || fail "unpopulated spare"
+		fi
 		for path in "$old"/boot/* "$old"/lib/modules/*; do
 			[ -e "$path" ] || continue
 			dst=$mnt/${path#"$old"/}
@@ -44,11 +59,16 @@ kernel|dtb|slot)
 		exit
 	fi
 	[ ! -e "$old" ] || fail "rollback-slot first"
+	[ -f "$mnt/boot/Image.gz" ] && [ -s "$mnt/boot/Image.gz" ] || fail "unpopulated spare"
+	[ -s "$mnt/boot/$1" ] || fail "wrong device tree"
+	if [ "$piece" = kernel ]; then
+		[ -d "$mnt/lib/modules/$2" ] || fail "use a populated spare with matching module release"
+	fi
 	new=$(mktemp -d "$mnt/.bsp-upload.XXXXXX")
 	tar -C "$new" -xf -
-	[ -s "$new/$1" ] && [ -s "$mnt/boot/$1" ] || fail "wrong device tree"
+	[ -s "$new/$1" ] || fail "wrong device tree"
 	if [ "$piece" = kernel ]; then
-		[ -s "$new/Image.gz" ] && [ -s "$new/$2/modules.order" ] && [ -d "$mnt/lib/modules/$2" ] ||
+		[ -s "$new/Image.gz" ] && [ -s "$new/$2/modules.order" ] ||
 			fail "use a populated spare with matching module release"
 	fi
 	mkdir -p "$old/boot" "$old/lib/modules" "$old/discard"
@@ -62,7 +82,6 @@ kernel|dtb|slot)
 		replace lib/modules "$2"
 		replace boot Image.gz
 	fi
-	rmdir "$new"
 	echo "staged on /dev/$dev only, boot selection unchanged"
 	exit ;;
 esac
