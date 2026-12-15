@@ -346,6 +346,7 @@ static unsigned want_in(const struct asrc_src *s)
 static bool pull(struct asrc_src *s)
 {
 	long avail = s->raw->avail(s->raw);
+	s->src.gone |= s->raw->gone;
 	bool lost = avail < 0 || s->raw->overruns != s->raw_overruns;
 	s->raw_overruns = s->raw->overruns;
 	if (lost) {
@@ -357,6 +358,7 @@ static bool pull(struct asrc_src *s)
 	while (left > 0) {
 		unsigned n = left < IN_CHUNK ? left : IN_CHUNK, m = 0;
 		long got = s->raw->read(s->raw, s->in, n);
+		s->src.gone |= s->raw->gone;
 		if (got <= 0) {
 			break;
 		}
@@ -407,7 +409,8 @@ long audio_asrc_src_skip(struct audio_src *src, unsigned most)
 	avail = s->raw->avail(s->raw);
 	// a loss while skipping is no loss: what it lost was to go
 	s->raw_overruns = s->raw->overruns;
-	return avail < 0 ? 0 : avail;
+	src->gone |= s->raw->gone;
+	return src->gone ? -1 : avail < 0 ? 0 : avail;
 }
 
 static int src_set_pitch(struct audio_src *src, long pitch)

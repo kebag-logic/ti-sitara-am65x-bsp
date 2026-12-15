@@ -5,6 +5,7 @@
 
 #include "jack_in.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -74,6 +75,21 @@ static void steer(struct jack_in *j, long level)
 	publish(j);
 }
 
+// The capture lost its device (audio_src gone): the talker thread lets it go,
+// handing it back to the housekeeping thread, which closes it
+// (jack_in_reclaim) and opens the codec again. Released first, then the
+// handover cleared: whoever sees no capture handed over sees it released.
+// Silence until a capture is handed over again.
+static void let_go(struct jack_in *j)
+{
+	struct audio_src *src = j->src;
+	j->src = NULL;
+	j->skipping = false;
+	start_over(j);
+	atomic_store_explicit(&j->released, src, memory_order_release);
+	atomic_store_explicit(&j->attach, NULL, memory_order_release);
+}
+
 static void jack_restart(struct talker_tap *t);
 
 static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned frames)
@@ -97,9 +113,16 @@ static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fr
 		// codec's frames a slot, dropped unconverted, so that the other
 		// outputs' slots keep their time; then it primes as after a restart
 		j->skipping = audio_asrc_src_skip(j->src, JACK_IN_SKIP_FRAMES) > (long)frames;
+		if (j->src->gone) {
+			let_go(j);
+		}
 		return;
 	}
 	long level = j->src->avail(j->src);
+	if (j->src->gone) {
+		let_go(j);
+		return;
+	}
 	if (level < 0) {
 		j->n.lost++;
 		start_over(j);
@@ -123,6 +146,11 @@ static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fr
 		return;
 	}
 	take(j, buf, frames);
+	if (j->src->gone) {
+		memset(buf, 0, sizeof(int32_t) * frames);
+		let_go(j);
+		return;
+	}
 	steer(j, level);
 }
 
@@ -147,6 +175,10 @@ static void jack_restart(struct talker_tap *t)
 	}
 	skip_all(j->src);
 	j->skipping = false;
+	if (j->src->gone) {
+		let_go(j);
+		return;
+	}
 	start_over(j);
 }
 
@@ -158,6 +190,7 @@ struct jack_in *jack_in_detached(unsigned target, unsigned max)
 	}
 	j->tap = (struct talker_tap){.channels = 1, .read = jack_read, .restart = jack_restart};
 	atomic_init(&j->attach, NULL);
+	atomic_init(&j->released, NULL);
 	j->target = target;
 	j->max = max;
 	j->n.pitch = NOMINAL;
@@ -179,6 +212,10 @@ static struct audio_src *converter(struct audio_src *raw, unsigned max)
 
 int jack_in_attach(struct jack_in *j, struct audio_src *raw)
 {
+	if (atomic_load_explicit(&j->released, memory_order_acquire) != NULL) {
+		raw->close(raw);
+		return -1;
+	}
 	struct audio_src *src = converter(raw, j->max);
 	struct audio_src *none = NULL;
 	if (src == NULL) {
@@ -187,6 +224,11 @@ int jack_in_attach(struct jack_in *j, struct audio_src *raw)
 	// what the codec captured since its PCM opened goes here, not in the
 	// talker's slots: the tap takes up the capture at the codec's position
 	skip_all(src);
+	if (src->gone) {
+		// lost between its open and here: never handed over
+		src->close(src);
+		return -ENODEV;
+	}
 	if (!atomic_compare_exchange_strong_explicit(&j->attach, &none, src, memory_order_release,
 						     memory_order_relaxed)) {
 		src->close(src);
@@ -198,6 +240,16 @@ int jack_in_attach(struct jack_in *j, struct audio_src *raw)
 bool jack_in_attached(struct jack_in *j)
 {
 	return atomic_load_explicit(&j->attach, memory_order_acquire) != NULL;
+}
+
+bool jack_in_reclaim(struct jack_in *j)
+{
+	struct audio_src *src = atomic_exchange_explicit(&j->released, NULL, memory_order_acquire);
+	if (src == NULL) {
+		return false;
+	}
+	src->close(src);
+	return true;
 }
 
 struct jack_in *jack_in_open(struct audio_src *raw, unsigned target, unsigned max)
@@ -223,6 +275,7 @@ void jack_in_close(struct jack_in *j)
 		if (src != NULL) {
 			src->close(src);
 		}
+		(void)jack_in_reclaim(j);
 		free(j);
 	}
 }

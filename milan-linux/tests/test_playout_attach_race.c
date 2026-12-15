@@ -9,7 +9,11 @@
 // 66 on one), and each attach taken up (the playout running with its sink).
 //
 // The listener's routing and the writer's take are ordered by seq_cst fences
-// on `next` (PTO401 R4), which ThreadSanitizer does not model: after each
+// on `next`: the writer claims a chunk (stores `next` past it), fences, then
+// reads its cells; an input writes its cells, fences, then loads `next` again,
+// and the cells the writer claimed meanwhile count late and are cleared
+// (playout.c's take and the inputs' write). ThreadSanitizer does not model
+// those fences: after each
 // write the listener adds 0 to `want`, a release the writer acquires at its
 // next tick, so that the order they keep shows to it. What it still reports
 // is a write overlapping the writer's clear of the ring, as at a placement

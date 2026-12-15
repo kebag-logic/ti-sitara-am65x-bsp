@@ -275,11 +275,14 @@ static void usage(FILE *to)
 		"              input's run play into its 2 playback channels; with -r talker, its capture\n"
 		"              channel 0 is the cluster past the last output's run. The streams do not\n"
 		"              wait for the codec: each direction is attached once its PCM opens, tried\n"
-		"              each second for 30 s, then up to 10 s apart, never given up.\n"
-		"              sim:PPM[+US][@MS][:WAV] simulates a codec PPM off gPTP\n"
+		"              each second for 30 s, then up to 10 s apart, never given up; a capture\n"
+		"              that loses its device is opened again the same way.\n"
+		"              sim:PPM[+US][@MS][!FAULTS][:WAV] simulates a codec PPM off gPTP\n"
 		"              (tests), its path US microseconds of fixed latency past its buffer,\n"
 		"              appearing MS ms after the start, recording into WAV, capturing the\n"
-		"              counting ramp shifted left by 4\n"
+		"              counting ramp shifted left by 4. FAULTS, one letter per capture\n"
+		"              opened, in order: r its converter refuses it, g it loses its device\n"
+		"              as it is handed over, G about 1 s after, . none\n"
 		"  -p PORT     the jack's STREAM_PORT_INPUT (the last AAF input's)\n"
 		"  -q NS       frames the jack keeps queued each way, in the codec and for the talker\n"
 		"              (4000000)\n"
@@ -564,16 +567,22 @@ static void follow_clock_source(struct media_clock *mc, const struct milan_dp *d
 
 static int64_t started_ns;              // CLOCK_MONOTONIC at the start, for sim:...@MS
 
-// sim:PPM[+US][@MS][:WAV]: a simulated codec whose crystal runs PPM off gPTP,
-// whose path holds US microseconds past its buffer, and which records what it
-// plays into WAV. False while it has not appeared: MS ms after the start, a
-// codec whose driver registers it late
-static bool sim_spec(const char *spec, double *ppm, unsigned long *us, const char **wav)
+// sim:PPM[+US][@MS][!FAULTS][:WAV]: a simulated codec whose crystal runs PPM
+// off gPTP, whose path holds US microseconds past its buffer, and which records
+// what it plays into WAV. False while it has not appeared: MS ms after the
+// start, a codec whose driver registers it late. FAULTS (*faults, NULL for
+// none) up to the ':' or the end: what befalls each capture opened, in order
+static bool sim_spec(const char *spec, double *ppm, unsigned long *us, const char **wav, const char **faults)
 {
 	char *end;
 	*ppm = strtod(spec + 4, &end);
 	*us = *end == '+' ? strtoul(end + 1, &end, 10) : 0;
 	unsigned long ms = *end == '@' ? strtoul(end + 1, &end, 10) : 0;
+	*faults = NULL;
+	if (*end == '!') {
+		*faults = ++end;
+		end += strcspn(end, ":");
+	}
 	*wav = *end == ':' ? end + 1 : NULL;
 	return milan_mono_ns() - started_ns >= (int64_t)ms * 1000000;
 }
@@ -586,8 +595,8 @@ static struct audio_sink *jack_open(const char *spec)
 	if (strncmp(spec, "sim:", 4) == 0) {
 		double ppm;
 		unsigned long us;
-		const char *wav;
-		if (!sim_spec(spec, &ppm, &us, &wav)) {
+		const char *wav, *faults;
+		if (!sim_spec(spec, &ppm, &us, &wav, &faults)) {
 			return NULL;
 		}
 		raw = audio_sim_sink_open(JACK_CHANNELS, 48000, ppm, wav);
@@ -602,17 +611,38 @@ static struct audio_sink *jack_open(const char *spec)
 	return raw != NULL ? audio_asrc_open(raw, JACK_RANGE_PPM) : NULL;
 }
 
+// The simulated capture's fault (sim_spec): r a pitch range the converter
+// refuses (as one it could not allocate: raw closed, NULL), g its device lost
+// at its first avail (in jack_in_attach's skip), G at its 16000th (about 1 s
+// of the talker's slots after it took it up: two a slot)
+static void sim_fault(struct audio_src *raw, char fault)
+{
+	if (fault == 'r') {
+		raw->pitch_min = raw->pitch_max - 1;
+	} else if (fault == 'g' || fault == 'G') {
+		audio_sim_src_gone_after(raw, fault == 'g' ? 0u : 16000u);
+	}
+}
+
 // -j: the jack's microphone, the codec's capture (before the rate converter
-// jack_in puts it behind); sim:PPM[@MS] a codec whose crystal runs PPM off
-// gPTP, capturing the shifted ramp. NULL when it cannot open
+// jack_in puts it behind); sim:PPM[@MS][!FAULTS] a codec whose crystal runs
+// PPM off gPTP, capturing the shifted ramp. NULL when it cannot open
 static struct audio_src *mic_raw_open(const char *spec)
 {
 	if (strncmp(spec, "sim:", 4) == 0) {
+		static unsigned opened;
 		double ppm;
 		unsigned long us;
-		const char *wav;
-		return sim_spec(spec, &ppm, &us, &wav) ? audio_sim_codec_open(JACK_CHANNELS, 48000, ppm, JACK_SIM_SHIFT)
-						       : NULL;
+		const char *wav, *faults;
+		if (!sim_spec(spec, &ppm, &us, &wav, &faults)) {
+			return NULL;
+		}
+		struct audio_src *raw = audio_sim_codec_open(JACK_CHANNELS, 48000, ppm, JACK_SIM_SHIFT);
+		if (raw != NULL && faults != NULL && opened < strcspn(faults, ":")) {
+			sim_fault(raw, faults[opened]);
+		}
+		opened++;
+		return raw;
 	}
 	return audio_alsa_open(spec, NULL, JACK_CHANNELS, 48000);
 }
@@ -625,15 +655,18 @@ static struct audio_src *mic_raw_open(const char *spec)
 // direction on its own (jack_retry.h), until it is attached. A direction that
 // opens says nothing of the other: one may be held by another process for a
 // while, or not be in the device tree; neither is given up, and each failure
-// is logged once.
+// is logged once. A capture that loses its device later (the codec unbound)
+// is let go by the talker and opened again the same way. The playback has no
+// such signal: a sink that loses its device stays the playout's (as in 4.0.3;
+// issue 80).
 struct jack_codec {
 	struct jack_retry snk, mic;     // the playback and the capture
 };
 
-// One housekeeping tick: the playout `jack` (NULL for none) and the tap `mic`
-// (NULL for none) get the directions whose try is due and that open; *snk
-// keeps the sink, for its close after the playout stops
-static void jack_try(struct jack_codec *jc, struct playout *jack, struct audio_sink **snk, struct jack_in *mic)
+// One housekeeping tick: the playout `jack` gets the codec's playback if its
+// try is due and it opens; *snk keeps the sink, for its close after the
+// playout stops
+static void jack_try_snk(struct jack_codec *jc, struct playout *jack, struct audio_sink **snk)
 {
 	double after = (double)(milan_mono_ns() - started_ns) / 1e9;
 	if (jack_retry_due(&jc->snk)) {
@@ -655,17 +688,35 @@ static void jack_try(struct jack_codec *jc, struct playout *jack, struct audio_s
 			}
 		}
 	}
+}
+
+// The same for the tap `mic` and the codec's capture: at the start, before the
+// talker runs, and then each housekeeping tick. Wanted until a capture is
+// handed over (its converter made, its backlog skipped): one the converter
+// refuses, or that loses its device on the way, is tried again as one that
+// does not open. A capture the talker let go once it lost its device is
+// closed here, and the codec opened again
+static void jack_try_mic(struct jack_codec *jc, struct jack_in *mic)
+{
+	double after = (double)(milan_mono_ns() - started_ns) / 1e9;
+	if (jack_in_reclaim(mic)) {
+		say(LOG_WARNING, "jack in on %s: the codec's capture lost its device, %.1f s after the start; Jack In is "
+		    "silent until it opens again", opt.jack, after);
+		jack_retry_init(&jc->mic, true);
+	}
 	if (jack_retry_due(&jc->mic)) {
 		struct audio_src *raw = mic_raw_open(opt.jack);
-		bool refused = raw != NULL;
-		if (raw != NULL && jack_in_attach(mic, raw) == 0) {
+		int rc = raw != NULL ? jack_in_attach(mic, raw) : -1;
+		bool refused = raw != NULL && rc != -ENODEV;
+		if (rc == 0) {
 			jack_retry_done(&jc->mic);
 			say(LOG_INFO, "jack in on %s: the codec's capture attached, %.1f s after the start", opt.jack, after);
 		} else if (jack_retry_failed(&jc->mic, refused)) {
 			// jack_in_attach closed raw
 			say(refused ? LOG_ERR : LOG_WARNING, "-j %s: the jack's capture %s, %.1f s after the start; Jack In "
 			    "stays silent until it opens, tried again every %u s at most", opt.jack,
-			    refused ? "opened but does not fit the tap's queue (or no memory)" : "PCM still does not open",
+			    refused ? "opened but does not fit the tap's queue (or no memory)"
+			    : raw != NULL ? "lost its device as it was handed over" : "PCM still does not open",
 			    after, JACK_RETRY_CAP_TICKS / 10u);
 		}
 	}
@@ -867,9 +918,10 @@ int main(int argc, char **argv)
 	if (stop_requested) {
 		return 0;
 	}
-	// the jack (-j): a codec already there is its own from the start, as the
-	// threads below start; one that is not is attached when it opens
-	// (jack_codec), and the jack's playout and microphone start without it
+	// the jack (-j): a playback already there is the playout's from the start;
+	// one that is not is attached when it opens (jack_codec), and the jack's
+	// playout starts without it. The microphone's tap always starts without
+	// its capture, which is handed over as it would be later
 	struct audio_sink *jack_snk = NULL;
 	struct jack_in *mic = NULL;
 	struct jack_codec jc;
@@ -879,22 +931,20 @@ int main(int argc, char **argv)
 		unsigned target = (unsigned)(opt.jack_queue_ns * 48 / 1000000);
 		jack_snk = opt.listener ? jack_open(opt.jack) : NULL;
 		jack_retry_init(&jc.snk, opt.listener && jack_snk == NULL);
-		struct audio_src *raw = opt.talker ? mic_raw_open(opt.jack) : NULL;
-		if (raw != NULL) {
-			mic = jack_in_open(raw, target, 2u * target);
-			if (mic == NULL) {
-				say(LOG_ERR, "-j %s: the jack's capture does not fit a queue of %u frames; running without the "
-				    "jack's microphone", opt.jack, target);
-			}
-		} else if (opt.talker) {
+		if (opt.talker) {
+			// the tap first, silent; the capture handed over as a later one is,
+			// and tried again as it is if that fails
 			mic = jack_in_detached(target, 2u * target);
 			if (mic == NULL) {
 				say(LOG_ERR, "-j %s: the jack's microphone cannot queue %u frames; running without it", opt.jack,
 				    target);
 			}
 			jack_retry_init(&jc.mic, mic != NULL);
+			if (mic != NULL) {
+				jack_try_mic(&jc, mic);
+			}
 		}
-		if (jack_snk == NULL && raw == NULL) {
+		if (jack_snk == NULL && (mic == NULL || !jack_in_attached(mic))) {
 			say(LOG_INFO, "-j %s: no codec yet; the streams start without it, and the jack is attached once it "
 			    "opens", opt.jack);
 		}
@@ -1264,8 +1314,11 @@ int main(int argc, char **argv)
 			loop_report();
 		}
 		// the codec, each direction tried again until it is attached (jack_retry.h)
-		if (jc.snk.want || jc.mic.want) {
-			jack_try(&jc, lcfg.jack, &jack_snk, mic);
+		if (jc.snk.want) {
+			jack_try_snk(&jc, lcfg.jack, &jack_snk);
+		}
+		if (mic != NULL) {
+			jack_try_mic(&jc, mic);
 		}
 		if (lcfg.jack != NULL && playout_has_sink(&jack)) {
 			jack_report(&jack, tick % 100u == 99u);

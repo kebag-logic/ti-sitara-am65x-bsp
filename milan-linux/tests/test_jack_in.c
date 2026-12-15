@@ -31,7 +31,14 @@
 //   - a backlog that came after the handover, before the talker took it up
 //     (that thread held off between the two), is skipped in silence at most
 //     JACK_IN_SKIP_FRAMES a slot, none converted; then the tap primes and
-//     the ramp follows, every step right once locked.
+//     the ramp follows, every step right once locked;
+//   - a capture that loses its device (audio_src gone, as the ALSA port's
+//     -ENODEV) is never published nor read again: lost while jack_in_attach
+//     skips its backlog, it is refused (-ENODEV) and closed there; lost once
+//     the talker took it up, or while that thread skips a held backlog, the
+//     tap goes silent and detached, nothing is closed in the talker's thread,
+//     jack_in_reclaim closes it once, a new capture is refused until then and
+//     taken up after, and the ramp follows, every step right once locked.
 //
 // Built and run by make check. Exit 0 = pass, 1 = fail.
 
@@ -71,11 +78,20 @@ struct codec {
 	uint64_t made, taken;           // whole frames captured, and read
 	bool lose;                      // the next avail reports an xrun, and frames are lost
 	bool stopped;
+	long gone_in;                   // its device goes at the avail call this many from now; -1 never
 };
+
+static unsigned closes;                 // codec_close calls
 
 static long codec_avail(struct audio_src *s)
 {
 	struct codec *c = (struct codec *)s;
+	if (c->gone_in >= 0 && c->gone_in-- == 0) {
+		s->gone = true;
+	}
+	if (s->gone) {
+		return 0;               // as the ALSA port's avail on -ENODEV
+	}
 	if (c->lose) {
 		c->lose = false;
 		c->taken = c->made;     // what the buffer held is gone
@@ -87,6 +103,9 @@ static long codec_avail(struct audio_src *s)
 static long codec_read(struct audio_src *s, int32_t *buf, unsigned frames)
 {
 	struct codec *c = (struct codec *)s;
+	if (s->gone) {
+		return -ENODEV;
+	}
 	unsigned n = c->made - c->taken < frames ? (unsigned)(c->made - c->taken) : frames;
 	for (unsigned k = 0; k < n; ++k, ++c->taken) {
 		buf[2 * k] = (int32_t)(uint32_t)(c->taken * STEP);
@@ -105,6 +124,7 @@ static int codec_pitch(struct audio_src *s, long pitch)
 static void codec_close(struct audio_src *s)
 {
 	(void)s;
+	closes++;
 }
 
 static struct codec codec;
@@ -112,8 +132,10 @@ static struct codec codec;
 static struct audio_src *codec_open(double ppm)
 {
 	memset(&codec, 0, sizeof codec);
-	codec.src = (struct audio_src){codec_avail, codec_read, codec_pitch, codec_close, 2, 1000000, 1000000, 0, 4096};
+	codec.src = (struct audio_src){.avail = codec_avail, .read = codec_read, .set_pitch = codec_pitch, .close = codec_close,
+		.channels = 2, .pitch_min = 1000000, .pitch_max = 1000000, .buffer_frames = 4096};
 	codec.ppm = ppm;
+	codec.gone_in = -1;
 	return &codec.src;
 }
 
@@ -282,7 +304,9 @@ static void late(double ppm)
 		 (unsigned long long)codec.made);
 	check("the backlog skipped by the attaching thread, not in a slot", rc == 0 && left == 0, d);
 	static struct codec other;
-	other.src = (struct audio_src){codec_avail, codec_read, codec_pitch, codec_close, 2, 1000000, 1000000, 0, 4096};
+	other.src = (struct audio_src){.avail = codec_avail, .read = codec_read, .set_pitch = codec_pitch, .close = codec_close,
+		.channels = 2, .pitch_min = 1000000, .pitch_max = 1000000, .buffer_frames = 4096};
+	other.gone_in = -1;
 	int again = jack_in_attach(j, &other.src);
 	snprintf(d, sizeof d, "attach %d, attached %d, a second attach %d", rc, jack_in_attached(j), again);
 	check("the capture handed over once, a second refused", rc == 0 && jack_in_attached(j) && again == -1, d);
@@ -348,6 +372,88 @@ static void held(double ppm)
 	jack_in_close(j);
 }
 
+// After a loss: silent and detached, the capture closed by none but the
+// reclaim, once; true if so
+static bool let_go(struct jack_in *j, struct run *r, const char *when, char *d, size_t len)
+{
+	struct jack_in_counts n;
+	unsigned before = closes;
+	r->silent = 0;
+	slots(j, r, 100u);
+	jack_in_report(j, &n);
+	unsigned in_slots = closes - before;
+	bool ok = r->silent == 100u && !jack_in_attached(j) && !n.running && in_slots == 0;
+	int refused = jack_in_attach(j, codec_open(0));         // closed by the refusal
+	bool first = jack_in_reclaim(j), again = jack_in_reclaim(j);
+	snprintf(d, len, "%s: %llu silent slots of 100, attached %d, running %d, closed %u in the slots; an attach "
+		 "before the reclaim %d; reclaim %d then %d, closed %u", when, (unsigned long long)r->silent,
+		 jack_in_attached(j), n.running, in_slots, refused, first, again, closes - before);
+	return ok && refused == -1 && first && !again && closes == before + 2u;
+}
+
+// Its device lost on either side of the handover
+static void lost(double ppm)
+{
+	char d[300];
+	struct jack_in *j = jack_in_detached(TARGET, MAX);
+	struct run r = {0};
+	j->tap.restart(&j->tap);
+	slots(j, &r, 100u);
+
+	// lost while jack_in_attach skips its backlog: never handed over
+	struct audio_src *raw = codec_open(ppm);
+	for (unsigned s = 0; s < SLOTS_PER_S; ++s) {
+		codec_slot();
+	}
+	codec.gone_in = 0;
+	unsigned before = closes;
+	int rc = jack_in_attach(j, raw);
+	r.silent = 0;
+	slots(j, &r, 100u);
+	struct jack_in_counts n;
+	jack_in_report(j, &n);
+	snprintf(d, sizeof d, "attach %d (-ENODEV %d), closed %u, attached %d, %llu silent slots of 100, primes %llu", rc,
+		 -ENODEV, closes - before, jack_in_attached(j), (unsigned long long)r.silent, (unsigned long long)n.primes);
+	check("lost as it is handed over: refused, closed, never taken up", rc == -ENODEV && closes == before + 1u &&
+	      !jack_in_attached(j) && r.silent == 100u && n.primes == 0 && !jack_in_reclaim(j), d);
+
+	// lost once running
+	double step = STEP * (1.0 + ppm * 1e-6);
+	rc = jack_in_attach(j, codec_open(ppm));
+	r = (struct run){.f = r.f, .lo = step - 2.0, .hi = step + 2.0};
+	slots(j, &r, 2u * SLOTS_PER_S);
+	jack_in_report(j, &n);
+	bool ran = rc == 0 && n.running && r.steps > 0;
+	codec.gone_in = 0;
+	bool ok = let_go(j, &r, "lost running", d, sizeof d);
+	check("lost once running: let go by the talker, closed by the reclaim, once", ran && ok, d);
+
+	// lost while the talker skips a backlog held after the handover
+	rc = jack_in_attach(j, codec_open(ppm));
+	for (unsigned s = 0; s < SLOTS_PER_S; ++s) {
+		codec_slot();
+	}
+	codec.gone_in = 4;
+	ok = let_go(j, &r, "lost skipping", d, sizeof d);
+	check("lost while a held backlog is skipped: the same", rc == 0 && ok, d);
+
+	// and the next capture as the first
+	rc = jack_in_attach(j, codec_open(ppm));
+	r = (struct run){.f = r.f, .lo = step - 2.0, .hi = step + 2.0};
+	slots(j, &r, 20u * SLOTS_PER_S);
+	r.steps = r.bad = 0;
+	slots(j, &r, 5u * SLOTS_PER_S);
+	jack_in_report(j, &n);
+	snprintf(d, sizeof d, "%+.0f ppm: attach %d, locked %d pitch %ld, %llu of %llu steps outside %.2f +/- 2", ppm, rc,
+		 n.locked, n.pitch, (unsigned long long)r.bad, (unsigned long long)r.steps, step);
+	check("then a new capture taken up, the ramp every step right once locked", rc == 0 && n.locked &&
+	      fabs((double)n.pitch - (1e6 - ppm)) <= 10.0 && r.bad == 0 && r.steps > 0 && n.running, d);
+	before = closes;
+	jack_in_close(j);
+	snprintf(d, sizeof d, "closed %u", closes - before);
+	check("jack_in_close closes the capture it holds", closes == before + 1u, d);
+}
+
 int main(void)
 {
 	check("refused: a target under two slots", jack_in_open(codec_open(0), 11, 64) == NULL, "target 11");
@@ -358,6 +464,8 @@ int main(void)
 	late(-150.0);
 	held(150.0);
 	held(-150.0);
+	lost(150.0);
+	lost(-150.0);
 	printf("test_jack_in: %s\n", failures ? "FAIL" : "all passed");
 	return failures ? 1 : 0;
 }

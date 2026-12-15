@@ -51,13 +51,15 @@ struct audio_sink *audio_asrc_open(struct audio_sink *raw, long range_ppm);
 // `raw`, a source that takes no pitch, behind the converter: a source of raw's
 // channels that takes a pitch within range_ppm of 1000000, owning raw. Its
 // avail() is -1 once after raw lost frames (the converter starts over from
-// silence; overruns counts it). NULL with raw closed, as above.
+// silence; overruns counts it). It is gone (audio_src.h) once raw is. NULL
+// with raw closed, as above.
 struct audio_src *audio_asrc_src_open(struct audio_src *raw, long range_ppm);
 
 // A source of audio_asrc_src_open's: what it has converted goes, the converter
 // starts over from silence, and at most `most` of raw's frames waiting are read
 // and dropped unconverted. Returns raw's frames still waiting after that, 0
-// when raw lost frames meanwhile (it started over at its current position).
+// when raw lost frames meanwhile (it started over at its current position),
+// -1 once raw is gone.
 // Bounded by `most`: the talker's thread skips a backlog with it, slot by slot.
 long audio_asrc_src_skip(struct audio_src *src, unsigned most);
 

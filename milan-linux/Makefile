@@ -699,20 +699,34 @@ check: check-playout-attach
 # overlap the writer's clear of the ring at the first placement. Skipped where
 # the compiler has no ThreadSanitizer runtime.
 TSAN_OK = $(shell printf 'int main(void){return 0;}' | $(CC) -fsanitize=thread -x c -o /dev/null - 2>/dev/null && echo 1)
+# GCC warns that ThreadSanitizer does not model atomic_thread_fence (-Wtsan);
+# a compiler without that warning (Clang) is not given its option
+TSAN_FLAGS = -O1 -g -fsanitize=thread $(shell printf 'int x;' | $(CC) -Werror -Wno-tsan -x c -c -o /dev/null - 2>/dev/null && echo -Wno-tsan)
 $(O)/test_playout_attach_race: tests/test_playout_attach_race.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c
 	@mkdir -p $(O)
-	$(CC) $(OWN_CFLAGS) -O1 -g -fsanitize=thread -Wno-tsan -o $@ tests/test_playout_attach_race.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
+	$(CC) $(OWN_CFLAGS) $(TSAN_FLAGS) -o $@ tests/test_playout_attach_race.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
 
-.PHONY: check-playout-attach-race
+# A capture that loses its device, handed back from the talker's thread to the
+# housekeeping thread (jack_in.h), on real threads: no race, nothing freed
+# while the talker may read it
+$(O)/test_jack_in_loss_race: tests/test_jack_in_loss_race.c src/jack_in.c src/jack_in.h src/asrc.c src/servo.c src/shmblk.c
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) $(TSAN_FLAGS) -o $@ tests/test_jack_in_loss_race.c src/jack_in.c src/asrc.c src/servo.c src/shmblk.c -lpthread -lm
+
+.PHONY: check-playout-attach-race check-jack-in-loss-race
 ifeq ($(TSAN_OK),1)
 check-playout-attach-race: $(O)/test_playout_attach_race
 	TSAN_OPTIONS=halt_on_error=1 $(O)/test_playout_attach_race
+check-jack-in-loss-race: $(O)/test_jack_in_loss_race
+	TSAN_OPTIONS=halt_on_error=1 $(O)/test_jack_in_loss_race
 else
 check-playout-attach-race:
 	@echo "check-playout-attach-race: SKIP, $(CC) has no ThreadSanitizer"
+check-jack-in-loss-race:
+	@echo "check-jack-in-loss-race: SKIP, $(CC) has no ThreadSanitizer"
 endif
 
-check: check-playout-attach-race
+check: check-playout-attach-race check-jack-in-loss-race
 
 # A codec path's fixed latency is measured at placement; a 3 ms step still jumps.
 $(O)/test_playout_latency: tests/test_playout_latency.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c
