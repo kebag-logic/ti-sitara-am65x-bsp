@@ -66,6 +66,17 @@ done
 # The thermal protection (k3-am62-thermal.dtsi): both zones enabled, a passive
 # trip at 95 C and a critical one at 105 C, the passive trip mapped to all four
 # CPUs as the cooling device.
+# The CPU cooler's states: one per OPP grade T silicon gets (opp-supported-hw
+# <0x01 0x0004> bits) minus the top one; cpufreq_cooling's max_state.
+nopp=0
+for o in $(fdtget -l "$dtb" $table); do
+	set -- $(fdtget -t u "$dtb" $table/$o opp-supported-hw 2>/dev/null) 0 0
+	[ $(($1 & 1)) = 1 ] && [ $(($2 & 4)) = 4 ] || continue
+	[ "$(fdtget -t s "$dtb" $table/$o status 2>/dev/null || echo okay)" = okay ] || continue
+	nopp=$((nopp + 1))
+done
+maxst=$((nopp - 1))
+[ "$maxst" -ge 1 ] || fail "$table: $nopp OPP(s) for speed grade T: no cooling step below 1.4 GHz"
 cpus=
 for c in 0 1 2 3; do
 	p=$(fdtget -t u "$dtb" /cpus/cpu@$c phandle 2>/dev/null) || fail "/cpus/cpu@$c has no phandle: no cooling map can name it"
@@ -89,31 +100,42 @@ for z in main0-thermal main1-thermal; do
 	done
 	[ -n "$passive" ] || fail "$zn: no passive trip"
 	[ -n "$crit" ] || fail "$zn: no critical trip"
-	mapped=
+	# What Linux binds (v7.1 thermal_of.c thermal_of_cm_lookup): for a trip,
+	# the cooling maps in tree order, and in each map whose trip is this one
+	# the <device lower upper> entries in order; the FIRST entry naming the
+	# cooler's CPU wins, later ones are never read. thermal_bind_cdev_to_trip
+	# then resolves no limit (0xffffffff) to lower 0 and upper max_state, and
+	# refuses lower > upper or upper > max_state. Each CPU's first entry on
+	# the passive trip must bind and leave room to cool (upper >= 1): "0 0"
+	# binds and forbids every cooling step. (The cooler is the policy CPU's,
+	# cpu@0; all four are held to it, as any of them may lead the policy.)
 	for m in $(fdtget -l "$dtb" $zn/cooling-maps 2>/dev/null); do
 		[ "$(fdtget -t u "$dtb" $zn/cooling-maps/$m trip 2>/dev/null)" = "$passive" ] || continue
-		# <&cpuN lower upper> triples (#cooling-cells = 2). A CPU counts only
-		# if its limits leave the cooler room to act: upper THERMAL_NO_LIMIT
-		# or at least 1 (state 0 is no cooling), lower no limit or not above
-		# upper. "0 0" binds the CPU and forbids every cooling step.
-		cells=$(fdtget -t u "$dtb" $zn/cooling-maps/$m cooling-device 2>/dev/null) || cells=
-		set -- $cells
-		[ $(($# % 3)) = 0 ] || fail "$zn/cooling-maps/$m: cooling-device has $# cells, not whole <device lower upper> triples"
-		effective=
-		while [ $# -ge 3 ]; do
-			lo=$2 up=$3
-			if [ "$up" = 4294967295 ] || { [ "$up" -ge 1 ] && { [ "$lo" = 4294967295 ] || [ "$lo" -le "$up" ]; }; }; then
-				effective="$effective $1"
-			fi
-			shift 3
-		done
-		missing=
-		for p in $cpus; do
-			case "$effective " in *" $p "*) ;; *) missing=1 ;; esac
-		done
-		[ -n "$missing" ] || mapped=1
+		n=$(fdtget -t u "$dtb" $zn/cooling-maps/$m cooling-device 2>/dev/null | wc -w)
+		[ $((n % 3)) = 0 ] || fail "$zn/cooling-maps/$m: cooling-device has $n cells, not whole <device lower upper> triples"
 	done
-	[ -n "$mapped" ] || fail "$zn: no cooling map binds the passive trip to cpu@0-3 with room to cool (upper limit no limit or >= 1)"
+	c=0
+	for p in $cpus; do
+		first=
+		for m in $(fdtget -l "$dtb" $zn/cooling-maps 2>/dev/null); do
+			[ "$(fdtget -t u "$dtb" $zn/cooling-maps/$m trip 2>/dev/null)" = "$passive" ] || continue
+			set -- $(fdtget -t u "$dtb" $zn/cooling-maps/$m cooling-device 2>/dev/null)
+			while [ $# -ge 3 ]; do
+				[ "$1" = "$p" ] && { first="$2 $3"; break; }
+				shift 3
+			done
+			[ -z "$first" ] || break
+		done
+		[ -n "$first" ] || fail "$zn: cpu@$c: no cooling map binds the passive trip to it"
+		lo=${first% *} up=${first#* }
+		[ "$lo" != 4294967295 ] || lo=0
+		[ "$up" != 4294967295 ] || up=$maxst
+		[ "$up" -le "$maxst" ] ||
+			fail "$zn: cpu@$c: the passive trip's first entry for it, <$first>, has upper $up above max_state $maxst: Linux refuses the binding"
+		[ "$lo" -le "$up" ] && [ "$up" -ge 1 ] ||
+			fail "$zn: cpu@$c: the passive trip's first entry for it, <$first>, gives no room to cool (Linux binds the first match)"
+		c=$((c + 1))
+	done
 done
 # Every node named VDD_CORE by its regulator-name, depth first.
 vdd_core() {
