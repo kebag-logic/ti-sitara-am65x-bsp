@@ -670,6 +670,8 @@ def check_usb_return(args, fixture, failures):
     both_ways("another device")
     if saved("usb0.ifindex") != str(usb0()[0]):
         failures.append("the relay not recorded on the new usb0")
+    check_requirement_on_return(args, fixture, adp, idx, both_ways, lines, failures)
+    check_partial_eth0_on_return(both_ways, lines, failures)
     # stop ends the watcher; a relay started before the host connects is not
     # attached again at the host's first carrier
     pid = saved("watch.pid")
@@ -690,6 +692,68 @@ def check_usb_return(args, fixture, failures):
         failures.append(f"the host's first carrier attached the relay again: {lines()[attached:]}")
     both_ways("first connected after the start")
     print(f"usb0 returned: {len(lines())} attachments by the watcher; {lines()}", flush=True)
+
+
+def bounce_host(lines, settle=0.0):
+    """The USB host goes away and comes back; the watcher's log lines from then."""
+    n = len(lines())
+    run("ip", "link", "set", "host", "down")
+    time.sleep(2.5)
+    run("ip", "link", "set", "host", "up")
+    time.sleep(settle)
+    return n
+
+
+def wait_attached(lines, n, seconds=6.0):
+    """Whether the watcher logged "the relay attached to it again" after line n."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if any("the relay attached to it again" in line for line in lines()[n:]):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def check_requirement_on_return(args, fixture, adp, idx, both_ways, lines, failures):
+    """IP forwarding on while usb0 returns: the watcher's re-attach checks the
+    start's requirements too. It fails and logs it, nothing crosses to the
+    host, and it attaches the usb0 half once forwarding is off again, with
+    eth0 untouched all along."""
+    eth0_before = eth0_half()
+    monitors = Monitors(args.output, "forwarding-on")
+    Path("/proc/sys/net/ipv4/ip_forward").write_text("1\n")
+    try:
+        n = bounce_host(lines, settle=3.0)
+        got = lines()[n:]
+        if not any("the relay not attached" in line for line in got) or wait_attached(lines, n, 0.1):
+            failures.append(f"usb0 returned with IP forwarding on: the watcher's log {got}, want a failure only")
+        if crosses("wire", "host", adp, idx):
+            failures.append("usb0 returned with IP forwarding on: ADP relayed to the USB host")
+    finally:
+        Path("/proc/sys/net/ipv4/ip_forward").write_text("0\n")
+    if not wait_attached(lines, n):
+        failures.append(f"IP forwarding off again: the watcher did not attach the relay: {lines()[n:]}")
+    check_eth0_untouched(eth0_before, monitors, "IP forwarding on, then off", failures)
+    both_ways("IP forwarding off again")
+
+
+def check_partial_eth0_on_return(both_ways, lines, failures):
+    """A part of the eth0 half missing when usb0 returns (eth0's shared mirror,
+    cr-e's redirect to eth0): the watcher restarts the whole relay, and both
+    classes cross both ways again."""
+    for what, cmd in [("eth0's ingress mirror pref 49153", ("tc", "filter", "del", "dev", "eth0", "ingress", "pref", "49153")),
+                      ("eth0's egress mirror pref 49152", ("tc", "filter", "del", "dev", "eth0", "egress", "pref", "49152")),
+                      ("cr-e's redirect to eth0", ("tc", "filter", "del", "dev", "cr-e", "ingress", "pref", "49153"))]:
+        run(*cmd)
+        n = bounce_host(lines)
+        if not wait_attached(lines, n):
+            failures.append(f"{what} removed, usb0 returned: not attached again: {lines()[n:]}")
+        both_ways(f"{what} removed")
+        for direction in ("ingress", "egress"):
+            for pref in ("49152", "49153"):
+                listing = subprocess.check_output(["tc", "filter", "show", "dev", "eth0", direction, "pref", pref], text=True)
+                if "Egress Mirror to device cr-e" not in listing:
+                    failures.append(f"{what} removed, usb0 returned: eth0's {direction} mirror {pref} not made again")
 
 
 def check_cleanup(args, env, failures):

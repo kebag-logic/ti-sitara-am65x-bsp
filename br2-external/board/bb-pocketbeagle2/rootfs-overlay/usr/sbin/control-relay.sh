@@ -207,7 +207,9 @@ attach_usb0() {
     ip link set usb0 promisc on
     cat /sys/class/net/usb0/ifindex > "$STATE/usb0.ifindex"
 }
-start() {
+# What the relay requires at every attach, the start's and the watcher's:
+# the PCP policy, IP forwarding off, the prefilters.
+preflight_policy() {
     [ "${AVB_CLASS_A_PRIO:-3},${AVB_CLASS_B_PRIO:-2}" = "3,2" ] ||
         fail "policy requires class A PCP 3 and class B PCP 2"
     [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ] || fail "requires IP forwarding off"
@@ -215,6 +217,9 @@ start() {
     for file in "$BPF" "$AVDECC_BPF"; do
         [ -r "$file" ] || fail "no prefilter $file"
     done
+}
+start() {
+    preflight_policy
     preflight_eth0
     preflight_usb0
     mkdir -p "$STATE"
@@ -270,13 +275,29 @@ stop() {
 }
 # The watcher's, when usb0 is back: the usb0 half again, eth0's left as it
 # is. Only when the eth0 half is not whole (a start that never finished, a
-# device deleted by hand), stop and start the whole relay, as before.
+# filter or device removed by hand), stop and start the whole relay, as
+# before. Whole: every part attach_eth0 makes is there.
+has_filter() { # device, direction, priority, text its listing must hold
+    tc filter show dev "$1" "$2" pref "$3" 2>/dev/null | grep -qF "$4"
+}
 eth0_whole() {
-    [ -r "$STATE/owned" ] && [ "$(cat "$STATE/owned")" = 1 ] &&
-        [ -e /sys/class/net/cr-br ] && [ -e /sys/class/net/cr-e ] && [ -e /sys/class/net/cr-eth ] &&
-        nft list table bridge control_relay >/dev/null 2>&1 &&
-        tc filter show dev eth0 ingress 2>/dev/null | grep -q "pref $PREF " &&
-        tc filter show dev eth0 egress 2>/dev/null | grep -q "pref 49150 "
+    [ -r "$STATE/owned" ] && [ "$(cat "$STATE/owned")" = 1 ] || return 1
+    for dev in cr-br cr-eth cr-e; do
+        [ -e "/sys/class/net/$dev" ] || return 1
+    done
+    master=$(readlink /sys/class/net/cr-eth/master 2>/dev/null) || return 1
+    [ "${master##*/}" = cr-br ] || return 1
+    flags=$(cat /sys/class/net/eth0/flags)
+    [ $((flags & 256)) -ne 0 ] || return 1
+    nft list chain bridge control_relay forward >/dev/null 2>&1 || return 1
+    nft list set bridge control_relay board 2>/dev/null | grep -qiF "$(cat /sys/class/net/eth0/address)" || return 1
+    for dir in ingress egress; do
+        for pref in "$PREF" "$SHARED"; do
+            has_filter eth0 "$dir" "$pref" "Egress Mirror to device cr-e" || return 1
+        done
+    done
+    has_filter eth0 egress 49150 skbedit && has_filter eth0 egress 49151 skbedit &&
+        has_filter cr-e ingress "$((PREF + 1))" "Egress Redirect to device eth0"
 }
 reattach() {
     if ! eth0_whole; then
@@ -286,6 +307,8 @@ reattach() {
     fi
     unhook_usb0
     remove_usb0
+    # The usb0 half stays off while a requirement fails; the watcher retries.
+    preflight_policy
     preflight_usb0
     trap 'unhook_usb0; remove_usb0' EXIT
     trap 'exit 1' HUP INT TERM
