@@ -5,7 +5,8 @@
 """The classic BPF programs of the traffic order (docs/traffic-priority.md),
 in tc's "bytecode" notation, from their assembly below.
 
-This file is the source of every classic BPF program the board runs:
+This file is the source of every tc classic BPF program the board runs
+(socket filters the C daemons attach themselves are not here):
 avb-prio.sh, control-relay.sh and usb-net-priority.sh carry the strings, and
 /etc/avb/*.bpf holds the files. test-prio-bpf.py checks that each of them is
 the program of PROGRAMS its comment names. Each program returns 1 (match) or
@@ -17,6 +18,8 @@ usage: prio_bpf.py [NAME]             print one program, or every one as NAME=by
        prio_bpf.py --list NAME        its listing: labels, EtherType and subtype names
        prio_bpf.py --list BYTECODE    the listing of a bytecode string, as
                                       `tc filter show` prints it, and its name
+
+In a listing, "-> T / F" are the targets when the test is true and false.
 """
 
 import sys
@@ -27,7 +30,11 @@ AD_MARK = 0xFFFFF014           # SKF_AD_OFF + SKF_AD_MARK
 AD_VLAN_TAG = 0xFFFFF02C       # SKF_AD_OFF + SKF_AD_VLAN_TAG (the TCI)
 AD_VLAN_PRESENT = 0xFFFFF030   # SKF_AD_OFF + SKF_AD_VLAN_TAG_PRESENT
 AD_VLAN_TPID = 0xFFFFF03C      # SKF_AD_OFF + SKF_AD_VLAN_TPID
-RELAY_MARK = 0x40000000        # control-relay.sh MARK
+# control-relay.sh MARK: "do not mirror this frame again". The relay sets it
+# on its copies; milan-ctrld sets it on the board's own ATDECC while its USB
+# transport is up (softfab.c), and on its direct USB socket (usb_control.c).
+# A set bit says "not to be mirrored", not "a relay copy".
+NO_REMIRROR_MARK = 0x40000000
 
 AVTP = 0x22F0
 AVDECC_SUBTYPES = (0xFA, 0xFB, 0xFC, 0xFE)     # ADP, AECP, ACMP, MAAP
@@ -36,7 +43,8 @@ AVDECC_SUBTYPES = (0xFA, 0xFB, 0xFC, 0xFE)     # ADP, AECP, ACMP, MAAP
 def resolve(prog, match=1):
     """prog: (code, jt, jf, k) with jt/jf as offsets or labels, and ("label",
     name) entries that name the next instruction; the labels "yes" and "no"
-    are the program's last two instructions. Returns the instructions with
+    are the two returns appended, "ret #match" and "ret #0", unless match is
+    None (prog ends in its own returns). Returns the instructions with
     relative jumps, and {index: [label, ...]} for the listing."""
     labels, body = {}, []
     for ins in prog:
@@ -44,14 +52,15 @@ def resolve(prog, match=1):
             labels[ins[1]] = len(body)
         else:
             body.append(ins)
-    n = len(body) + 2
-    labels["yes"], labels["no"] = n - 2, n - 1
+    if match is not None:
+        labels["yes"], labels["no"] = len(body), len(body) + 1
     out = []
     for i, (code, jt, jf, k) in enumerate(body):
-        def rel(t):
-            return labels[t] - (i + 1) if isinstance(t, str) else t
-        out.append((code, rel(jt), rel(jf), k))
-    out += [(RET, 0, 0, match), (RET, 0, 0, 0)]
+        # a label -> its offset from the next instruction
+        jt, jf = (labels[t] - (i + 1) if isinstance(t, str) else t for t in (jt, jf))
+        out.append((code, jt, jf, k))
+    if match is not None:
+        out += [(RET, 0, 0, match), (RET, 0, 0, 0)]
     for code, jt, jf, k in out:
         assert 0 <= jt < 256 and 0 <= jf < 256, (code, jt, jf, k)
     names = {}
@@ -106,7 +115,7 @@ def tagged_not_sr():
     ]
 
 
-def control(types, avdecc=False, subtypes=AVDECC_SUBTYPES):
+def control(types, avdecc=False):
     # Inspect at most two VLAN tags (metadata counts as one). Preserve the
     # SR boundary: no tag at PCP2/3 may be promoted as control. Wire PCP is
     # unchanged; Q8 FIFO selection uses the resulting DMA channel.
@@ -123,7 +132,7 @@ def control(types, avdecc=False, subtypes=AVDECC_SUBTYPES):
                     (JEQ, tag if n < depth else "no", 0, 0x88A8)]
             if avdecc:
                 out += [(JEQ, 0, "no", AVTP), (LD_B_ABS, 0, 0, offset+2)]
-                out += any_of(subtypes)
+                out += any_of(AVDECC_SUBTYPES)
             else:
                 out += any_of(types)
             out += [(JEQ, "no", "no", 0)]
@@ -176,21 +185,22 @@ def usb_vlan_ready():
             (JEQ, "no", 0, 0), ("label", "usb_ready")]
 
 
-def relay_marked():
-    # the relay's copies only: "no" unless the reserved mark is set
-    return [(LD_W_ABS, 0, 0, AD_MARK), (JSET, 0, "no", RELAY_MARK)]
+def mark_set():
+    # "no" unless the no-remirror bit is set, else fall through
+    return [(LD_W_ABS, 0, 0, AD_MARK), (JSET, 0, "no", NO_REMIRROR_MARK)]
+
+
+def mark_clear():
+    # "no" if the no-remirror bit is set, else fall through
+    return [(LD_W_ABS, 0, 0, AD_MARK), (JSET, "no", 0, NO_REMIRROR_MARK)]
 
 
 def unmarked():
-    return [(LD_W_ABS, 0, 0, AD_MARK), (JSET, "no", "yes", RELAY_MARK)]
+    # "yes" if the no-remirror bit is clear, else "no"
+    return [(LD_W_ABS, 0, 0, AD_MARK), (JSET, "no", "yes", NO_REMIRROR_MARK)]
 
 
-def not_relay_copy():
-    # "no" for the relay's copies (the reserved mark set), else fall through
-    return [(LD_W_ABS, 0, 0, AD_MARK), (JSET, "no", 0, RELAY_MARK)]
-
-
-# name: (assembly, return value on a match)
+# name: (assembly, return value on a match; None: the assembly has its returns)
 SOURCES = {
     # cls_bpf uses the configured flowid when a classic filter returns -1.
     # usb-net-control.bpf, usb0's first IN band (usb-net-priority.sh):
@@ -215,32 +225,34 @@ SOURCES = {
     # the same on cr-u, once an 802.1Q tag with VLAN ID 0 (a priority tag)
     # is left to cr-u.0
     "USB_AVDECC": (usb_vlan_ready() + relay_control(), 1),
-    # control-relay.sh, cr-u ingress after USB_AVDECC: every other frame but
-    # a priority-tagged one, copied to usb0 at priority 0
+    # control-relay.sh, cr-u ingress after USB_AVDECC: every other frame
+    # with no tag as metadata, or another TPID or VID than an 802.1Q
+    # priority tag's (VID 0), copied to usb0 at priority 0
     "NOT_PRIORITY_TAGGED": (usb_vlan_ready(), 1),
-    # the same as RELAY_CONTROL, of the relay's copies only: eth0 egress,
-    # relayed ATDECC in eth0's ATDECC traffic class
-    "RELAY_AVDECC": (relay_marked() + relay_control(), 1),
-    # every frame that is not a relay copy: usb0 egress, the board's own
-    # frames at priority 0 whatever their socket priority
+    # the same as RELAY_CONTROL, with the no-remirror bit set (relay copies,
+    # and the board's own ATDECC while milan-ctrld's USB transport is up):
+    # eth0 egress, in eth0's ATDECC traffic class
+    "MARKED_AVDECC": (mark_set() + relay_control(), 1),
+    # every frame with the no-remirror bit clear: usb0 egress, at priority 0
+    # whatever its socket priority
     "UNMARKED": (unmarked(), 1),
     # control-relay-avdecc.bpf, control-relay.sh mirror() at pref 49152 on
     # eth0 ingress and egress and usb0 ingress: ADP, AECP and ACMP at any
-    # PCP, never the relay's own copies (no loop). ATDECC's half of the copy
-    # budget, which IP cannot spend.
-    "MIRROR_AVDECC": (not_relay_copy() + relay_control(), 1),
+    # PCP, up to two VLAN tags, never with the no-remirror bit set (no loop).
+    # ATDECC's half of the copy budget, which IP cannot spend.
+    "MIRROR_AVDECC": (mark_clear() + relay_control(), 1),
     # control-relay.bpf, mirror() at pref 49153, the shared half of the
     # budget: the same ATDECC, and IPv4, ARP and IPv6 with no tag at an SR
-    # class's PCP (3 or 2), so class A and B frames are never copied; never
-    # the relay's own copies.
-    "MIRROR_SHARED": (not_relay_copy() + relay_control(include_data=True), 1),
+    # class's PCP (3 or 2), so IP at class A's or B's PCP is never copied;
+    # up to two VLAN tags, never with the no-remirror bit set.
+    "MIRROR_SHARED": (mark_clear() + relay_control(include_data=True), 1),
+    # usb-net-priority.sh: every frame, a single "ret #-1" (the filter's
+    # flowid or its actions): the egress priority reset, and the drop of
+    # what neither band took
+    "MATCH_ALL": ([(RET, 0, 0, 0xffffffff)], None),
 }
 
 PROGRAMS = {name: assemble(prog, match) for name, (prog, match) in SOURCES.items()}
-# usb-net-priority.sh: every frame, a single "ret #-1" (the filter's flowid
-# or its actions): the egress priority reset and the drop of what neither
-# band took
-PROGRAMS["MATCH_ALL"] = encode([(RET, 0, 0, 0xffffffff)])
 
 
 # Names for the listing
@@ -281,14 +293,20 @@ def jeq_name(kind, k):
 def disassemble(code, labels=None):
     """One line per instruction, "L<n>"; labels: {index: [name, ...]}, the
     source's labels, printed before their instruction and after each jump
-    target. The names follow A in program order, a reading aid only."""
+    target. The names follow what A holds along every path into an
+    instruction (classic BPF jumps only forward); where paths disagree, no
+    name. A reading aid only."""
     labels = labels or {}
 
     def target(n):
         return f"L{n}" + (f" ({', '.join(labels[n])})" if n in labels else "")
 
-    lines, kind = [], None
+    lines, kind, falls, arriving = [], None, True, {}
     for i, (op, jt, jf, k) in enumerate(decode(code)):
+        # what A holds here: by the jumps to i, and from i - 1 unless it
+        # returned or jumped elsewhere
+        kinds = arriving.pop(i, set()) | ({kind} if falls else set())
+        kind = kinds.pop() if len(kinds) == 1 else None
         lines += [f"{name}:" for name in labels.get(i, [])]
         comment, jump = None, False
         if op == LD_W_ABS:
@@ -297,7 +315,10 @@ def disassemble(code, labels=None):
         elif op == LD_H_ABS:
             mnemonic, operand = "ldh", f"[{k}]"
             # 12, 16, 20: an EtherType or TPID; 14, 18: a tag's TCI
-            kind, comment = ("ether", "EtherType or TPID") if (k - 12) % 4 == 0 else ("tci", "TCI of a tag in the frame")
+            if (k - 12) % 4 == 0:
+                kind, comment = "ether", "EtherType or TPID"
+            else:
+                kind, comment = "tci", "TCI of a tag in the frame"
         elif op == LD_B_ABS:
             mnemonic, operand, kind, comment = "ldb", f"[{k}]", "subtype", "AVTP subtype"
         elif op == RSH:
@@ -312,16 +333,20 @@ def disassemble(code, labels=None):
             mnemonic, operand, jump = "jeq" if op == JEQ else "jset", f"#{k:#x}", True
             if op == JEQ:
                 comment = "always" if jt == jf else jeq_name(kind, k)
-            elif kind == "mark" and k == RELAY_MARK:
-                comment = "relay copy mark"
+            elif kind == "mark" and k == NO_REMIRROR_MARK:
+                comment = "no-remirror mark"
         elif op == RET:
             mnemonic, operand = "ret", "#-1" if k == 0xFFFFFFFF else f"#{k}"
             comment = {0: "no match", 0xFFFFFFFF: "match: the filter's flowid"}.get(k, "match")
         else:
             mnemonic, operand, comment = ".insn", f"{op} {jt} {jf} {k}", "unknown opcode"
         line = f"  L{i:<3} {mnemonic:<4} {operand:<10}"
+        falls = op != RET
         if jump:
             line += f" -> {target(i + 1 + jt)} / {target(i + 1 + jf)}"
+            for t in {i + 1 + jt, i + 1 + jf} - {i + 1}:
+                arriving.setdefault(t, set()).add(kind)
+            falls = i + 1 in (i + 1 + jt, i + 1 + jf)
         if comment:
             line += f"  ; {comment}"
         lines.append(line.rstrip())
@@ -339,24 +364,39 @@ def listing(code, name=None):
     return disassemble(code, resolve(*SOURCES[name])[1] if name in SOURCES else None)
 
 
+def usage(problem):
+    print(f"prio_bpf.py: {problem}", file=sys.stderr)
+    print("usage: " + __doc__.split("usage: ", 1)[1].split("\n\n", 1)[0], file=sys.stderr)
+    print("programs:", " ".join(PROGRAMS), file=sys.stderr)
+    return 2
+
+
 def list_program(arg):
-    # NAME, or a bytecode string as `tc filter show` prints it (quotes too)
-    code = PROGRAMS.get(arg, arg.strip().strip("'\""))
+    # NAME, or a bytecode string as `tc filter show` prints it: quoted, with
+    # or without the "bytecode" before it
+    code = arg.strip()
+    code = code.removeprefix("bytecode").strip().strip("'\"")
+    code = PROGRAMS.get(code, code)
+    if not code[:1].isdigit():
+        return usage(f"no program {arg!r}")
     name = name_of(code)
     try:
         lines = listing(code)
     except ValueError as e:
-        print(f"prio_bpf.py: neither a program name nor a bytecode string: {e}", file=sys.stderr)
-        return 2
+        return usage(f"not a bytecode string: {e}")
     print(f"{name}: prio_bpf.py SOURCES[{name!r}]" if name else "no program of prio_bpf.py")
     print("\n".join(lines))
     return 0
 
 
 def main(argv):
-    if len(argv) > 2 and argv[1] == "--list":
-        return list_program(argv[2])
-    if len(argv) > 1:
+    if argv[1:2] == ["--list"]:
+        return list_program(argv[2]) if len(argv) == 3 else usage("--list takes one NAME or BYTECODE")
+    if len(argv) > 2:
+        return usage("one NAME at most")
+    if len(argv) == 2:
+        if argv[1] not in PROGRAMS:
+            return usage(f"no program {argv[1]!r}")
         print(PROGRAMS[argv[1]])
     else:
         for name, code in PROGRAMS.items():
