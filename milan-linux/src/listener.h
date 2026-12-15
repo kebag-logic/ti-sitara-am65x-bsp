@@ -52,6 +52,7 @@
 
 #include "datapath.h"
 #include "gptp_time.h"
+#include "loopback.h"
 #include "media.h"
 #include "media_clock.h"
 #include "playout.h"
@@ -85,6 +86,13 @@ struct listener_cfg {
 	struct playout *jack;
 	unsigned jack_port;
 	unsigned jack_channels;
+	// the stream-port loopback's line (loopback.h), NULL for none: the last
+	// LOOPBACK_CLUSTERS clusters of every STREAM_PORT_INPUT, "Loopback In 01"
+	// and "Loopback In 02", by the ports' dynamic maps only. A row of any
+	// port that names one writes its stream channel into that line channel,
+	// while its input is MEDIA_LOCKED; a line channel takes the first input
+	// the maps give it
+	struct loopback *loop;
 	struct gptp_time *clk;
 	const struct milan_dp *dp;
 	// each input's media clock, published for the board's timeline

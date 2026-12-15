@@ -52,7 +52,7 @@ See the [SK build script](../../build-tdm8-uac2-sk.sh#L6).
 | Bootchooser | [`pb2-boot.cmd.in`](../../res/ab/pb2-boot.cmd.in) | done: the same script through [`sk-boot.sed`](../../res/ab/sk-boot.sed): no LED lines, `sk_dtb`, `sk.boot=` | [Boot flow](#boot-flow) |
 | Bootloader files | PB2 `tiboot3.bin` | done: the same U-Boot, TF-A, OP-TEE and TI firmware commits ([`loaders.pin`](../../res/uboot/loaders.pin)), built for the SK's board configuration, HS-FS | [Silicon variants](../boards/silicon.md) |
 | Console | `ttyS3` | `ttyS2`: the SK's `inittab`, picked at boot | [Board detection](#board-detection) |
-| Entity model | [`config/`](../../milan-linux/config), model ID `0x024B4C4250420203` | done: [`config/sk-am62b/`](../../milan-linux/config/sk-am62b), model ID `0x024B4C534B000103`, the PB2 model plus the jack's three clusters (two out, one in); `BR2_PACKAGE_MILAN_BRIDGE_PROFILE` in the SK defconfig | [The jack output](#the-jack-output) |
+| Entity model | [`config/`](../../milan-linux/config), model ID `0x024B4C4250420204` | done: [`config/sk-am62b/`](../../milan-linux/config/sk-am62b), model ID `0x024B4C534B000104`, the PB2 model plus the jack's three clusters (two out, one in); `BR2_PACKAGE_MILAN_BRIDGE_PROFILE` in the SK defconfig | [The jack output](#the-jack-output) |
 
 ### The new device tree
 
@@ -147,13 +147,13 @@ The SK adds one thing the PocketBeagle 2 cannot have: its 3.5 mm jack, the headp
 
 Only the SK image has it.
 
-The PocketBeagle 2's model and AEM are unchanged by the jack. Both models carry the USB loopback's two clusters ([the USB loopback as a Talker source](../usb-loopback-map.md)).
+The PocketBeagle 2's model and AEM are unchanged by the jack. Both models carry the stream-port loopback's two clusters on every stream port ([the AVB stream-port loopback](../avb-loopback.md)).
 
 | Piece | What it does | Source |
 |---|---|---|
 | Device tree | Reuses mainline's codec, MCLK, McASP1 and `simple-audio-card` "AM62x-SKEVM" (Linux 7.1 `k3-am62x-sk-common.dtsi` lines 93-126, 243-250, 385-395, 503-517); routes the headphones and the headset's microphone, no line in | [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts) |
-| Entity model | STREAM_PORT_INPUT 3 has 10 AUDIO_CLUSTERs: "AVB In 25" to "AVB In 32", then "Jack Out L" and "Jack Out R" (descriptors 32 and 33); the outputs' clusters follow at 34 to 65 | [`endstation_sk_am62b_bridge.yaml`](../../milan-linux/config/sk-am62b/endstation_sk_am62b_bridge.yaml) |
-| Entity model, input | STREAM_PORT_OUTPUT 3 has 11 AUDIO_CLUSTERs: "AVB Out 25" to "AVB Out 32", then "Jack In" (descriptor 66), then "Loopback 01" and "Loopback 02" (descriptors 67 and 68) | [`endstation_sk_am62b_bridge.yaml`](../../milan-linux/config/sk-am62b/endstation_sk_am62b_bridge.yaml) |
+| Entity model | STREAM_PORT_INPUT 3 has 12 AUDIO_CLUSTERs: "AVB In 25" to "AVB In 32", then "Jack Out L" and "Jack Out R" (descriptors 38 and 39), then "Loopback In 01" and "Loopback In 02" (descriptors 40 and 41); the outputs' clusters follow at 42 to 82 | [`endstation_sk_am62b_bridge.yaml`](../../milan-linux/config/sk-am62b/endstation_sk_am62b_bridge.yaml) |
+| Entity model, input | STREAM_PORT_OUTPUT 3 has 11 AUDIO_CLUSTERs: "AVB Out 25" to "AVB Out 32", then "Jack In" (descriptor 80), then "Loopback Out 01" and "Loopback Out 02" (descriptors 81 and 82) | [`endstation_sk_am62b_bridge.yaml`](../../milan-linux/config/sk-am62b/endstation_sk_am62b_bridge.yaml) |
 | Media plane | `milan-mediad -j PCM`: a second playout on the board's media clock, into the codec through a software rate converter the playout's servo steers; the codec's capture through another converter, a talker tap for "Jack In" ([`jack_in.h`](../../milan-linux/src/jack_in.h)); every PCM through the ALSA glue ([`alsa_port.h`](../../milan-linux/src/alsa_port.h)) | [`asrc.h`](../../milan-linux/src/asrc.h), [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) |
 | Start | `AVB_JACK_PCM`, `AVB_JACK_SETUP` in `avb.env` (SK post-build); `milan-bridge.sh` sets the mixer if the card is there, then passes `-j`; at boot the card registers later and `82-sk-jack-mixer.rules` sets it | [SK post-build](../../br2-external/board/ti-sk-am62b/post-build.sh), [`sk-jack-mixer.sh`](../../br2-external/board/ti-sk-am62b/rootfs-overlay/usr/sbin/sk-jack-mixer.sh) |
 | USB names | `TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2`, `TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS=1`: the gadget skips the jack's three names in the cluster-names file | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh) |

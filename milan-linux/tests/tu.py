@@ -41,8 +41,8 @@ DUT end of the veth pair, and reads the PDUs they send on the other end:
             while they were stopped, the thread seeing neither change; with
             another named, their PDUs carry tu from the first, in one run of
             0.25 s
-  running   the same loss through own and back with milan-mediad's USB
-            loopback (-u), as on the board: the thread runs on with no output
+  running   the same loss through own and back with milan-mediad's thread
+            kept running (-U), as on the board: it runs on with no output
             and sees both changes, so the outputs start again inside the 2 s
             hold of the return, tu from their first until 2 s after it
   no block  milan-mediad started again with -g none: tu clear at its first
@@ -87,8 +87,9 @@ DOWN_S = 1.0                             # the link loss that stops the outputs
 FIRST_S = 6.0                            # recorded from a bridge's start: its outputs start and stream
 BACK_S = 1.0                             # the grandmaster back this long after the link, before the outputs
                                          # start again (MAAP's probes take 1.8 s)
-# milan-mediad's USB loopback, sized as run-netns-usb-loopback.sh does: its hook keeps the talker's thread running
-LOOPBACK_ARGS = ("-l", "8,8,8,8", "-u", "2", "-M", "2400", "-e", "200000000", "-Q", "20000000", "-T", "100000000")
+# milan-mediad as milan-bridge.sh runs it, the talker's thread running on while no output streams (-U), with the
+# listener and so the stream-port loopback, sized as run-netns-loopback-map.sh does
+LOOPBACK_ARGS = ("-l", "8,8,8,8", "-U", "-M", "2400", "-e", "200000000", "-Q", "20000000", "-T", "100000000")
 FLAP_S = 7.0                             # recorded across a link loss: the outputs stop, start again, their tu
 ACTIVE = ("talker_active", "talker1_active", "talker2_active", "talker3_active", "crftx_active")
 
@@ -373,8 +374,8 @@ def restart(g, a, ptp, dut_mac: bytes, view) -> None:
 
 
 def running(g, a, ptp, dut_mac: bytes, view) -> None:
-    """milan-mediad with the USB loopback, whose hook keeps the talker's thread running while no output streams,
-    as on the board: through a link loss it reads the block, so it sees this system its own grandmaster and the
+    """milan-mediad with -U, which keeps the talker's thread running while no output streams, as on the board:
+    through a link loss it reads the block, so it sees this system its own grandmaster and the
     grandmaster back, each change held 2 s, and the outputs start again inside the hold of the return."""
     if first_start(g, a, dut_mac, view) is None:
         return

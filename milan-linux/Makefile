@@ -219,7 +219,6 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	tests/run-netns-tu.sh $(O)
 	tests/run-netns-clock.sh $(O)
 	tests/run-netns-loop.sh $(O)
-	tests/run-netns-usb-loopback.sh $(O)
 	tests/run-netns-loopback-map.sh $(O) pb2
 	tests/run-netns-loopback-map.sh $(O) pb2-mic
 	tests/run-netns-roundtrip.sh $(O)
@@ -261,15 +260,15 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 # and its microphone mapped into a stream, a crystal fast and slow
 # (run-netns-jack-in.sh). Their drift is timed against the host clock, so check
 # runs them last, from the end of its recipe, with no other test beside them.
-# The USB loopback's clusters mapped onto a stream on this model too, with and
-# without the microphone: they stay the port's last two (run-netns-loopback-map.sh).
-# The image these models replace (models 0x024B4C4250420202 and
-# 0x024B4C534B000102, before the USB loopback's clusters changed them), whose
+# The stream-port loopback on this model too, with and without the microphone:
+# its clusters stay each port's last two (run-netns-loopback-map.sh).
+# The image these models replace (models 0x024B4C4250420203 and
+# 0x024B4C534B000103, before the stream-port loopback's clusters changed them), whose
 # milan-ctrld the model-change tests start after this one, as a fallback to
 # the other slot would: this directory at PREVIOUS_REV, from this clone's
 # history, built with the same milan-fpga tree, which its pin and patches
 # must match (checked).
-PREVIOUS_REV ?= fc9bb492e5b2a56194aa34537bb360451f008d5f
+PREVIOUS_REV ?= dbb4b1b172029fde1bbf4d2a140d30301fe2c11d
 PREVIOUS := $(O)/previous-$(PREVIOUS_REV)
 $(PREVIOUS)/config/entity.conf:
 	@git cat-file -e $(PREVIOUS_REV)^{commit} || \
@@ -318,15 +317,15 @@ $(O)/test_jack_in: tests/test_jack_in.c src/jack_in.c src/jack_in.h src/asrc.c s
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_jack_in.c src/jack_in.c src/asrc.c src/servo.c src/shmblk.c -lm
 
-# the USB loopback (loopback.h) into a playout ring placed by hand
+# the stream-port loopback's line (loopback.h), written and read by hand and by two threads
 .PHONY: check-loopback
 check: check-loopback
 check-loopback: $(O)/test_loopback
 	$(O)/test_loopback
 	python3 tests/loopback_map.py --selftest
-$(O)/test_loopback: tests/test_loopback.c src/loopback.c src/loopback.h src/playout.c src/playout.h src/talker.h
+$(O)/test_loopback: tests/test_loopback.c src/loopback.c src/loopback.h src/talker_tap.h src/datapath.h
 	@mkdir -p $(O)
-	$(CC) $(OWN_CFLAGS) -o $@ tests/test_loopback.c src/loopback.c src/playout.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_loopback.c src/loopback.c -lpthread
 
 # the headphone jack's rate converter (asrc.h) on a fake codec: its rate, response, delay and errors
 .PHONY: check-asrc
@@ -352,7 +351,7 @@ $(O)/test_clock: tests/test_clock.c src/media_clock.c src/shmblk.c src/media_clo
 
 # the AAF inputs' MEDIA_LOCKED and MEDIA_UNLOCKED: listener.c itself, included by the test, with what it links
 LISTENER_LOCK_SRCS := src/aaf.c src/playout.c src/servo.c src/media_clock.c src/datapath.c src/media.c src/shmblk.c \
-	src/crf_rx.c src/crf.c src/rxsock.c src/xsk.c src/gptp_time.c
+	src/crf_rx.c src/crf.c src/rxsock.c src/xsk.c src/gptp_time.c src/loopback.c
 $(O)/test_listener_lock: tests/test_listener_lock.c src/listener.c $(LISTENER_LOCK_SRCS) src/*.h
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_listener_lock.c $(LISTENER_LOCK_SRCS) -lm -lpthread -lrt
@@ -405,7 +404,7 @@ $(O)/test_media: tests/test_media.c src/aaf.c src/crf.c src/servo.c src/media.c 
 # the AAF inputs' receive path, listener.c itself included by the test, fed
 # replays of the REFERENCE's stream (receiver regression), with what it links
 LISTENER_RX_SRCS := src/aaf.c src/playout.c src/servo.c src/media_clock.c src/datapath.c src/media.c src/shmblk.c \
-	src/crf_rx.c src/crf.c src/rxsock.c src/xsk.c src/gptp_time.c
+	src/crf_rx.c src/crf.c src/rxsock.c src/xsk.c src/gptp_time.c src/loopback.c
 check: $(O)/test_listener_rx
 $(O)/test_listener_rx: tests/test_listener_rx.c src/listener.c $(LISTENER_RX_SRCS) src/*.h
 	@mkdir -p $(O)

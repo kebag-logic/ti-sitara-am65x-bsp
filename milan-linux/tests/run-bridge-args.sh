@@ -105,9 +105,8 @@ case "$line" in
 *"[-j]"*) echo "FAIL no AVB_JACK_PCM: milan-mediad has no jack: $line"; fail=1 ;;
 *) echo "PASS no AVB_JACK_PCM: milan-mediad has no jack" ;;
 esac
-check "no AVB_GADGET_ENV: no USB loopback" " [-u] [0] " "$line"
-
-# the USB loopback: as many channels as the gadget's profile builds; the ios profile none
+# the stream-port loopback is no USB channel: the gadget's profile changes nothing of milan-mediad's, whose
+# talker thread runs on with no output stream (-U) under either
 for profile in default ios; do
 	: > "$TMP/log"
 	{ [ "$profile" = default ] || echo TDM8_USB_PROFILE=ios; cat "$HERE/../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/uac2-milan.env"; } \
@@ -116,8 +115,12 @@ for profile in default ios; do
 	bridge start
 	bridge stop
 	sed -i '/^AVB_GADGET_ENV=/d' "$TMP/avb.env"
-	want=2; [ "$profile" = default ] || want=0
-	check "USB loopback, $profile profile: $want channels" " [-c] [8] [-u] [$want] " "$(grep '^milan-mediad ' "$TMP/log")"
+	line=$(grep '^milan-mediad ' "$TMP/log")
+	check "$profile profile: the gadget's channels, the talker thread running on (-U)" " [-c] [8] [-U] [-t] " "$line"
+	case "$line" in
+	*"[-u]"*) echo "FAIL $profile profile: no USB loopback channels (-u): $line"; fail=1 ;;
+	*) echo "PASS $profile profile: no USB loopback channels (-u)" ;;
+	esac
 done
 
 # the SK-AM62B-P1's headphone jack: its PCM and queue to milan-mediad, its mixer set once before

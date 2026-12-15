@@ -31,7 +31,8 @@ accepts() {
 	TDM8_NET_FUNCTION) pattern='ecm|ncm' ;;
 	TDM8_USB_PROFILE) pattern='|ios' ;;
 	TDM8_RATE | TDM8_CHANNELS | TDM8_LATENCY_US | TDM8_WAIT_CARDS | TDM8_REQ_NUMBER | \
-		TDM8_OUT_REQ_NUMBER | TDM8_FB_MAX | TDM8_LOOPBACK_CHANNELS | TDM8_CHANNEL_NAMES_LOOPBACK)
+		TDM8_OUT_REQ_NUMBER | TDM8_FB_MAX | TDM8_CHANNEL_NAMES_PORT_CHANNELS | \
+		TDM8_CHANNEL_NAMES_PORT_EXTRA)
 		pattern='[0-9]+' ;;
 	# USB 2.0 allows 500 mA at most
 	TDM8_MAX_POWER_MA) pattern='[0-9]{1,2}|[1-4][0-9]{2}|500' ;;
@@ -55,16 +56,6 @@ accepts() {
 setting() {
 	printf '%s\n' "$settings" | sed -n "s/^$1=//p" | tail -n 1 | grep . ||
 		sed -n "s/^$1=\\\${$1:-\\(.*\\)}\$/\\1/p" "$GADGET"
-}
-
-# tdm8-uac2.sh's loopback channels: board -> host only, beside a duplex
-# stream of non-predefined channels, no more of them than TDM8_CHANNELS.
-loopback_fits() {
-	loop=$(setting TDM8_LOOPBACK_CHANNELS)
-	[ "${loop:-0}" = 0 ] && return 0
-	[ "$(setting TDM8_NON_PREDEFINED_CHANNELS)" = yes ] &&
-		[ "$(setting TDM8_DIRECTION)" = duplex ] &&
-		[ "$loop" -le "$(setting TDM8_CHANNELS)" ]
 }
 
 # FILE: every line is a comment, blank, or NAME=VALUE with a known NAME and a
@@ -92,10 +83,6 @@ check_file() {
 $line"
 		msg=$(accepts "$name" "$value") || { echo "$1:$n: $msg" >&2; bad=1; }
 	done <"$1"
-	loopback_fits || {
-		echo "$1: TDM8_LOOPBACK_CHANNELS needs TDM8_NON_PREDEFINED_CHANNELS=yes, TDM8_DIRECTION=duplex and no more than TDM8_CHANNELS" >&2
-		bad=1
-	}
 	return "$bad"
 }
 

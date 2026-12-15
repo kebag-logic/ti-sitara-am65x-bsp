@@ -1,361 +1,327 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 // SPDX-License-Identifier: Apache-2.0
 //
-// test_loopback.c - the USB loopback (loopback.h) on a playout ring placed by
-// hand, no writer thread: the talker's slots go in as talker.c hands them.
+// test_loopback.c - the stream-port loopback's line (loopback.h), written as
+// listener.c writes it and read through its tap as talker.c reads it.
 //
-//   - the host's channels 1 and 2 land in the ring's loopback channels at
-//     frame f + delay, bit for bit; no other channel is touched;
-//   - nothing is written, and the playout is not wanted, before the host sends;
-//   - frames the writer has taken are counted late, not written;
-//   - the playout is let go after LOOPBACK_IDLE_SLOTS slots with no frame, and
-//     wanted again on the next one; close lets it go;
-//   - a loopback that does not fit the playout is refused;
-//   - the tap ("Loopback 01", "Loopback 02" for the streams) gives, at slot f,
-//     the samples the playout hands the host for frames f .. f + 5: host
-//     channels 1 and 2 delay frames earlier, bit for bit; silence before them;
-//   - when the host stops, the tap carries the frames still in the line, then
-//     silence; a slot that does not follow the last one (a rebase) clears it,
-//     so no stale frame comes out; a restart clears it too;
-//   - the tap is as wide as the loopback, up to the model's two clusters.
+//   - a frame written at media clock frame f comes out of the slot that starts
+//     LOOPBACK_DELAY_FRAMES after it, bit for bit, at every placement: the
+//     delay is that many frames, never one more or less;
+//   - a frame nobody wrote is silence: before the first write, in a gap
+//     between two writes, and a whole line later, when its cell comes round;
+//   - a cut voids every frame the line holds, of that channel alone, and the
+//     frames written after it play;
+//   - a write at or before the last frame written (the timeline stepped back)
+//     voids what the line held, so an old frame never answers its number again;
+//   - the two channels have their own source: one cut or stepped back leaves
+//     the other;
+//   - a frame written after the talker read its place is counted late;
+//   - the generation wraps without an old frame coming back;
+//   - a listener thread writing and cutting against a talker thread reading:
+//     every sample read is silence or the sample of the frame asked for;
+//   - the tap is the model's: two channels, every port's last two clusters.
 //
 // Built and run by make check. Exit 0 = pass, 1 = fail.
 
 #include "loopback.h"
 
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
-#define NET 32u                         // the network's channels, before the loopback's
-#define LOOP 2u
-#define CH (NET + LOOP)
-#define RING 1024u
 #define FPP 6u
-#define DELAY 96                        // 2 ms
+#define DELAY LOOPBACK_DELAY_FRAMES
+#define BASE INT64_C(86400000000000)    // a media clock frame of gPTP time's order
 
 static int failures;
 
 static void check(const char *what, int ok)
 {
-	printf("[%s] %s\n", ok ? "PASS" : "FAIL", what);
-	failures += !ok;
+	printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+	failures += ok ? 0 : 1;
 }
 
-static struct playout po;
-static int32_t ring[RING * CH];
-
-static void place(int64_t next)
+// A frame's sample on a channel: never 0, so silence is told from it
+static int32_t sample_of(int64_t frame, unsigned k)
 {
-	memset(&po, 0, sizeof po);
-	memset(ring, 0, sizeof ring);
-	po.cfg.channels = CH;
-	po.cfg.guard_frames = 1;
-	po.ring = ring;
-	po.ring_frames = RING;
-	atomic_store(&po.next, next);
-	atomic_store(&po.running, true);
+	return (int32_t)(((uint64_t)frame * 2654435761u + k * 40503u) | 1u);
 }
 
-static int32_t *cell(int64_t g)
+// frames f .. f + n - 1 of channel k, as PDUs of 6 frames of 8 channels give
+// them: the channel is the PDU's fourth
+static void put(struct loopback *l, unsigned k, int64_t f, unsigned n)
 {
-	return &ring[(size_t)((uint64_t)g & (RING - 1u)) * CH];
-}
-
-// a slot of the host's counting ramp: sample c of frame k is k * NET + c
-static void slot(int32_t *usb, int64_t k)
-{
-	for (unsigned j = 0; j < FPP; ++j) {
-		for (unsigned c = 0; c < NET; ++c) {
-			usb[j * NET + c] = (int32_t)((uint32_t)(k + j) * NET + c);
+	enum { STRIDE = 8 };
+	for (unsigned done = 0; done < n; done += FPP) {
+		int32_t pdu[FPP * STRIDE];
+		const unsigned frames = n - done < FPP ? n - done : FPP;
+		for (unsigned j = 0; j < frames; ++j) {
+			for (unsigned c = 0; c < STRIDE; ++c) {
+				pdu[j * STRIDE + c] = c == 3u ? sample_of(f + (int64_t)(done + j), k) : 0x55555555;
+			}
 		}
+		loopback_write(l, k, f + (int64_t)done, &pdu[3], STRIDE, frames);
 	}
 }
 
-static int ring_silent(void)
+// The slot of frames F .. F + 5: what channel k carries of line frame g
+static int32_t slot(struct loopback *l, int64_t F, int32_t out[FPP * LOOPBACK_CLUSTERS])
 {
-	for (size_t i = 0; i < sizeof ring / sizeof ring[0]; ++i) {
-		if (ring[i] != 0) {
-			return 0;
-		}
-	}
-	return 1;
+	l->tap.read(&l->tap, F, out, FPP);
+	return out[0];
 }
 
-// the tap of slot f, as the talker reads it: right after the slot's frames went
-// to the loopback, the playout's writer at frame f
-static void tap_slot(struct loopback *l, int64_t f, const int32_t *usb, int32_t *tap)
-{
-	atomic_store(&po.next, f);
-	l->hook.write(&l->hook, f, usb, FPP, NET);
-	l->tap.read(&l->tap, f, tap, FPP);
-}
-
-// the slot's tap frames are the host's channels 1 and 2 of frames from host_f on,
-// or silence (host_f < 0); and the ring's channels 33, 34 the host records for them
-static int tap_is(const int32_t *tap, int64_t host_f, int64_t f, bool ring_too)
+// Whether the slots from F on carry frames from .. from + n - 1 of channel k
+// exactly DELAY frames late, and silence in every other frame of [F, F + span)
+static int carried(struct loopback *l, unsigned k, int64_t F, unsigned span, int64_t from, unsigned n)
 {
 	int ok = 1;
-	for (unsigned j = 0; j < FPP; ++j) {
-		for (unsigned c = 0; c < LOOP; ++c) {
-			int32_t want = host_f < 0 ? 0 : (int32_t)((uint32_t)(host_f + j) * NET + c);
-			ok = ok && tap[j * LOOP + c] == want;
-			if (ring_too) {
-				ok = ok && cell(f + j)[NET + c] == tap[j * LOOP + c];
-			}
+	for (int64_t s = F; s < F + (int64_t)span; s += FPP) {
+		int32_t out[FPP * LOOPBACK_CLUSTERS];
+		slot(l, s, out);
+		for (unsigned j = 0; j < FPP; ++j) {
+			const int64_t g = s + (int64_t)j - DELAY;
+			const int32_t want = g >= from && g < from + (int64_t)n ? sample_of(g, k) : 0;
+			ok = ok && out[j * LOOPBACK_CLUSTERS + k] == want;
 		}
 	}
 	return ok;
 }
 
-static void tap_checks(void)
+static void delay_checks(void)
 {
 	struct loopback l;
-	place(0);
-	check("tap of a 1-channel loopback: 1 channel", loopback_init(&l, &po, 1, NET, DELAY) == 0 && l.tap.channels == 1);
-	loopback_close(&l);
-	check("tap of a 4-channel loopback: the model's 2", loopback_init(&l, &po, 4, NET - 2, DELAY) == 0 && l.tap.channels == 2);
-	check("its delay line: the playout ring's frames", l.line != NULL && l.line_frames == RING);
-	loopback_close(&l);
+	// the number itself, as docs/avb-loopback.md gives it: every check below
+	// takes DELAY from the header, so a changed header is caught here
+	check("the delay: 96 frames, 2 ms at 48 kHz", LOOPBACK_DELAY_FRAMES == 96);
+	check("the line for a 2.126 ms window: made", loopback_init(&l, 103) == 0);
+	check("the line: a power of two of frames, the delay, the window and room", l.line_frames >= DELAY + 103u + 64u &&
+	      (l.line_frames & (l.line_frames - 1u)) == 0u);
+	check("the tap: two channels, the last two clusters of every output port",
+	      l.tap.channels == LOOPBACK_CLUSTERS && l.tap.from_end == LOOPBACK_CLUSTERS && l.tap.all_ports);
+	check("nothing written: every slot is silence", carried(&l, 0, BASE, 600, 0, 0) && carried(&l, 1, BASE, 600, 0, 0));
 
-	place(0);
-	loopback_init(&l, &po, LOOP, NET, DELAY);
-	l.tap.restart(&l.tap);
-	int32_t usb[FPP * NET], tap[FPP * LOOP];
-	int64_t f = 6000, host = 50000;     // the slot, and the host's ramp frame it carries
-	int before = 1, steady = 1;
-	for (unsigned s = 0; s < 400; ++s, f += FPP, host += FPP) {
-		slot(usb, host);
-		tap_slot(&l, f, usb, tap);
-		if (s < DELAY / FPP) {
-			before = before && tap_is(tap, -1, f, false);
-		} else {
-			steady = steady && tap_is(tap, host - DELAY, f, true);
+	// 30 PDUs of 6 frames on channel 0, each read back DELAY frames later
+	for (unsigned p = 0; p < 30; ++p) {
+		put(&l, 0, BASE + 6 * (int64_t)p, FPP);
+	}
+	check("180 frames written: out of the slots 96 frames later, bit for bit, silence before and after",
+	      carried(&l, 0, BASE - 12, 180 + DELAY + 60, BASE, 180));
+	check("the other channel, not written: silence", carried(&l, 1, BASE - 12, 180 + DELAY + 60, 0, 0));
+	int32_t out[FPP * LOOPBACK_CLUSTERS];
+	check("one frame sooner or later is another frame: the delay is 96, not 95 or 97",
+	      slot(&l, BASE + DELAY - 1, out) == 0 && slot(&l, BASE + DELAY, out) == sample_of(BASE, 0) &&
+	      slot(&l, BASE + DELAY + 1, out) == sample_of(BASE + 1, 0));
+
+	// a second placement, somewhere else on the media clock: the same delay
+	const int64_t again = BASE + 7777;
+	put(&l, 0, again, 48);
+	check("placed again 7777 frames on: the same 96 frames", carried(&l, 0, again, 48 + DELAY + 12, again, 48));
+
+	// a gap: frames nobody wrote between two runs are silence, the runs intact
+	const int64_t gap = BASE + 20000;
+	put(&l, 1, gap, 12);
+	put(&l, 1, gap + 30, 12);
+	int ok = 1;
+	for (int64_t s = gap + DELAY - 6; s < gap + DELAY + 54; s += FPP) {
+		slot(&l, s, out);
+		for (unsigned j = 0; j < FPP; ++j) {
+			const int64_t g = s + (int64_t)j - DELAY;
+			const int in = (g >= gap && g < gap + 12) || (g >= gap + 30 && g < gap + 42);
+			ok = ok && out[j * LOOPBACK_CLUSTERS + 1] == (in ? sample_of(g, 1) : 0);
 		}
 	}
-	check("tap: silence for the first delay frames", before);
-	check("tap: host channels 1, 2 delay frames late, bit for bit, = what the host records on 33, 34", steady);
+	check("18 frames lost between two runs: silence there, both runs whole", ok);
 
-	int tail = 1, silent = 1;
-	for (unsigned s = 0; s < 100; ++s, f += FPP, host += FPP) {
-		tap_slot(&l, f, NULL, tap);
-		if (s < DELAY / FPP) {
-			tail = tail && tap_is(tap, host - DELAY, f, true);
-		} else {
-			silent = silent && tap_is(tap, -1, f, false);
-		}
-	}
-	check("host stops: the frames in the line, then silence", tail && silent);
-	check("host stops: idle, playout let go", atomic_load(&po.want) == 0);
-
-	for (unsigned s = 0; s < 40; ++s, f += FPP, host += FPP) {
-		slot(usb, host);
-		tap_slot(&l, f, usb, tap);
-	}
-	// a late wake: the talker skips 3 slots (talker.c k_skip), the host's frames
-	// carry on. The line keeps the 78 frames it holds past the skip, as the
-	// playout's ring keeps them for channels 33 and 34; only the skipped 18
-	// frames' places are silent
-	const int64_t skip = 3 * FPP;
-	f += skip;
-	host += skip;
-	int kept = 1, gap = 1, after = 1;
-	for (unsigned s = 0; s < 40; ++s, f += FPP, host += FPP) {
-		slot(usb, host);
-		tap_slot(&l, f, usb, tap);
-		if (s < (DELAY - skip) / FPP) {
-			kept = kept && tap_is(tap, host - DELAY, f, true);
-		} else if (s < DELAY / FPP) {
-			gap = gap && tap_is(tap, -1, f, false);
-		} else {
-			after = after && tap_is(tap, host - DELAY, f, true);
-		}
-	}
-	check("a late wake skipping 3 slots: the 78 frames in the line still come out, = channels 33, 34", kept);
-	check("a late wake skipping 3 slots: silence for the 18 skipped frames alone", gap);
-	check("a late wake skipping 3 slots: then the new frames, bit for bit", after);
-
-	// the talker rebases: the slots jump ahead, the host's frames carry on
-	f += 10000;
-	int no_stale = 1, fresh = 1;
-	for (unsigned s = 0; s < 40; ++s, f += FPP, host += FPP) {
-		slot(usb, host);
-		tap_slot(&l, f, usb, tap);
-		if (s < DELAY / FPP) {
-			no_stale = no_stale && tap_is(tap, -1, f, false);
-		} else {
-			fresh = fresh && tap_is(tap, host - DELAY, f, true);
-		}
-	}
-	check("a rebase: silence for delay frames, no stale frame", no_stale);
-	check("a rebase: then the new frames, bit for bit", fresh);
-
-	l.tap.restart(&l.tap);
-	slot(usb, host);
-	tap_slot(&l, f, usb, tap);
-	check("a restart clears the line", tap_is(tap, -1, f, false));
+	// a whole line later the cells come round: they still hold the old frames'
+	// samples, which must not come out
+	check("a line's length later, the same cells: silence",
+	      carried(&l, 1, gap + (int64_t)l.line_frames, 60 + DELAY, 0, 0) &&
+	      carried(&l, 0, BASE + (int64_t)l.line_frames - 12, 180 + DELAY + 60, 0, 0));
+	check("and 7 lines later", carried(&l, 0, BASE + 7 * (int64_t)l.line_frames - 12, 180 + DELAY + 60, 0, 0));
 	loopback_close(&l);
 }
 
-// The playout is held while anything the host sent is still in the line, and
-// the tap gives only what the playout wrote: frames it refused (late, or before
-// it is placed) are silence on the tap as on channels 33 and 34
-static void drain_checks(void)
+static void cut_checks(void)
 {
 	struct loopback l;
-	int32_t usb[FPP * NET], tap[FPP * LOOP];
+	struct loopback_counts n;
+	int32_t out[FPP * LOOPBACK_CLUSTERS];
+	(void)loopback_init(&l, 103);
+	const int64_t f = BASE + 500;
+	put(&l, 0, f, 120);
+	put(&l, 1, f, 120);
+	// the talker has sent the first 48; then channel 0's source goes
+	int before = carried(&l, 0, f + DELAY, 48, f, 120) && carried(&l, 1, f + DELAY, 48, f, 120);
+	loopback_cut(&l, 0);
+	check("a source going: its frames played until then", before);
+	check("cut: the 72 frames still in the line are silence at once", carried(&l, 0, f + DELAY + 48, 120, 0, 0));
+	check("cut: the other channel plays on", carried(&l, 1, f + DELAY + 48, 120, f, 120));
+	put(&l, 0, f + 200, 24);
+	check("after the cut, new frames play, 96 frames late", carried(&l, 0, f + 200 + DELAY - 6, 48, f + 200, 24));
+	loopback_report(&l, &n);
+	check("one cut counted on channel 0, none on channel 1", n.cuts[0] == 1 && n.cuts[1] == 0);
 
-	// a delay past the idle time (510 frames, 10.6 ms): one slot, then silence
-	enum { LONG = 510 };
-	place(0);
-	check("a 510-frame loopback fits a 1024-frame ring", loopback_init(&l, &po, LOOP, NET, LONG) == 0);
+	// the timeline steps back: frames written ahead belong to the old one
+	const int64_t t = BASE + 5000;
+	put(&l, 1, t, 96);
+	put(&l, 1, t - 40, 12);             // 40 frames back: its frames and nothing else
+	loopback_report(&l, &n);
+	check("a write behind the last one: the line is cut", n.cuts[1] == 1);
+	int ok = 1;
+	for (int64_t s = t - 48 + DELAY; s < t + 120 + DELAY; s += FPP) {
+		slot(&l, s, out);
+		for (unsigned j = 0; j < FPP; ++j) {
+			const int64_t g = s + (int64_t)j - DELAY;
+			ok = ok && out[j * LOOPBACK_CLUSTERS + 1] == (g >= t - 40 && g < t - 28 ? sample_of(g, 1) : 0);
+		}
+	}
+	check("stepped back: the 12 new frames play, none of the 96 written before", ok);
+	put(&l, 1, t - 28, 6);
+	loopback_report(&l, &n);
+	check("the next PDU follows on: no further cut", n.cuts[1] == 1);
+	put(&l, 1, t - 28, 6);
+	loopback_report(&l, &n);
+	check("the same frames written twice: a cut, as a step back", n.cuts[1] == 2);
+
+	// a frame written after the talker read its place: silence went out, late
+	const int64_t late = BASE + 9000;
+	slot(&l, late + DELAY, out);        // the talker has read line frames late .. late + 5
+	put(&l, 0, late, 12);               // 6 of them too late, 6 in time
+	loopback_report(&l, &n);
+	check("6 of 12 frames written after their slot: 6 late", n.late[0] == 6);
 	l.tap.restart(&l.tap);
-	int64_t f = 3000;
-	slot(usb, 70000);
-	tap_slot(&l, f, usb, tap);
-	int held = 1, heard = 0, let_go = 0;
-	for (unsigned s = 1; s < 200; ++s) {
+	put(&l, 0, late - 600, 6);
+	loopback_report(&l, &n);
+	check("the talker's slots started again: nothing is late before its first read", n.late[0] == 6);
+
+	// more cuts than generations: an old frame's tag never comes back
+	const int64_t w = BASE + 20000;
+	put(&l, 0, w, 6);
+	for (unsigned i = 0; i < 0x10000u + 7u; ++i) {
+		loopback_cut(&l, 0);
+		if (i == 0xFFFEu - 3u) {
+			put(&l, 0, w + 6, 6);   // written under a late generation, void after the next cut
+		}
+	}
+	check("65543 cuts: the frames written before them are silence", carried(&l, 0, w + DELAY, 12, 0, 0));
+	put(&l, 0, w + 12, 6);
+	check("and a frame written after them plays", carried(&l, 0, w + DELAY, 18, w + 12, 6));
+	loopback_close(&l);
+}
+
+// A listener against a talker, each on its own thread: the writer writes PDUs
+// of both channels along the media clock, steps back and cuts now and then; the
+// reader reads slots around the writer's place, a line behind it too, where
+// the writer overwrites the cells. Every sample read must be the frame's own
+// or silence, on its own channel.
+struct race {
+	struct loopback l;
+	atomic_llong at;                // the writer's frame
+	atomic_bool stop;
+	unsigned long long reads, held, wrong;
+};
+
+static void *race_writer(void *arg)
+{
+	struct race *r = arg;
+	int64_t f = BASE;
+	for (unsigned long n = 0; !atomic_load(&r->stop); ++n) {
+		put(&r->l, 0, f, FPP);
+		put(&r->l, 1, f, FPP);
 		f += FPP;
-		tap_slot(&l, f, NULL, tap);
-		bool sound = !tap_is(tap, -1, f, false);
-		heard += sound;
-		if (sound) {
-			held = held && atomic_load(&po.want) == 1;
+		if (n % 1021u == 1020u) {
+			loopback_cut(&r->l, n % 2u);
 		}
-		let_go = let_go || atomic_load(&po.want) == 0;
+		if (n % 4099u == 4098u) {
+			f -= 30;                // a step back
+		}
+		atomic_store(&r->at, f);
 	}
-	check("510-frame delay: the host's slot comes out of the tap", heard > 0);
-	check("510-frame delay: the playout held until it has", held);
-	check("510-frame delay: then let go", let_go && atomic_load(&po.want) == 0);
-	loopback_close(&l);
+	return NULL;
+}
 
-	// the playout refuses a slot's first 4 frames (its writer past them)
-	place(0);
-	loopback_init(&l, &po, LOOP, NET, DELAY);
-	l.tap.restart(&l.tap);
-	f = 6000;
-	int64_t host = 90000, late = -1;
-	for (unsigned s = 0; s < 40; ++s, f += FPP, host += FPP) {
-		slot(usb, host);
-		if (s == 10) {
-			atomic_store(&po.next, f + DELAY + 3);
-			l.hook.write(&l.hook, f, usb, FPP, NET);
-			l.tap.read(&l.tap, f, tap, FPP);
-			late = f;
-		} else {
-			tap_slot(&l, f, usb, tap);
-		}
-		if (late >= 0 && f == late + DELAY) {
-			int ok = 1;
-			for (unsigned j = 0; j < FPP; ++j) {
-				for (unsigned c = 0; c < LOOP; ++c) {
-					int32_t want = j < 4 ? 0 : (int32_t)((uint32_t)(host - DELAY + j) * NET + c);
-					ok = ok && tap[j * LOOP + c] == want;
-					if (j >= 4) {
-						ok = ok && cell(f + j)[NET + c] == want;
-					}
-				}
+static void *race_reader(void *arg)
+{
+	struct race *r = arg;
+	unsigned seed = 12345;
+	while (!atomic_load(&r->stop)) {
+		const int64_t at = atomic_load(&r->at);
+		seed = seed * 1103515245u + 12345u;
+		// the slot whose line frames are at the writer, just behind it, or one or two lines behind
+		const int64_t behind = (int64_t)((seed >> 8) % 3u) * (int64_t)r->l.line_frames + (int64_t)((seed >> 16) % 40u) - 8;
+		const int64_t F = at - behind + DELAY;
+		int32_t out[FPP * LOOPBACK_CLUSTERS];
+		r->l.tap.read(&r->l.tap, F, out, FPP);
+		for (unsigned j = 0; j < FPP; ++j) {
+			for (unsigned k = 0; k < LOOPBACK_CLUSTERS; ++k) {
+				const int32_t s = out[j * LOOPBACK_CLUSTERS + k];
+				r->reads++;
+				r->held += s != 0;
+				r->wrong += s != 0 && s != sample_of(F - DELAY + (int64_t)j, k);
 			}
-			check("4 frames the playout refused: silence on the tap, the 2 it wrote = channels 33, 34", ok);
 		}
 	}
-	loopback_close(&l);
+	return NULL;
+}
 
-	// the playout not placed yet: it writes nothing, the tap gives silence
-	place(0);
-	atomic_store(&po.running, false);
-	loopback_init(&l, &po, LOOP, NET, DELAY);
-	l.tap.restart(&l.tap);
-	f = 6000;
-	int quiet = 1;
-	for (unsigned s = 0; s < 40; ++s, f += FPP) {
-		slot(usb, 5000 + s * FPP);
-		tap_slot(&l, f, usb, tap);
-		quiet = quiet && tap_is(tap, -1, f, false);
+static void race_checks(void)
+{
+	static struct race r;
+	(void)loopback_init(&r.l, 103);
+	atomic_store(&r.at, BASE);
+	pthread_t w, rd;
+	pthread_create(&w, NULL, race_writer, &r);
+	pthread_create(&rd, NULL, race_reader, &r);
+	struct timespec ts = {0, 700000000};
+	nanosleep(&ts, NULL);
+	atomic_store(&r.stop, true);
+	pthread_join(w, NULL);
+	pthread_join(rd, NULL);
+	printf("      writer against reader: %llu samples read, %llu with a frame, %llu wrong\n", r.reads, r.held, r.wrong);
+	check("a writing thread against a reading one: no sample but the frame's own, or silence", r.wrong == 0);
+	check("and the reader did read frames while the writer wrote", r.held > 1000 && r.reads > r.held);
+	loopback_close(&r.l);
+}
+
+// What a slot costs each thread: the listener's write of a PDU's 6 frames into
+// both channels, and the talker's read of a slot. Not a check: the build
+// host's figure, for the report.
+static void cost(void)
+{
+	struct loopback l;
+	(void)loopback_init(&l, 103);
+	enum { SLOTS = 2000000 };
+	int32_t pdu[FPP * 8] = {0}, out[FPP * LOOPBACK_CLUSTERS];
+	struct timespec a, b, c;
+	clock_gettime(CLOCK_MONOTONIC, &a);
+	for (int64_t s = 0; s < SLOTS; ++s) {
+		loopback_write(&l, 0, BASE + s * FPP, &pdu[0], 8, FPP);
+		loopback_write(&l, 1, BASE + s * FPP, &pdu[1], 8, FPP);
 	}
-	check("playout not placed: the tap silent, as channels 33, 34", quiet);
+	clock_gettime(CLOCK_MONOTONIC, &b);
+	int64_t sum = 0;
+	for (int64_t s = 0; s < SLOTS; ++s) {
+		l.tap.read(&l.tap, BASE + s * FPP + DELAY, out, FPP);
+		sum += out[0];
+	}
+	clock_gettime(CLOCK_MONOTONIC, &c);
+	const double w = ((double)(b.tv_sec - a.tv_sec) * 1e9 + (double)(b.tv_nsec - a.tv_nsec)) / SLOTS;
+	const double r = ((double)(c.tv_sec - b.tv_sec) * 1e9 + (double)(c.tv_nsec - b.tv_nsec)) / SLOTS;
+	printf("      cost on this host: write %.1f ns a PDU (2 channels), read %.1f ns a slot; %.3f %% of a 125 us slot "
+	       "in all (%lld)\n", w, r, (w + r) / 125000.0 * 100.0, (long long)sum);
 	loopback_close(&l);
 }
 
 int main(void)
 {
-	struct loopback l;
-	place(0);
-	check("refused: no channel", loopback_init(&l, &po, 0, NET, DELAY) == EINVAL);
-	check("refused: past the playout's channels", loopback_init(&l, &po, 3, NET, DELAY) == EINVAL);
-	check("refused: within the writer's guard", loopback_init(&l, &po, LOOP, NET, 1) == EINVAL);
-	check("refused: half the ring ahead", loopback_init(&l, &po, LOOP, NET, RING / 2) == EINVAL);
-	check("accepted: 2 channels after 32, 2 ms ahead", loopback_init(&l, &po, LOOP, NET, DELAY) == 0);
-
-	int32_t usb[FPP * NET];
-	int64_t f = 600;
-	for (unsigned s = 0; s < 10; ++s, f += FPP) {
-		l.hook.write(&l.hook, f, NULL, FPP, NET);
-	}
-	check("before the host sends: silence, playout not wanted", ring_silent() && atomic_load(&po.want) == 0);
-
-	slot(usb, 1000);
-	l.hook.write(&l.hook, f, usb, FPP, NET);
-	int ok = atomic_load(&po.want) == 1;
-	for (unsigned j = 0; j < FPP; ++j) {
-		int32_t *c = cell(f + DELAY + j);
-		ok = ok && c[NET] == (int32_t)((1000u + j) * NET) && c[NET + 1] == (int32_t)((1000u + j) * NET + 1);
-		for (unsigned k = 0; k < NET; ++k) {
-			ok = ok && c[k] == 0;
-		}
-	}
-	check("host channels 1, 2 at f + delay in channels 33, 34, bit for bit; wanted", ok);
-	int others = 1;
-	for (int64_t g = 0; g < RING; ++g) {
-		if (g >= f + DELAY && g < f + DELAY + FPP) {
-			continue;
-		}
-		others = others && cell(g)[NET] == 0 && cell(g)[NET + 1] == 0;
-	}
-	check("no other frame written", others);
-
-	struct loopback_counts n;
-	loopback_report(&l, &n);
-	check("counted: 6 frames, none late, active", n.frames == FPP && n.late == 0 && n.active);
-
-	// the writer is past the slot's first 4 frames
-	atomic_store(&po.next, f + FPP + DELAY + 3);
-	slot(usb, 1006);
-	l.hook.write(&l.hook, f + FPP, usb, FPP, NET);
-	loopback_report(&l, &n);
-	check("frames the writer took: 4 late, 2 written", n.frames == FPP + 2 && n.late == 4);
-	check("the 2 written in place", cell(f + FPP + DELAY + 5)[NET] == (int32_t)(1011u * NET));
-
-	for (unsigned s = 1; s < LOOPBACK_IDLE_SLOTS; ++s) {
-		l.hook.write(&l.hook, f, NULL, FPP, NET);
-	}
-	check("79 slots without a frame: still wanted", atomic_load(&po.want) == 1);
-	l.hook.write(&l.hook, f, NULL, FPP, NET);
-	loopback_report(&l, &n);
-	check("the 80th: playout let go, idle", atomic_load(&po.want) == 0 && !n.active);
-	for (unsigned s = 0; s < 200; ++s) {
-		l.hook.write(&l.hook, f, NULL, FPP, NET);
-	}
-	check("idle stays let go", atomic_load(&po.want) == 0);
-
-	slot(usb, 2000);
-	l.hook.write(&l.hook, f + 60, usb, FPP, NET);
-	check("the host sends again: wanted", atomic_load(&po.want) == 1);
-	loopback_close(&l);
-	check("close lets it go", atomic_load(&po.want) == 0);
-
-	place(0);
-	atomic_store(&po.running, false);
-	loopback_init(&l, &po, LOOP, NET, DELAY);
-	l.hook.write(&l.hook, 6, usb, FPP, NET);
-	loopback_report(&l, &n);
-	check("playout not placed yet: nothing written, nothing late", ring_silent() && n.frames == 0 && n.late == 0);
-	loopback_close(&l);
-
-	tap_checks();
-	drain_checks();
-
-	printf("test_loopback: %s\n", failures ? "FAIL" : "all passed");
+	delay_checks();
+	cut_checks();
+	race_checks();
+	cost();
+	printf("test_loopback: %s\n", failures ? "FAIL" : "PASS");
 	return failures ? 1 : 0;
 }

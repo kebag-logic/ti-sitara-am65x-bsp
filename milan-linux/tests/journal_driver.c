@@ -8,6 +8,13 @@
 #define AECP_ENTITY_SHAPE_ONLY
 #include "aecp_entity_gen.h"
 static const struct aecp_name_run names[] = AECP_ENTITY_NAME_RUNS_INIT;
+// config/'s model: each stream port's first AUDIO_CLUSTER, the inputs' then the outputs', whose ports have as
+// many clusters as the inputs' (milan-ctrld reads them from its descriptors)
+#define IN0 MILAN_NVM3_MAPIN_ENTRIES_0
+#define IN1 (IN0 + MILAN_NVM3_MAPIN_ENTRIES_1)
+#define IN2 (IN1 + MILAN_NVM3_MAPIN_ENTRIES_2)
+#define IN3 (IN2 + MILAN_NVM3_MAPIN_ENTRIES_3)
+static const uint16_t port_base[] = {0, IN0, IN1, IN2, IN3, IN3 + IN0, IN3 + IN1, IN3 + IN2};
 static uint8_t held[NVM_IMG_LEN];
 static enum nvm_apply apply(void *ctx, unsigned g, unsigned k, const uint8_t *p, unsigned n)
 {
@@ -33,7 +40,7 @@ int main(int argc, char **argv)
 {
 	if (argc != 2) return 2;
 	const struct nvm_state state = {.apply=apply,.latch=latch,.settle=settle,.rollback=rollback};
-	const struct model_update_target target = {&state,names,sizeof names/sizeof names[0],report};
+	const struct model_update_target target = {&state,names,sizeof names/sizeof names[0],report,port_base,4};
 	int rc = model_update_import(argv[1], NVM_MODEL_ID, &target);
 	printf("import=%d\n", rc);
 	if (rc > 0) {

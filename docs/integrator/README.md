@@ -17,7 +17,7 @@ By task:
 
 | Task | Pages |
 |---|---|
-| Flash and provision a board | [Flashing the SD image](../FLASH.md), [Owner provisioning](../owner-provisioning.md), [Bosphorus bridge](../bosphorus-bridge.md), [USB audio names](../usb-names.md), [The USB loopback as a Talker source](../usb-loopback-map.md) |
+| Flash and provision a board | [Flashing the SD image](../FLASH.md), [Owner provisioning](../owner-provisioning.md), [Bosphorus bridge](../bosphorus-bridge.md), [USB audio names](../usb-names.md), [The AVB stream-port loopback](../avb-loopback.md) |
 | Build a release image | `make help` lists one target per build step; [Rebuilding a release from its tag](../build/reproducible-build.md) runs them in order; [Building in a container](../build/container.md) runs them with pinned host tools and writes a receipt |
 | Set up the build host | [Host prerequisites and source trees](../build/prerequisites.md), [Configuration map](../build/config-map.md) |
 | Build the loaders | [U-Boot build and recovery](../build/uboot.md), [Silicon variants](../boards/silicon.md), [Boot flow](../build/boot-flow.md) |

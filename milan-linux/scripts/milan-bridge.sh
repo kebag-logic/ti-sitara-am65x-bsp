@@ -16,8 +16,9 @@
 #                 AVB_PLAYOUT_CPU, SCHED_FIFO near AVB_MEDIAD_PRIO; with
 #                 AVB_JACK_PCM, a headphone jack's playout too (the
 #                 SK-AM62B-P1's codec, docs/integrator/bring-up-sk-am62b.md),
-#                 after AVB_JACK_SETUP has set a mixer it finds; the USB
-#                 loopback's channels after them (TDM8_LOOPBACK_CHANNELS)
+#                 after AVB_JACK_SETUP has set a mixer it finds; and the
+#                 stream-port loopback, Loopback In to Loopback Out as a
+#                 controller maps them (docs/avb-loopback.md)
 #
 # AVB_SRP_DOMAIN=none runs milan-ctrld with -n, for a direct link to a peer
 # without SRP: a settled listener does not wait for a talker registration that
@@ -113,12 +114,6 @@ CGROUP_HELPER=${AVB_CGROUP_HELPER:-}
 JACK_PCM=${AVB_JACK_PCM:-}
 JACK_QUEUE=${AVB_JACK_QUEUE_NS:-4000000}
 JACK_SETUP=${AVB_JACK_SETUP:-}
-
-# The USB loopback (milan-mediad -u): the board -> host channels after the
-# USBCH that carry the host's first channels back, as many as the gadget's
-# profile (AVB_GADGET_ENV, TDM8_LOOPBACK_CHANNELS) built it with; 0 for none
-LOOP=$( { [ -n "${AVB_GADGET_ENV:-}" ] && [ -r "$AVB_GADGET_ENV" ] && . "$AVB_GADGET_ENV"; } >/dev/null 2>&1
-	echo "${TDM8_LOOPBACK_CHANNELS:-0}")
 
 # milan-ctrld's datapath block (datapath.h MILAN_DP_NAME), which milan-mediad
 # waits for
@@ -258,7 +253,7 @@ start() {
 		-E "hw:CARD=$CARD,DEV=0" \
 		-C "hw:CARD=$CARD" \
 		-c "$USBCH" \
-		-u "$LOOP" \
+		-U \
 		-t "$TCH" \
 		-l "$LCH" \
 		-o "$PTO" \
