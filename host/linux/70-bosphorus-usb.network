@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # systemd-networkd settings for the Bosphorus board's USB network interface.
 # host/linux/install.sh installs it in /etc/systemd/network/. Same intent as
-# bosphorus-usb.nmconnection: IPv6 link-local only, nothing from a server.
+# bosphorus-usb.nmconnection.in: IPv6 link-local only, nothing from a server.
 
 # networkd uses the first matching .network file in lexical order; 70 sorts
 # before the usual catch-all files (80-*, 99-*).
 [Match]
-# "bosphorus" and the per-board "bosphorus-xxxxx" names; nothing else.
-Name=bosphorus*
+# Only a device 70-bosphorus-usb.rules verified (vendor, product and
+# manufacturer on one USB device), whatever its name: an interface that is
+# only named "bosphorus..." never matches.
+Property=BOSPHORUS_USB=1
 
 [Link]
 # The computer's boot never waits for the board.

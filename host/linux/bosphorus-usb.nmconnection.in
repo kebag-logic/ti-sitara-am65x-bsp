@@ -1,29 +1,33 @@
 # SPDX-License-Identifier: Apache-2.0
-# NetworkManager profile for the Bosphorus board's USB network interface.
-# host/linux/install.sh installs it in /etc/NetworkManager/system-connections/
-# (mode 0600). It applies to the names 70-bosphorus-usb.rules gives.
+# NetworkManager profile template for one Bosphorus board's USB network
+# interface. host/linux/install.sh fills in @MAC@ (the computer-side MAC the
+# board gives, read from a device with the three keys 70-bosphorus-usb.rules
+# checks), @MACHEX@ (the same, without colons) and @UUID@, and installs it as
+# /etc/NetworkManager/system-connections/bosphorus-usb-@MACHEX@.nmconnection
+# (mode 0600). The profile is bound to that MAC and to the USB network
+# drivers, never to an interface name.
 
 [connection]
-id=bosphorus-usb
-# Fixed, so installing again updates this profile instead of adding another.
-uuid=6f1d5a3e-2b7c-4e0a-9c1d-b0b05e0a4b04
+id=bosphorus-usb-@MACHEX@
+# From the MAC, so enrolling the board again updates this profile.
+uuid=@UUID@
 # The gadget is a CDC-NCM network function: an Ethernet interface here.
 type=ethernet
 autoconnect=true
 # Chosen before NetworkManager's automatic "Wired connection N" profile.
 autoconnect-priority=100
-# Several boards at once: one activation per interface.
-multi-connect=3
 # No mDNS or LLMNR: their multicast would cross the board's relay to its
 # Ethernet network.
 mdns=0
 llmnr=0
 
 [match]
-# "bosphorus" and the per-board "bosphorus-xxxxx" names; nothing else.
-interface-name=bosphorus*
+# The USB network drivers: CDC-NCM, CDC-ECM (older gadgets), RNDIS.
+driver=cdc_ncm;cdc_ether;rndis_host;
 
 [ethernet]
+# This board only.
+mac-address=@MAC@
 # Keep the MAC the board gives this computer: its link-local address then
 # stays the same across reconnects.
 cloned-mac-address=preserve

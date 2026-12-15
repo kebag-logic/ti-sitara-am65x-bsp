@@ -6,8 +6,13 @@
 #   1. names the interface "bosphorus", on every USB port and after every
 #      board reboot (without it the name follows the USB port path, or stays
 #      usbN when that path name is too long);
-#   2. tells NetworkManager that, without our profile, its automatic wired
-#      profile is link-local only: it never asks DHCP for this interface.
+#   2. sets BOSPHORUS_USB=1, the property 70-bosphorus-usb.network matches:
+#      systemd-networkd configures this device, never one that is only named
+#      like it;
+#   3. tells NetworkManager that, without an enrolled profile, its automatic
+#      wired profile is link-local only: it never asks DHCP for this
+#      interface. NetworkManager's own profiles are bound to each board's MAC
+#      (install.sh enrols them), not to a name.
 #
 # What matches: one USB device with vendor 1d6b, product 0104 AND manufacturer
 # "Kebag-Logic". udev checks all ATTRS keys of a rule on the same parent, so the
@@ -20,6 +25,10 @@
 # a name set here. Matching uses sysfs attributes, because the ID_VENDOR*
 # properties only appear later. Per-board names (install.sh --board) live in
 # 69-bosphorus-boards.rules, which runs first; NAME=="" then keeps them.
+#
+# The kit assumes one network function per board. A board that offered two
+# at once (NCM and RNDIS, say) would need a function key here as well
+# (DRIVERS=="cdc_ncm", or the interface number).
 
 SUBSYSTEM=="net", ACTION=="add", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0104", ATTRS{manufacturer}=="Kebag-Logic", NAME=="", NAME="bosphorus"
-SUBSYSTEM=="net", ACTION!="remove", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0104", ATTRS{manufacturer}=="Kebag-Logic", ENV{NM_AUTO_DEFAULT_LINK_LOCAL_ONLY}="1"
+SUBSYSTEM=="net", ACTION!="remove", ATTRS{idVendor}=="1d6b", ATTRS{idProduct}=="0104", ATTRS{manufacturer}=="Kebag-Logic", ENV{BOSPHORUS_USB}="1", ENV{NM_AUTO_DEFAULT_LINK_LOCAL_ONLY}="1"

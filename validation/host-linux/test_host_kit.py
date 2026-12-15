@@ -10,11 +10,13 @@ install.sh's --print-board-rule input validation is probed with bad names
 and serials, and every rule line of the installed rules file is checked to
 stay specific to the Kebag gadget (1d6b:0104 + manufacturer "Kebag-Logic").
 
-PART C: the NetworkManager keyfile profile (bosphorus-usb.nmconnection) and
-the systemd-networkd profile (70-bosphorus-usb.network) are parsed and
-checked for their match patterns, settings and interface-name globs.  When
-udevadm and nmcli are available, the rules and the keyfile are verified
-with them; otherwise those cases print a skip line and count as ok.
+PART C: the NetworkManager profile (bosphorus-usb.nmconnection.in, filled
+as install.sh enrols a board) and the systemd-networkd profile
+(70-bosphorus-usb.network) are parsed, their settings checked, and a model
+of each manager's matching decides which links they apply to: the board
+only, never a link merely named like it.  When udevadm and nmcli are
+available, the rules and the profile are verified with them; otherwise
+those cases print a skip line, counted in the summary.
 
 Case udevadm-test-real-devices runs the real udev (udevadm test, a simulation) on this computer's
 own interfaces when its udevadm supports it.
@@ -44,6 +46,9 @@ KEBAG = {"idVendor": "1d6b", "idProduct": "0104",
 HUB = {"idVendor": "05e3", "idProduct": "0610"}
 REALTEK = {"idVendor": "0bda", "idProduct": "8153", "manufacturer": "Realtek"}
 LINK_LOCAL_ENV = "NM_AUTO_DEFAULT_LINK_LOCAL_ONLY"
+# What the rule sets on our gadget, and on nothing else.
+OUR_ENV = {"BOSPHORUS_USB": "1", LINK_LOCAL_ENV: "1"}
+SAMPLE_MAC = "02:11:22:33:44:01"
 
 
 class Skip(Exception):
@@ -183,11 +188,11 @@ def _board_rule(name="bosphorus-a", serial="MODEL-0123456789ab"):
 
 
 def case_kebag_add():
-    expect(evaluate(R, usb_device()), "bosphorus", {LINK_LOCAL_ENV: "1"})
+    expect(evaluate(R, usb_device()), "bosphorus", OUR_ENV)
 
 
 def case_kebag_change():
-    expect(evaluate(R, usb_device(action="change")), None, {LINK_LOCAL_ENV: "1"})
+    expect(evaluate(R, usb_device(action="change")), None, OUR_ENV)
 
 
 def case_kebag_remove():
@@ -301,37 +306,112 @@ def _never_default_true(cfg):
     return False
 
 
-def _check_interface_glob(pattern):
-    for good in ("bosphorus", "bosphorus-a"):
-        assert fnmatch.fnmatch(good, pattern), \
-            f"{pattern!r} should match {good!r}"
-    for bad in ("usb0", "usb1", "eth0", "eth1", "wlan0", "br0"):
-        assert not fnmatch.fnmatch(bad, pattern), \
-            f"{pattern!r} should not match {bad!r}"
+def render_profile(mac=SAMPLE_MAC):
+    """The NetworkManager profile install.sh writes for a board with MAC: the
+    template with its fields filled, as install.sh's sed does it."""
+    text = (KIT / "bosphorus-usb.nmconnection.in").read_text()
+    out = []
+    for line in text.splitlines(keepends=True):
+        if not line.startswith("#"):
+            line = (line.replace("@MACHEX@", mac.replace(":", "")).replace("@MAC@", mac)
+                    .replace("@UUID@", "12345678-1234-3234-8234-123456789abc"))
+        out.append(line)
+    return "".join(out)
+
+
+def _ini(text):
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.optionxform = str
+    cfg.read_string(text)
+    return cfg
+
+
+def nm_profile_applies(cfg, device):
+    """NetworkManager's choice, for the keys a profile here may carry: every
+    present restriction must hold (connection.interface-name, match
+    interface-name and driver, ethernet mac-address). Any other [match] key
+    is an error, so the model cannot silently ignore one."""
+    conn = cfg["connection"] if cfg.has_section("connection") else {}
+    if "interface-name" in conn and conn["interface-name"] != device["name"]:
+        return False
+    if cfg.has_section("match"):
+        for key, value in cfg["match"].items():
+            values = [v for v in value.split(";") if v]
+            if key == "interface-name":
+                if not any(fnmatch.fnmatch(device["name"], v) for v in values):
+                    return False
+            elif key == "driver":
+                if device["driver"] not in values:
+                    return False
+            else:
+                raise ValueError(f"[match] {key}: not in this model")
+    if cfg.has_section("ethernet") and "mac-address" in cfg["ethernet"]:
+        if cfg["ethernet"]["mac-address"].lower() != device["mac"].lower():
+            return False
+    return True
+
+
+def networkd_applies(cfg, device):
+    """systemd-networkd's [Match], for Name (globs, any), Property (KEY=VALUE,
+    all) and Driver (any): every present key must hold. Other keys are an
+    error."""
+    for key, value in cfg["Match"].items():
+        words = value.split()
+        if key == "Name":
+            ok = any(fnmatch.fnmatch(device["name"], w) for w in words)
+        elif key == "Property":
+            ok = all(device["env"].get(w.split("=", 1)[0]) == w.split("=", 1)[1] for w in words)
+        elif key == "Driver":
+            ok = device["driver"] in words
+        else:
+            raise ValueError(f"[Match] {key}: not in this model")
+        if not ok:
+            return False
+    return True
+
+
+def managed_devices():
+    """The cases both managers face (Astra, PR #81 R1): our board under its
+    name, under a kernel name, and three links that only look like it."""
+    ours = evaluate(R, usb_device())["env"]
+    return [
+        ("our board", dict(name="bosphorus", driver="cdc_ncm", mac=SAMPLE_MAC, env=ours), True),
+        ("our second board, kernel name", dict(name="usb3", driver="cdc_ncm", mac=SAMPLE_MAC, env=ours), True),
+        ("veth bosphorus-old", dict(name="bosphorus-old", driver="veth", mac="02:00:00:00:aa:01",
+                                    env=evaluate(R, usb_device(parents=[{"vendor": "0x1af4"}]))["env"]), False),
+        ("non-USB link named exactly bosphorus", dict(name="bosphorus", driver="veth", mac="02:00:00:00:aa:02",
+                                                       env={}), False),
+        ("USB Ethernet named bosphorus-x", dict(name="bosphorus-x", driver="r8152", mac="02:00:00:00:aa:03",
+                                                env=evaluate(R, usb_device(attrs=REALTEK))["env"]), False),
+        ("veth with our board's MAC", dict(name="bosphorus", driver="veth", mac=SAMPLE_MAC, env={}), False),
+    ]
 
 
 def case_nmconnection_profile():
-    cfg = _read_profile("bosphorus-usb.nmconnection")
-    pattern = _opt(_section(cfg, "match"), "interface-name").strip()
-    assert pattern == "bosphorus*", f"[match] interface-name is {pattern!r}"
+    """The enrolled profile: link-local only, and bound to the enrolled board
+    (its MAC and the USB network drivers), never to a name."""
+    cfg = _ini(render_profile())
     assert _opt(_section(cfg, "ipv4"), "method").strip() == "disabled"
     assert _opt(_section(cfg, "ipv6"), "method").strip() == "link-local"
     assert _never_default_true(cfg), "never-default is not true"
-    conn = cfg["connection"] if cfg.has_section("connection") else []
-    assert not any(k.lower() == "interface-name" for k in conn), \
-        "[connection] must not carry an interface-name key"
-    _check_interface_glob(pattern)
+    assert "interface-name" not in cfg["connection"], "[connection] interface-name binds to a name"
+    # The profile follows the enrolled board's MAC, whatever its name.
+    for what, device, want in managed_devices():
+        got = nm_profile_applies(cfg, device)
+        assert got == want, f"NetworkManager profile on {what}: applies {got}, want {want}"
 
 
 def case_networkd_profile():
+    """The networkd file: link-local only, for every device our rule marked
+    (BOSPHORUS_USB=1), never for a device only named like ours."""
     cfg = _read_profile("70-bosphorus-usb.network")
-    pattern = _opt(_section(cfg, "Match"), "Name").strip()
-    assert pattern == "bosphorus*", f"[Match] Name is {pattern!r}"
     net = _section(cfg, "Network")
     assert _opt(net, "DHCP").strip().lower() in ("no", "false")
     assert _opt(net, "IPv6AcceptRA").strip().lower() in ("no", "false")
     assert _opt(net, "LinkLocalAddressing").strip().lower() == "ipv6"
-    _check_interface_glob(pattern)
+    for what, device, want in managed_devices():
+        got = networkd_applies(cfg, device)
+        assert got == want, f"networkd file on {what}: applies {got}, want {want}"
 
 
 def case_udevadm_verify():
@@ -365,9 +445,10 @@ def case_nmcli_keyfile():
                             "--help"], capture_output=True)
     if probe.returncode != 0:
         raise Skip("skip nmcli-keyfile-verify: not available")
-    keyfile = (KIT / "bosphorus-usb.nmconnection").read_text()
+    keyfile = render_profile()
     # A neutral property, so the command itself overrides nothing we check.
-    cmd = ["nmcli", "--offline", "connection", "modify", "connection.id", "bosphorus-usb"]
+    name = "bosphorus-usb-" + SAMPLE_MAC.replace(":", "")
+    cmd = ["nmcli", "--offline", "connection", "modify", "connection.id", name]
     done = subprocess.run(cmd, input=keyfile, capture_output=True, text=True)
     assert done.returncode == 0, (
         f"nmcli rejected the keyfile: {done.stderr.strip() or done.returncode}")
@@ -430,35 +511,107 @@ def case_udevadm_test_real_devices():
             assert (got == "bosphorus") == ours, f"{ifname}: named {got!r}, our gadget: {ours}"
 
 
+def _stub_bin(tmp):
+    """A PATH on which install.sh believes it runs as root (id -u prints 0)
+    and whose udevadm, nmcli, networkctl, systemctl, install and rm only
+    record their call: what install.sh would have changed on the system."""
+    stub = Path(tmp) / "bin"
+    stub.mkdir()
+    calls = Path(tmp) / "calls"
+    for name in ("udevadm", "nmcli", "networkctl", "systemctl", "install", "rm"):
+        (stub / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{calls}"\n')
+        (stub / name).chmod(0o755)
+    (stub / "id").write_text("#!/bin/sh\necho 0\n")
+    (stub / "id").chmod(0o755)
+    return f"{stub}:/usr/bin:/bin", calls
+
+
+def _fake_sysfs(tmp):
+    """Our board, a non-USB link named bosphorus-old, a USB Ethernet adapter."""
+    sysfs = Path(tmp) / "sys"
+    _fake_usb_net(sysfs, "bosphorus", KEBAG, SAMPLE_MAC)
+    _fake_usb_net(sysfs, "eth7", REALTEK, "02:00:00:00:00:55")
+    old = sysfs / "class/net/bosphorus-old"
+    old.mkdir(parents=True)
+    (old / "address").write_text("02:00:00:00:aa:01\n")
+    return sysfs
+
+
 def case_install_root():
-    """install.sh --root: the files and modes, per-board names replaced by
-    name, and --uninstall removing ours only."""
+    """install.sh --root: the files and modes, one NetworkManager profile per
+    board found (our board only), per-board names replaced by name, and
+    --uninstall removing ours only."""
     script = ["sh", str(KIT / "install.sh"), "--root"]
     with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
+        root = Path(tmp) / "root"
+        env = dict(PATH="/usr/bin:/bin", BOSPHORUS_SYSFS=str(_fake_sysfs(tmp)))
         foreign = root / "etc/udev/rules.d/70-other.rules"
         foreign.parent.mkdir(parents=True)
         foreign.write_text("# another adapter's rule\n")
-        subprocess.run([*script, tmp, "--board", "bosphorus-a", "MODEL-0123456789ab",
-                        "--board", "bosphorus-b", "MODEL-bbbbbbbbbbbb"], check=True, capture_output=True)
+        subprocess.run([*script, str(root), "--board", "bosphorus-a", "MODEL-0123456789ab",
+                        "--board", "bosphorus-b", "MODEL-bbbbbbbbbbbb"], check=True, capture_output=True, env=env)
+        profiles = "etc/NetworkManager/system-connections"
         want = {"etc/udev/rules.d/70-bosphorus-usb.rules": 0o644,
                 "etc/udev/rules.d/69-bosphorus-boards.rules": 0o644,
-                "etc/NetworkManager/system-connections/bosphorus-usb.nmconnection": 0o600,
+                f"{profiles}/bosphorus-usb-{SAMPLE_MAC.replace(':', '')}.nmconnection": 0o600,
                 "etc/systemd/network/70-bosphorus-usb.network": 0o644}
         for rel, mode in want.items():
             got = (root / rel).stat().st_mode & 0o777
             assert got == mode, f"{rel}: mode {got:o}, want {mode:o}"
+        written = sorted(p.name for p in (root / profiles).iterdir())
+        assert written == [f"bosphorus-usb-{SAMPLE_MAC.replace(':', '')}.nmconnection"], written
+        profile = (root / profiles / written[0]).read_text()
+        assert profile == render_profile().replace("12345678-1234-3234-8234-123456789abc",
+                                                   _opt(_ini(profile)["connection"], "uuid")), profile
         assert (root / "etc/udev/rules.d/70-bosphorus-usb.rules").read_text() == R
-        subprocess.run([*script, tmp, "--board", "bosphorus-a", "MODEL-aaaaaaaaaaaa"],
-                       check=True, capture_output=True)
+        subprocess.run([*script, str(root), "--board", "bosphorus-a", "MODEL-aaaaaaaaaaaa"],
+                       check=True, capture_output=True, env=env)
         boards = (root / "etc/udev/rules.d/69-bosphorus-boards.rules").read_text()
         rules = [line for line in boards.splitlines() if line and not line.startswith("#")]
         assert len(rules) == 2, f"per-board rules {rules}"
         assert 'ATTRS{serial}=="MODEL-aaaaaaaaaaaa", NAME="bosphorus-a"' in boards, boards
         assert "MODEL-0123456789ab" not in boards and 'NAME="bosphorus-b"' in boards, boards
-        subprocess.run([*script, tmp, "--uninstall"], check=True, capture_output=True)
+        subprocess.run([*script, str(root), "--uninstall"], check=True, capture_output=True, env=env)
         left = sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())
         assert left == ["etc/udev/rules.d/70-other.rules"], f"after --uninstall: {left}"
+
+
+def case_install_empty_root():
+    """--root "" is refused, installing and uninstalling: an empty staging
+    directory must never mean the live system (Astra, PR #81 R1)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path, calls = _stub_bin(tmp)
+        for extra in ([], ["--uninstall"], ["--enroll"]):
+            done = subprocess.run(["sh", str(KIT / "install.sh"), "--root", "", *extra],
+                                  capture_output=True, text=True, env={"PATH": path})
+            assert not calls.exists(), f"--root '' {extra} went to the live system: {calls.read_text()}"
+            assert done.returncode != 0, f"--root '' {extra}: exit 0"
+            assert "--root needs a directory" in done.stderr, f"--root '' {extra}: {done.stderr!r}"
+
+
+def case_board_fields():
+    """Per-board names are replaced by serial or name, compared field by
+    field: a serial such as "0104", which every rule's text contains, keeps
+    the other boards. Two names for one serial, or one name for two serials,
+    in one call are refused before anything is written."""
+    script = ["sh", str(KIT / "install.sh"), "--root"]
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "root"
+        root.mkdir()
+        env = dict(PATH="/usr/bin:/bin", BOSPHORUS_SYSFS=str(Path(tmp) / "nosys"))
+        subprocess.run([*script, str(root), "--board", "bosphorus-a", "MODEL-0123456789ab",
+                        "--board", "bosphorus-b", "MODEL-bbbbbbbbbbbb"], check=True, capture_output=True, env=env)
+        subprocess.run([*script, str(root), "--board", "bosphorus-c", "0104"],
+                       check=True, capture_output=True, env=env)
+        boards = (root / "etc/udev/rules.d/69-bosphorus-boards.rules").read_text()
+        for name in ("bosphorus-a", "bosphorus-b", "bosphorus-c"):
+            assert f'NAME="{name}"' in boards, f"{name} lost: {boards}"
+        before = boards
+        for args in (["--board", "bosphorus-d", "S1", "--board", "bosphorus-d", "S2"],
+                     ["--board", "bosphorus-d", "S1", "--board", "bosphorus-e", "S1"]):
+            done = subprocess.run([*script, str(root), *args], capture_output=True, text=True, env=env)
+            assert done.returncode != 0 and "conflicts" in done.stderr, f"{args}: {done.returncode} {done.stderr!r}"
+            assert (root / "etc/udev/rules.d/69-bosphorus-boards.rules").read_text() == before, args
 
 
 def _fake_usb_net(sysfs, ifname, usb, mac):
@@ -499,6 +652,10 @@ def case_check_script():
         assert "interface:        bosphorus " in out, out
         assert f"{eui64_link_local('02:11:22:33:44:00')}%bosphorus" in out, out
         assert "eth7" not in out and "usb9" not in out, out
+        assert "inferred" in out, out
+        done = subprocess.run(["sh", str(KIT / "check.sh"), "--list"], capture_output=True, text=True,
+                              env={"PATH": "/usr/bin:/bin", "BOSPHORUS_SYSFS": tmp})
+        assert done.stdout == f"bosphorus 02:11:22:33:44:01 {KEBAG['serial']}\n", done.stdout
         (sysfs / "class/net/bosphorus").rename(sysfs / "class/net/gone")
         (sysfs / "class/net/gone/device").unlink()
         done = subprocess.run(["sh", str(KIT / "check.sh")], capture_output=True, text=True,
@@ -526,27 +683,31 @@ CASES = [
     ("nmcli-keyfile-verify", case_nmcli_keyfile),
     ("udevadm-test-real-devices", case_udevadm_test_real_devices),
     ("install-root", case_install_root),
+    ("install-empty-root", case_install_empty_root),
+    ("board-names-by-field", case_board_fields),
     ("check-script", case_check_script),
 ]
 
 
 def _run_case(name, fn):
+    """ok, skip or fail, printed; returns that word."""
     try:
         fn()
     except Skip as exc:
         print(str(exc))
-        return True
+        return "skip"
     except Exception as exc:  # noqa: BLE001 - reported as a case failure
         print(f"FAIL {name}: {exc}")
-        return False
+        return "fail"
     print(f"ok {name}")
-    return True
+    return "ok"
 
 
 def main():
-    failures = sum(0 if _run_case(name, fn) else 1
-                   for name, fn in CASES)
-    print(f"host kit: {len(CASES)} cases, {failures} failures")
+    results = [_run_case(name, fn) for name, fn in CASES]
+    failures, skipped = results.count("fail"), results.count("skip")
+    # A skip is a tool this computer lacks: the summary says how many did not run.
+    print(f"host kit: {len(CASES)} cases, {failures} failures, {skipped} skipped")
     return 1 if failures else 0
 
 

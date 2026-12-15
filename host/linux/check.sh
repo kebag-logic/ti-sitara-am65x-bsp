@@ -5,17 +5,21 @@
 # the interface. Read-only: it changes no setting. --ping sends one ICMPv6
 # echo request to each board.
 #
-# Usage: host/linux/check.sh [--ping]
-# Exit status: 0 when at least one board is found, 1 otherwise.
+# Usage: host/linux/check.sh [--ping | --list]
+#   --list prints one line per board, "INTERFACE MAC SERIAL", for install.sh.
+# Exit status: 0 when at least one board is found (found, not reachable:
+# --ping reports the reply), 1 otherwise.
 # BOSPHORUS_SYSFS replaces /sys (for tests); with it, only sysfs is read.
 set -eu
 
 SYS=${BOSPHORUS_SYSFS:-/sys}
 PING=0
+LIST=0
 case "${1:-}" in
 "") ;;
 --ping) PING=1 ;;
-*) echo "usage: $0 [--ping]" >&2; exit 2 ;;
+--list) LIST=1 ;;
+*) echo "usage: $0 [--ping | --list]" >&2; exit 2 ;;
 esac
 LIVE=1
 [ "$SYS" = /sys ] || LIVE=0
@@ -66,6 +70,10 @@ for path in "$SYS"/class/net/*; do
     is_bosphorus "$usb" || continue
     found=$((found + 1))
     host_mac=$(read_attr "$path/address")
+    if [ "$LIST" = 1 ]; then
+        echo "$ifname $host_mac $(read_attr "$usb/serial")"
+        continue
+    fi
     driver=$(readlink -f "$path/device/driver" 2>/dev/null) || driver=none
     echo "Board $found"
     echo "  interface:        $ifname (driver ${driver##*/}, carrier $(read_attr "$path/carrier"))"
@@ -76,20 +84,26 @@ for path in "$SYS"/class/net/*; do
     bosphorus*) ;;
     *) echo "  note: not named bosphorus*: install the kit (install.sh), then replug the board" ;;
     esac
-    # The board's MAC is the computer's with the last octet 00 (bridge-provision.sh).
+    # By default the board's MAC is the computer's with the last octet 00
+    # (bridge-provision.sh). An owner can set both MACs apart, so this is an
+    # inference: the neighbour entry or the board's own "ip -6 addr show dev
+    # usb0" confirms it.
     case "$host_mac" in
     *:01)
         board_ll=$(link_local "${host_mac%:01}:00")
-        echo "  board's address:  $board_ll%$ifname   (derived from the MAC pair; only this one answers over USB)" ;;
+        echo "  board's address:  $board_ll%$ifname   (inferred from the default MAC pair)" ;;
     *)
         board_ll=
-        echo "  board's address:  unknown: the computer's MAC does not end in :01 (an owner override?)" ;;
+        echo "  board's address:  unknown: the computer's MAC does not end in :01 (owner-set MACs);" \
+            "read it on the board: ip -6 addr show dev usb0" ;;
     esac
     if have ip; then
         mine=$(ip -6 -o addr show dev "$ifname" scope link 2>/dev/null | awk '{print $4}' | tr '\n' ' ')
         echo "  computer's link-local: ${mine:-NONE (ping cannot work: see cause 1 in docs/linux-hosts.md)}"
         if [ -n "$board_ll" ] && ip -6 neigh show dev "$ifname" 2>/dev/null | grep -q "^$board_ll "; then
-            echo "  neighbour entry:  $(ip -6 neigh show dev "$ifname" | grep "^$board_ll ")"
+            echo "  neighbour entry:  $(ip -6 neigh show dev "$ifname" | grep "^$board_ll ")   (confirms the address)"
+        elif [ -n "$board_ll" ]; then
+            echo "  neighbour entry:  none yet; after a ping, ip -6 neigh show dev $ifname confirms the address"
         fi
     fi
     if have nmcli; then
@@ -113,6 +127,7 @@ for path in "$SYS"/class/net/*; do
 done
 
 if [ "$found" = 0 ]; then
+    [ "$LIST" = 0 ] || exit 1
     echo "No Bosphorus board found over USB (vendor 1d6b, product 0104, manufacturer Kebag-Logic)."
     exit 1
 fi
