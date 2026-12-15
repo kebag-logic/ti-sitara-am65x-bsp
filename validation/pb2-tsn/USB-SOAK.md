@@ -93,6 +93,16 @@ Outside those windows, a pass is:
 
   Each stays within ±100 ppm of its middle, and never at the control's ends (750000 and 1005000).
 
+- the CPU at 1.4 GHz the whole run, never throttled ([CPU frequency](../../docs/integrator/cpu-frequency.md)).
+
+  On the board, for the whole soak: `cpu-lock.sh watch --interval 10 --count 720 > cpu-soak.txt` (2 h; size `--count` to the run).
+
+  It logs each CPU's frequency, each thermal zone's temperature and each cooling device's state every 10 s.
+
+  It ends with the maximum temperature and the board check: `RESULT: PASS` is required. Any throttle, at any time, is a FAIL, injection windows included.
+
+  Report the maximum temperature and its margin to the 95 C passive trip.
+
 Lay each defect against the counters that moved in the same interval:
 - `talker*` counters: the USB OUT direction, host to board;
 - `playout_*` counters: USB IN, board to host;

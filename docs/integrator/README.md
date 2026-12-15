@@ -10,6 +10,7 @@ Start with the product page, then your task.
 | [Image build](image-build.md) | build, pin, sign and version an image; the factory card and root login |
 | [Rebuilding a release](../build/reproducible-build.md) | rebuild a release from its tag and prove the bytes match |
 | [Invariants](invariants.md) | find the file that enforces each owner rule |
+| [CPU frequency](cpu-frequency.md) | know why the CPU stays at 1.4 GHz, and read a throttle FAIL |
 | [Porting to SK-AM62B-P1](porting-sk-am62b.md) | plan a port to TI's starter kit |
 | [Bring-up checklist](bring-up-sk-am62b.md) | verify every rule on the new board |
 

@@ -4,6 +4,18 @@
 
 VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
 
+- Both boards run their CPU at a fixed 1.4 GHz, all the time: no power steering ([CPU frequency](docs/integrator/cpu-frequency.md)).
+
+  The PocketBeagle 2 ran at 1.25 GHz: its device tree lacked the 1.4 GHz operating point the SK has.
+
+  Its trees now carry the SK's, which needs speed grade T and VDD_CORE at 0.85 V.
+
+  The kernel builds the performance governor only, and no cpuidle: an idle core waits in WFI. The first boot step pins every CPU at 1.4 GHz, and logs `cpu-lock: PASS` or `FAIL`.
+
+  The data path's runtime PM is held on: CPSW, McASP, USB and DMA. The thermal sensor is built in: its 95 C passive trip stays, as the last resort.
+
+  `cpu-lock.sh check` and `validation/pb2-tsn/board-cpu-check.sh` fail on any frequency change or throttle since boot. A soak samples temperature and throttle with `cpu-lock.sh watch`.
+
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.

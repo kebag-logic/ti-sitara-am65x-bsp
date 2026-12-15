@@ -13,6 +13,7 @@ No engineering background is needed.
 | [Release page](release-page.md) | Which version is this? Did it pass? What is still open? |
 | [Live numbers](live-numbers.md) | Is this board healthy right now? |
 | [Milan counters](milan-counters.md) | What do the network counters say? |
+| [CPU speed](cpu-frequency.md) | Does the processor keep its full speed? Is the board too hot? |
 
 ## Words used in this guide
 
