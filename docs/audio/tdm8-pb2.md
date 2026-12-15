@@ -54,9 +54,7 @@ git clone https://openbeagle.org/beagleboard/u-boot.git \
 ./build-tdm8-uac2-pb2.sh image
 
 # ---- 5. rootfs  (MUST follow 4: post-build.sh bakes in .kstage-tdm8-pb2) -----
-make -C ../buildroot O=$PWD/../buildroot-pb2 \
-     BR2_EXTERNAL=$PWD/br2-external bb_pocketbeagle2_avb_defconfig
-make -C ../buildroot O=$PWD/../buildroot-pb2 BR2_JLEVEL=32
+make rootfs
 
 # ---- 6. the microSD image  (needs sudo) -------------------------------------
 ./build-tdm8-uac2-pb2.sh sdimage
@@ -87,8 +85,9 @@ belongs below:
   script points at the MYIR GP chain, and `TISPL`/`UB` share a directory with
   the `*_unsigned` twins you must not flash on HS-FS. (5.6)
 
-`BR2_JLEVEL=32` is only needed on a very-high-core-count host: glibc's `manual/`
-build races at `-j128` and dies with an empty `libc.info`. Drop it otherwise.
+`make rootfs` builds as many packages at once as it has CPUs ([parallel build](../build/buildroot.md#the-numbers)).
+On a very-high-core-count host, cap it with `BR_JOBS=32`: glibc's `manual/`
+build races at `-j128` and dies with an empty `libc.info`.
 
 Verify after 5, before 6:
 

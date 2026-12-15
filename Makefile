@@ -26,13 +26,37 @@ BSP_VERSION := $(shell python3 tools/version.py version)
 RAUCB := $(IMAGES)/bosphorus-$(BSP_VERSION).raucb
 SD_WORK := $(IMAGES)/work-$(BSP_VERSION)
 
+# The root file system's build (docs/build/buildroot.md). CPUS is the CPUs this
+# build may use: nproc counts the ones its affinity allows (taskset;
+# tools/in-container.sh hands the caller's to the container).
+CPUS := $(shell nproc)
+# With per-package directories (the defconfig), Buildroot builds up to BR_JOBS
+# packages at once, and their make and ninja runs take their jobs from the same
+# BR_JOBS slots. BR2_JLEVEL is the -j of the few tools given their own (cmake
+# builds, host-cmake's bootstrap, fix-rpath): 1, so BR_JOBS x BR2_JLEVEL = CPUS.
+# BR_PER_PACKAGE=0 builds as before them: one package at a time, BR2_JLEVEL jobs
+# each. KL_DEVELOPER=1 adds ccache, for developer builds only: make release
+# refuses it.
+BR_PER_PACKAGE ?= 1
+KL_DEVELOPER ?= 0
+ifeq ($(BR_PER_PACKAGE),0)
+BR2_JLEVEL ?= $(CPUS)
+BR_MAKE_JOBS :=
+else
+BR_JOBS ?= $(CPUS)
+BR2_JLEVEL ?= 1
+BR_MAKE_JOBS := -j$(BR_JOBS)
+endif
+BR_CONFIG := $(BR_SRC)/utils/config --file $(BR_OUT)/.config
+
 .PHONY: help kernel kernel-myir loaders-pb2 loaders-sk loaders-myir \
 	build-pb2 build-sk build-myir rootfs bundle sd sd-sk receipt release check
 
 help:
 	@echo 'The release images, in this order (docs/build/reproducible-build.md):'
 	@echo '  make kernel            the kernel and device trees of the PocketBeagle 2 and the SK'
-	@echo '  make rootfs            the root file system and its host tools (BR2_JLEVEL=N)'
+	@echo '  make rootfs            the root file system and its host tools, BR_JOBS packages at once'
+	@echo '                         (BR_JOBS=N, BR2_JLEVEL=N, BR_PER_PACKAGE=0, KL_DEVELOPER=1: docs/build/buildroot.md)'
 	@echo '  make bundle            the signed bundle IMAGES/bosphorus-VERSION.raucb (RAUC_KEY=)'
 	@echo '  make sd LOADERS=DIR    the PocketBeagle 2 factory card, from the bundle'
 	@echo '  make sd-sk LOADERS=DIR the SK factory card, from the bundle'
@@ -51,7 +75,8 @@ help:
 	@echo '                  and a flexPTP fork clone, FLEXPTP_TREE=DIR'
 	@echo 'kernel and kernel-myir set BOARD=offline.invalid unless BOARD is given:'
 	@echo 'a BOARD that answers ssh gives its own kernel configuration.'
-	@echo 'Variables: BR_SRC BR_OUT BR_HOST IMAGES LOADERS SK_LOADERS PATCHED_KERNEL FLEXPTP_TREE;'
+	@echo 'Variables: BR_SRC BR_OUT BR_HOST BR_JOBS BR2_JLEVEL BR_PER_PACKAGE KL_DEVELOPER IMAGES'
+	@echo '  LOADERS SK_LOADERS PATCHED_KERNEL FLEXPTP_TREE;'
 	@echo 'the scripts read their own: docs/build/config-map.md.'
 
 define kernel_steps
@@ -79,10 +104,14 @@ build-pb2: loaders-pb2 kernel
 build-sk: loaders-sk kernel
 build-myir: loaders-myir kernel-myir
 
+# The defconfig names the bundle's and the cards' host tools too, so one make
+# builds them all into $(BR_HOST).
 rootfs:
 	$(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/br2-external bb_pocketbeagle2_avb_defconfig
-	$(MAKE) -C $(BR_SRC) O=$(BR_OUT) $(if $(BR2_JLEVEL),BR2_JLEVEL=$(BR2_JLEVEL))
-	$(MAKE) -C $(BR_SRC) O=$(BR_OUT) host-rauc host-squashfs host-genimage host-dosfstools host-mtools
+	$(if $(filter 0,$(BR_PER_PACKAGE)),$(BR_CONFIG) --disable PER_PACKAGE_DIRECTORIES)
+	$(if $(filter 1,$(KL_DEVELOPER)),$(BR_CONFIG) --enable CCACHE)
+	$(if $(filter 0,$(BR_PER_PACKAGE))$(filter 1,$(KL_DEVELOPER)),$(MAKE) -C $(BR_SRC) O=$(BR_OUT) olddefconfig)
+	$(strip $(MAKE) -C $(BR_SRC) O=$(BR_OUT) $(BR_MAKE_JOBS) BR2_JLEVEL=$(BR2_JLEVEL))
 
 bundle:
 	BR_HOST=$(BR_HOST) ROOTTAR=$(BR_OUT)/images/rootfs.tar.gz ./build-tdm8-uac2-pb2.sh bundle $(RAUCB)
@@ -109,9 +138,14 @@ receipt:
 		--br-src $(BR_SRC) --br-host $(BR_HOST) --loaders $(LOADERS)
 
 # One run, so the receipt records the host and tools that built the images.
+# Every package is built for it, in an output folder no earlier build has
+# touched, and without ccache: a reused tree kept a stale package once.
 release:
 	@test -n "$(LOADERS)" || { echo 'usage: make release LOADERS=DIR [SK_LOADERS=DIR]' >&2; exit 1; }
+	@test "$(KL_DEVELOPER)" != 1 || { echo 'make release: KL_DEVELOPER=1 is for developer builds' >&2; exit 1; }
+	@test -z "$$(ls -A $(BR_OUT) 2>/dev/null)" || { echo 'make release: $(BR_OUT) is not empty: give a new BR_OUT' >&2; exit 1; }
 	$(MAKE) kernel rootfs bundle sd LOADERS=$(LOADERS)
+	! grep -qx 'BR2_CCACHE=y' $(BR_OUT)/.config
 	$(if $(SK_LOADERS),$(MAKE) sd-sk LOADERS=$(SK_LOADERS))
 	$(MAKE) receipt LOADERS="$(strip $(LOADERS) $(SK_LOADERS))"
 

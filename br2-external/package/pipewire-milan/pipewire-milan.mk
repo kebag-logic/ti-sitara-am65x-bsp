@@ -26,4 +26,23 @@ PIPEWIRE_MILAN_CONF_OPTS = \
 	-Dtests=disabled \
 	-Dexamples=disabled
 
+# What meson finds besides the dependencies above, declared, as in
+# pipewire-upstream.mk: a package that does not declare a library sees it only
+# if it happened to build first, and never with per-package directories.
+ifeq ($(BR2_PACKAGE_HAS_UDEV),y)
+PIPEWIRE_MILAN_DEPENDENCIES += udev
+endif
+ifeq ($(BR2_PACKAGE_READLINE),y)
+PIPEWIRE_MILAN_DEPENDENCIES += readline
+endif
+ifeq ($(BR2_PACKAGE_OPENSSL),y)
+PIPEWIRE_MILAN_DEPENDENCIES += openssl
+endif
+ifeq ($(BR2_PACKAGE_LIBGLIB2),y)
+PIPEWIRE_MILAN_DEPENDENCIES += libglib2
+endif
+ifeq ($(BR2_PACKAGE_LIBUSB),y)
+PIPEWIRE_MILAN_DEPENDENCIES += libusb
+endif
+
 $(eval $(meson-package))

@@ -60,6 +60,66 @@ Output: `output/images/rootfs.ext4` (+ `rootfs.tar.gz`). Deploy per the BSP
 Build one board at a time: the two defconfigs share `output/` unless you pass
 `O=`.
 
+## Per-package directories and parallel build
+
+### How it works
+
+- The PocketBeagle 2 defconfig (also the SK's image) sets `BR2_PER_PACKAGE_DIRECTORIES=y`.
+- Each package builds in its own host and target folders, under `BR_OUT/per-package/PACKAGE/`. Buildroot fills them from the package's declared dependencies only.
+- So a package sees only what it declares. Without this, it also sees whatever happened to build before it, and a different build order could give a different image.
+- It also lets Buildroot build independent packages at once: `make -jN` at the top.
+- `BR_OUT/host` and `BR_OUT/target` are filled only at the end of the build (`target-finalize`). The post-build scripts run after that, on the finished target folder, as before.
+- The bundle's and the cards' host tools (`host-rauc`, `host-squashfs`, `host-genimage`, `host-dosfstools`, `host-mtools`) are in the defconfig.
+- A lone `make host-rauc` would build into its per-package folder only, not into `BR_OUT/host`.
+
+### The numbers
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `CPUS` | `nproc`: the CPUs the build may use (its affinity) | the budget everything below fits |
+| `BR_JOBS` | `CPUS` | packages built at once (top-level `make -j`). The package builds' `make` and `ninja` take their jobs from these same slots (make's jobserver) |
+| `BR2_JLEVEL` | 1 | the `-j` of the tools that take their own: cmake builds (flexptp-gptp, libubootenv, host-ninja), host-cmake's bootstrap, fix-rpath |
+| `BR_PER_PACKAGE` | 1 | 0 builds as before: one package at a time, `BR2_JLEVEL` (default `CPUS`) jobs each |
+| `KL_DEVELOPER` | 0 | 1 adds ccache (developer builds only) |
+
+`BR_JOBS` x `BR2_JLEVEL` = `CPUS`: at most `CPUS` jobs run at once.
+
+`tools/in-container.sh` runs the build on the caller's CPUs (`taskset` in the container), so `nproc` there counts only those.
+
+Example: `taskset -c 8-15 tools/in-container.sh make rootfs` builds on 8 CPUs.
+
+On a very large host, set `BR_JOBS` lower: glibc's manual build has raced at `-j128`.
+
+### Measured
+
+| Build | CPUs | Root file system step | make release |
+| --- | --- | --- | --- |
+| Before (`BR_PER_PACKAGE=0`) | TBD | TBD | TBD |
+| After (default) | TBD | TBD | TBD |
+
+Both are fresh trees of the same commit, on the same CPUs, in the container.
+
+### Developer builds: ccache
+
+- `KL_DEVELOPER=1 make rootfs` turns on Buildroot's ccache (`BR2_CCACHE`) after the defconfig.
+- The cache is `BR2_CCACHE_DIR`, by default `$HOME/.buildroot-ccache`. In the container `HOME` is `/tmp`, so set `BR2_CCACHE_DIR` to an absolute folder: `tools/in-container.sh` mounts it.
+- `make release` refuses `KL_DEVELOPER=1`, refuses an output folder that is not empty (give a new `BR_OUT`), and checks that the finished configuration has no ccache.
+- A reused output folder once shipped a stale package.
+- The first developer build in an output folder waits for host-ccache. It needs host-cmake, whose bootstrap runs with `BR2_JLEVEL`, one job.
+
+### A per-package dependency error
+
+1. Symptom: a package fails to configure or link for a header, library, pkg-config file or host program in the image. Or the image differs from a `BR_PER_PACKAGE=0` build.
+2. Find what it looked for: the package's `config.log`, `meson-logs/meson-log.txt` or `CMakeCache.txt` in `BR_OUT/build/PACKAGE-VERSION/`.
+3. Check its folders: `BR_OUT/per-package/PACKAGE/host/` and its sysroot hold only its dependencies. `make PACKAGE-show-recursive-depends` lists them.
+4. Find the package that installs the missing file: grep it in `BR_OUT/build/*/.files-list*.txt`.
+5. Add it to `PACKAGE_DEPENDENCIES` in the package's `.mk`, guarded by `ifeq ($(BR2_PACKAGE_X),y)` when optional, as `br2-external/package/pipewire-upstream/pipewire-upstream.mk` does.
+6. For a package of Buildroot's own, add it in `br2-external/external.mk`, with an order-only rule on its configure step, as for stress-ng.
+7. Rebuild the package alone: `make -C ../buildroot O=BR_OUT PACKAGE-dirclean` then `make rootfs`.
+8. To compare with the old behaviour, build with `BR_PER_PACKAGE=0` in another `BR_OUT` and compare the two `rootfs.tar.gz` file lists and hashes.
+
+An optional (`auto`) feature is the quiet case: nothing fails, the feature is just left out. Declare the library, or turn the feature off explicitly.
+
 ## PipeWire integration — two options
 
 1. **Bake it in** (this defconfig): `BR2_PACKAGE_PIPEWIRE_MILAN=y` builds the

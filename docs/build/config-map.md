@@ -112,7 +112,10 @@ The top-level [`Makefile`](../../Makefile) passes these to its targets. A script
 |---|---|---|
 | `BR_SRC`, `BR_OUT` | `../buildroot`, `../buildroot-pb2` | the Buildroot tree and its output directory, for `rootfs`, `bundle`, `sd` and `sd-sk` |
 | `BR_HOST` | `BR_OUT/host` | the Buildroot host tools; the scripts' own default is `../buildroot/output/host` |
-| `BR2_JLEVEL` | the defconfig's | Buildroot's parallel jobs, for `rootfs` |
+| `BR_JOBS` | the CPUs the build may use (`nproc`) | the packages `rootfs` builds at once; their make and ninja jobs share these slots ([parallel build](buildroot.md#per-package-directories-and-parallel-build)) |
+| `BR2_JLEVEL` | 1; the CPUs with `BR_PER_PACKAGE=0` | the jobs of each tool that takes its own, such as a cmake build, for `rootfs` |
+| `BR_PER_PACKAGE` | 1 | 0 builds `rootfs` one package at a time, without per-package directories |
+| `KL_DEVELOPER` | 0 | 1 adds ccache to `rootfs`, in `BR2_CCACHE_DIR`; `release` refuses it |
 | `IMAGES` | `images` | where the bundle and the cards go |
 | `LOADERS` | none | the folder of pinned loaders `sd` and `sd-sk` require |
 | `PATCHED_KERNEL` | `linux` | the patched kernel tree `check` tests |

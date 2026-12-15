@@ -198,8 +198,9 @@ rootfs() {
 	local tar="$BR_OUT/images/rootfs.tar.gz"
 	[ -f "$BR_SRC/Makefile" ] || { echo "no Buildroot at $BR_SRC: run ./fetch.sh" >&2; exit 1; }
 	[ -d "$STAGE/lib/modules" ] || { echo "no modules in $STAGE: run $0 build first" >&2; exit 1; }
-	make -C "$BR_SRC" O="$BR_OUT" BR2_EXTERNAL="$HERE/br2-external" bb_pocketbeagle2_avb_defconfig
-	make -C "$BR_SRC" O="$BR_OUT" BR2_JLEVEL="$JOBS"
+	# the Makefile's step: the defconfig, then every package and the host
+	# tools, as many at once as the CPUs given (docs/build/buildroot.md)
+	make -C "$HERE" rootfs BR_SRC="$BR_SRC" BR_OUT="$BR_OUT"
 	ab_tmp
 	mkdir -p "$AB_TMP/rootfs"
 	tar -C "$AB_TMP/rootfs" -xzf "$tar" ./etc ./usr/share/board ./usr/sbin/board-detect.sh ./usr/sbin/sk-jack-mixer.sh
@@ -472,7 +473,6 @@ card() {
 	ab_tmp
 	v=$(python3 "$HERE/tools/version.py" version)
 	rootfs
-	make -C "$BR_SRC" O="$BR_OUT" host-rauc host-squashfs host-genimage host-dosfstools host-mtools
 	bootloader
 	[ -n "${SK_LOADERS:-}" ] || { loaders "$AB_TMP/loaders"; SK_LOADERS="$AB_TMP/loaders"; }
 	bundle "$out/bosphorus-$v.raucb"

@@ -372,7 +372,7 @@ sdimage() {
 		echo >&2
 		echo "  kernel + DTBs + extlinux : $0 image" >&2
 		echo "  bootloaders              : ./build.sh PB2  (then $0 bootloader)" >&2
-		echo "  rootfs                   : make -C ../buildroot O=\$PWD/../buildroot-pb2 BR2_JLEVEL=32" >&2
+		echo "  rootfs                   : make rootfs" >&2
 		echo "  or point ROOTTAR= at another rootfs.tar.gz" >&2
 		exit 1
 	fi

@@ -13,6 +13,19 @@ endef
 EUDEV_POST_PATCH_HOOKS += KL_USB_CATALOGUE_NAMES
 endif
 
+# stress-ng uses libcrypt, libkmod, zlib and libcap's header when its build
+# finds them (the crypt, module and zlib stressors, capability checks), and
+# Buildroot's recipe declares none: with per-package directories it would find
+# none. Declared here, so the image keeps them. This file comes after
+# stress-ng.mk, whose configure step already holds its dependencies: the step
+# gets these too.
+ifeq ($(BR2_PACKAGE_STRESS_NG),y)
+KL_STRESS_NG_LIBS = $(if $(BR2_PACKAGE_LIBXCRYPT),libxcrypt) $(if $(BR2_PACKAGE_KMOD),kmod) \
+	$(if $(BR2_PACKAGE_ZLIB),zlib) $(if $(BR2_PACKAGE_LIBCAP),libcap)
+STRESS_NG_DEPENDENCIES += $(KL_STRESS_NG_LIBS)
+$(STRESS_NG_TARGET_CONFIGURE): | $(KL_STRESS_NG_LIBS)
+endif
+
 # Reproducible build (BR2_REPRODUCIBLE, bb_pocketbeagle2_avb_defconfig): the same
 # BSP commit gives the same root file system, byte for byte, in any directory.
 ifeq ($(BR2_REPRODUCIBLE),y)

@@ -12,9 +12,14 @@
 #                          the LOADERS folder, separated by spaces
 #        BR_SRC, BR_OUT    the Buildroot tree and output folder, by default
 #                          ../buildroot and ../buildroot-pb2 as in the Makefile
-#        RAUC_KEY (mounted read-only), BR2_DL_DIR, SOURCE_DATE_EPOCH, JOBS,
-#        BR2_JLEVEL, TZ: passed on when set
+#        RAUC_KEY (mounted read-only), BR2_DL_DIR and BR2_CCACHE_DIR (mounted),
+#        SOURCE_DATE_EPOCH, JOBS, BR_JOBS, BR2_JLEVEL, BR_PER_PACKAGE,
+#        KL_DEVELOPER, TZ: passed on when set
 # Every path is absolute.
+#
+# The command runs on this script's CPUs (taskset in the container): the
+# engine does not pass the caller's affinity on, so nproc, which sets the
+# build's jobs, would count every CPU of the host.
 #
 # The image is built first when missing; its tag carries the Containerfile's
 # hash, so an edited file gives a new image. Each folder is mounted at its own
@@ -32,11 +37,12 @@ export BR_OUT=${BR_OUT:-$(dirname "$ROOT")/buildroot-pb2}
 [ $# -gt 0 ] || { echo "usage: tools/in-container.sh COMMAND..." >&2; exit 2; }
 
 read -ra extra <<<"${CONTAINER_MOUNTS:-}"
-mounts=("$ROOT" "$BR_SRC" "$BR_OUT" ${BR2_DL_DIR:+"$BR2_DL_DIR"} "${extra[@]}")
+mounts=("$ROOT" "$BR_SRC" "$BR_OUT" ${BR2_DL_DIR:+"$BR2_DL_DIR"} ${BR2_CCACHE_DIR:+"$BR2_CCACHE_DIR"} "${extra[@]}")
 for path in "${mounts[@]}" ${RAUC_KEY:+"$RAUC_KEY"}; do
 	[[ $path == /* ]] || { echo "in-container.sh: not an absolute path: $path" >&2; exit 2; }
 done
-mkdir -p "$BR_OUT"
+mkdir -p "$BR_OUT" ${BR2_CCACHE_DIR:+"$BR2_CCACHE_DIR"}
+cpus=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' /proc/self/status)
 
 "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1 || "$ENGINE" build -t "$IMAGE" - <"$FILE"
 
@@ -51,7 +57,8 @@ done
 [ -z "${RAUC_KEY:-}" ] || args+=(-v "$RAUC_KEY:$RAUC_KEY:ro")
 [ ! -e /etc/localtime ] || args+=(-v /etc/localtime:/etc/localtime:ro)
 # --env NAME passes NAME only when it is set.
-for var in BR_SRC BR_OUT RAUC_KEY BR2_DL_DIR SOURCE_DATE_EPOCH JOBS BR2_JLEVEL TZ; do
+for var in BR_SRC BR_OUT RAUC_KEY BR2_DL_DIR BR2_CCACHE_DIR SOURCE_DATE_EPOCH JOBS BR_JOBS BR2_JLEVEL \
+	BR_PER_PACKAGE KL_DEVELOPER TZ; do
 	args+=(--env "$var")
 done
-exec "$ENGINE" run "${args[@]}" "$IMAGE" "$@"
+exec "$ENGINE" run "${args[@]}" "$IMAGE" taskset -c "$cpus" "$@"

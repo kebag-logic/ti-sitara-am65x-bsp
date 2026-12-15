@@ -20,6 +20,10 @@ def kernel_lines(script):
             f'./{script} dtb', f'./{script} build']
 
 
+# nproc reads the OMP_ ones too
+ROOTFS_ENV = ('BR_JOBS', 'BR2_JLEVEL', 'BR_PER_PACKAGE', 'KL_DEVELOPER', 'OMP_NUM_THREADS', 'OMP_THREAD_LIMIT')
+
+
 class DryRunTests(unittest.TestCase):
     """make -n of each target: the exact lines, so the file and the docs cannot drift."""
 
@@ -35,7 +39,9 @@ class DryRunTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def lines(self, *args):
-        out = make('-n', f'BR_SRC={self.br}', f'BR_OUT={self.out}', f'IMAGES={self.img}', *args)
+        # the rootfs step's settings come from the command line here, never from the caller's environment
+        env = {k: v for k, v in os.environ.items() if k not in ROOTFS_ENV}
+        out = make('-n', f'BR_SRC={self.br}', f'BR_OUT={self.out}', f'IMAGES={self.img}', *args, env=env)
         # the stand-in Buildroot's own "make[1]: ... is up to date" lines aside
         return [line.rstrip() for line in out.replace('\\\n\t', '').splitlines()
                 if not line.startswith('make[')]
@@ -56,11 +62,22 @@ class DryRunTests(unittest.TestCase):
 
     def test_rootfs(self):
         base = f'make -C {self.br} O={self.out}'
-        self.assertEqual(self.lines('rootfs', 'BR2_JLEVEL=8'), [
-            f'{base} BR2_EXTERNAL={ROOT}/br2-external bb_pocketbeagle2_avb_defconfig',
-            f'{base} BR2_JLEVEL=8',
-            f'{base} host-rauc host-squashfs host-genimage host-dosfstools host-mtools'])
-        self.assertEqual(self.lines('rootfs')[1], base)
+        defconfig = f'{base} BR2_EXTERNAL={ROOT}/br2-external bb_pocketbeagle2_avb_defconfig'
+        config = f'{self.br}/utils/config --file {self.out}/.config'
+        # per-package directories: CPUS packages at once, and BR_JOBS x BR2_JLEVEL = CPUS
+        self.assertEqual(self.lines('rootfs', 'CPUS=6'), [defconfig, f'{base} -j6 BR2_JLEVEL=1'])
+        self.assertEqual(self.lines('rootfs', 'CPUS=6', 'BR_JOBS=3', 'BR2_JLEVEL=2'),
+                         [defconfig, f'{base} -j3 BR2_JLEVEL=2'])
+        # as before them: one package at a time, CPUS jobs each
+        self.assertEqual(self.lines('rootfs', 'CPUS=6', 'BR_PER_PACKAGE=0'), [
+            defconfig, f'{config} --disable PER_PACKAGE_DIRECTORIES', f'{base} olddefconfig',
+            f'{base} BR2_JLEVEL=6'])
+        self.assertEqual(self.lines('rootfs', 'CPUS=6', 'KL_DEVELOPER=1'), [
+            defconfig, f'{config} --enable CCACHE', f'{base} olddefconfig', f'{base} -j6 BR2_JLEVEL=1'])
+
+    def test_rootfs_cpus_are_the_affinity(self):
+        cpus = len(os.sched_getaffinity(0))
+        self.assertEqual(self.lines('rootfs')[-1], f'make -C {self.br} O={self.out} -j{cpus} BR2_JLEVEL=1')
 
     def test_bundle(self):
         self.assertEqual(self.lines('bundle'), [
@@ -95,15 +112,28 @@ class DryRunTests(unittest.TestCase):
     def test_release_is_the_steps_then_the_receipt(self):
         steps = self.lines('kernel', 'rootfs', 'bundle', 'sd', 'LOADERS=/L')
         sk_card = self.lines('sd-sk', 'LOADERS=/M')
-        self.assertEqual(self.lines('release', 'LOADERS=/L', 'SK_LOADERS=/M')[1:], [
-            'make kernel rootfs bundle sd LOADERS=/L', *steps,
+        no_ccache = f"! grep -qx 'BR2_CCACHE=y' {self.out}/.config"
+        self.assertEqual(self.lines('release', 'LOADERS=/L', 'SK_LOADERS=/M')[3:], [
+            'make kernel rootfs bundle sd LOADERS=/L', *steps, no_ccache,
             'make sd-sk LOADERS=/M', *sk_card,
             'make receipt LOADERS="/L /M"', *self.lines('receipt', 'LOADERS=/L /M')])
-        self.assertEqual(self.lines('release', 'LOADERS=/L')[1:], [
-            'make kernel rootfs bundle sd LOADERS=/L', *steps,
+        self.assertEqual(self.lines('release', 'LOADERS=/L')[3:], [
+            'make kernel rootfs bundle sd LOADERS=/L', *steps, no_ccache,
             'make receipt LOADERS="/L"', *self.lines('receipt', 'LOADERS=/L')])
         run = subprocess.run(['make', '-s', 'release'], cwd=ROOT, capture_output=True, text=True)
         self.assertIn('usage: make release LOADERS=DIR', run.stderr)
+
+    def test_release_needs_a_new_output_folder_and_no_ccache(self):
+        def release(*args):
+            return subprocess.run(['make', '-s', 'release', 'LOADERS=/L', f'BR_SRC={self.br}', *args],
+                                  cwd=ROOT, capture_output=True, text=True)
+        (self.out / 'build').mkdir(parents=True)
+        run = release(f'BR_OUT={self.out}')
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn(f'make release: {self.out} is not empty', run.stderr)
+        run = release(f'BR_OUT={self.out}/new', 'KL_DEVELOPER=1')
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('make release: KL_DEVELOPER=1 is for developer builds', run.stderr)
 
     def test_check(self):
         self.assertEqual(self.lines('check', 'PATCHED_KERNEL=/K', 'FLEXPTP_TREE=/F'),

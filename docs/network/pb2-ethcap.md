@@ -49,9 +49,7 @@ PB2`, `bootloader`) come first, once.
 PB2_DEFAULT_LABEL=ethcap ./build-tdm8-uac2-pb2.sh image
 
 # rootfs (after the kernel: post-build bakes in .kstage-tdm8-pb2)
-make -C ../buildroot O=$PWD/../buildroot-pb2 \
-     BR2_EXTERNAL=$PWD/br2-external bb_pocketbeagle2_avb_defconfig
-make -C ../buildroot O=$PWD/../buildroot-pb2 BR2_JLEVEL=32
+make rootfs
 
 # the card: named after the staged default label -> pocketbeagle2-ethcap.img
 ./build-tdm8-uac2-pb2.sh sdimage
@@ -323,7 +321,7 @@ Build and flash, once:
 ```sh
 ./build.sh PB2                                   # bootloaders with the A/B environment
 PB2_DEFAULT_LABEL=ethcap ./build-tdm8-uac2-pb2.sh image
-make -C ../buildroot O=$PWD/../buildroot-pb2 BR2_JLEVEL=32
+make rootfs
 ./build-tdm8-uac2-pb2.sh abcard                  # -> res/spare-sd-pb2/pocketbeagle2-ethcap-ab.img, no root needed
 sudo dd if=res/spare-sd-pb2/pocketbeagle2-ethcap-ab.img of=/dev/sdX bs=4M conv=fsync status=progress
 ```
