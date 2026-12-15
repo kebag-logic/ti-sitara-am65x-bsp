@@ -11,7 +11,7 @@ The main changes, each detailed in the list below:
 - After a 1 s Ethernet link loss, Talker streams return in about 11 to 12 s instead of about 30 s: MAAP probes its held range again.
 - The Ethernet driver drops what the talker queued while the port was down; after a clean grandmaster handover, PDUs carry tu for 0.25 s.
 - flexptpd stays locked through a CPU load step: its servo follows the clock's frequency as board power moves it.
-- A new grandmaster a few ms off is followed at the clock's full rate, no overshoot past 1 us: flexptpd's servo no longer winds up past the clock's limit.
+- A new grandmaster a few ms off is followed at the clock's full rate, no overshoot past 1 us on the host: flexptpd's servo no longer winds up.
 - The USB loopback is a Talker source a controller can map. Updating to 4.0.3 resets the controller settings once: the entity model changes.
 - The SK-AM62B-P1 runs the same image; its 3.5 mm jack plays at 0 dB, and its AVB stack starts when its PHY attaches late.
 - Maintainability, no change to what the boards run: one make target per build step, each board's facts in one file, the documentation in one place.
@@ -111,6 +111,12 @@ In detail:
   On the host, 1, 5 and 8.8 ms lock in 16, 26 and 34 s, with an overshoot of 4 ns at most; 50 ms is stepped as before.
 
   The step threshold stays at 20 ms: no new steps.
+
+  A grandmaster change while tracking carried the servo's state over: a step of 0.5 to 2.5 ms overshot by up to 174 us on the host.
+
+  When the time steps more than 1 us at a grandmaster change, the servo now starts afresh from the clock's frequency. A clean handover under 1 us is unchanged.
+
+  On the host, every step from 1 us to 19.9 ms then overshoots 4 ns at most. Lock times after a change are informational.
 
   flexptpd's binary changes.
 - The release build in a pinned container, no change to what the boards run. A container build and a host build of one commit give the same images.

@@ -33,6 +33,7 @@ The control at 50 ms was over the threshold. The clock was stepped and locked in
 | The core, `ptp_tune_clock` in `slave.c` | kept adding every correction to the tuning, past the limit |
 | The Kalman filter | predicted the next Sync with the tuning it asked for, not the one the clock took, so it believed in a skew the clock never had and asked for more |
 | The result | when the time error crossed zero, the tuning had to unwind from millions of ppb before the clock left the limit, so the time overshot by about as much as it started off |
+| A grandmaster change while SLAVE, `set_grandmaster` in `gptp_bmca.c` | the servo kept its state against the previous grandmaster; its first skew spanned the step between the two times, and the time overshot by about a third of the step |
 
 ## Fix
 
@@ -43,8 +44,9 @@ All changes are in [flexPTP patch 0035](../../br2-external/package/flexptp-gptp/
 | The tuning stays within the limit the driver reports | `slave.c` `ptp_tune_clock`, `PTP_HW_MAX_TUNING_PPB` |
 | The driver reports its limit: the PHC's `max_adj`; none for the software-timestamp virtual clock | `nsd_linux.c` `linux_max_tuning_ppb` |
 | The servo learns the tuning the clock took, when the limit cut it short (back-calculation of the filter's control input) | `kalman_filter.c` `kalman_filter_applied`, `PTP_SERVO_APPLIED` |
+| At a grandmaster change with a time step past 1 us, the servo and the Sync cycles start afresh, keeping the tuning | `slave.c` `ptp_slave_master_changed`, `PTP_GM_CHANGE_RESTART_NS`; the call in `gptp_bmca.c` `set_grandmaster` |
 
-Within the limit nothing changes: same tuning Sync for Sync.
+Within the limit, and at a grandmaster change under 1 us, nothing changes: same tuning Sync for Sync.
 
 ## The coarse threshold
 
@@ -61,6 +63,66 @@ The command `ptp coarse NS` in flexptpd's configuration file sets it per board i
 The lock takes the slew at the limit: 2.2 s per ms of offset at 460 ppm. About 15 s is added for the lock filter.
 
 At 19.9 ms, the worst case under the threshold, the lock takes 53 to 58 s.
+
+## A grandmaster change while tracking
+
+A grandmaster change while the port stays SLAVE goes through `set_grandmaster` in `gptp_bmca.c`.
+
+The change reset the lock. The servo kept its state: the time error, the skew and their covariances against the previous grandmaster, and the previous Sync's time error.
+
+The first skew measured against the new grandmaster spans the step between the two grandmasters' times. A 1 ms step over a 125 ms Sync reads as 8000 ppm.
+
+With that state carried over, the time overshot by about a third of the step. The windup fix alone does not change this.
+
+Host figures before this fix, with the windup fix in place:
+
+| step | overshoot | zero crossings | first lock |
+|---|---|---|---|
+| 0.5 ms | 166 to 174 us | 2 | 15.9 s |
+| 1 ms | 127 to 168 us | 2 | 16.9 to 17.0 s |
+| 2.5 ms | 1.1 to 1.2 us | 1 | 19.4 to 19.8 s |
+| 5 ms and more | 4 ns | 0 | as a first acquisition |
+| 1 us | 320 to 324 ns | | |
+| 5 us | 1.8 us | | |
+| 10 us | 3.6 us | | |
+
+The fix is a restart. It triggers when the time error moved more than 1 us from the previous grandmaster's last one.
+
+The first Sync from the new grandmaster that reaches the servo starts the servo and the Sync cycles afresh.
+
+The tuning stays: the clock's frequency. This is what the coarse correction already does over 20 ms.
+
+Code: `slave.c` `ptp_slave_master_changed`, `PTP_GM_CHANGE_RESTART_NS`. The call is in `gptp_bmca.c` `set_grandmaster`.
+
+Under 1 us the handover is clean. The servo carries on as before. Started afresh, it would read its first skew from one Sync's timestamp noise.
+
+That would be 82 ns of time error for a handover with no step, against 4 ns.
+
+After the fix, every step from 1 us to 19.9 ms overshoots 4 ns at most. No zero crossing.
+
+Host figures after the change:
+
+| step | overshoot | first lock |
+|---|---|---|
+| 0.5 ms | 4 ns at most | 13.6 to 13.8 s |
+| 1 ms | 4 ns at most | 15.6 to 15.8 s |
+| 2.5 ms | 4 ns at most | 19.4 to 19.9 s |
+| 5 ms | 4 ns at most | 24.5 to 25.5 s |
+| 8.8 ms | 4 ns at most | 31.9 to 33.9 s |
+| 19.9 ms | 4 ns at most | 53.4 to 58.0 s |
+| 0 to 500 ns | 4 to 150 ns | 7.4 to 7.9 s |
+
+Handovers of 0 to 500 ns are identical to before.
+
+The cost, stated: a step of 1 to 10 us is corrected with the acquisition gain. The largest Sync-to-Sync tuning step grows.
+
+At 10 us the tuning step is 16 k ppb instead of 4.5 k ppb.
+
+There is no overshoot and the lock comes earlier: 9.0 s instead of 9.6 s.
+
+Lock times after a grandmaster change are informational, not a requirement. No standard defines the lock, as [finding 5](05-lock-across-gm-change.md) says.
+
+The bound the test holds is no overshoot past 1 us.
 
 ## Regression test
 
@@ -87,6 +149,8 @@ Host results: a simulated PHC (limit 488281 ppb, 28.6 ppm fast when free-running
 | 27.7 and 50 ms | stepped: 28679 ppb, 8.6 s | unchanged: 28679 ppb, 8.6 s |
 | clean handover 500 ns | 8.0 s | identical tuning at every Sync |
 | -10.7 M ppb held, 500 ns and 8.8 ms | not run before | 488281 ppb from the first tuning, 11.1 s and 32.1 to 33.5 s, at most one zero crossing |
+| grandmaster change while SLAVE, 0.5 to 19.9 ms, after 60 s locked | 0.5 to 2.5 ms: overshoot 1.1 to 174 us, 1 or 2 zero crossings | 4 ns, no crossing, lock 13.6 to 58.0 s |
+| handover while SLAVE, 1 to 10 us | overshoot 320 ns to 3.6 us | 4 ns |
 
 The test replays the board's -5 ms case closely.
 
