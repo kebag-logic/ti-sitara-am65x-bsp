@@ -20,7 +20,9 @@ So the computer's USB interface is a rate-limited layer 2 view of the board's Et
 
 The [Linux host kit](linux-hosts.md) makes a Linux computer ignore them. It keeps an IPv6 link-local address on the USB interface.
 
-Only the board's usb0 address answers over USB. The board's eth0 addresses also appear there, in the copies, but never answer over USB.
+Over USB, only the board's usb0 IPv6 link-local address answers. The eth0 link-local addresses appear there in the copies, but never answer over USB.
+
+With IPv4 on the USB link (the host kit disables it) and a host route to eth0's IPv4 address via usb0, the board answers it. This is local delivery.
 
 eth0 and usb0 are promiscuous while the relay runs. The relay must hear frames for other stations: the computer's MAC on eth0, Ethernet stations' MACs on usb0.
 

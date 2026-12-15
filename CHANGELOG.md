@@ -10,11 +10,21 @@ VERSION reads 4.0.4-rc5 for board tests: not a release, no tag. Hosts see USB de
 
   `host/linux/` holds a udev rule, a NetworkManager profile, a systemd-networkd file, `install.sh` and the read-only `check.sh` ([Linux hosts](docs/linux-hosts.md)).
 
-  The rule matches vendor 1d6b, product 0104 and manufacturer Kebag-Logic on one USB device. Every other adapter is untouched; `validation/host-linux/test_host_kit.py` checks this.
+  The rule matches vendor 1d6b, product 0104 and manufacturer Kebag-Logic on one USB device. It marks the board's interface `BOSPHORUS_USB=1`.
+
+  The profiles bind to the board, not to a name. networkd matches that mark. `install.sh` writes one NetworkManager profile per board found, bound to its MAC and the USB network drivers.
+
+  `validation/host-linux/test_host_kit.py` checks that a link named like the board, a USB Ethernet adapter, or a link with the board's MAC but another driver gets neither profile.
+
+  `install.sh` refuses `--root ""` and conflicting `--board` names. It replaces a board's name by its serial or name field only.
 
 - A USB replug no longer touches eth0. The relay's watcher attaches only the relay's usb0 half again; eth0's filters and promiscuous mode stay as they are.
 
   Before, it stopped and started the whole relay: eth0's filters were removed and added again, and eth0's promiscuous mode went off and on.
+
+  The watcher first checks the start requirements again: IP forwarding off, the PCP policy, the filter files. While one fails, usb0 stays detached and the watcher retries.
+
+  It also checks that eth0's half is whole: mirrors, classifiers, the redirect, the bridge port, promiscuous mode and the nft table. If not, it restarts the relay.
 
   `test_netns.py` watches `tc monitor` and `ip monitor link` while usb0 drops and returns. No event may name eth0. What crosses the relay is unchanged.
 

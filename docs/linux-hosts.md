@@ -10,43 +10,63 @@ The kit is in `host/linux/`. It changes nothing on the board.
 
 | File | Installed as | Does |
 |---|---|---|
-| `70-bosphorus-usb.rules` | `/etc/udev/rules.d/` | names our gadget's interface "bosphorus"; tells NetworkManager its automatic profile is link-local only |
-| `bosphorus-usb.nmconnection` | `/etc/NetworkManager/system-connections/` (mode 0600) | IPv4 off, IPv6 link-local only, no DHCP, no router advertisements, never a default route |
-| `70-bosphorus-usb.network` | `/etc/systemd/network/` | the same for systemd-networkd |
-| `install.sh` | - | installs the above for the managers that run; `--board`, `--uninstall`, `--root DIR` for a package |
-| `check.sh` | - | read-only: lists each board, its interface, its address and the computer's state |
+| `70-bosphorus-usb.rules` | `/etc/udev/rules.d/` | names our gadget's interface "bosphorus"; sets `BOSPHORUS_USB=1`; tells NetworkManager its automatic profile is link-local only |
+| `bosphorus-usb.nmconnection.in` | `/etc/NetworkManager/system-connections/` as `bosphorus-usb-<MAC>.nmconnection` (mode 0600) | one profile per enrolled board, tied to its MAC and the USB network drivers: IPv4 off, IPv6 link-local only, no DHCP, no router advertisements, never a default route |
+| `70-bosphorus-usb.network` | `/etc/systemd/network/` | the same for systemd-networkd, for every device with `BOSPHORUS_USB=1`; installed only when NetworkManager is not running |
+| `install.sh` | - | installs the above for the manager that runs; `--board`, `--enroll`, `--uninstall`, `--root DIR` for a package |
+| `check.sh` | - | read-only: lists each board, its interface, its address and the computer's state; `--list` for scripts |
 
-Only a USB device with vendor `1d6b`, product `0104` and manufacturer `Kebag-Logic` matches.
+Only a USB device with vendor `1d6b`, product `0104` and manufacturer `Kebag-Logic` matches. The rule sets `BOSPHORUS_USB=1` on it.
 
-Other boards use `1d6b:0104` too; without our manufacturer string, they never match. Every other network adapter is untouched.
+Profiles are tied to the verified board (by its MAC or `BOSPHORUS_USB`), never by name, so an interface merely named `bosphorus` is not configured. Other adapters keep their existing handling.
 
 ## Install
 
-Run from a checkout of this repository:
+Run from a checkout of this repository, with the board plugged in: `install.sh` enrols every board plugged in at install time.
 
 ```sh
 sudo host/linux/install.sh
 ```
 
+A board plugged in later: run `sudo host/linux/install.sh --enroll`.
+
+Until then, NetworkManager's automatic profile serves it, link-local only: IPv6 and also IPv4 (`169.254.x.x`). The enrolled profile gives IPv6 only.
+
 Then unplug and replug the board's USB cable, or reboot the board. The interface comes back as `bosphorus`.
 
 Then run `host/linux/check.sh`; add `--ping` to send one echo request.
 
-Several boards: the generic name fits one board; a second board keeps its kernel name. Name each board by its USB serial number, which `check.sh` prints:
+Several boards: the generic name fits one board; a second board keeps its kernel name. Each `--board` line takes that board's own serial, which `check.sh` prints:
 
 ```sh
 sudo host/linux/install.sh --board bosphorus-a USB_SERIAL
+sudo host/linux/install.sh --board bosphorus-b USB_SERIAL
 ```
 
 Names are `bosphorus-` plus 1 to 5 lowercase letters or digits. Replug the board after naming it. `USB_SERIAL` is a placeholder; see [README placeholders](README.md#placeholders).
 
 Remove: `sudo host/linux/install.sh --uninstall`
 
+## Which profile is active
+
+NetworkManager picks one profile per device. Check which one:
+
+```sh
+nmcli -f name,device,autoconnect-priority connection show
+nmcli -g general.connection device show bosphorus
+```
+
+Competing older hand-made profiles for the same board, bound to its MAC or name, should be deleted or given lower priority.
+
+On systemd-networkd, `networkctl status bosphorus` shows the `.network` file in use; an earlier-sorting file for the same device wins.
+
 ## The board's address
 
 - The board's USB MAC ends in `:00`, the computer's in `:01`. Both derive from the SoC identifier and survive updates.
-- The board's link-local address is a modified EUI-64 of its MAC: `fe80::xxxx:xxff:fexx:xx00`; the computer's is `fe80::xxxx:xxff:fexx:xx01`. `check.sh` prints the board's.
-- Only this address answers over USB. The board's `eth0` address also appears on the USB link (the relay copies `eth0` traffic) but never answers there.
+- The board's link-local address is a modified EUI-64 of its MAC: `fe80::xxxx:xxff:fexx:xx00`; the computer's is `fe80::xxxx:xxff:fexx:xx01`.
+- `check.sh` prints the board's address, inferred from the default MAC pair; an owner can set the MACs apart.
+- Confirm with `ip -6 neigh show dev bosphorus` after a ping, or on the board `ip -6 addr show dev usb0`.
+- Only the board's `usb0` IPv6 link-local address answers over USB; its `eth0` link-local address appears on the USB link (the relay copies `eth0` traffic) but never answers there.
 
 A link-local address needs the interface:
 
@@ -74,7 +94,7 @@ When ping fails, check these causes in this order. The commands use the name `bo
 
 Without the kit, NetworkManager asks DHCP, gets no answer, and removes every address, including the IPv6 link-local.
 
-It retries four times in about three minutes, then waits five minutes. Ping works, then fails, repeatedly.
+Observed on a test computer (NetworkManager 1.58): it retried four times in about three minutes, then waited five minutes. Ping worked, then failed, repeatedly.
 
 Errors "Network is unreachable" or "Cannot assign requested address" point here; silent timeouts do not.
 
@@ -87,6 +107,8 @@ journalctl -u NetworkManager -b | grep -E 'bosphorus|ip-config-unavailable'
 ```
 
 No `fe80::` address on the interface means this cause. Fix: the kit.
+
+The fixes are host-side; a 10-minute idle ping and reconnect measurements on boards are still pending.
 
 ### 2. A new interface after each board reboot
 
@@ -161,4 +183,4 @@ Expect one "attached to it again" line per USB reconnect.
 
 ## Other computers
 
-Windows: see [Windows hosts](windows-hosts.md).
+Windows 10 and 11: see the Windows notes, coming.
