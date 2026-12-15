@@ -15,6 +15,8 @@ The same check on Linux and on Windows, for a soak of the board's USB audio path
         --backend alsa          (Linux: aplay and arecord on the card's hw device, no PortAudio needed)
         --device NAME           a part of the device's name (sounddevice), or the ALSA card's id (alsa)
         --channels 32 --rate 48000
+        --capture-channels N    the recording's channels when the gadget records more than it plays (its default:
+                                34 capture, the 32 played plus 2 loop channels); the first --channels are checked
 
 The ramp: frame n carries, on channel c, the 32-bit value (n mod W) * C + c, W = 2^32 / C (ramplib.py's, shift 0).
 A path that is bit-exact returns every frame unchanged, in order, once. The check skips the leading silence (the
@@ -140,7 +142,8 @@ def run_alsa(a, chk, report):
     """aplay and arecord on the card's hw device: what the Linux host's own tools give, with no mixer in between."""
     dev = f"hw:CARD={a.device},DEV=0" if a.device else "hw:0,0"
     fmt = ["-f", "S32_LE", "-c", str(a.channels), "-r", str(a.rate), "-t", "raw", "-D", dev]
-    rec = subprocess.Popen(["arecord", "-q", *fmt], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    rfmt = ["-f", "S32_LE", "-c", str(a.capture_channels), "-r", str(a.rate), "-t", "raw", "-D", dev]
+    rec = subprocess.Popen(["arecord", "-q", *rfmt], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     xruns = {"host_underruns": 0, "host_overruns": 0}
 
     def count(stream, key):
@@ -167,7 +170,7 @@ def run_alsa(a, chk, report):
             pass
 
     threading.Thread(target=feeder, daemon=True).start()
-    width = 4 * a.channels
+    width = 4 * a.capture_channels
     step = width * int(a.rate * CHUNK_S)
     end = time.time() + 1.0 + a.seconds + a.tail
     rest = b""
@@ -178,7 +181,8 @@ def run_alsa(a, chk, report):
         b = rest + b
         n = len(b) // width
         rest = b[n * width:]
-        chk.feed(np.frombuffer(b[: n * width], dtype="<u4").reshape(n, a.channels), time.time())
+        x = np.frombuffer(b[: n * width], dtype="<u4").reshape(n, a.capture_channels)
+        chk.feed(x[:, : a.channels], time.time())
         report()
     # the counts while the recording was read: arecord may overrun between the last read and its end
     seen = dict(xruns)
@@ -213,10 +217,11 @@ def run_sounddevice(a, chk, report):
                  and (sys.platform != "win32" or "WASAPI" in sd.query_hostapis(d["hostapi"])["name"])]
         if not names:
             raise SystemExit(f"no audio device matches {a.device!r}: see usb-ramp.py list")
-        ins = [i for i, _ in names if sd.query_devices(i)["max_input_channels"] >= a.channels]
+        ins = [i for i, _ in names if sd.query_devices(i)["max_input_channels"] >= a.capture_channels]
         outs = [i for i, _ in names if sd.query_devices(i)["max_output_channels"] >= a.channels]
         if not ins or not outs:
-            raise SystemExit(f"{a.device!r}: no device with {a.channels} channels each way: {names}")
+            raise SystemExit(f"{a.device!r}: no device with {a.capture_channels} channels in and {a.channels} out:"
+                             f" {names}")
         device = (ins[0], outs[0])
     wrap = (1 << 32) // a.channels       # the ramp is made in the callback, a block at a time
     chan = np.arange(a.channels, dtype=np.uint64)
@@ -237,9 +242,9 @@ def run_sounddevice(a, chk, report):
                            + chan).astype(np.uint32).view(np.int32)
         outdata[k:] = 0
         played[0] = n + k
-        q.put((indata.copy().view(np.uint32), time.time()))
+        q.put((indata[:, : a.channels].copy().view(np.uint32), time.time()))
 
-    with sd.Stream(samplerate=a.rate, channels=a.channels, dtype="int32", device=device, latency="high",
+    with sd.Stream(samplerate=a.rate, channels=(a.capture_channels, a.channels), dtype="int32", device=device, latency="high",
                    extra_settings=extra, callback=callback):
         end = time.time() + a.seconds + a.tail
         while time.time() < end:
@@ -262,7 +267,9 @@ def main():
     r = sub.add_parser("run")
     r.add_argument("--seconds", type=float, default=60.0)
     r.add_argument("--tail", type=float, default=2.0, help="seconds recorded after the ramp ends (the latency)")
-    r.add_argument("--channels", type=int, default=32)
+    r.add_argument("--channels", type=int, default=32, help="the ramp's channels, played and checked")
+    r.add_argument("--capture-channels", type=int,
+                   help="channels recorded (default --channels); the first --channels of them are checked")
     r.add_argument("--rate", type=int, default=48000)
     r.add_argument("--device")
     r.add_argument("--backend", choices=("sounddevice", "alsa"),
@@ -276,6 +283,11 @@ def main():
         print(sd.query_hostapis())
         print(sd.query_devices())
         return 0
+    if a.cmd == "run" and a.capture_channels is None:
+        a.capture_channels = a.channels
+    if a.capture_channels < a.channels:
+        print("usb-ramp: --capture-channels below --channels", file=sys.stderr)
+        return 2
     chk = Checker(a.channels, a.rate)
     if a.dump:
         dump, feed = {"f": open(a.dump, "wb"), "left": 2 * a.rate}, chk.feed
@@ -308,7 +320,7 @@ def main():
         return 2
     s = chk.summary()
     s.update(xruns)
-    s.update({"backend": a.backend, "device": a.device, "seconds_asked": a.seconds, "started": t0,
+    s.update({"capture_channels": a.capture_channels, "backend": a.backend, "device": a.device, "seconds_asked": a.seconds, "started": t0,
               "latency_s": round(s["ramp_start_frame"] / a.rate, 3) if s["ramp_start_frame"] is not None else None})
     s["pass"] = s["bit_exact"] and not xruns["host_underruns"] and not xruns["host_overruns"] \
         and s["checked_seconds"] >= a.seconds - 1.0

@@ -48,6 +48,8 @@ python3 validation/pb2-tsn/test-built-dtb.py "$CI_OUTPUT_DIR/built-dtb"
 python3 validation/pb2-tsn/test-cpu-dtb.py "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/cpu-dtb"
 python3 validation/pb2-tsn/test-cpu-lock.py "$CI_OUTPUT_DIR/cpu-lock"
 python3 tools/test_cpu_lock_config.py
+# numpy-only: prints SKIP where the CI image has no numpy
+python3 validation/pb2-tsn/test-usb-ramp.py "$CI_OUTPUT_DIR/usb-ramp"
 sh validation/pb2-tsn/selftest.sh
 python3 validation/pb2-tsn/test-cpsw-q8.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-q8-lifecycle.py "$PATCHED_KERNEL"
