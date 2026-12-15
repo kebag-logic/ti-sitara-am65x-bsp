@@ -10,6 +10,8 @@ VERSION reads 4.0.4-rc10 for board tests: not a release, no tag. Hosts see USB d
 
   stress-ng gets its four from `external.mk`: libxcrypt, kmod, zlib and libcap. Without them it would lose its crypt, module and zlib stressors.
 
+  The image keeps util-linux's libblkid, libfdisk, libmount and libsmartcols, not util-linux-libs' copies, which the merge of per-package folders would pick.
+
   `BR_JOBS` packages build at once, `CPUS` by default; their make and ninja jobs share those slots. `BR2_JLEVEL` is 1, for the few tools with their own.
 
   `BR_PER_PACKAGE=0` builds the old way. `tools/in-container.sh` now runs the build on the caller's CPUs, not on every CPU of the host.

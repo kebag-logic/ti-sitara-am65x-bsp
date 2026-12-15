@@ -71,6 +71,8 @@ Build one board at a time: the two defconfigs share `output/` unless you pass
 - `BR_OUT/host` and `BR_OUT/target` are filled only at the end of the build (`target-finalize`). The post-build scripts run after that, on the finished target folder, as before.
 - The bundle's and the cards' host tools (`host-rauc`, `host-squashfs`, `host-genimage`, `host-dosfstools`, `host-mtools`) are in the defconfig.
 - A lone `make host-rauc` would build into its per-package folder only, not into `BR_OUT/host`.
+- Where two packages install one file, the old build kept the later install. The merge keeps the package later in name order.
+- That differs once: util-linux and util-linux-libs both install libblkid, libfdisk, libmount, libsmartcols and libuuid. `external.mk` keeps util-linux's copies, as before.
 
 ### The numbers
 
