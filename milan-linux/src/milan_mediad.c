@@ -46,6 +46,7 @@
 #include "audio_src.h"
 #include "cbs_qdisc.h"
 #include "jack_in.h"
+#include "jack_retry.h"
 #include "datapath.h"
 #include "gptp_time.h"
 #include "crf_rx.h"
@@ -274,7 +275,8 @@ static void usage(FILE *to)
 		"              input's run play into its 2 playback channels; with -r talker, its capture\n"
 		"              channel 0 is the cluster past the last output's run. The streams do not\n"
 		"              wait for the codec: each direction is attached once its PCM opens, tried\n"
-		"              each second. sim:PPM[+US][@MS][:WAV] simulates a codec PPM off gPTP\n"
+		"              each second for 30 s, then up to 10 s apart, never given up.\n"
+		"              sim:PPM[+US][@MS][:WAV] simulates a codec PPM off gPTP\n"
 		"              (tests), its path US microseconds of fixed latency past its buffer,\n"
 		"              appearing MS ms after the start, recording into WAV, capturing the\n"
 		"              counting ramp shifted left by 4\n"
@@ -618,62 +620,54 @@ static struct audio_src *mic_raw_open(const char *spec)
 // The jack's codec (-j). Its driver probes from udev once the AVB stack has
 // started, seconds after this daemon: the streams do not wait for it. The
 // jack's playout and its microphone's tap start without it, silent, and each
-// direction is handed its PCM (playout_attach, jack_in_attach) once the codec
-// has it: tried before the threads start, then each second from the
-// housekeeping loop. Once one direction opens the card is there; a direction
-// that still does not open at the next try has no PCM (a device tree without
-// the codec's capture): the jack runs without it, as the rest runs without the
-// jack.
+// direction is handed its PCM (playout_attach, jack_in_attach) once it opens:
+// tried before the threads start, then by the housekeeping loop, each
+// direction on its own (jack_retry.h), until it is attached. A direction that
+// opens says nothing of the other: one may be held by another process for a
+// while, or not be in the device tree; neither is given up, and each failure
+// is logged once.
 struct jack_codec {
-	bool want_snk, want_mic;        // directions still to open
-	bool seen;                      // a direction opened at an earlier try
+	struct jack_retry snk, mic;     // the playback and the capture
 };
 
-static void jack_gave_up(struct jack_codec *jc)
-{
-	if (jc->want_snk) {
-		say(LOG_ERR, "-j %s: the jack's playback PCM does not open; running without the jack's output", opt.jack);
-	}
-	if (jc->want_mic) {
-		say(LOG_ERR, "-j %s: the jack's capture PCM does not open; running without the jack's microphone", opt.jack);
-	}
-	jc->want_snk = jc->want_mic = false;
-}
-
-// One try from the housekeeping loop: the playout `jack` (NULL for none) and
-// the tap `mic` (NULL for none) get what opens; *snk keeps the sink, for its
-// close after the playout stops
+// One housekeeping tick: the playout `jack` (NULL for none) and the tap `mic`
+// (NULL for none) get the directions whose try is due and that open; *snk
+// keeps the sink, for its close after the playout stops
 static void jack_try(struct jack_codec *jc, struct playout *jack, struct audio_sink **snk, struct jack_in *mic)
 {
-	bool seen = jc->seen;
 	double after = (double)(milan_mono_ns() - started_ns) / 1e9;
-	if (jc->want_snk) {
+	if (jack_retry_due(&jc->snk)) {
 		struct audio_sink *s = jack_open(opt.jack);
-		if (s != NULL) {
-			jc->want_snk = false;
-			jc->seen = true;
-			if (jack != NULL && playout_attach(jack, s) == 0) {
-				*snk = s;
-				say(LOG_INFO, "jack on %s: the codec's playback attached, %.1f s after the start", opt.jack, after);
-			} else {
+		if (s != NULL && jack != NULL && playout_attach(jack, s) == 0) {
+			*snk = s;
+			jack_retry_done(&jc->snk);
+			say(LOG_INFO, "jack on %s: the codec's playback attached, %.1f s after the start", opt.jack, after);
+		} else {
+			bool refused = s != NULL;
+			if (s != NULL) {
 				s->close(s);
 			}
-		}
-	}
-	if (jc->want_mic) {
-		struct audio_src *raw = mic_raw_open(opt.jack);
-		if (raw != NULL) {
-			jc->want_mic = false;
-			jc->seen = true;
-			if (mic != NULL && jack_in_attach(mic, raw) == 0) {
-				say(LOG_INFO, "jack in on %s: the codec's capture attached, %.1f s after the start", opt.jack, after);
-			} else if (mic == NULL) {
-				raw->close(raw);
+			if (jack_retry_failed(&jc->snk, refused)) {
+				say(refused ? LOG_ERR : LOG_WARNING, "-j %s: the jack's playback %s, %.1f s after the start; "
+				    "the jack stays silent until it opens, tried again every %u s at most", opt.jack,
+				    refused ? "opened but the playout refused it" : "PCM still does not open", after,
+				    JACK_RETRY_CAP_TICKS / 10u);
 			}
 		}
 	}
-	if (seen) {
-		jack_gave_up(jc);
+	if (jack_retry_due(&jc->mic)) {
+		struct audio_src *raw = mic_raw_open(opt.jack);
+		bool refused = raw != NULL;
+		if (raw != NULL && jack_in_attach(mic, raw) == 0) {
+			jack_retry_done(&jc->mic);
+			say(LOG_INFO, "jack in on %s: the codec's capture attached, %.1f s after the start", opt.jack, after);
+		} else if (jack_retry_failed(&jc->mic, refused)) {
+			// jack_in_attach closed raw
+			say(refused ? LOG_ERR : LOG_WARNING, "-j %s: the jack's capture %s, %.1f s after the start; Jack In "
+			    "stays silent until it opens, tried again every %u s at most", opt.jack,
+			    refused ? "opened but does not fit the tap's queue (or no memory)" : "PCM still does not open",
+			    after, JACK_RETRY_CAP_TICKS / 10u);
+		}
 	}
 }
 
@@ -878,25 +872,29 @@ int main(int argc, char **argv)
 	// (jack_codec), and the jack's playout and microphone start without it
 	struct audio_sink *jack_snk = NULL;
 	struct jack_in *mic = NULL;
-	struct jack_codec jc = {.want_snk = opt.jack != NULL && opt.listener, .want_mic = opt.jack != NULL && opt.talker};
+	struct jack_codec jc;
+	jack_retry_init(&jc.snk, false);
+	jack_retry_init(&jc.mic, false);
 	if (opt.jack != NULL) {
 		unsigned target = (unsigned)(opt.jack_queue_ns * 48 / 1000000);
-		if (jc.want_snk && (jack_snk = jack_open(opt.jack)) != NULL) {
-			jc.want_snk = false;
-		}
-		struct audio_src *raw = jc.want_mic ? mic_raw_open(opt.jack) : NULL;
+		jack_snk = opt.listener ? jack_open(opt.jack) : NULL;
+		jack_retry_init(&jc.snk, opt.listener && jack_snk == NULL);
+		struct audio_src *raw = opt.talker ? mic_raw_open(opt.jack) : NULL;
 		if (raw != NULL) {
-			jc.want_mic = false;
 			mic = jack_in_open(raw, target, 2u * target);
 			if (mic == NULL) {
 				say(LOG_ERR, "-j %s: the jack's capture does not fit a queue of %u frames; running without the "
 				    "jack's microphone", opt.jack, target);
 			}
-		} else if (jc.want_mic) {
+		} else if (opt.talker) {
 			mic = jack_in_detached(target, 2u * target);
+			if (mic == NULL) {
+				say(LOG_ERR, "-j %s: the jack's microphone cannot queue %u frames; running without it", opt.jack,
+				    target);
+			}
+			jack_retry_init(&jc.mic, mic != NULL);
 		}
-		jc.seen = jack_snk != NULL || raw != NULL;
-		if (!jc.seen) {
+		if (jack_snk == NULL && raw == NULL) {
 			say(LOG_INFO, "-j %s: no codec yet; the streams start without it, and the jack is attached once it "
 			    "opens", opt.jack);
 		}
@@ -1053,7 +1051,7 @@ int main(int argc, char **argv)
 		.crf_others = opt.crf ? &crf_others : NULL,
 	};
 	memcpy(lcfg.channels, lch, sizeof lch);
-	if (opt.listener && (jack_snk != NULL || jc.want_snk)) {
+	if (opt.listener && (jack_snk != NULL || jc.snk.want)) {
 		rc = playout_start(&jack, &jcfg);
 		if (rc != 0) {
 			say(LOG_ERR, "the jack's playout: %s; running without the jack", strerror(rc));
@@ -1061,7 +1059,7 @@ int main(int argc, char **argv)
 				jack_snk->close(jack_snk);
 			}
 			jack_snk = NULL;
-			jc.want_snk = false;
+			jack_retry_done(&jc.snk);
 		} else {
 			lcfg.jack = &jack;
 			lcfg.jack_port = (unsigned)opt.jack_port;
@@ -1265,8 +1263,8 @@ int main(int argc, char **argv)
 		if (tick % 100u == 99u) {
 			loop_report();
 		}
-		// the codec, once a second until each direction has opened or given up
-		if ((jc.want_snk || jc.want_mic) && tick % 10u == 0u) {
+		// the codec, each direction tried again until it is attached (jack_retry.h)
+		if (jc.snk.want || jc.mic.want) {
 			jack_try(&jc, lcfg.jack, &jack_snk, mic);
 		}
 		if (lcfg.jack != NULL && playout_has_sink(&jack)) {

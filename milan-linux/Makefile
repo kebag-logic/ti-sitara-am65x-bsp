@@ -298,6 +298,7 @@ check-sk-jack: $(PREVIOUS)/build/sk/milan-ctrld
 	JPPM=150 tests/run-netns-jack-in.sh $(O)/sk
 	JPPM=-150 tests/run-netns-jack-in.sh $(O)/sk
 	JPPM=150 JAPPEAR=5000 tests/run-netns-jack-in.sh $(O)/sk
+	tests/run-netns-jack-retry.sh $(O)/sk
 	tests/run-netns-loopback-map.sh $(O)/sk sk
 	tests/run-netns-loopback-map.sh $(O)/sk sk-mic
 	tests/run-netns-model-change.sh $(O)/sk/milan-ctrld config/sk-am62b/entity.conf \
@@ -319,6 +320,16 @@ $(O)/test_alsa_port: tests/test_alsa_port.c src/alsa_port.c src/alsa_port.h
 # the microphone tap (jack_in.h) on a fake codec, slot by slot: priming, drift, xruns
 .PHONY: check-jack-in
 check: check-jack-in
+# milan-mediad's retry of each direction of the jack's codec (jack_retry.h).
+$(O)/test_jack_retry: tests/test_jack_retry.c src/jack_retry.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_jack_retry.c
+
+check-jack-retry: $(O)/test_jack_retry
+	$(O)/test_jack_retry
+
+check: check-jack-retry
+
 check-jack-in: $(O)/test_jack_in
 	$(O)/test_jack_in
 $(O)/test_jack_in: tests/test_jack_in.c src/jack_in.c src/jack_in.h src/asrc.c src/asrc.h src/servo.c src/shmblk.c
