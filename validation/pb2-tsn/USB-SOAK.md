@@ -16,14 +16,18 @@ The looping peer binds its inputs to the device’s outputs and returns each inp
 
 Any loop that returns the 32 channels unchanged and in order will do.
 
+The gadget's default capture has 34 channels: the 32 returned, then 2 loop channels.
+
+Record all 34 with `--capture-channels 34`; the checker holds the first 32 to the ramp.
+
 Before a run, check on the board (`milan-dp`) that each input's format and audio map carries all its channels.
 
 Reducing an AAF input’s channel count trims its map. Restoring the format does not restore mappings. Until repaired, that input returns only its initial channels.
 
 ## The checker
 
-`usb-ramp.py run` plays frame n with the value `(n mod W) * 24 + c` on channel c (W = 2^32 / 24), records, and holds
-every recorded frame to the next counter on every channel:
+`usb-ramp.py run` plays frame n with the value `(n mod W) * C + c` on channel c, records, and holds every recorded
+frame to the next counter on every channel. C is `--channels`, 32 by default, and W = 2^32 / C.
 
 | Defect | Meaning |
 |---|---|
@@ -37,6 +41,12 @@ The host's own xruns are counted apart: they are the host's, not the board's.
 
 Exit 0 means the ramp came back bit-exact for the whole run with no host xrun.
 
+The exit code knows nothing of injection windows: a defect anywhere in the run makes it 1.
+
+So a run with injections is graded from the defect times in the summary, not from the exit code.
+
+A run without injections must exit 0.
+
 The summary (`--out soak.json`) has the counts, the loop's latency, and up to 10000 defects as
 `[time, recorded frame, kind, detail]`.
 
@@ -47,7 +57,7 @@ no conversion.
 
 ```sh
 cat /proc/asound/cards                      # the board's card id, e.g. "bridge"
-python3 usb-ramp.py run --backend alsa --device <card id> --seconds 3600 --out soak.json --progress soak.log
+python3 usb-ramp.py run --backend alsa --device <card id> --capture-channels 34 --seconds 3600 --out soak.json --progress soak.log
 ```
 
 ## Windows 10 (1703 or later) and Windows 11
@@ -65,8 +75,8 @@ The check needs WASAPI in exclusive mode: shared mode mixes in floating point an
    - untick "Enable audio enhancements" where it is offered;
    - Levels: 100, not muted.
 4. Find the board's name: `py usb-ramp.py list`. A part of the name is enough for `--device`; the checker takes the
-   WASAPI device with 32 channels each way.
-5. Run: `py usb-ramp.py run --backend sounddevice --device "<part of the name>" --channels 32 --seconds 3600 --out soak.json --progress soak.log`
+   WASAPI device with 34 capture and 32 playback channels.
+5. Run: `py usb-ramp.py run --backend sounddevice --device "<part of the name>" --channels 32 --capture-channels 34 --seconds 3600 --out soak.json --progress soak.log`
 6. Close every other application that uses the board's audio first: exclusive mode refuses a device in use.
 
 The board's counters from Windows: `ssh root@<the board's address> milan-dp`, with the OpenSSH client built into Windows, over the NCM control interface after the [Windows NCM acceptance checks](../usb-ncm/WINDOWS.md).
@@ -95,11 +105,17 @@ Outside those windows, a pass is:
 
 - the CPU at 1.4 GHz the whole run, never throttled ([CPU frequency](../../docs/integrator/cpu-frequency.md)).
 
-  On the board, for the whole soak: `cpu-lock.sh watch --interval 10 --count 720 > cpu-soak.txt` (2 h; size `--count` to the run).
+  On the board, start the watch before the ramp: `cpu-lock.sh watch --interval 10 --count 375 > cpu-soak.txt`.
+
+  That is 62.5 min, so it ends after a one-hour ramp; size `--count` to the run.
 
   It logs each CPU's frequency, each thermal zone's temperature and each cooling device's state every 10 s.
 
-  It ends with the maximum temperature and the board check: `RESULT: PASS` is required. Any throttle, at any time, is a FAIL, injection windows included.
+  Its `SUMMARY` line gives the start and end times: they must cover the ramp's start and end.
+
+  It ends with the maximum temperature and the board check: `RESULT: PASS` is required.
+
+  Any throttle, at any time, is a FAIL, injection windows included. A watch cut short or with an incomplete sample is a FAIL too.
 
   Report the maximum temperature and its margin to the 95 C passive trip.
 

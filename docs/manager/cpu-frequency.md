@@ -10,7 +10,13 @@ So the board never changes speed.
 
 ## What PASS looks like
 
-A passing board check ends with the line `RESULT: PASS`.
+There are two checks, with two different last lines.
+
+On the board, `cpu-lock.sh check` ends with `RESULT: PASS`.
+
+From the bench, the full check ends with `board-cpu-check: PASS`.
+
+The bench check also covers the boot's verdicts and the booted device tree.
 
 PASS means every core runs at 1.4 GHz.
 

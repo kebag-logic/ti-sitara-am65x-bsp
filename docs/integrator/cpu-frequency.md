@@ -10,7 +10,11 @@ From 4.0.4, both boards run their four Cortex-A53 cores at one fixed 1.4 GHz.
 
 The speed holds from the first boot step to power-off.
 
-The owner set this rule on 2026-12-15.
+This is a requirement, with two exceptions only.
+
+The thermal protection may lower the clock as a last resort, and any such throttle is a FAIL.
+
+The stock fallback boot entry runs slower, for recovery only.
 
 The owner rules live in [invariants](invariants.md).
 
@@ -78,11 +82,25 @@ The PocketBeagle 2 gets the same point from the dtsi above.
 
 It needs speed grade T silicon and VDD_CORE fixed at 0.85 V.
 
-Both boards have both.
+The PocketBeagle 2 tree fixes VDD_CORE at 0.85 V.
+
+The SK-AM62B-P1 tree does not describe VDD_CORE: its PMIC sets the voltage.
+
+So for the SK the build checks only a VDD_CORE the tree describes.
+
+The SK's 0.85 V rests on its PMIC defaults, as in every release before.
+
+On other silicon grades the 1.4 GHz point is not offered.
+
+Grade S tops at 1 GHz, grade K at 800 MHz, and the boot pin then reports FAIL.
 
 `check-cpu-dtb.sh` refuses a built tree without the operating point.
 
 It also refuses VDD_CORE not fixed at 0.85 V.
+
+It also refuses a tree without the lower operating points.
+
+It also refuses a thermal zone without its 95 C passive trip mapped to all four cores.
 
 ### Boot
 
@@ -93,6 +111,10 @@ It sets `scaling_min_freq = scaling_max_freq = 1400000 kHz` on every CPU.
 Then it checks the setting.
 
 It writes `cpu-lock: PASS` or `cpu-lock: FAIL <reason>` to the kernel log.
+
+It writes its verdict to `/run/cpu-lock/verdict` and keeps the boot's counters in `/run/cpu-lock/boot`.
+
+A verdict it cannot write is a FAIL in the kernel log.
 
 A FAIL does not stop the boot.
 
@@ -107,6 +129,20 @@ It covers the Ethernet switch (CPSW and its time stamping).
 It covers McASP, the USB controllers and the DMA engines.
 
 None of them powers down between uses.
+
+Once the modules are loaded, `cpu-lock.sh rpm` sets this again and reads it back.
+
+It lists each enabled data-path node in the booted device tree.
+
+Each must be a bound device, held on and active.
+
+The DMA engines' driver has no runtime power management, so they read `unsupported`.
+
+Its verdict goes to `/run/cpu-lock/rpm-verdict`.
+
+A driver rebind can reset `power/control` to `auto`.
+
+`cpu-lock.sh check` is the guard for that: it fails on any device left at `auto`.
 
 ## Thermal protection
 
@@ -175,27 +211,35 @@ ssh bridge 'sh -s' < validation/pb2-tsn/board-cpu-check.sh
 
 It also checks the boot's verdict, the kernel log and that the booted tree has `opp-1400000000`.
 
-During a soak, watch the board for two hours:
+During a soak, start the watch before the load and end it after:
 
 ```text
-cpu-lock.sh watch --interval 10 --count 720
+cpu-lock.sh watch --interval 10 --count 735
 ```
 
-That samples every 10 s for 2 h.
+That samples every 10 s for 2 h and 2 min.
 
-It ends with the maximum temperature and the check.
+The count is required.
+
+It ends with the start and end times, the maximum temperature and the check.
+
+A run cut short, a sample with a missing value or any throttle is a FAIL.
 
 For the soak routine, see [USB-SOAK.md](../../validation/pb2-tsn/USB-SOAK.md).
 
 The check verifies all of this:
 
+- both boot verdicts are PASS: the pin and the data path's runtime power management
+- the four CPUs are online and share one policy
 - the governor is `performance`, and no other governor is offered
 - current, minimum and maximum frequency 1400000 kHz on every CPU
+- the cpufreq statistics are complete: 1.4 GHz and the lower points
 - no cpufreq transition, no time below 1.4 GHz since the boot pin
 - no idle state beyond WFI
-- each cooling device at state 0, and never moved since boot
-- each thermal zone enabled with a passive trip
-- the data path's runtime power management is on
+- the CPU cooling device is present, at state 0, and never moved since boot
+- both thermal zones are enabled with step_wise, a 95 C passive and a 105 C critical trip
+- the CPU cooling device is bound to each zone's passive trip
+- each enabled data-path device is bound, held on and active
 
 ## Stock fallback boot entry
 
@@ -213,13 +257,17 @@ The entry is for recovery only.
 
 ## Cost
 
-The cores never slow down when idle.
+Release 4.0.3 already ran the performance governor, so the cores already never slowed down.
 
-So the board draws more power and runs warmer than with frequency scaling.
+The SK-AM62B-P1 is unchanged.
 
-VDD_CORE is unchanged on both boards, fixed at 0.85 V.
+On the PocketBeagle 2 only the clock rises, from 1.25 to 1.4 GHz.
 
-Only the clock rises: 1.25 to 1.4 GHz on the PocketBeagle 2.
+VDD_CORE stays at 0.85 V, so the cores' dynamic power rises about 12 %.
+
+The PocketBeagle 2 has no heatsink.
+
+So compare its temperature with a 4.0.3 baseline at the same ambient.
 
 ## References
 

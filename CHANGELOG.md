@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-VERSION reads 4.0.4-rc6 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
+VERSION reads 4.0.4-rc7 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
 
 - Both boards run their CPU at a fixed 1.4 GHz, all the time: no power steering ([CPU frequency](docs/integrator/cpu-frequency.md)).
 
@@ -12,9 +12,19 @@ VERSION reads 4.0.4-rc6 for board tests: not a release, no tag. Hosts see USB de
 
   The kernel builds the performance governor only, and no cpuidle: an idle core waits in WFI. The first boot step pins every CPU at 1.4 GHz, and logs `cpu-lock: PASS` or `FAIL`.
 
-  The data path's runtime PM is held on: CPSW, McASP, USB and DMA. The thermal sensor is built in: its 95 C passive trip stays, as the last resort.
+  The data path's runtime PM is held on: CPSW, McASP, USB and DMA.
 
-  `cpu-lock.sh check` and `validation/pb2-tsn/board-cpu-check.sh` fail on any frequency change or throttle since boot. A soak samples temperature and throttle with `cpu-lock.sh watch`.
+  After the modules load, each enabled node in the booted tree must be a bound device, held on.
+
+  The thermal sensor is built in. Both zones' 95 C passive trip, bound to the CPU cooler, stays as the last resort.
+
+  The build refuses a tree without that trip or without the lower operating points.
+
+  `cpu-lock.sh check` and `validation/pb2-tsn/board-cpu-check.sh` fail on any frequency change or throttle since boot. A soak samples temperature and throttle with `cpu-lock.sh watch --count N`.
+
+  A watch cut short or with a missing sample fails. A boot verdict that cannot be written fails in the kernel log.
+
+- `usb-ramp.py --capture-channels 34` records the gadget's default 34 capture channels and checks the 32 played.
 
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
