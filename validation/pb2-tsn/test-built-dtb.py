@@ -23,6 +23,12 @@ node = '/bus@f0000/ethernet@8000000/mdio@f00/ethernet-phy@0'
 name = 'k3-am62-pocketbeagle2-ethcap.dtb'
 good = root / 'res/tdm8-pb2' / name
 failures = []
+# The SK-AM62B-P1's trees, which ab_inputs and the slot gate (slot_dtbs) also check at 1.4 GHz: a stand-in, the
+# good tree under the SK's root compatible (this test has no kernel; test-cpu-dtb.py checks the real SK trees)
+sk_standin = work / 'sk-standin.dtb'
+shutil.copyfile(good, sk_standin)
+subprocess.run(['fdtput', '-t', 's', str(sk_standin), '/', 'compatible', 'ti,am625-sk', 'ti,am625'], check=True)
+slot_dtbs_fn = '\n'.join(['slot_dtbs() {', source.split('\nslot_dtbs() {\n', 1)[1].split('\n}\n', 1)[0], '}'])
 cpsw = '/bus@f0000/ethernet@8000000'
 # strict TX DMA priority at probe: dropping a property or widening the channels fails
 strict = ['ti,tx-dma-strict-priority', 'ti,host-port-fixed-priority', 'ti,tx-dma-channels', 'tx-dma-channels=8',
@@ -59,7 +65,7 @@ for missing in variants:
     # the SK-AM62B-P1's trees, which ab_inputs also requires: stand-ins here
     (case / 'sk').mkdir()
     for sk in sk_dtbs:
-        (case / 'sk' / f'{sk}.dtb').write_bytes(b'fixture')
+        shutil.copyfile(sk_standin, case / 'sk' / f'{sk}.dtb')
     q = shlex.quote
     script = definitions + f'''
 SK_OUTDIR={q(str(case / 'sk'))}
@@ -89,7 +95,11 @@ ab_inputs {q(str(case / 'rootfs.tar.gz'))}
         shim = f'''
 HERE={q(str(root))}
 DTB_ETHCAP_NAME=k3-am62-pocketbeagle2-ethcap
-ab_slot_tree() {{ cp {q(str(good))} "$1/boot/$DTB_ETHCAP_NAME.dtb"; }}
+KERNEL_DTBS=$DTB_ETHCAP_NAME
+SK_DTBS={q(' '.join(sk_dtbs))}
+DTB_STOCK=k3-am62-pocketbeagle2
+{slot_dtbs_fn}
+ab_slot_tree() {{ cp {q(str(good))} "$1/boot/$DTB_ETHCAP_NAME.dtb"; for d in $SK_DTBS; do cp {q(str(sk_standin))} "$1/boot/$d.dtb"; done; }}
 chown() {{ :; }}
 tar() {{ touch {q(str(packaged))}; }}
 mke2fs() {{ touch {q(str(packaged))}; }}

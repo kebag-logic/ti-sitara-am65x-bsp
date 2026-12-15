@@ -234,6 +234,24 @@ cpu_dtbs() {
 	done
 }
 
+# slot_dtbs SLOT: every device tree an assembled slot ships, once ROOT_OVERLAY
+# is on it: the PocketBeagle 2's and the SK's must all be there, and every
+# *.dtb under boot/ passes check-cpu-dtb.sh but the PB2 stock tree. Run before
+# the slot is signed or written: a stale or overlaid tree cannot slip through.
+slot_dtbs() {
+	local slot=$1 d f n=0
+	for d in $KERNEL_DTBS $SK_DTBS; do
+		[ -s "$slot/boot/$d.dtb" ] || { echo "slot DTB gate: missing boot/$d.dtb" >&2; return 1; }
+	done
+	for f in $(find "$slot/boot" -name '*.dtb' | sort); do
+		d=${f##*/}
+		[ "${d%.dtb}" = "$DTB_STOCK" ] && continue
+		sh "$HERE/res/tdm8-pb2/check-cpu-dtb.sh" "$f" || return 1
+		n=$((n + 1))
+	done
+	echo "slot DTB gate: $n trees at 1.4 GHz ($DTB_STOCK exempt)" >&2
+}
+
 # Build both TDM8 trees, the Ethernet Cap tree, and the stock tree used by the
 # fallback entry.
 dtb() {
@@ -650,6 +668,8 @@ ab_inputs() {
 	for d in $SK_DTBS; do
 		[ -s "$SK_OUTDIR/$d.dtb" ] || { echo "missing: $SK_OUTDIR/$d.dtb" >&2; miss=1; }
 	done
+	# the SK boots the same slot: its trees are gated here too, not only by "dtb"
+	[ "$miss" -ne 0 ] || cpu_dtbs "$SK_OUTDIR" $SK_DTBS || return 1
 
 	[ -d "$STAGE/lib/modules/$rel" ] || { echo "missing: $STAGE/lib/modules/$rel" >&2; miss=1; }
 
@@ -710,8 +730,8 @@ abcard() {
 
 	# p2, p3: the same slot twice; p4: an empty data file system
 	mkdir "$w/slot"
-	export -f ab_slot_tree
-	export HERE KSRC OUTDIR STAGE CROSS KERNEL_DTBS DTB_ETHCAP_NAME SK_OUTDIR SK_DTBS
+	export -f ab_slot_tree slot_dtbs
+	export HERE KSRC OUTDIR STAGE CROSS KERNEL_DTBS DTB_ETHCAP_NAME SK_OUTDIR SK_DTBS DTB_STOCK
 	# ROOT_OVERLAY, as for a bundle: a board's own identity over both slots
 	fakeroot -- bash -c '
 		set -e
@@ -723,6 +743,7 @@ abcard() {
 			done
 		fi
 		sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$1/slot/boot/$DTB_ETHCAP_NAME.dtb"
+		slot_dtbs "$1/slot"
 		mke2fs -q -t ext4 -L rootfs.A -d "$1/slot" "$1/rootfs.A.ext4" "${4}M"
 		mke2fs -q -t ext4 -L rootfs.B -d "$1/slot" "$1/rootfs.B.ext4" "${4}M"
 	' _ "$w" "$rel" "$roottar" "$AB_SLOT_MB" "${ROOT_OVERLAY:-}"
@@ -838,8 +859,8 @@ bundle() {
 	# identity (hostname, gadget serial and addresses, SSH host keys), which
 	# stays out of this tree.
 	mkdir "$w/slot" "$w/content"
-	export -f ab_slot_tree
-	export HERE KSRC OUTDIR STAGE CROSS KERNEL_DTBS DTB_ETHCAP_NAME SK_OUTDIR SK_DTBS
+	export -f ab_slot_tree slot_dtbs
+	export HERE KSRC OUTDIR STAGE CROSS KERNEL_DTBS DTB_ETHCAP_NAME SK_OUTDIR SK_DTBS DTB_STOCK
 	fakeroot -- bash -c '
 		set -e -o pipefail
 		ab_slot_tree "$1/slot" "$2" "$3"
@@ -851,6 +872,7 @@ bundle() {
 			done
 		fi
 		sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$1/slot/boot/$DTB_ETHCAP_NAME.dtb"
+		slot_dtbs "$1/slot"
 		python3 "$HERE/tools/version.py" stamp --target "$1/slot"
 		# reproducible archive: name order, one date (SOURCE_DATE_EPOCH), and
 		# no name or date in the gzip header
