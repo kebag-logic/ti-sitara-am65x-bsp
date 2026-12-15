@@ -1,11 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-// The PAAD-AE's ENTITY_AVAILABLEs after the local carrier returns, against
-// a far side that passes frames only some time later, as an inline tap or a
-// media converter does: the first advertisement the far side sees must follow
-// its return within 500 ms for any return up to 6 s after the local carrier, on
-// a link return and on a startup with the link up. Afterwards the cadence is
-// the periodic one (Milan v1.2 Table 5.50: 5 s plus a 0 to 4 s draw), and
-// available_index counts every frame (IEEE 1722.1-2021 6.2.2.15).
+// The PAAD-AE's ENTITY_AVAILABLEs after a link-up, on the three ways the
+// daemon brings its interface up: a link return (adp_link_change), a start
+// that opened the port (adp_enable_after_link_up, milan-ctrld -A) and a start
+// on a link already up (adp_set_enable).
+//
+// - The first ENTITY_AVAILABLE follows the link-up after the LINK_UP draw,
+//   0 to 4 s (Milan v1.2 5.6.3.5.3, Table 5.50), or the startup draw, 0 to
+//   2 s (Milan v1.2 5.6.3.5.2), and never at a faster rate afterwards: every
+//   gap is the periodic one, 5 s plus a 0 to 4 s draw (Milan v1.2 5.6.3.5.5,
+//   5.6.3.5.9, Table 5.50), and available_index counts every frame (IEEE
+//   1722.1-2021 6.2.2.15). No burst of repeats at the link-up.
+// - A single ENTITY_DISCOVER at any time after the link-up is answered within
+//   the 0 to 4 s draw (Milan v1.2 5.6.3.5.4), and the 6 s after it hold one
+//   or two ENTITY_AVAILABLEs, never more.
+// - A far side that passes frames only some time after the local carrier
+//   (an inline tap, a media converter) still sees the entity within one
+//   periodic gap of its return: within 20 s of the link-up for a far side up
+//   to 6 s late.
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -13,8 +24,12 @@
 #include "adp.h"
 #include "wire.h"
 
+#define PERIOD_MIN_MS ADP_ADVERTISE_MS                          // 5 s
+#define PERIOD_MAX_MS (ADP_ADVERTISE_MS + ADP_DELAY_MAX_MS)    // 9 s
+#define DISCOVER_WINDOW_MS 6000u
+#define DISCOVER_SWEEP_MS 20000u
 #define FAR_LATE_MAX_MS 6000u
-#define FIRST_SEEN_MAX_MS 500u
+#define VISIBLE_MAX_MS 20000u
 
 static uint64_t now_ms, deadline_ms;
 static bool armed, carrier;
@@ -86,6 +101,23 @@ static void run_until(struct adp *a, uint64_t until)
 	now_ms = until;
 }
 
+static void reset_log(void)
+{
+	sends = 0;
+	memset(sent_at, 0, sizeof sent_at);
+	memset(sent_index, 0, sizeof sent_index);
+}
+
+static void discover(struct adp *a)
+{
+	uint8_t f[ADP_FRAME_BYTES] = { 0 };
+	wire_put_be(f + 12, ADP_ETHERTYPE, 2);
+	f[ADP_HEADER_BYTES] = ADP_SUBTYPE;
+	f[ADP_HEADER_BYTES + 1u] = ADP_MSG_ENTITY_DISCOVER;
+	wire_put_be(f + ADP_HEADER_BYTES + 2u, ADP_CONTROL_DATA_LENGTH, 2);
+	adp_rx(a, f, sizeof f);
+}
+
 // The first ENTITY_AVAILABLE sent at or after `from`, relative to it.
 static uint64_t first_seen_after(uint64_t from)
 {
@@ -97,147 +129,161 @@ static uint64_t first_seen_after(uint64_t from)
 	return UINT64_MAX;
 }
 
-static void reset_log(void)
+// Frames `from` to `to` - 1: every gap is the periodic one, and the index
+// rises by one per frame.
+static void check_cadence_range(unsigned from, unsigned to, const char *what, uint32_t s)
 {
-	sends = 0;
-	memset(sent_at, 0, sizeof sent_at);
-}
-
-// The worst delay from the far side's return to the first ENTITY_AVAILABLE
-// it sees, over every return 0 to FAR_LATE_MAX_MS after `up_ms` (100 ms
-// steps), for the frames logged from `up_ms` on.
-static uint64_t worst_first_seen(uint64_t up_ms)
-{
-	uint64_t worst = 0;
-	for (uint64_t late = 0; late <= FAR_LATE_MAX_MS; late += 100u) {
-		uint64_t seen = first_seen_after(up_ms + late);
-		if (seen > worst) {
-			worst = seen;
+	for (unsigned k = from + 1u; k < to; ++k) {
+		uint64_t gap = sent_at[k] - sent_at[k - 1];
+		if (gap < PERIOD_MIN_MS || gap > PERIOD_MAX_MS || sent_index[k] != sent_index[k - 1] + 1u) {
+			fprintf(stderr, "FAIL %s, seed %#x: frame %u %llu ms after frame %u (index %u then %u), "
+				"the period is %u to %u ms\n", what, s, k, (unsigned long long)gap, k - 1,
+				sent_index[k - 1], sent_index[k], PERIOD_MIN_MS, PERIOD_MAX_MS);
+			assert(0);
 		}
 	}
-	return worst;
 }
 
-// After the link-up frames, the periodic cadence: every gap from the 14th
-// frame on is 5 to 9 s, and the index rises by one per frame.
-static void check_cadence(void)
+static void check_cadence(const char *what, uint32_t s)
 {
-	for (unsigned k = 1; k < sends; ++k) {
-		assert(sent_index[k] == sent_index[k - 1] + 1u);
-	}
-	for (unsigned k = 13; k < sends; ++k) {
-		uint64_t gap = sent_at[k] - sent_at[k - 1];
-		assert(gap >= 5000u && gap <= 9000u);
-	}
+	check_cadence_range(0, sends, what, s);
 }
 
-static void link_return(uint32_t s)
+enum bring_up { LINK_RETURN, OPENED_PORT, STARTUP };
+
+static const char *const bring_up_name[] = { "link return", "start that opened the port", "startup" };
+
+// A machine whose interface comes up at `up_ms` by `how`, its log reset there.
+static void bring_up(struct adp *a, enum bring_up how, uint32_t s, uint64_t up_ms)
 {
-	struct adp a;
 	now_ms = 0;
 	armed = false;
 	seed_value = s;
-	carrier = true;
 	reset_log();
-	adp_init(&a, &entity, &ports, 0, 0);
-	adp_set_enable(&a, true);
-	run_until(&a, 30000);
+	adp_init(a, &entity, &ports, 0, 0);
+	switch (how) {
+	case LINK_RETURN:
+		carrier = true;
+		adp_set_enable(a, true);
+		run_until(a, up_ms - 3000u);
+		carrier = false;
+		adp_link_change(a, false);                      // down for 3 s
+		assert(a->state == ADP_STATE_DOWN && !armed);
+		run_until(a, up_ms);
+		reset_log();
+		carrier = true;
+		adp_link_change(a, true);
+		break;
+	case OPENED_PORT:
+		carrier = true;
+		run_until(a, up_ms);
+		adp_enable_after_link_up(a);
+		break;
+	case STARTUP:
+		carrier = true;
+		run_until(a, up_ms);
+		adp_set_enable(a, true);
+		break;
+	}
+}
+
+static uint32_t first_draw_max(enum bring_up how)
+{
+	return how == STARTUP ? ADP_DELAY_STARTUP_MAX_MS : ADP_DELAY_MAX_MS;
+}
+
+// The schedule after the link-up, with nothing received.
+static void schedule(enum bring_up how, uint32_t s)
+{
+	const uint64_t up = 40000u;
+	struct adp a;
+	bring_up(&a, how, s, up);
+	run_until(&a, up + 120000u);
+	if (sends == 0u || sent_at[0] - up > first_draw_max(how)) {
+		fprintf(stderr, "FAIL %s, seed %#x: first ENTITY_AVAILABLE %lld ms after the link-up "
+			"(limit %u ms)\n", bring_up_name[how], s,
+			sends ? (long long)(sent_at[0] - up) : -1LL, first_draw_max(how));
+		assert(0);
+	}
+	assert(how != LINK_RETURN || a.last_draw == ADP_DRAW_DELAY);
+	if (how == STARTUP || how == OPENED_PORT) {
+		assert(sent_index[0] == 0u);
+	}
+	check_cadence(bring_up_name[how], s);
+	// A far side returning up to 6 s after the local carrier sees the
+	// entity within one period of its return, well within 20 s.
+	for (uint64_t late = 0; late <= FAR_LATE_MAX_MS; late += 100u) {
+		uint64_t seen = first_seen_after(up + late);
+		assert(seen <= PERIOD_MAX_MS && late + seen < VISIBLE_MAX_MS);
+	}
+}
+
+// One ENTITY_DISCOVER `at_ms` after the link-up: the ENTITY_AVAILABLEs in the
+// 6 s after it.
+static void single_discover(enum bring_up how, uint32_t s, uint64_t at_ms)
+{
+	const uint64_t up = 40000u;
+	struct adp a;
+	bring_up(&a, how, s, up);
+	run_until(&a, up + at_ms);
+	unsigned before = sends;
+	discover(&a);
+	uint64_t t = now_ms;
+	run_until(&a, t + DISCOVER_WINDOW_MS);
+	unsigned n = sends - before;
+	uint64_t answer = n ? sent_at[before] - t : UINT64_MAX;
+	if (n < 1u || n > 2u || answer > ADP_DELAY_MAX_MS) {
+		fprintf(stderr, "FAIL %s, seed %#x: one ENTITY_DISCOVER %llu ms after the link-up, then %u "
+			"ENTITY_AVAILABLE in %u ms (expected 1 or 2), the first %lld ms after it (limit %u ms)\n",
+			bring_up_name[how], s, (unsigned long long)at_ms, n, DISCOVER_WINDOW_MS,
+			answer == UINT64_MAX ? -1LL : (long long)answer, ADP_DELAY_MAX_MS);
+		assert(0);
+	}
+	// The frames before it keep the link-up's cadence. The answer follows a
+	// fresh 0 to 4 s draw (Milan v1.2 5.6.3.5.4), so it may come soon after
+	// the previous frame; from the answer on, the period again.
+	run_until(&a, t + 60000u);
+	check_cadence_range(0, before, bring_up_name[how], s);
+	check_cadence_range(before, sends, bring_up_name[how], s);
+	assert(before == 0u || sent_index[before] == sent_index[before - 1u] + 1u);
+}
+
+// A link loss stops the pending advertisement; the next return draws its own
+// delay. A DISCOVER or a grandmaster change while one is due adds nothing.
+static void loss_and_discover_while_due(uint32_t s)
+{
+	struct adp a;
+	bring_up(&a, LINK_RETURN, s, 40000u);
+	assert(a.state == ADP_STATE_DELAY);
+	unsigned before = sends;
+	discover(&a);
+	adp_gm_change(&a);
+	assert(a.state == ADP_STATE_DELAY && sends == before);
 	carrier = false;
 	adp_link_change(&a, false);
 	assert(a.state == ADP_STATE_DOWN && !armed);
-	run_until(&a, 33000);                   // the N1 admin flap: down for 3 s
-	reset_log();
-	carrier = true;
-	adp_link_change(&a, true);
-	run_until(&a, 33000 + 60000);
-	uint64_t worst = worst_first_seen(33000);
-	if (worst > FIRST_SEEN_MAX_MS) {
-		fprintf(stderr, "FAIL link return, seed %#x: a far side late by up to %u ms sees its first "
-		       "ENTITY_AVAILABLE up to %llu ms after its return (limit %u ms)\n",
-		       s, FAR_LATE_MAX_MS, (unsigned long long)worst, FIRST_SEEN_MAX_MS);
-		assert(worst <= FIRST_SEEN_MAX_MS);
-	}
-	assert(sent_at[0] == 33000u);           // IEEE 1722.1-2021 Figure 6-3, LINK_STATE_CHANGE
-	check_cadence();
-
-	// A link loss in the middle of the link-up frames stops them; the next
-	// return starts again at its own transition.
-	carrier = false;
-	adp_link_change(&a, false);
-	run_until(&a, 200000);
-	reset_log();
-	carrier = true;
-	adp_link_change(&a, true);
-	run_until(&a, 202500);
-	carrier = false;
-	adp_link_change(&a, false);
-	unsigned before = sends;
-	run_until(&a, 260000);
-	assert(sends == before && before >= 3u && sent_at[0] == 200000u);
-}
-
-static void startup(uint32_t s)
-{
-	struct adp a;
-	now_ms = 0;
-	armed = false;
-	seed_value = s;
-	carrier = true;
-	reset_log();
-	adp_init(&a, &entity, &ports, 0, 0);
-	adp_set_enable(&a, true);
-	run_until(&a, 60000);
-	assert(sends > 0u && sent_at[0] <= ADP_DELAY_STARTUP_MAX_MS);   // Milan v1.2 5.6.3.5.2
-	assert(sent_index[0] == 0u);
-	uint64_t worst = worst_first_seen(0);
-	if (worst > FIRST_SEEN_MAX_MS + ADP_DELAY_STARTUP_MAX_MS) {
-		fprintf(stderr, "FAIL startup, seed %#x: first ENTITY_AVAILABLE up to %llu ms after the far side\n",
-		       s, (unsigned long long)worst);
-		assert(0);
-	}
-	// From the startup draw on, the far side sees one within 500 ms.
-	worst = 0;
-	for (uint64_t late = sent_at[0]; late <= FAR_LATE_MAX_MS; late += 100u) {
-		uint64_t seen = first_seen_after(late);
-		worst = seen > worst ? seen : worst;
-	}
-	assert(worst <= FIRST_SEEN_MAX_MS);
-	check_cadence();
-}
-
-static void discover_during_burst(void)
-{
-	struct adp a;
-	uint8_t discover[ADP_FRAME_BYTES] = { 0 };
-	now_ms = 0;
-	armed = false;
-	seed_value = 7;
-	carrier = false;
-	reset_log();
-	adp_init(&a, &entity, &ports, 0, 0);
-	adp_set_enable(&a, true);
-	carrier = true;
-	adp_link_change(&a, true);
-	wire_put_be(discover + 12, ADP_ETHERTYPE, 2);
-	discover[ADP_HEADER_BYTES] = ADP_SUBTYPE;
-	discover[ADP_HEADER_BYTES + 1u] = ADP_MSG_ENTITY_DISCOVER;
-	wire_put_be(discover + ADP_HEADER_BYTES + 2u, ADP_CONTROL_DATA_LENGTH, 2);
-	unsigned before = sends;
-	adp_rx(&a, discover, sizeof discover);  // an advertisement is already due
-	adp_gm_change(&a);
+	run_until(&a, 60000u);
 	assert(sends == before);
-	run_until(&a, 60000);
-	check_cadence();
+	carrier = true;
+	adp_link_change(&a, true);
+	assert(a.state == ADP_STATE_DELAY && a.last_draw == ADP_DRAW_DELAY);
+	run_until(&a, 60000u + ADP_DELAY_MAX_MS);
+	assert(sends == before + 1u && sent_at[before] - 60000u <= ADP_DELAY_MAX_MS);
 }
 
 int main(void)
 {
 	static const uint32_t seeds[] = { 0x5eed, 1, 0x1234567, 0xdeadbeef, 0x9636, 42, 0x80000000u, 77 };
 	for (unsigned k = 0; k < sizeof seeds / sizeof seeds[0]; ++k) {
-		link_return(seeds[k]);
-		startup(seeds[k]);
+		for (unsigned how = LINK_RETURN; how <= STARTUP; ++how) {
+			for (uint64_t at = 0; at <= DISCOVER_SWEEP_MS; at += 100u) {
+				single_discover((enum bring_up)how, seeds[k], at);
+			}
+			schedule((enum bring_up)how, seeds[k]);
+		}
+		loss_and_discover_while_due(seeds[k]);
 	}
-	discover_during_burst();
-	puts("PASS ENTITY_AVAILABLE within 500 ms of a far side up to 6 s late, at link return and startup");
+	puts("PASS after a link-up: first ENTITY_AVAILABLE within the LINK_UP or startup draw, then the "
+	     "periodic cadence only; one ENTITY_DISCOVER gets 1 or 2 in the next 6 s");
 	return 0;
 }
