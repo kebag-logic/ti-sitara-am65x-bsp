@@ -45,7 +45,6 @@ python3 tools/check_doc_style.py
 python3 tools/check_doc_placeholders.py
 python3 validation/pb2-tsn/test-linkpol-dt.py "$CI_OUTPUT_DIR/linkpol-dt"
 python3 validation/pb2-tsn/test-built-dtb.py "$CI_OUTPUT_DIR/built-dtb"
-python3 validation/pb2-tsn/test-prio-bpf.py
 sh validation/pb2-tsn/selftest.sh
 python3 validation/pb2-tsn/test-cpsw-q8.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-q8-lifecycle.py "$PATCHED_KERNEL"
@@ -57,6 +56,7 @@ python3 validation/pb2-tsn/test-ale-classifier.py "$PATCHED_KERNEL" "$CI_OUTPUT_
 python3 validation/pb2-tsn/test-cpsw-strict.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-cpsw-lifecycle.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-management.py
+python3 validation/pb2-tsn/test-prio-bpf.py
 python3 tools/test_flexptp.py "$FLEXPTP_TREE" "$CI_OUTPUT_DIR/flexptp"
 sh validation/usb-ncm/selftest.sh "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/usb-ncm"
 cc -std=c11 -O2 -Wall -Wextra -Werror -I"$PATCHED_KERNEL/drivers/usb/gadget/function" \
