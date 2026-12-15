@@ -75,11 +75,12 @@ struct input {
 	struct milan_media_listener rep;
 };
 
-// Who feeds a channel of the loopback's line: an input, through one time it is
-// locked (its count of MEDIA_LOCKED), or nobody
+// Who feeds a channel of the loopback's line: a channel of an input, through
+// one time it is locked (its count of MEDIA_LOCKED), or nobody
 struct loop_source {
 	bool fed;
 	unsigned input;
+	unsigned channel;
 	uint64_t lock;
 };
 
@@ -149,11 +150,11 @@ static bool synchronized(const struct listener *ls, unsigned k, struct input *in
 	return in->last_rx - in->holding_from < HOLDOVER_NS;
 }
 
-// Whether input `in` routes one of its channels into the loopback's channel k
-static bool loop_routed(const struct input *in, unsigned k)
+// Whether input `in` routes its channel `channel` into the loopback's channel k
+static bool loop_routed(const struct input *in, unsigned k, unsigned channel)
 {
 	for (unsigned r = 0; r < in->n_loop; ++r) {
-		if (in->loop_routes[r].out == k) {
+		if (in->loop_routes[r].out == k && in->loop_routes[r].channel == channel) {
 			return true;
 		}
 	}
@@ -162,7 +163,8 @@ static bool loop_routed(const struct input *in, unsigned k)
 
 // The loopback's channels whose source has gone: its input no longer locked
 // (unlocked, stopped, unbound, or locked anew since: another run of frames),
-// or no longer routed to the channel. What the line holds of it is void at
+// or that channel of it no longer routed to the line's (another of the same
+// stream in its place included). What the line holds of it is void at
 // once (loopback_cut), so its stream falls silent with it and nothing of it
 // can come out later. Called after every batch of PDUs and every change of
 // the maps or the locks.
@@ -177,7 +179,7 @@ static void loop_sources(const struct listener *ls, struct state *st)
 			continue;
 		}
 		const struct input *in = &st->in[s->input];
-		if (!in->rep.locked || in->rep.media_locked != s->lock || !loop_routed(in, k)) {
+		if (!in->rep.locked || in->rep.media_locked != s->lock || !loop_routed(in, k, s->channel)) {
 			loopback_cut(ls->cfg.loop, k);
 			s->fed = false;
 		}
@@ -186,8 +188,8 @@ static void loop_sources(const struct listener *ls, struct state *st)
 
 // A PDU's frames of a locked input into the loopback's channels its routes
 // name, at the frames the playout takes them at. A channel takes one source:
-// a new one (another input, or the same one locked anew) voids what the line
-// held before its first frame.
+// a new one (another input, another channel of the same one, or the same one
+// locked anew) voids what the line held before its first frame.
 static void loop_write(const struct listener *ls, struct state *st, struct input *in, int64_t f,
 		       const int32_t *samples, unsigned ch, unsigned frames)
 {
@@ -201,11 +203,12 @@ static void loop_write(const struct listener *ls, struct state *st, struct input
 		if (s->fed && s->input != self) {
 			continue;               // another input's, until it goes (loop_sources)
 		}
-		if (!s->fed || s->lock != in->rep.media_locked) {
+		const unsigned channel = in->loop_routes[r].channel;
+		if (!s->fed || s->lock != in->rep.media_locked || s->channel != channel) {
 			loopback_cut(ls->cfg.loop, k);
-			*s = (struct loop_source){true, self, in->rep.media_locked};
+			*s = (struct loop_source){true, self, channel, in->rep.media_locked};
 		}
-		loopback_write(ls->cfg.loop, k, f, &samples[in->loop_routes[r].channel], ch, frames);
+		loopback_write(ls->cfg.loop, k, f, &samples[channel], ch, frames);
 	}
 }
 

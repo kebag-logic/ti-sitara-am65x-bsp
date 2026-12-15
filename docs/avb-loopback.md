@@ -159,7 +159,7 @@ Tested on a host:
 
 | Target | Checks |
 |---|---|
-| `make check` | [`run-netns-loopback-map.sh`](../milan-linux/tests/run-netns-loopback-map.sh) `pb2`: the loopback fed from every STREAM_PORT_INPUT in turn and sent from every STREAM_PORT_OUTPUT; the samples bit-exact, 96 frames and one presentation time offset late, the same on all 16 pairs; silence while unmapped; a second source refused; the feeding stream dropped and back at the same delay; the maps kept across a milan-ctrld restart |
+| `make check` | [`run-netns-loopback-map.sh`](../milan-linux/tests/run-netns-loopback-map.sh) `pb2`: the loopback fed from every STREAM_PORT_INPUT in turn and sent from every STREAM_PORT_OUTPUT; the samples bit-exact, 96 frames and one presentation time offset late, the same on all 16 pairs; silence while unmapped; a second source refused; Loopback In moved to another channel of the same stream: silence between the two, nothing of the first after it; the feeding stream dropped and back at the same delay; the maps kept across a milan-ctrld restart |
 | `make check` | `run-netns-loopback-map.sh` `pb2-mic`: the same with a microphone tap configured |
 | `make check` | [`test_loopback.c`](../milan-linux/tests/test_loopback.c): the line alone, written and read by two threads at once |
 | `make check` | [`run-netns-model-change.sh`](../milan-linux/tests/run-netns-model-change.sh): beside the 4.0.3 model's journal, milan-ctrld starts on defaults, warns once, saves a renamed entity across a restart, and leaves the previous files byte for byte; the 4.0.3 milan-ctrld then starts on them |

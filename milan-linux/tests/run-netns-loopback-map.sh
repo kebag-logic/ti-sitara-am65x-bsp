@@ -23,7 +23,9 @@
 #      the loopback's 96 frames and one more presentation time offset (the
 #      test's 50 ms, 2400 frames) after a channel sent straight, the same for
 #      every port and every time; a mapping from another port onto a Loopback
-#      In that is fed is refused, BAD_ARGUMENTS, and changes nothing
+#      In that is fed is refused, BAD_ARGUMENTS, and changes nothing; last,
+#      Loopback In 02 moved to another channel of the same stream: silence
+#      between the two, never a frame of the first after it
 #   4. the stream that feeds Loopback In 01 is dropped on the wire: silence on
 #      Loopback Out 01, while 02 goes on; let through again, 01 is back at the
 #      same delay

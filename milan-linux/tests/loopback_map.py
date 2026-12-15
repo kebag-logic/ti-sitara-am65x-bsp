@@ -17,8 +17,9 @@ talker's presentation time offset once more.
 drive    the controller. It reads the ports' clusters and maps, maps Loopback Out 01 and 02 onto channels 6
          and 7 of every STREAM_OUTPUT, each from that stream's own port, and then feeds the loopback from every
          STREAM_PORT_INPUT in turn, 01 and 02 from two different ports. With 01 and 02 fed, a mapping from
-         another port onto either is refused (BAD_ARGUMENTS) and changes nothing. Last, the stream that feeds
-         01 is cut off the wire and let back. It writes what each recorded channel must hold, in order, to PLAN.
+         another port onto either is refused (BAD_ARGUMENTS) and changes nothing. Then 02 is moved to another
+         channel of the same stream: silence between the two. Last, the stream that feeds 01 is cut off the
+         wire and let back. It writes what each recorded channel must hold, in order, to PLAN.
 grade    the recording against PLAN: every recorded channel is the listed sources in the listed order, each
          one run of the host's frames at the one offset, with silence between them and nothing else; a
          straight channel at one offset from start to end.
@@ -44,6 +45,7 @@ from array import array
 NET = 32                # the host's channels, 8 to a stream
 PORTS = 4
 LOOP_CH = (6, 7)        # the stream channels Loopback Out 01 and 02 are mapped onto, on every stream
+SWAP_CH = 3             # the channel of the same stream that takes Loopback In 02 over in the last round
 NAMES_IN = ["Loopback In 01", "Loopback In 02"]
 NAMES_OUT = ["Loopback Out 01", "Loopback Out 02"]
 DUT = bytes.fromhex("020000000001")
@@ -189,6 +191,19 @@ def drive(dp_tool, dp, media, plan_path, hold, want_in, want_out):
                   "BAD_ARGUMENTS, neither added", f"{s} {s2} {s3} {got}")
         time.sleep(hold)
         if r == PORTS - 1:
+            # another channel of the same stream onto Loopback In 02 in place of the one mapped, one command after
+            # the other: what the line held of the first is void at once, so silence comes between the two and no
+            # frame of the first after the second began, as for a source on another stream
+            p, c = source(r, 1)
+            s1 = aecp.map_edit(ctl, remove, pin, p, [(p, c, lin[p] + 1, 0)])
+            s2 = aecp.map_edit(ctl, add, pin, p, [(p, SWAP_CH, lin[p] + 1, 0)])
+            got = audio_map(aecp, ctl, pin, p) or []
+            check(s1 == ok and s2 == ok and (p, SWAP_CH, lin[p] + 1, 0) in got and (p, c, lin[p] + 1, 0) not in got,
+                  f"3.{r} STREAM_PORT_INPUT {p}: Loopback In 02 moved from STREAM_INPUT {p} channel {c} to its "
+                  f"channel {SWAP_CH}", f"{s1} {s2} {got[8:]}")
+            for q in range(PORTS):
+                states[(q, 1)] += [("zero", None, 0.0), ("src", 8 * p + SWAP_CH, hold - 0.5)]
+            time.sleep(hold)
             break
         for p, row in rows:
             s = aecp.map_edit(ctl, remove, pin, p, [row])
@@ -228,6 +243,7 @@ def drive(dp_tool, dp, media, plan_path, hold, want_in, want_out):
     # 5 nothing mapped onto Loopback In: silence
     for k in (0, 1):
         p, c = source(PORTS - 1, k)
+        c = SWAP_CH if k == 1 else c
         s = aecp.map_edit(ctl, remove, pin, p, [(p, c, lin[p] + k, 0)])
         check(s == ok, f"5 STREAM_PORT_INPUT {p}: the mapping onto Loopback In 0{k + 1} removed", str(s))
     for key in states:

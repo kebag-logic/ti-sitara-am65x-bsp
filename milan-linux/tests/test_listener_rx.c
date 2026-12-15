@@ -39,6 +39,11 @@
 //      its presentation time but still ahead of the playout is played and not
 //      counted (the board at PTO 125 us, 12-12); one the playout already
 //      passed is counted once.
+//   7. The stream-port loopback's Loopback In 02 (the port's last cluster)
+//      moved to another channel of the same stream in one change of the maps,
+//      as a controller's REMOVE and ADD inside one read of the datapath block:
+//      what the line held of the first channel is void at once, so the talker
+//      reads nothing of it after the move (docs/avb-loopback.md, Silence).
 
 #include "../src/listener.c"
 
@@ -683,6 +688,86 @@ static void test_late(void)
 	      d);
 }
 
+// What the loopback's line holds of its channel k for the frames the talker
+// has still to read (from LOOPBACK_DELAY_FRAMES before now on, well past the
+// PTO the listener writes ahead): samples of input 0's channel `chan` (tag 1),
+// and samples of anything else.
+static void line_holds(struct loopback *l, unsigned k, unsigned chan, unsigned *of, unsigned *other)
+{
+	enum { N = 320 };
+	int32_t buf[N * LOOPBACK_CLUSTERS];
+	l->tap.read(&l->tap, media_clock_frame_at(&ls.clock, now_ns), buf, N);
+	*of = *other = 0;
+	for (unsigned j = 0; j < N; ++j) {
+		const int32_t v = buf[j * LOOPBACK_CLUSTERS + k];
+		if (v != 0) {
+			const bool same = ((uint32_t)v & 0xFu) == chan && ((uint32_t)v >> 4 & 0xFu) == 1u;
+			*of += same ? 1u : 0u;
+			*other += same ? 0u : 1u;
+		}
+	}
+}
+
+static void test_loop_moved(void)
+{
+	static struct loopback line;
+	const unsigned runs[1] = {8};
+	char d[256];
+	setup(1, runs);
+	reset_talkers();
+	if (loopback_init(&line, 102) != 0) {
+		check("the loopback's line", 0, "ENOMEM");
+		return;
+	}
+	ls.cfg.loop = &line;
+	st.in[0].owner = &st;           // as listener_main sets it
+	// STREAM_PORT_INPUT 0 with 10 clusters: its stream's 8, then Loopback In 01 and 02
+	dpb.n_ports = 1;
+	struct milan_dp_map *m = &dpb.input_maps[0];
+	m->clusters = 10;
+	m->count = 9;
+	for (unsigned r = 0; r < 8; ++r) {
+		m->rows[r] = (struct milan_dp_mapping){0, (uint16_t)r, (uint16_t)r, 0};
+	}
+	m->rows[8] = (struct milan_dp_mapping){0, 2, 9, 0};
+	sink_set(0, REFERENCE_SID, REFERENCE_DMAC, FMT_8CH);
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 8, 0.0);
+	run_ms(2000);
+	loop_sources(&ls, &st);
+	unsigned of2, of3, other;
+	line_holds(&line, 1, 2, &of2, &other);
+	struct loopback_counts n0;
+	loopback_report(&line, &n0);
+	snprintf(d, sizeof d, "locked %u, the line ahead: %u of channel 2, %u else; Loopback In 01 frames %llu",
+		 st.in[0].rep.locked, of2, other, (unsigned long long)n0.frames[0]);
+	check("channel 2 onto Loopback In 02: the line holds channel 2's samples, nothing else, and 01 nothing",
+	      st.in[0].rep.locked && of2 > 96u && other == 0u && n0.frames[0] == 0u, d);
+
+	// the same row, channel 3 in place of channel 2: one change of the maps
+	m->rows[8] = (struct milan_dp_mapping){0, 3, 9, 0};
+	unsigned stale = 0, ms = 0;
+	bool moved = false;
+	for (; ms < 40u; ++ms) {
+		run_ms(1);
+		loop_sources(&ls, &st);         // as listener_main, after each batch
+		moved = moved || (st.in[0].n_loop == 1u && st.in[0].loop_routes[0].channel == 3u);
+		if (moved) {
+			line_holds(&line, 1, 2, &of2, &other);
+			stale += of2;
+		}
+	}
+	line_holds(&line, 1, 3, &of3, &other);
+	struct loopback_counts n1;
+	loopback_report(&line, &n1);
+	snprintf(d, sizeof d, "moved %d, channel 2 samples still ahead after the move %u, channel 3 now %u, else %u, "
+		 "cuts %llu -> %llu", moved, stale, of3, other, (unsigned long long)n0.cuts[1],
+		 (unsigned long long)n1.cuts[1]);
+	check("moved to channel 3 of the same stream: nothing of channel 2 is read after the move, channel 3 follows",
+	      moved && stale == 0u && of3 > 96u && other == 0u && n1.cuts[1] > n0.cuts[1], d);
+	ls.cfg.loop = NULL;
+	loopback_close(&line);
+}
+
 int main(void)
 {
 	test_fanout();
@@ -699,6 +784,7 @@ int main(void)
 	test_narrowed();
 	test_destination();
 	test_late();
+	test_loop_moved();
 	free(pob.ring);
 	printf("test_listener_rx: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
 	return failures == 0 ? 0 : 1;
