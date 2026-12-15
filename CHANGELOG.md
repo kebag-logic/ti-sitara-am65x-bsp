@@ -4,11 +4,9 @@
 
 VERSION reads 4.0.2-rc21 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc20.
 
-- Continuous integration, no change to what the boards run. The `make-check` setup steps pass under act on a non-Ubuntu host ([continuous integration](docs/developer/ci.md)).
+- Continuous integration, no change to what the boards run. The whole `make-check` job passes under act on a non-Ubuntu host, with the container options the [act replay](docs/developer/ci.md#replaying-make-check-with-act) lists.
 
-  They set the AppArmor sysctl only where the kernel has it, and clone flexPTP into the runner's temporary directory.
-
-  `make check` itself still fails under act: its loop-device test needs partition nodes, which a container without udev lacks.
+  Its setup sets the AppArmor sysctl only where the kernel has it, and clones flexPTP into the runner's temporary directory.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
