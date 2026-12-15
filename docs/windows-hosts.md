@@ -34,7 +34,7 @@ Adapter names can change. Unplug and reconnect the bridge to identify it.
 
 | Crosses the USB network bridge | Does not cross |
 |---|---|
-| ATDECC | gPTP, Milan streams, USB audio |
+| ATDECC; IPv4, ARP and IPv6 frames, copied within a budget | gPTP, Milan streams, USB audio |
 
 USB audio uses its separate UAC2 function.
 
