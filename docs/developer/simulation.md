@@ -26,7 +26,7 @@ The [loop runner](../../milan-linux/tests/run-netns-loop.sh) waits up to 30 seco
                                  milan-ctrld        +---------+
 ```
 
-The control daemon runs without a gPTP daemon here. Media uses the host clock fallback. No hardware timestamps or physical USB traffic enter the loop.
+The control daemon runs without a gPTP daemon here. Media falls back to the host’s `CLOCK_TAI`. No hardware timestamps or physical USB traffic enter the loop.
 
 Read the first `[FAIL]` line before the final verdict. A clean run ends with `RESULT: PASS` from the ramp checker and `loop: PASS`. Inspect the command exit status too.
 

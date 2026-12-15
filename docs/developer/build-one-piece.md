@@ -23,7 +23,7 @@ Only `deploy-*` and `rollback-slot` contact a board. Supply `HOST` as a root SSH
 
 The [shared overlay](../../br2-external/board/common/rootfs-overlay) supplies the gadget script. Edit [Milan source](../../milan-linux/src) for daemon logic. Regenerate changed profiles with the [generator](../../milan-linux/tools/gen-config.sh).
 
-See the [configuration map](../build/config-map.md) for kernel settings and [shared helpers](../../scripts/lib/board-build.sh) for compilation and staging. Edit BSP sources before their copied versions under Linux.
+See the [configuration map](../build/config-map.md) for kernel settings and [shared helpers](../../scripts/lib/board-build.sh) for compilation and staging. Edit DTS files in the BSP. The DT phase refreshes their copies under Linux.
 
 ## Kernel, tree or module
 
@@ -59,7 +59,7 @@ Keep that export for deployment on the host. Pass `BOARD` on make's command line
 | One enabled package, all boards | `make dev-pkg BOARD=myir PKG=ethtool` | Runs `ethtool-rebuild`. Installed files in `target/`. Seconds to minutes, depending on package. | `make deploy-pkg BOARD=myir PKG=ethtool FILE=usr/sbin/ethtool HOST=target` |
 | Milan on PB2 or SK | `make dev-milan BOARD=sk` | Rebuilds `milan-bridge` for both profiles. Seconds to minutes. PB2 uses `target/usr/sbin`, SK uses `target/usr/share/board/sk-am62b/usr/sbin`. | `make deploy-milan BOARD=sk HOST=target` |
 | Clock on PB2 or SK | `make dev-flexptpd BOARD=pb2` | Rebuilds `flexptp-gptp`. Seconds to minutes. See `target/usr/sbin/flexptpd` and `target/usr/bin/flexptpd-status`. | `make deploy-flexptpd BOARD=pb2 HOST=target` |
-| Overlay on any board | `make dev-overlay BOARD=pb2 FILE=usr/sbin/avb-gptp.sh` | Immediate shell syntax check and source path. No image build. | `make deploy-overlay BOARD=pb2 FILE=usr/sbin/avb-gptp.sh HOST=target` |
+| Overlay on any board | `make dev-overlay BOARD=pb2 FILE=usr/sbin/avb-gptp.sh` | Immediate syntax check and source path for shell scripts. No image build. | `make deploy-overlay BOARD=pb2 FILE=usr/sbin/avb-gptp.sh HOST=target` |
 
 For SK try `FILE=usr/sbin/sk-jack-mixer.sh`. For MYIR try `FILE=usr/sbin/setup-uac2-gadget.sh`. Use the same board and file for both targets. MYIR has no shared Milan or flexptpd package profile.
 
@@ -82,7 +82,9 @@ Boot selection and loader environment stay unchanged. A reboot alone need not se
 
 From the original slot run `make rollback-slot BOARD=pb2 HOST=target` or substitute `sk`. Restore before staging again. After interrupted transfers inspect the spare before booting it.
 
-**MYIR kernel** needs its vendor blob and an existing extlinux card. Back up the boot files, menu and matching modules first. The shared slot port is pending.
+**MYIR kernel** needs its vendor blob and an existing extlinux card. Back up the boot files, menu and matching modules first.
+
+The shared slot port is pending. The legacy deploy checks the MYIR RAUC identity first.
 
 `make deploy-kernel BOARD=myir EXTLINUX=yes HOST=target` calls the [legacy deploy phase](../../build-tdm8-uac2.sh). It changes the menu default. Select `linux` at the console for fallback and restore the backups.
 

@@ -12,6 +12,9 @@ piece=${1#*-}
 # The existing config phase can read a live machine. Disable that probe even
 # when the developer has wildcard SSH aliases or a proxy configured.
 configure() (
+	if [[ -e linux/.dev-profile ]]; then
+		grep -Fxq "$DEV_ROOT" linux/.dev-profile || die "use separate kernel checkouts for MYIR and the shared image"
+	fi
 	ssh() { return 1; }
 	export -f ssh
 	BOARD=offline.invalid "$script" config
@@ -58,7 +61,8 @@ overlay)
 	fi
 	[[ -f $src ]] || src=$base/common/rootfs-overlay/$FILE
 	[[ -f $src && ! -L $src ]] || die "missing overlay file: $FILE"
-	if head -1 "$src" | grep -q '^#!.*sh'; then sh -n "$src"; fi
+	head -1 "$src" | grep -q '^#!.*sh' || die "select an overlay shell script"
+	sh -n "$src"
 	;;
 esac
 
@@ -78,7 +82,14 @@ if [[ $1 == dev-* ]]; then
 		if [[ $piece == kernel ]]; then
 			[[ $board == myir ]] || "$script" dts
 			"$script" dtb
-			"$script" build
+			# The release build phase reapplies the patch series. Leave
+			# edits to already patched driver sources in place here.
+			. scripts/lib/board-build.sh
+			JOBS=$jobs
+			if [[ $board == sk ]]; then stage=$(tools/board-conf.sh pb2 STAGE_DIR); else stage=$(tools/board-conf.sh "$board" STAGE_DIR); fi
+			[[ $stage == .kstage* && $stage != */* ]] || die "invalid kernel stage"
+			STAGE=$root/$stage
+			kernel_build
 		elif [[ $piece == module ]]; then
 			M -j"$jobs" "$MODULE"
 		else
@@ -115,6 +126,8 @@ kernel|dtb|slot)
 	if [[ $board == myir ]]; then
 		[[ $piece == kernel && ${EXTLINUX:-} == yes ]] || die "MYIR only supports deploy-kernel EXTLINUX=yes on the legacy card"
 		grep -Fxq "$DEV_ROOT" linux/.dev-profile || die "build this profile first"
+		ssh -T "$HOST" "grep -Fxq 'compatible=$DEV_ID' /etc/rauc/system.conf && test ! -e /run/board" ||
+			die "cannot confirm MYIR identity"
 		exec env BOARD="$HOST" "$script" deploy
 	fi
 	if [[ $piece == slot ]]; then remote </dev/null; exit; fi
