@@ -1,5 +1,41 @@
 # Changelog
 
+## 4.0.4-rc2
+
+A release candidate, for testing. It is 4.0.3 with the loopback changed; 4.0.4-rc1 names a separate candidate, the kernel update.
+
+Hosts see USB device revision 40.04 (`0x4004`).
+
+- The loopback is between the bridge's AVB streams, not on USB ([the AVB stream-port loopback](docs/avb-loopback.md)).
+
+  Every STREAM_PORT_INPUT has two more clusters, "Loopback In 01" and "Loopback In 02". Every STREAM_PORT_OUTPUT has "Loopback Out 01" and "Loopback Out 02".
+
+  A controller maps a channel of any received stream onto "Loopback In", and "Loopback Out" onto a channel of any stream the bridge sends.
+
+  So any stream channel can be sent back and checked.
+
+  The samples are bit for bit those received. They leave 96 frames (2 ms) after their presentation time, plus the sending stream's presentation time offset: the same delay every time.
+
+  "Loopback Out" is silent while nothing is mapped onto "Loopback In", and while the stream that feeds it is not locked.
+
+  A loopback channel takes one source: a mapping onto a "Loopback In" that another port already feeds is answered `BAD_ARGUMENTS`. 01 and 02 are independent.
+
+  Nothing is mapped at boot.
+- USB is 32 × 32 again: input channels 33 and 34, "Loopback 01" and "Loopback 02", are gone ([USB audio names](docs/usb-names.md)).
+
+  `TDM8_LOOPBACK_CHANNELS` in an owner's `local.env` no longer has any effect.
+- Updating to 4.0.4 resets the controller settings (names, bindings, formats, maps) once because the entity model changes; the previous settings stay on the other slot for a rollback.
+
+  The model IDs change to `0x024B4C4250420204` and `0x024B4C534B000104`. Each stream port has 10 clusters, so AUDIO_CLUSTER indices after the first port's move up. Cluster offsets within a port do not change.
+
+  milan-ctrld logs one warning naming each earlier model's journal and never changes, renames or deletes them.
+
+  On a board first started on the new model, milan-ctrld creates blank journals for the two earlier models.
+
+  A rollback to 4.0.3 or 4.0.2 then starts on its defaults.
+
+  A 4.0.1 journal is still carried when no later model's journal is beside it; its cluster names go to the same cluster of the same port.
+
 ## 4.0.3
 
 The first release since 4.0.1. 4.0.2 was not released: its release candidates, 4.0.2-rc0 to rc20, were for testing.
@@ -47,7 +83,7 @@ In detail:
   A udev rule now sets the mixer when the codec's card registers, after the driver's defaults ([SK bring-up](docs/integrator/bring-up-sk-am62b.md)).
 
   The stack's start no longer waits for the card. The script logs to syslog. The headset microphone (Jack In) is set as before.
-- The USB loopback is a Talker source: a controller can map "Loopback 01" and "Loopback 02" onto any Talker stream's channels ([the USB loopback as a Talker source](docs/usb-loopback-map.md)).
+- The USB loopback is a Talker source: a controller can map "Loopback 01" and "Loopback 02" onto any Talker stream's channels (4.0.4 replaces it: [the AVB stream-port loopback](docs/avb-loopback.md)).
 
   They are mono AUDIO_CLUSTERs of STREAM_PORT_OUTPUT 3. The PocketBeagle 2 has them at offsets 8 and 9 (64, 65), the SK-AM62B-P1 at 9 and 10 (67, 68).
 
@@ -152,7 +188,7 @@ In detail:
 
   Channels 33 and 34, "Loopback 01" and "Loopback 02", carry back what the computer plays on output channels 1 and 2, bit for bit.
 
-  The latency is constant (about 6 ms by design), with or without Milan streams ([docs/usb-names.md](docs/usb-names.md#the-usb-loopback)).
+  The latency is constant (about 6 ms by design), with or without Milan streams ([docs/usb-names.md](docs/usb-names.md#the-loopback)).
 - The USB descriptors change only by that: 34 input channels and their 2 names. The output side, the AVDECC model, the streams and the `ios` profile (still 32 × 32) are unchanged.
 
   `TDM8_LOOPBACK_CHANNELS=0` in `/data/etc/avb/local.env` turns the loopback off.
