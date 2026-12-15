@@ -28,7 +28,8 @@ Each defect is kept with its wall-clock time, so it can be laid against the even
 xruns (aplay and arecord's underrun/overrun, PortAudio's status flags) are counted apart: one there is the host's,
 not the board's.
 
-Exit 0 when the ramp came back bit-exact with no host xrun; 1 otherwise; 2 on a setup error.
+Exit 0 when the ramp came back bit-exact with no host xrun, and no more than --max-short seconds of it (default 10 ms)
+missing from the check: the whole ramp, not most of it. 1 otherwise; 2 on a setup error.
 Needs numpy; the sounddevice backend also needs sounddevice (pip install numpy sounddevice).
 """
 
@@ -271,6 +272,8 @@ def main():
     r.add_argument("--capture-channels", type=int,
                    help="channels recorded (default --channels); the first --channels of them are checked")
     r.add_argument("--rate", type=int, default=48000)
+    r.add_argument("--max-short", type=float, default=0.01,
+                   help="seconds of the ramp that may be missing from the check for a pass (default 0.01)")
     r.add_argument("--device")
     r.add_argument("--backend", choices=("sounddevice", "alsa"),
                    default="alsa" if sys.platform.startswith("linux") else "sounddevice")
@@ -322,8 +325,10 @@ def main():
     s.update(xruns)
     s.update({"capture_channels": a.capture_channels, "backend": a.backend, "device": a.device, "seconds_asked": a.seconds, "started": t0,
               "latency_s": round(s["ramp_start_frame"] / a.rate, 3) if s["ramp_start_frame"] is not None else None})
+    s["ramp_frames"] = int(a.seconds * a.rate)
+    s["short_frames"] = max(0, s["ramp_frames"] - s["checked_frames"])
     s["pass"] = s["bit_exact"] and not xruns["host_underruns"] and not xruns["host_overruns"] \
-        and s["checked_seconds"] >= a.seconds - 1.0
+        and s["short_frames"] <= int(a.max_short * a.rate)
     text = json.dumps(s, indent=1)
     if a.out:
         with open(a.out, "w") as f:

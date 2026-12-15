@@ -68,12 +68,12 @@ def make_fakes(bin_dir):
         p.chmod(0o755)
 
 
-def run(workdir, name, extra_args):
+def run(workdir, name, extra_args, recorded="2"):
     env = os.environ.copy()
     env["PATH"] = str(workdir / "bin") + os.pathsep + env.get("PATH", "")
     env["FAKE_LOG"] = str(workdir / (name + ".log"))
     env["FAKE_CAPTURE"] = "34"
-    env["FAKE_SECONDS"] = "2"
+    env["FAKE_SECONDS"] = recorded
     return subprocess.run([sys.executable, str(RAMP), "run", "--backend", "alsa", "--device", "fake",
                            "--seconds", "2", "--tail", "0.5", "--progress",
                            str(workdir / (name + ".progress")), "--out", str(workdir / (name + ".json")),
@@ -120,8 +120,21 @@ def main():
     if p.returncode != 2:
         failures.append(f"{name}: rc {p.returncode} stderr {p.stderr[-400:]!r} -- expected rc 2")
 
+    # the whole ramp, not most of it: 1.1 s of a 2 s ramp is a FAIL, with its shortfall in the summary
+    name = "short"
+    p = run(workdir, name, ["--channels", "32", "--capture-channels", "34"], recorded="1.1")
+    summary = json.loads((workdir / (name + ".json")).read_text()) if (workdir / (name + ".json")).exists() else {}
+    if p.returncode != 1 or summary.get("short_frames") != 43200 or summary.get("pass") is not False:
+        failures.append(f"{name}: rc {p.returncode} short_frames {summary.get('short_frames')} pass "
+                        f"{summary.get('pass')} -- expected rc 1, short_frames 43200, pass false")
+    name = "short-tolerated"
+    p = run(workdir, name, ["--channels", "32", "--capture-channels", "34", "--max-short", "1"], recorded="1.1")
+    if p.returncode != 0:
+        failures.append(f"{name}: rc {p.returncode} -- expected rc 0 (0.9 s short within --max-short 1)")
+
     assert not failures, failures
-    print("PASS usb-ramp.py: --capture-channels 34 records the gadget's 34 channels and checks the 32 played")
+    print("PASS usb-ramp.py: --capture-channels 34 records the gadget's 34 channels and checks the 32 played; "
+          "a ramp short by more than --max-short fails")
     return 0
 
 
