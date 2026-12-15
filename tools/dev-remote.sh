@@ -1,0 +1,96 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Sent by dev-piece.sh to the board. Standard input carries the archive.
+set -eu
+fail() { echo "deploy: $*" >&2; exit 1; }
+id=$1 piece=$2
+shift 2
+if [ -r /run/board ]; then
+	[ "$(cat /run/board)" = "$id" ] || fail "wrong board"
+else
+	grep -Fxq "compatible=$id" /etc/rauc/system.conf || fail "unknown board"
+fi
+
+case $piece in
+kernel|dtb|slot)
+	# Require agreement between the boot arguments and the actual root mount.
+	active=$(awk '{for(i=1;i<=NF;i++) if ($i ~ /^rauc.slot=/) print substr($i,11)}' /proc/cmdline)
+	case $active in A) live=2 spare=3 ;; B) live=3 spare=2 ;; *) fail "no unique A/B slot" ;; esac
+	dev=mmcblk1p$spare
+	live_id=$(cat /sys/class/block/mmcblk1p$live/dev)
+	spare_id=$(cat /sys/class/block/$dev/dev)
+	[ "$(awk '$5=="/"{print $3}' /proc/self/mountinfo)" = "$live_id" ] || fail "unexpected root"
+	[ "$live_id" != "$spare_id" ] || fail "same slot"
+	awk -v d="$spare_id" '$3==d{exit 1}' /proc/self/mountinfo || fail "spare mounted"
+	mnt=$(mktemp -d /run/dev-slot.XXXXXX)
+	mount -t ext4 "/dev/$dev" "$mnt"
+	trap 'sync; umount "$mnt"; rmdir "$mnt"' EXIT
+	[ -f "$mnt/boot/Image.gz" ] && [ -f "$mnt/etc/rauc/system.conf" ] || fail "unpopulated spare"
+	for path in "$mnt/boot" "$mnt/lib/modules"; do
+		case $(readlink -f "$path") in "$mnt"/*) ;; *) fail "unsafe slot path" ;; esac
+	done
+	old=$mnt/.bsp-previous
+	[ ! -L "$old" ] || fail "invalid backup"
+	if [ "$piece" = slot ]; then
+		[ "$(cat "$old/board")" = "$id" ] || fail "no matching backup"
+		for path in "$old"/boot/* "$old"/lib/modules/*; do
+			[ -e "$path" ] || continue
+			dst=$mnt/${path#"$old"/}
+			if [ -e "$dst" ]; then mv "$dst" "$old/discard/"; fi
+			mv "$path" "$dst"
+		done
+		rm -rf "$old"
+		echo "restored $dev"
+		exit
+	fi
+	[ ! -e "$old" ] || fail "rollback-slot first"
+	new=$(mktemp -d "$mnt/.bsp-upload.XXXXXX")
+	tar -C "$new" -xf -
+	[ -s "$new/$1" ] && [ -s "$mnt/boot/$1" ] || fail "wrong device tree"
+	if [ "$piece" = kernel ]; then
+		[ -s "$new/Image.gz" ] && [ -s "$new/$2/modules.order" ] && [ -d "$mnt/lib/modules/$2" ] ||
+			fail "use a populated spare with matching module release"
+	fi
+	mkdir -p "$old/boot" "$old/lib/modules" "$old/discard"
+	echo "$id" > "$old/board"
+	replace() {
+		mv "$mnt/$1/$2" "$old/$1/"
+		mv "$new/$2" "$mnt/$1/"
+	}
+	replace boot "$1"
+	if [ "$piece" = kernel ]; then
+		replace lib/modules "$2"
+		replace boot Image.gz
+	fi
+	rmdir "$new"
+	echo "staged on /dev/$dev only, boot selection unchanged"
+	exit ;;
+esac
+
+dir=$(mktemp -d /run/bsp-dev.XXXXXX)
+tar -C "$dir" -xf -
+mounted=
+restart() {
+	case $piece in milan|flexptpd) /etc/init.d/S95avb restart ;; esac
+}
+undo() {
+	for path in $mounted; do umount "/$path"; done
+	if [ -n "$mounted" ]; then restart; fi
+}
+trap undo EXIT
+for path do
+	case $piece in
+	milan|flexptpd) file=$dir/$path ;;
+	module)
+		case $path in lib/modules/"$(uname -r)"/kernel/*) ;; *) fail "kernel mismatch" ;; esac
+		file=$dir/${path##*/} ;;
+	*) file=$dir/${path##*/} ;;
+	esac
+	[ -s "$file" ] && [ -f "/$path" ] && [ ! -L "/$path" ] || fail "need existing regular file /$path"
+	if [ -x "/$path" ]; then chmod 755 "$file"; fi
+	mount -o bind "$file" "/$path"
+	mounted="$path $mounted"
+done
+restart
+trap - EXIT
+echo "temporary mounts:$mounted (reboot to undo)"

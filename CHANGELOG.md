@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+VERSION reads 4.0.4-rc9 for developer builds. [Build one piece](docs/developer/build-one-piece.md) and run a [host simulation](docs/developer/simulation.md).
+
+### Earlier changes through 4.0.2-rc20
 
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 

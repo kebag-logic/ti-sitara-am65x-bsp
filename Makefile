@@ -30,6 +30,8 @@ SD_WORK := $(IMAGES)/work-$(BSP_VERSION)
 	build-pb2 build-sk build-myir rootfs bundle sd sd-sk receipt release check
 
 help:
+	@echo 'Development: make dev-kernel, dev-dtb, dev-module, dev-pkg, dev-milan, dev-flexptpd, dev-overlay BOARD=pb2|sk|myir'
+	@echo '  deploy-... adds HOST=alias. See docs/developer/build-one-piece.md. Host loop: make sim'
 	@echo 'The release images, in this order (docs/build/reproducible-build.md):'
 	@echo '  make kernel            the kernel and device trees of the PocketBeagle 2 and the SK'
 	@echo '  make rootfs            the root file system and its host tools (BR2_JLEVEL=N)'
@@ -117,3 +119,15 @@ release:
 
 check:
 	PATCHED_KERNEL=$(PATCHED_KERNEL) FLEXPTP_TREE=$(FLEXPTP_TREE) tools/local-ci.sh
+
+# Opt in explicitly. Only these targets use BOARD as a profile.
+pieces := kernel dtb module pkg milan flexptpd overlay
+dev_targets := $(addprefix dev-,$(pieces)) $(addprefix deploy-,$(pieces)) dev-config rollback-slot
+.PHONY: $(dev_targets) sim
+$(dev_targets):
+	@tools/dev-piece.sh $@
+
+sim:
+	@cd milan-linux && { test -n "$${MILAN_FPGA:-}" || tools/fetch-milan-fpga.sh; }
+	$(MAKE) -C milan-linux O=build all
+	milan-linux/tests/run-netns-loop.sh milan-linux/build
