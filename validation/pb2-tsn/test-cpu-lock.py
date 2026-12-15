@@ -286,7 +286,17 @@ PIN_FAILS = (
     ("pin-missing-zone", rm(THERM_REL + "/thermal_zone1"), "main1-thermal: no thermal zone"),
     ("pin-passive-115", put(THERM_REL + "/thermal_zone0/trip_point_0_temp", "115000"),
      "passive trip 0 at '115000'"),
-    ("pin-no-critical", put(THERM_REL + "/thermal_zone1/trip_point_1_type", "hot"), "no critical trip at 105.0 C"),
+    ("pin-no-critical", put(THERM_REL + "/thermal_zone1/trip_point_1_type", "hot"),
+     "thermal_zone1 (main1-thermal): no critical trip"),
+    # the boot loader sets the critical trip by temperature grade: 95, 105 or 125 C, one value per chip
+    ("pin-critical-115", lambda c: (put(THERM_REL + "/thermal_zone0/trip_point_1_temp", "115000")(c),
+                                    put(THERM_REL + "/thermal_zone1/trip_point_1_temp", "115000")(c)),
+     "critical trip 1 at '115000': not a temperature grade's"),
+    ("pin-critical-mixed", put(THERM_REL + "/thermal_zone1/trip_point_1_temp", "125000"),
+     "critical trip 125.0 C, the other zone's 105.0 C: one chip, one grade"),
+    ("pin-critical-two", lambda c: (put(THERM_REL + "/thermal_zone0/trip_point_2_type", "critical")(c),
+                                    put(THERM_REL + "/thermal_zone0/trip_point_2_temp", "105000")(c)),
+     "a second critical trip (2)"),
     ("pin-zone-policy", put(THERM_REL + "/thermal_zone1/policy", "power_allocator"), "not step_wise"),
     ("pin-no-cooler", rm(CD_REL), "0 cooling devices of type cpufreq-cpu0, not 1"),
     ("pin-cooler-max-0", put(CD_REL + "/max_state", "0"), "max_state '0': no lower state"),
@@ -438,6 +448,25 @@ def case_check_no_pin(workdir):
     make_sys(case)
     proc = run(case, "check")
     want(name, proc, rc=1, needles=["FAIL boot: no %s/verdict" % (case / "run"), "no boot counters"])
+
+
+def case_critical_grades(workdir):
+    """The live critical trip a temperature grade gives (U-Boot's fixup): the pin, rpm, check, watch and the bench pass."""
+    for crit, grade, extra in (("125000", "automotive", None), ("95000", "commercial", "WARN thermal_zone0"),
+                               ("105000", "industrial", None)):
+        name = "critical-%s" % crit
+        case = fresh(name, workdir)
+        make_sys(case)
+        for z in ("thermal_zone0", "thermal_zone1"):
+            w(case / "sys" / THERM_REL / z / "trip_point_1_temp", crit)
+        proc = run(case, "pin")
+        needles = ["TRIP thermal_zone0 (main0-thermal): critical %d.0 C (%s temperature grade)" % (int(crit) // 1000, grade),
+                   "TRIP thermal_zone1 (main1-thermal)"] + ([extra] if extra else [])
+        if not want(name + "/pin", proc, rc=0, needles=needles, absent=["FAIL"]) or not pin_ok(name, case):
+            continue
+        want(name + "/check", run(case, "check"), rc=0, needles=["RESULT: PASS"] + needles)
+        want(name + "/watch", run(case, "watch", "--interval", "0", "--count", "2"), rc=0, needles=["RESULT: PASS"])
+        want(name + "/bench", bench(case), rc=0, needles=["board-cpu-check: PASS"])
 
 
 def case_check_hot_warn(workdir):
@@ -618,6 +647,7 @@ CASES = (
     case_check_fails,
     case_check_no_pin,
     case_check_hot_warn,
+    case_critical_grades,
     case_watch_good,
     case_watch_fails,
     case_watch_term,

@@ -49,7 +49,13 @@ NCPU=4
 # the AM625's zones (k3-am62-thermal.dtsi), their trips, the CPU cooler
 ZONES='main0-thermal main1-thermal'
 PASSIVE_MC=95000
-CRITICAL_MC=105000
+# The critical trip is not the tree's 105 C on every part: the boot loader
+# (U-Boot, arch/arm/mach-k3/am62x/am625_fdt.c, ft_system_setup) rewrites every
+# critical trip to the silicon's temperature grade, read from the eFuse
+# (k3_get_max_temp): commercial 95 C, industrial 105 C, automotive 125 C.
+# Linux cannot read that grade, so any of the three passes, the same in both
+# zones; any other value is a FAIL.
+CRITICAL_GRADES='95000:commercial 105000:industrial 125000:automotive'
 COOLER=cpufreq-cpu0
 # a WARN, not a FAIL: 10 C below the passive trip
 WARN_MC=85000
@@ -177,11 +183,20 @@ check_cooling() {
 	[ "$n" = 1 ] || bad "$n cooling devices of type $COOLER, not 1: the CPU cannot be cooled"
 }
 
-# Both zones: enabled, step_wise, the 95 C passive and 105 C critical trips,
-# the CPU cooler bound to the passive trip; their temperature and margin.
-# Needs check_cooling's cooler.
+# The temperature grade a critical trip value stands for, or nothing.
+crit_grade() {
+	local g
+	for g in $CRITICAL_GRADES; do
+		[ "${g%%:*}" = "$1" ] && echo "${g#*:}" && return 0
+	done
+	return 1
+}
+
+# Both zones: enabled, step_wise, the 95 C passive trip and one critical trip
+# at a temperature grade's value (the same in both), the CPU cooler bound to
+# the passive trip; their temperature and margin. Needs check_cooling's cooler.
 check_thermal() {
-	local name z found t mode pol i ty tt pas crit k b
+	local name z found t mode pol i ty tt pas crit critv k b first=
 	for name in $ZONES; do
 		found=
 		for z in "$THERM"/thermal_zone*; do
@@ -201,12 +216,28 @@ check_thermal() {
 			tt=$(rd "$z/trip_point_${i}_temp")
 			case "$ty" in
 			passive) [ -z "$pas" ] && [ "$tt" = $PASSIVE_MC ] && pas=$i || bad "${z##*/} ($name): passive trip $i at '$tt'" ;;
-			critical) [ -z "$crit" ] && [ "$tt" = $CRITICAL_MC ] && crit=$i || bad "${z##*/} ($name): critical trip $i at '$tt'" ;;
+			critical)
+				if [ -n "$crit" ]; then
+					bad "${z##*/} ($name): a second critical trip ($i)"
+				elif crit_grade "$tt" >/dev/null; then
+					crit=$i critv=$tt
+				else
+					bad "${z##*/} ($name): critical trip $i at '$tt': not a temperature grade's (95, 105 or 125 C)"
+				fi ;;
 			esac
 			i=$((i + 1))
 		done
 		[ -n "$pas" ] || bad "${z##*/} ($name): no passive trip at $(deg $PASSIVE_MC)"
-		[ -n "$crit" ] || bad "${z##*/} ($name): no critical trip at $(deg $CRITICAL_MC)"
+		if [ -n "$crit" ]; then
+			echo "TRIP ${z##*/} ($name): critical $(deg "$critv") ($(crit_grade "$critv") temperature grade)"
+			[ -z "$first" ] || [ "$first" = "$critv" ] ||
+				bad "${z##*/} ($name): critical trip $(deg "$critv"), the other zone's $(deg "$first"): one chip, one grade"
+			first=$critv
+			[ "$critv" -gt $PASSIVE_MC ] ||
+				warn "${z##*/} ($name): critical trip $(deg "$critv") = the passive trip: this grade shuts down where the throttle starts"
+		else
+			bad "${z##*/} ($name): no critical trip"
+		fi
 		b=
 		for k in "$z"/cdev[0-9]*; do
 			case "${k##*/}" in *_*) continue ;; esac
