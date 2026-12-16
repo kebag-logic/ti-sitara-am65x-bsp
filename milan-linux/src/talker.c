@@ -525,7 +525,8 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 	uint64_t late_last = 0;
 	uint64_t overruns = 0, late = 0;
 	long pitch = 1000000;
-	int64_t pace_mark = 0;          // when the last slot's PDUs could go, on the monotonic clock
+	int64_t pace_mark = 0;          // when the last slot's PDUs could go, on the monotonic clock (0: none yet). A skip or
+	                                // a rebase keeps it: a slot after either still leaves the pace after the PDUs before
 	uint64_t skipped = 0;           // slots not sent, owed after a wake too late for them
 	int64_t prev_gptp = 0, prev_mono = 0; // the last wake, on gPTP time and on the monotonic clock
 
@@ -582,7 +583,6 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			f = media_clock_frame_at(mc, gptp_now(c->clk) + c->lead_ns + 2 * SLOT_NS);
 			f += (MEDIA_CLOCK_SLOT_FRAMES - (f - mc->origin) % MEDIA_CLOCK_SLOT_FRAMES) % MEDIA_CLOCK_SLOT_FRAMES;
 			f -= MEDIA_CLOCK_SLOT_FRAMES; // the loop advances to the rebased slot
-			pace_mark = 0;
 			continue;
 		}
 		// A late wake (the process was stopped, or not scheduled) owes the
@@ -635,7 +635,6 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			skipped += k_skip;
 			t = media_clock_time_of(mc, f);
 			woke = gptp_now(c->clk) - (t - c->lead_ns);
-			pace_mark = 0;
 		}
 		// the time the slot's PDUs are sent for, never before it, and their
 		// presentation time less each output's PTO: the fixed delay after it (talker.h)
