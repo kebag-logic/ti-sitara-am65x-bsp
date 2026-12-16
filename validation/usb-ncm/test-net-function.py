@@ -51,7 +51,7 @@ def tree(gadget_dir, log):
         line = line.replace(str(gadget_dir) + "/", "")
         if line.startswith("bcdDevice before UDC bind:"):
             line = "bcdDevice before UDC bind: <VERSION>"
-        if line.startswith("-s"):
+        if line.startswith("-s"):  # the fake ln logs its arguments only
             line = "ln " + line
         if line.startswith("ip addr add "):
             line = "ip addr add <provisioned> dev usb0"
@@ -108,7 +108,7 @@ def check_rndis(bsp_root, out, write):
     assert compare(out, "rndis", tree(gadget_dir, log), write), "the RNDIS gadget differs from its fixture"
     rndis = "functions/rndis.usb0/"
     ops = log.splitlines()
-    links = [line.split()[-2].split("/functions/")[-1] for line in ops if line.startswith("-sf ")]
+    links = [line.split()[-2].split("/functions/")[-1] for line in ops if line.startswith("-sf ")]  # ln -sf
     assert links == ["rndis.usb0", "uac2.0"], links
     assert files[rndis + "os_desc/interface.rndis/compatible_id"] == "RNDIS"
     assert files[rndis + "os_desc/interface.rndis/sub_compatible_id"] == "5162001"
@@ -120,6 +120,7 @@ def check_rndis(bsp_root, out, write):
     # the cap and the queue NCM has; TDM8_NCM_NAME is NCM's own string and stays out
     assert files[rndis + "ifname"] == "usb0"
     assert files[rndis + "bulk_mbps"] == "50" and files[rndis + "qmult"] == "1"
+    assert rndis + "if_ctrl_name" not in files
     assert not (gadget_dir / "functions/ncm.usb0").exists()
     assert ops.index("priority usb0") < ops.index("ip link set usb0 up")
     print("PASS: TDM8_NET_FUNCTION=rndis: RNDIS linked first, compatible ID RNDIS 5162001, class EF/04/01,"
