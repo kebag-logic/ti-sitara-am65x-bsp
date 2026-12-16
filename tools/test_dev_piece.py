@@ -147,15 +147,16 @@ mv() {
         return {p.relative_to(self.slot): p.read_bytes() if p.is_file() else None
                 for p in self.slot.rglob("*")}
 
-    def archive(self, piece="kernel"):
+    def archive(self, piece="kernel", order="kernel/sample.ko\n"):
         upload = self.root / "upload"
         paths = [self.dt] if piece == "dtb" else [
             self.dt, "Image.gz", "release/modules.order", "release/kernel/sample.ko", "kernel.release"
         ]
+        contents = {"release/modules.order": order, "kernel.release": "release\n"}
         for name in paths:
             path = upload / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("release\n" if name == "kernel.release" else "replacement " + name + " " * 2048)
+            path.write_text(contents.get(name, "replacement " + name + " " * 2048))
         return subprocess.check_output(["tar", "-cf", "-", *paths], cwd=upload)
 
     def receive(self, piece, error=None, stop="", data=None):
@@ -179,6 +180,8 @@ mv() {
                     self.receive(piece)
                     for i, name in enumerate(self.files):
                         expected = "replacement" if not i or piece == "kernel" else "original"
+                        if piece == "kernel" and name.endswith("/modules.order"):
+                            expected = "kernel/sample.ko"
                         self.assertTrue((self.slot / name).read_text().startswith(expected))
                     self.receive(piece, "rollback-slot first")
                     self.receive("slot")
@@ -206,6 +209,14 @@ mv() {
                     self.receive(piece, "injected failure", stop=name)
                     self.receive("slot")
                     self.assertEqual(self.snapshot(), self.before)
+
+    def test_missing_listed_module(self):
+        for active, board in (("A", "pb2"), ("B", "sk")):
+            with self.subTest(board=board):
+                self.fixture(active, board)
+                data = self.archive(order="kernel/sample.ko\nkernel/missing.ko\n")
+                self.receive("kernel", "missing.ko", data=data)
+                self.assertEqual(self.snapshot(), self.before)
 
     def test_incomplete_module_transfer(self):
         for active, board in (("A", "pb2"), ("B", "sk")):

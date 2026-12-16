@@ -68,11 +68,24 @@ kernel|dtb|slot)
 	tar -C "$new" -xf -
 	[ -s "$new/$1" ] || fail "wrong device tree"
 	if [ "$piece" = kernel ]; then
-		[ -s "$new/Image.gz" ] && [ -s "$new/$2/modules.order" ] ||
+		order=$new/$2/modules.order
+		[ -s "$new/Image.gz" ] && [ -f "$order" ] && [ ! -L "$order" ] && [ -s "$order" ] ||
 			fail "use a populated spare with matching module release"
 		# tar can accept EOF between members, even before the first module.
 		[ -f "$new/kernel.release" ] && [ "$(cat "$new/kernel.release")" = "$2" ] ||
 			fail "incomplete kernel upload"
+		# An interrupted modules_install can leave a complete order but only some files.
+		while IFS= read -r module || [ -n "$module" ]; do
+			case "$module" in
+				*/../*) fail "invalid module path" ;;
+				kernel/*.ko) ;;
+				*) fail "invalid module path" ;;
+			esac
+			module=$module${3:+.$3}
+			file=$new/$2/$module
+			[ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] ||
+				fail "missing or empty module: $module"
+		done < "$order"
 	fi
 	mkdir -p "$old/boot" "$old/lib/modules" "$old/discard"
 	echo "$id" > "$old/board"

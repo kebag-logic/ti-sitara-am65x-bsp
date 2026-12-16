@@ -154,10 +154,18 @@ kernel|dtb|slot)
 		[[ -f $stage/lib/modules/$rel/modules.order && $stage/lib/modules/$rel/modules.order -nt linux/arch/arm64/boot/Image.gz ]] ||
 			die "build dev-kernel first"
 		args+=(-C "$KSRC/arch/arm64/boot" Image.gz -C "$root/$stage/lib/modules" "$rel")
+		# modules_install leaves the compression suffix out of modules.order.
+		compression=$(awk '
+			/^CONFIG_MODULE_COMPRESS_ALL=y$/  { compress = 1 }
+			/^CONFIG_MODULE_COMPRESS_GZIP=y$/ { suffix = "gz" }
+			/^CONFIG_MODULE_COMPRESS_XZ=y$/   { suffix = "xz" }
+			/^CONFIG_MODULE_COMPRESS_ZSTD=y$/ { suffix = "zst" }
+			END { if (compress) print suffix }
+		' "$KSRC/include/config/auto.conf")
 		# Keep this last. The receiver checks it before replacing the module tree.
 		args+=(-C "$KSRC/include/config" kernel.release)
 	fi
-	tar --owner=0 --group=0 --exclude=build --exclude=source -cf - "${args[@]}" | remote "$dt" "${rel:-}"
+	tar --owner=0 --group=0 --exclude=build --exclude=source -cf - "${args[@]}" | remote "$dt" "${rel:-}" "${compression:-}"
 	exit ;;
 module)
 	rel=$(cat linux/include/config/kernel.release)
