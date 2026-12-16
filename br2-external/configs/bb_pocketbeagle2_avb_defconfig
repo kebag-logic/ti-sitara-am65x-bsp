@@ -128,3 +128,7 @@ BR2_PACKAGE_HOST_SQUASHFS=y
 BR2_PACKAGE_HOST_GENIMAGE=y
 BR2_PACKAGE_HOST_DOSFSTOOLS=y
 BR2_PACKAGE_HOST_MTOOLS=y
+# Every download is checked against its hash, a custom version's too, so a
+# substituted archive in the download cache stops the build. Every package
+# that downloads has a .hash file (tools/test_package_hashes.py).
+BR2_DOWNLOAD_FORCE_CHECK_HASHES=y

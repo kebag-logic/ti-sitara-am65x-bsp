@@ -5,8 +5,9 @@
                           CCACHE_DISABLE: make release starts tools/release.sh under env -i.
   pristine BR_SRC ROOT    before anything is built: the BSP checkout, the Buildroot checkout at buildroot.pin and
                           linux/ (empty, or a clone at linux.pin) hold nothing git does not track, ignored files
-                          included; ROOT, where the output folder is made, lies outside them. Prints the state
-                          of each checkout as JSON, for the receipt.
+                          included, and hide nothing from git status: no sparse checkout, no index entry marked
+                          skip-worktree or assume-unchanged; ROOT, where the output folder is made, lies outside
+                          them. Prints the state of each checkout as JSON, for the receipt.
   kernel                  after the kernel step: linux/ is at linux.pin.
   tools BR_OUT            before the bundle: each Buildroot tool packaging runs is the one found first, in
                           BR_OUT/host/bin, and is a file of BR_OUT's once its links are followed.
@@ -30,7 +31,8 @@ FIXED = {'PATH': PATH, 'LANG': 'C', 'CCACHE_DISABLE': '1'}
 INPUTS = ('LOADERS', 'SK_LOADERS', 'RAUC_KEY', 'BR_SRC', 'BR2_DL_DIR', 'BR_JOBS', 'KL_RELEASE_ROOT', 'TZ',
           'HOME', 'BUILD_CONTAINER')
 SHELL = ('PWD', 'OLDPWD', 'SHLVL', '_')
-# Ignored files a checkout may hold: Python's byte code, and Buildroot's download cache (hash-checked).
+# Ignored files a checkout may hold: Python's byte code, and Buildroot's download cache (each archive the release
+# downloads has a .hash file: tools/test_package_hashes.py).
 ALLOWED = {'bsp': ('__pycache__',), 'buildroot': ('__pycache__', 'dl')}
 # The Buildroot tools the bundle, the boot folder and the cards run.
 PACKAGING_TOOLS = ('rauc', 'mksquashfs', 'unsquashfs', 'mkimage', 'dtc', 'genimage')
@@ -88,6 +90,24 @@ def status(name, folder):
     return lines
 
 
+def index(folder):
+    """What git status leaves out: a sparse checkout, and index entries marked skip-worktree (ls-files -v tag S, which
+    a sparse checkout also sets) or assume-unchanged (a lowercase tag). Refused when there is any; else recorded."""
+    sparse = subprocess.run(['git', '-C', str(folder), 'config', '--bool', '--get', 'core.sparseCheckout'],
+                            capture_output=True, text=True).stdout.strip()
+    sparse_file = Path(git(folder, 'rev-parse', '--git-path', 'info/sparse-checkout').strip())
+    sparse_file = sparse_file if sparse_file.is_absolute() else folder / sparse_file
+    entries = [e for e in git(folder, 'ls-files', '-v', '-z').split('\0') if e]
+    hidden = [e for e in entries if not e.startswith('H ')]
+    problems = ([f'core.sparseCheckout={sparse}'] if sparse == 'true' else []) + \
+        ([f'{sparse_file} exists'] if sparse_file.exists() else []) + hidden[:5] + \
+        ([f'and {len(hidden) - 5} more'] if len(hidden) > 5 else [])
+    if problems:
+        raise Refused(f'{folder} hides tracked files from git status ({", ".join(problems)}): '
+                      'make release builds from complete clones')
+    return {'entries': len(entries), 'skip_worktree_or_assume_unchanged': [], 'sparse_checkout': False}
+
+
 def pristine(br_src, release_root):
     bsp, br_src = ROOT, Path(br_src).resolve()
     release_root = Path(os.path.abspath(release_root)).resolve()
@@ -95,13 +115,14 @@ def pristine(br_src, release_root):
         if release_root == folder or folder in release_root.parents:
             raise Refused(f'KL_RELEASE_ROOT {release_root} is inside {name} {folder}')
     state = {'bsp': {'path': str(bsp), 'head': git(bsp, 'rev-parse', 'HEAD').strip(),
-                     'status': status('bsp', bsp)}}
+                     'status': status('bsp', bsp), 'index': index(bsp)}}
     if not is_top(br_src):
         raise Refused(f'BR_SRC {br_src} is not the top of a git checkout')
     head, want = git(br_src, 'rev-parse', 'HEAD').strip(), pin('buildroot.pin', 'BUILDROOT_REV')
     if head != want:
         raise Refused(f'BR_SRC {br_src} is at {head}, not at buildroot.pin {want}')
-    state['buildroot'] = {'path': str(br_src), 'head': head, 'status': status('buildroot', br_src)}
+    state['buildroot'] = {'path': str(br_src), 'head': head, 'status': status('buildroot', br_src),
+                          'index': index(br_src)}
     linux = bsp / 'linux'
     if not linux.exists() or not any(linux.iterdir()):
         state['kernel'] = {'path': str(linux), 'head': None, 'status': [],
@@ -109,7 +130,7 @@ def pristine(br_src, release_root):
     elif is_top(linux):
         kernel(linux)
         state['kernel'] = {'path': str(linux), 'head': git(linux, 'rev-parse', 'HEAD').strip(),
-                           'status': status('kernel', linux)}
+                           'status': status('kernel', linux), 'index': index(linux)}
     else:
         raise Refused(f'{linux} is neither empty nor a git clone')
     return state

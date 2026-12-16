@@ -59,6 +59,10 @@ STEP_EXTRA = {'MAKEFLAGS', 'MAKELEVEL', 'MFLAGS', 'MAKE_TERMOUT', 'MAKE_TERMERR'
               'BR_HOST', 'BR_JOBS', 'LOADERS', 'O', 'BR2_JLEVEL', 'ROOTTAR'}
 
 
+# the status the guard reads (release_guard.status): it shows none of these hidden changes
+STATUS = ('status', '--porcelain', '--ignored', '--untracked-files=all', '--ignore-submodules=all')
+
+
 def git(folder, *args):
     return subprocess.run([*GIT, '-C', str(folder), *args], check=True, capture_output=True, text=True).stdout.strip()
 
@@ -144,6 +148,10 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(state['bsp']['head'], git(self.bsp, 'rev-parse', 'HEAD'))
         self.assertEqual(state['buildroot']['head'], self.br_rev)
         self.assertIsNone(state['kernel']['head'])
+        for name in ('bsp', 'buildroot'):
+            self.assertEqual(state[name]['index']['skip_worktree_or_assume_unchanged'], [])
+            self.assertFalse(state[name]['index']['sparse_checkout'])
+            self.assertGreater(state[name]['index']['entries'], 0)
         self.assertEqual((self.t / 'bundle-rauc').read_text().strip(), str(out / 'host/bin/rauc'))
 
     # (a) the environment and the command line
@@ -254,6 +262,32 @@ class ReleaseTests(unittest.TestCase):
     def test_a_kernel_cloned_at_another_commit_stops_before_the_root_file_system(self):
         (self.t / 'kernel-rev').write_text(self.kernel_old)
         self.refused('not at linux.pin', 3)
+
+    # a tracked file git status does not show (skip-worktree, assume-unchanged, sparse checkout)
+    def test_a_changed_bsp_file_hidden_by_skip_worktree(self):
+        (self.bsp / 'VERSION').write_text('9.9.9\n')
+        git(self.bsp, 'update-index', '--skip-worktree', 'VERSION')
+        self.assertEqual(git(self.bsp, *STATUS), '')
+        self.refused('hides tracked files from git status (S VERSION)', 0)
+
+    def test_a_changed_buildroot_recipe_hidden_by_assume_unchanged(self):
+        (self.br / 'package/stress-ng/stress-ng.mk').write_text('STRESS_NG_VERSION = old\n')
+        git(self.br, 'update-index', '--assume-unchanged', 'package/stress-ng/stress-ng.mk')
+        self.assertEqual(git(self.br, *STATUS), '')
+        self.refused('hides tracked files from git status (h package/stress-ng/stress-ng.mk)', 0)
+
+    def test_a_sparse_bsp_checkout(self):
+        git(self.bsp, 'sparse-checkout', 'set', '--no-cone', '/*', '!/linux.pin')
+        self.assertFalse((self.bsp / 'linux.pin').exists())
+        self.assertEqual(git(self.bsp, *STATUS), '')
+        run = self.refused('hides tracked files from git status (core.sparseCheckout=true, ', 0)
+        self.assertIn('S linux.pin', run.stderr)
+
+    def test_a_sparse_checkout_file_alone(self):
+        info = Path(git(self.br, 'rev-parse', '--absolute-git-dir')) / 'info'
+        info.mkdir(exist_ok=True)
+        (info / 'sparse-checkout').write_text('/*\n')
+        self.refused('/info/sparse-checkout exists', 0)
 
     # (d) this run's tools
     def test_packaging_takes_this_runs_tools_only(self):

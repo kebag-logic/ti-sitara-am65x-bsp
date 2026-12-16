@@ -24,6 +24,10 @@ VERSION reads 4.0.4-rc13 for board tests: not a release, no tag. Hosts see USB d
 
   It refuses a BSP, Buildroot or kernel checkout that is not clean or not at its pin (`buildroot.pin`, the new `linux.pin`).
 
+  It also refuses one that hides a tracked file from `git status`: a sparse checkout, a skip-worktree or assume-unchanged entry.
+
+  Every download of the root file system is checked against its hash. PipeWire's archive had none, so a stale cached copy was used.
+
   The receipt records the folder and each checkout ([what make release guarantees](docs/build/reproducible-build.md#what-make-release-guarantees)).
 
   The defconfig names the bundle's and the cards' host tools, so `make rootfs` builds them in its one Buildroot run.
