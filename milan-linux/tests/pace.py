@@ -108,10 +108,13 @@ def talker_tid(pid: int):
     return None
 
 
-def oncpu_ns(pid: int, tid: int) -> int:
-    """The thread's time on a CPU so far (/proc/<pid>/task/<tid>/schedstat, its first field)."""
-    with open(f"/proc/{pid}/task/{tid}/schedstat") as f:
-        return int(f.read().split()[0])
+def oncpu_ns(pid: int, tid: int):
+    """The thread's time on a CPU so far (/proc/<pid>/task/<tid>/schedstat, its first field), or None."""
+    try:
+        with open(f"/proc/{pid}/task/{tid}/schedstat") as f:
+            return int(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def most_in_window(t: list) -> int:
@@ -148,7 +151,8 @@ def main() -> int:
             c0, w0 = oncpu_ns(pid, tid), time.monotonic_ns()
             time.sleep(CPU_WINDOW_S)
             c1, w1 = oncpu_ns(pid, tid), time.monotonic_ns()
-            shares.append((c1 - c0) / (w1 - w0))
+            if c0 is not None and c1 is not None:
+                shares.append((c1 - c0) / (w1 - w0))
         time.sleep(STALL_EVERY_S - STALL_S - CPU_WINDOW_S)
     rec.join()
 
@@ -167,8 +171,10 @@ def main() -> int:
     share = sorted(shares)[len(shares) // 2] if shares else None
     check(f"the talker sleeps out its pace waits: on its CPU at most {CPU_SHARE_MAX:.0%} of the first "
           f"{CPU_WINDOW_S * 1000:.0f} ms of a catch-up (the median of the {STALLS} stalls)",
-          share is not None and share <= CPU_SHARE_MAX,
-          "no milan-talker thread" if tid is None else f"shares {[round(x, 2) for x in shares]}")
+          len(shares) == STALLS and share <= CPU_SHARE_MAX,
+          "no milan-talker thread" if tid is None else
+          f"{STALLS - len(shares)} stalls without its /proc schedstat" if len(shares) < STALLS else
+          f"shares {[round(x, 2) for x in shares]}")
     for sid, (subtype, t) in sorted(pdus.items()):
         gaps = [b - a for a, b in zip(t, t[1:])]
         if not gaps:
