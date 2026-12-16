@@ -14,6 +14,8 @@ VERSION reads 4.0.4-rc14 for board tests: not a release, no tag. Hosts see USB d
 
   Patch `0005` also registers RNDIS's usb0 with `tso_max_segs 1`, as NCM's: `sch_prio` splits GSO trains at enqueue, so ATDECC never waits behind one.
 
+  The MS OS 2.0 set names the only configuration by its index, 0, not its value (kernel patch `0006`). Windows could otherwise skip the compatible ID.
+
   An empty `TDM8_NET_FUNCTION` now stops the gadget like an unknown value. It no longer builds ECM without the cap, the bands or Windows' driver.
 
   `validation/usb-ncm/test-net-function.py` compares the configfs tree of each function with a fixture; the NCM and ECM fixtures come from the builder before this change.

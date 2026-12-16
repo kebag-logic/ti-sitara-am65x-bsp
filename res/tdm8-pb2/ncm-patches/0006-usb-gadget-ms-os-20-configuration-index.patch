@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: hackerman-kl <hackerman-kl@kebag-logic.com>
+Date: Wed, 16 Dec 2026 09:30:00 +0100
+Subject: [PATCH] usb: gadget: ms os 2.0: name the configuration by index
+
+The MS OS 2.0 configuration subset header (Table 11) carries a
+configuration index, as Windows reads it, and not the
+bConfigurationValue. The serializer wrote the value, 1, for the only
+configuration c.1, whose index is 0. Windows can then skip the subset
+and ignore the compatible IDs in it, so a composite RNDIS function
+loses its RNDIS/5162001 match and binds by class alone, if at all.
+
+config_desc() always returns os_desc_config at index 0, so write 0.
+---
+ drivers/usb/gadget/u_ms_os_20.h | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/gadget/u_ms_os_20.h b/drivers/usb/gadget/u_ms_os_20.h
+index dbc69e4..c979f39 100644
+--- a/drivers/usb/gadget/u_ms_os_20.h
++++ b/drivers/usb/gadget/u_ms_os_20.h
+@@ -68,7 +68,12 @@ static inline int ms_os_20_desc(struct usb_composite_dev *cdev, u8 *buf)
+ 		put_unaligned_le16(len, buf + 8);
+ 		put_unaligned_le16(OS20_SUBSET_HEADER_LEN, buf + 10);
+ 		put_unaligned_le16(OS20_CONFIG_SUBSET_TYPE, buf + 12);
+-		buf[14] = c->bConfigurationValue;
++		/*
++		 * Table 11 names the configuration by index, not by
++		 * bConfigurationValue; config_desc() always returns
++		 * os_desc_config at index 0.
++		 */
++		buf[14] = 0;
+ 		put_unaligned_le16(len - OS20_SET_HEADER_LEN, buf + 16);
+ 	}
+ 	return len;
+-- 
+2.56.1
+
