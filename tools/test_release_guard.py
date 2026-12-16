@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""make release's guards (tools/release_guard.py), run for real against a stand-in Buildroot and stand-in scripts.
+"""make release (tools/release.sh, tools/release_guard.py), run for real on stand-ins.
 
-Each case starts make release in a new folder and reads what ran from a log: a refused release stops before
-the step it guards (the kernel, the first package or the bundle).
+A stand-in BSP, Buildroot and kernel, each a git checkout, and stand-in build scripts that log each step and
+the environment it sees. A refused release stops before the step it guards. One case per guarantee:
+(a) nothing of the caller's environment or command line but the release's inputs; (b) an output folder of its
+own; (c) clean checkouts at their pins; (d) packaging takes this run's Buildroot tools.
 """
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: MIT
+import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,37 +21,57 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import release_guard  # noqa: E402
 
-# A stand-in Buildroot: the defconfig and the build write to the log; the build writes .config from
-# T/config and makes the build folders named in T/built; printvars prints what a clean configuration
-# prints, plus T/printvars.
-BUILDROOT = '''T := $(abspath $(O)/..)
+GIT = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'init.defaultBranch=main']
+MAKE = shutil.which('make')
+COPIED = ('Makefile', 'VERSION', '.gitignore', 'tools/version.py', 'tools/release.sh', 'tools/release_guard.py')
+
+# The kernel and bundle steps: log the step and the environment; config clones the stand-in kernel into an
+# empty linux/ (at T/kernel-rev when that exists); bundle logs the rauc it would run, and ends the run.
+SCRIPT = r'''#!/bin/bash
+T=$(cd "$(dirname "$0")/.." && pwd)
+echo "$1" >> "$T/log"
+env | cut -d= -f1 | sort > "$T/env-$1"
+case $1 in
+config) [ -n "$(ls -A linux 2>/dev/null)" ] || git clone -q "$T/kernel" linux
+	[ ! -e "$T/kernel-rev" ] || git -C linux checkout -q "$(cat "$T/kernel-rev")" ;;
+bundle) PATH="$BR_HOST/bin:$PATH" command -v rauc > "$T/bundle-rauc"; exit 3 ;;
+esac
+'''
+# A stand-in Buildroot: the defconfig and the build log; the build logs its environment and puts the
+# packaging tools in host/bin, but not those named in T/notools, and links those in T/linktools to T/elsewhere.
+BUILDROOT = r'''T := $(abspath $(CURDIR)/..)
 all:
-\t@mkdir -p $(O)/build
-\t@cp $(T)/config $(O)/.config
-\t@for d in $$(cat $(T)/built 2>/dev/null); do mkdir -p $(O)/build/$$d; done
-\t@echo build >> $(T)/log
+	@echo buildroot >> $(T)/log
+	@env | cut -d= -f1 | sort > $(T)/env-buildroot
+	@mkdir -p $(O)/host/bin
+	@for t in rauc mksquashfs unsquashfs mkimage dtc genimage; do \
+		if grep -qx $$t $(T)/notools 2>/dev/null; then :; \
+		elif grep -qx $$t $(T)/linktools 2>/dev/null; then ln -s $(T)/elsewhere/$$t $(O)/host/bin/$$t; \
+		else printf '#!/bin/sh\n' > $(O)/host/bin/$$t; chmod +x $(O)/host/bin/$$t; fi; done
 %_defconfig:
-\t@echo defconfig >> $(T)/log
-printvars:
-\t@echo CONFIG_DIR=$(O)
-\t@echo PACKAGE_OVERRIDE_FILE=$(O)/local.mk
-\t@echo FLEXPTP_GPTP_VERSION=b7f4082061da252f6244c850fd1542e65ee8f70a
-\t@echo MILAN_BRIDGE_VERSION=
-\t@cat $(T)/printvars 2>/dev/null || true
+	@echo defconfig >> $(T)/log
 '''
-# The kernel and bundle steps: log the step and the ccache switch; the bundle ends the run.
-SCRIPT = '''#!/bin/sh
-echo "$1 CCACHE_DISABLE=${CCACHE_DISABLE-unset}" >> "$KL_TEST_LOG"
-[ "$1" != bundle ] || exit 3
-'''
-CLEAN = ['config CCACHE_DISABLE=1', 'dtb CCACHE_DISABLE=1', 'build CCACHE_DISABLE=1', 'defconfig', 'build',
-         'bundle CCACHE_DISABLE=1']
+KERNEL_STEPS = ['config', 'dtb', 'build']
+CLEAN = KERNEL_STEPS + ['defconfig', 'buildroot', 'bundle']
+# What the build steps may see besides the release's inputs: make's and the shell's own, the kernel
+# recipe's BOARD, and what release.sh and the rootfs recipe give make on its command line.
+STEP_EXTRA = {'MAKEFLAGS', 'MAKELEVEL', 'MFLAGS', 'MAKE_TERMOUT', 'MAKE_TERMERR', 'BOARD', 'BR_SRC', 'BR_OUT',
+              'BR_HOST', 'BR_JOBS', 'LOADERS', 'O', 'BR2_JLEVEL', 'ROOTTAR'}
 
 
-def clean_env(**extra):
-    env = {k: v for k, v in os.environ.items()
-           if not (k.startswith(('BR2_', 'BR_', 'MAKE', 'KL_', 'OMP_')) or k.endswith('_OVERRIDE_SRCDIR')
-                   or k == 'CCACHE_DISABLE')}
+def git(folder, *args):
+    return subprocess.run([*GIT, '-C', str(folder), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def commit(folder, message='c'):
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-qm', message)
+    return git(folder, 'rev-parse', 'HEAD')
+
+
+def caller_env(**extra):
+    """The test runner's environment, less a parent make's: make check runs these tests."""
+    env = {k: v for k, v in os.environ.items() if k not in ('MAKEFLAGS', 'MAKELEVEL', 'MFLAGS')}
     env.update(extra)
     return env
 
@@ -57,139 +81,211 @@ class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         t = self.t = Path(self.tmp.name).resolve()
-        self.bsp, self.br, self.out = t / 'bsp', t / 'br', t / 'out'
-        (self.bsp / 'tools').mkdir(parents=True)
-        for f in ('Makefile', 'VERSION', 'tools/version.py', 'tools/release_guard.py'):
-            (self.bsp / f).symlink_to(ROOT / f)
-        script = self.bsp / 'build-tdm8-uac2-pb2.sh'
-        script.write_text(SCRIPT)
-        script.chmod(0o755)
-        self.br.mkdir()
+        # the kernel, at two commits
+        kernel = t / 'kernel'
+        subprocess.run([*GIT, 'init', '-q', str(kernel)], check=True)
+        (kernel / 'Makefile').write_text('v1\n')
+        self.kernel_old = commit(kernel)
+        (kernel / 'Makefile').write_text('v2\n')
+        self.kernel_rev = commit(kernel)
+        # Buildroot
+        self.br = t / 'br'
+        subprocess.run([*GIT, 'init', '-q', str(self.br)], check=True)
         (self.br / 'Makefile').write_text(BUILDROOT)
-        (t / 'config').write_text('# BR2_CCACHE is not set\n')
+        (self.br / '.gitignore').write_text('/dl/\n/output/\n')
+        (self.br / 'package/stress-ng').mkdir(parents=True)
+        (self.br / 'package/stress-ng/stress-ng.mk').write_text('\n')
+        self.br_rev = commit(self.br)
+        # the BSP, with linux as a gitlink to a commit that is not the pin, as in the real tree
+        self.bsp = t / 'bsp'
+        (self.bsp / 'tools').mkdir(parents=True)
+        subprocess.run([*GIT, 'init', '-q', str(self.bsp)], check=True)
+        for name in COPIED:
+            shutil.copy(ROOT / name, self.bsp / name)
+        for name in ('build-tdm8-uac2-pb2.sh', 'build-tdm8-uac2-sk.sh'):
+            (self.bsp / name).write_text(SCRIPT)
+            (self.bsp / name).chmod(0o755)
+        (self.bsp / 'buildroot.pin').write_text(f'BUILDROOT_REV={self.br_rev}\n')
+        (self.bsp / 'linux.pin').write_text(f'KERNEL_TAG=v7.1\nKERNEL_REV={self.kernel_rev}\n')
+        commit(self.bsp)
+        git(self.bsp, 'update-index', '--add', '--cacheinfo', f'160000,{self.kernel_old},linux')
+        git(self.bsp, 'commit', '-qm', 'linux')
+        self.root = t / 'release'
         self.log = t / 'log'
 
     def tearDown(self):
-        if self.out.exists():
-            self.out.chmod(0o700)
         self.tmp.cleanup()
 
-    def release(self, *args, **env):
-        run = subprocess.run(['make', '--no-print-directory', 'release', 'LOADERS=/L', f'BR_SRC={self.br}',
-                              f'BR_OUT={self.out}', f'IMAGES={self.t}/img', *args], cwd=self.bsp, text=True,
-                             capture_output=True, env=clean_env(KL_TEST_LOG=str(self.log), **env))
+    def release(self, *args, env=None):
+        run = subprocess.run([MAKE, '--no-print-directory', 'release', 'LOADERS=/L', f'BR_SRC={self.br}',
+                              f'KL_RELEASE_ROOT={self.root}', *args], cwd=self.bsp, text=True,
+                             capture_output=True, env=env or caller_env())
         steps = self.log.read_text().splitlines() if self.log.exists() else []
         return run, steps
 
-    def refused(self, message, steps_before, *args, **env):
-        run, steps = self.release(*args, **env)
+    def refused(self, message, steps_before, *args, env=None):
+        run, steps = self.release(*args, env=env)
         self.assertNotEqual(run.returncode, 0)
         self.assertIn(message, run.stderr)
-        self.assertEqual(steps, CLEAN[:steps_before])
+        self.assertEqual(steps, CLEAN[:steps_before], run.stderr)
+        return run
 
-    def test_a_clean_release_reaches_the_bundle_without_ccache(self):
-        self.assertFalse(self.out.exists())  # make release creates it
+    def outputs(self):
+        return sorted(self.root.glob('buildroot-*')) if self.root.exists() else []
+
+    def seen(self, step):
+        return set((self.t / f'env-{step}').read_text().split())
+
+    def test_a_clean_release(self):
         run, steps = self.release()
         self.assertEqual(steps, CLEAN, run.stderr)
-        self.assertTrue((self.out / release_guard.CLAIM).is_dir())
-        self.assertIn('CONFIG_DIR=', (self.out / release_guard.VARS_FILE).read_text())
+        [out] = self.outputs()
+        state = json.loads((out / 'kl-release-checkouts.json').read_text())
+        self.assertEqual(state['bsp']['head'], git(self.bsp, 'rev-parse', 'HEAD'))
+        self.assertEqual(state['buildroot']['head'], self.br_rev)
+        self.assertIsNone(state['kernel']['head'])
+        self.assertEqual((self.t / 'bundle-rauc').read_text().strip(), str(out / 'host/bin/rauc'))
 
-    # I1: ccache from the environment, the command line or the configuration
-    def test_ccache_from_the_environment_or_the_command_line(self):
-        self.refused('BR2_CCACHE set in the environment or on the command line', 0, BR2_CCACHE='y')
-        self.refused('BR2_CCACHE set in the environment or on the command line', 0, 'BR2_CCACHE=y')
-        self.refused('BR2_PACKAGE_OVERRIDE_FILE set', 0, BR2_PACKAGE_OVERRIDE_FILE='/x/local.mk')
+    # (a) the environment and the command line
+    def test_the_callers_environment_reaches_no_step(self):
+        evil = self.t / 'evil'
+        evil.mkdir()
+        (evil / 'rauc').write_text('#!/bin/sh\n')
+        (evil / 'rauc').chmod(0o755)
+        junk = {'HOSTCC': 'ccache disable=false gcc', 'HOSTCC_NOCCACHE': 'ccache gcc', 'BR2_CCACHE': 'y',
+                'FLEXPTP_GPTP_OVERRIDE_SRCDIR': '/old/flexptp', 'ROOT_OVERLAY': str(self.t / 'overlay'),
+                'BR_HOST': str(self.t / 'old/host'), 'BR_OUT': str(self.t / 'old'), 'KSRC': '/old/linux',
+                'KL_MODDIR': 'none', 'KL_MODDIR_OPTIONAL': '1', 'KL_KERNEL_TREE': '/old', 'KCFLAGS': '-O0',
+                'SOURCE_DATE_EPOCH': '1', 'KL_DEVELOPER': '1', 'BR_PER_PACKAGE': '0',
+                'PATH': f'{evil}:{os.environ["PATH"]}'}
+        run, steps = self.release(env=caller_env(**junk))
+        self.assertEqual(steps, CLEAN, run.stderr)
+        allowed = set(release_guard.FIXED) | set(release_guard.INPUTS) | set(release_guard.SHELL) | STEP_EXTRA
+        for step in ('config', 'buildroot', 'bundle'):
+            self.assertLessEqual(self.seen(step), allowed, step)
+        [out] = self.outputs()
+        self.assertEqual((self.t / 'bundle-rauc').read_text().strip(), str(out / 'host/bin/rauc'))
+        self.assertFalse((self.t / 'old').exists())
 
-    def test_ccache_buildroot_would_use_stops_before_the_first_package(self):
-        (self.t / 'printvars').write_text('CCACHE=/out/host/bin/ccache\n')
-        self.refused('Buildroot would build with ccache', 4)
+    def test_the_command_line_takes_only_the_inputs(self):
+        for arg in ('BR_OUT=/x', 'BR_HOST=/x/host', 'KSRC=/x', 'KL_MODDIR=none', 'BR2_CCACHE=y', 'HOSTCC=ccache gcc',
+                    'ROOT_OVERLAY=/x', 'MAKE=/x/make', 'IMAGES=/x', 'KL_DEVELOPER=1', 'BR_PER_PACKAGE=0',
+                    'FLEXPTP_GPTP_OVERRIDE_SRCDIR=/x', 'CCACHE_DISABLE='):
+            self.refused(f'make release: {arg.split("=")[0]} on the command line', 0, arg)
+        self.assertEqual(self.outputs(), [])
+        # the inputs themselves
+        run, steps = self.release('BR_JOBS=2', f'RAUC_KEY={self.t}/key', 'TZ=UTC')
+        self.assertEqual(steps, CLEAN, run.stderr)
 
-    def test_ccache_the_build_used_stops_before_the_bundle(self):
-        (self.t / 'built').write_text('host-ccache-4.12\n')
-        self.refused('host-ccache was built', 5)
+    def test_release_sh_alone_refuses_a_callers_environment(self):
+        run = subprocess.run(['bash', 'tools/release.sh'], cwd=self.bsp, capture_output=True, text=True,
+                             env=caller_env(LOADERS='/L', BR_SRC=str(self.br), KL_RELEASE_ROOT=str(self.root),
+                                            HOSTCC='ccache gcc'))
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('not a release input', run.stderr)
+        self.assertIn('HOSTCC', run.stderr)
+        self.assertFalse(self.log.exists())
 
-    def test_a_configuration_that_does_not_say_no_ccache_stops_before_the_bundle(self):
-        (self.t / 'config').write_text('BR2_CCACHE=y\n')
-        self.refused('does not say "# BR2_CCACHE is not set"', 5)
-        self.tearDown(); self.setUp()
-        (self.t / 'config').write_text('')
-        self.refused('does not say "# BR2_CCACHE is not set"', 5)
+    def test_a_job_count_that_is_not_one(self):
+        self.refused("BR_JOBS='x' is not a number of jobs", 0, 'BR_JOBS=x')
 
-    # I3: a package from a local source tree
-    def test_source_override_from_the_environment_or_the_command_line(self):
-        self.refused('FLEXPTP_GPTP_OVERRIDE_SRCDIR set', 0, FLEXPTP_GPTP_OVERRIDE_SRCDIR='/old/flexptp')
-        self.refused('FLEXPTP_GPTP_OVERRIDE_SRCDIR set', 0, 'FLEXPTP_GPTP_OVERRIDE_SRCDIR=/old/flexptp')
+    # (b) the output folder
+    def test_each_release_makes_its_own_output_folder(self):
+        (self.root / 'buildroot-used/build/flexptp-gptp-old').mkdir(parents=True)
+        self.release()
+        self.log.unlink()
+        self.release()
+        outputs = [p for p in self.outputs() if p.name != 'buildroot-used']
+        self.assertEqual(len(outputs), 2)
+        for out in outputs:
+            self.assertEqual(sorted(p.name for p in out.iterdir()), ['host', 'kl-release-checkouts.json'])
 
-    def test_source_override_buildroot_would_use_stops_before_the_first_package(self):
-        (self.t / 'printvars').write_text('FLEXPTP_GPTP_VERSION=custom\nHOST_FOO_VERSION=custom\n')
-        self.refused('local source override (<PKG>_OVERRIDE_SRCDIR): FLEXPTP_GPTP HOST_FOO', 4)
+    def test_a_release_root_inside_a_checkout(self):
+        self.refused('is inside the BSP checkout', 0, f'KL_RELEASE_ROOT={self.bsp}/out')
+        self.refused('is inside BR_SRC', 0, f'KL_RELEASE_ROOT={self.br}/out')
 
-    def test_an_override_file_stops_before_the_first_package(self):
-        (self.t / 'printvars').write_text(f'PACKAGE_OVERRIDE_FILE={self.t}/local.mk\n')
-        (self.t / 'local.mk').write_text('FLEXPTP_GPTP_OVERRIDE_SRCDIR = /old\n')
-        self.refused(f'the package override file {self.t}/local.mk exists', 4)
+    # (c) clean checkouts at their pins
+    def test_the_bsp_checkout_must_be_clean(self):
+        for path, content in (('stray.patch', 'x'), ('buildroot.pin', None), ('images/old.raucb', 'x'),
+                              ('.kstage-old/lib/modules/7.0.0-old/m.ko', 'x')):
+            p = self.bsp / path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content if content is not None else p.read_text() + '# changed\n')
+            self.refused('is not a clean checkout', 0)
+            git(self.bsp, 'checkout', '-q', '--', '.')
+            git(self.bsp, 'clean', '-qfdx')
+        # Python's byte code is no change
+        (self.bsp / 'tools/__pycache__').mkdir()
+        (self.bsp / 'tools/__pycache__/version.cpython-313.pyc').write_text('x')
+        run, steps = self.release()
+        self.assertEqual(steps, CLEAN, run.stderr)
 
-    def test_a_package_built_from_an_override_stops_before_the_bundle(self):
-        (self.t / 'built').write_text('flexptp-gptp-custom\n')
-        self.refused('built from a local source override: flexptp-gptp-custom', 5)
+    def test_the_buildroot_checkout_must_be_clean_and_at_the_pin(self):
+        patch = self.br / 'package/stress-ng/0099-local.patch'
+        patch.write_text('x')
+        self.refused('is not a clean checkout (?? package/stress-ng/0099-local.patch)', 0)
+        patch.unlink()
+        (self.br / 'output').mkdir()
+        (self.br / 'output/.config').write_text('x')
+        self.refused('is not a clean checkout (!! output/.config)', 0)
+        shutil.rmtree(self.br / 'output')
+        (self.br / 'Makefile').write_text(BUILDROOT + '\n')
+        commit(self.br)
+        self.refused('not at buildroot.pin', 0)
+        git(self.br, 'checkout', '-q', self.br_rev)
+        # the download cache is no change
+        (self.br / 'dl').mkdir()
+        (self.br / 'dl/pkg.tar.gz').write_text('x')
+        run, steps = self.release()
+        self.assertEqual(steps, CLEAN, run.stderr)
 
-    def test_an_output_folder_inside_buildroot(self):
-        self.out = self.br / 'output'
-        self.refused('is inside BR_SRC', 0)
-        self.assertFalse(self.out.exists())
+    def test_the_kernel_checkout_must_be_clean_and_at_the_pin(self):
+        linux = self.bsp / 'linux'
+        subprocess.run([*GIT, 'clone', '-q', str(self.t / 'kernel'), str(linux)], check=True)
+        git(linux, 'checkout', '-q', self.kernel_old)
+        self.refused('not at linux.pin', 0)
+        git(linux, 'checkout', '-q', self.kernel_rev)
+        (linux / '.config').write_text('x')
+        self.refused('is not a clean checkout', 0)
+        (linux / '.config').unlink()
+        run, steps = self.release()
+        self.assertEqual(steps, CLEAN, run.stderr)
 
-    # I2: the output folder
-    def test_an_output_folder_that_is_not_empty(self):
-        (self.out / 'build/flexptp-gptp-old').mkdir(parents=True)
-        self.refused(f'make release: {self.out} is not empty', 0)
-        self.assertFalse((self.out / release_guard.CLAIM).exists())
+    def test_a_kernel_cloned_at_another_commit_stops_before_the_root_file_system(self):
+        (self.t / 'kernel-rev').write_text(self.kernel_old)
+        self.refused('not at linux.pin', 3)
 
-    def test_an_output_folder_with_a_hidden_file(self):
-        self.out.mkdir()
-        (self.out / '.config').write_text('')
-        self.refused(f'make release: {self.out} is not empty', 0)
+    # (d) this run's tools
+    def test_packaging_takes_this_runs_tools_only(self):
+        (self.t / 'notools').write_text('genimage\n')
+        self.refused('not there: genimage', 5)
 
-    @unittest.skipIf(os.geteuid() == 0, 'root lists any folder')
-    def test_an_output_folder_that_cannot_be_listed(self):
-        (self.out / 'build/flexptp-gptp-old').mkdir(parents=True)
-        self.out.chmod(0o300)
-        self.refused(f'make release: {self.out} cannot be listed', 0)
-        self.out.chmod(0o700)
-        self.assertEqual(sorted(os.listdir(self.out)), ['build'])
-
-    def test_an_output_folder_another_release_holds(self):
-        # the first release's claim, as during its kernel step
-        (self.out / release_guard.CLAIM).mkdir(parents=True)
-        self.refused(f'make release: {self.out} is in use by another make release', 0)
+    def test_packaging_takes_no_tool_linked_from_another_tree(self):
+        elsewhere = self.t / 'elsewhere'
+        elsewhere.mkdir()
+        (elsewhere / 'rauc').write_text('#!/bin/sh\n')
+        (elsewhere / 'rauc').chmod(0o755)
+        (self.t / 'linktools').write_text('rauc\n')
+        run = self.refused('not there: rauc (', 5)
+        [out] = self.outputs()
+        self.assertIn(f'rauc ({out.resolve()}/host/bin/rauc -> {elsewhere.resolve()}/rauc)', run.stderr)
 
 
-class GuardTests(unittest.TestCase):
+class SameValues(unittest.TestCase):
 
-    def test_claim_is_one_release_at_a_time(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            out, src = Path(tmp).resolve() / 'out', Path(tmp).resolve() / 'br'
-            src.mkdir()
-            release_guard.claim(out, src)
-            with self.assertRaisesRegex(release_guard.Refused, 'in use by another make release'):
-                release_guard.claim(out, src)
+    def test_release_sh_sets_the_fixed_environment(self):
+        text = (ROOT / 'tools/release.sh').read_text()
+        fixed = ' '.join(f'{k}={v}' for k, v in release_guard.FIXED.items())
+        self.assertIn(f'export {fixed}\n', text)
 
-    def test_vars(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp).resolve()
-            ok = {'CONFIG_DIR': str(out), 'PACKAGE_OVERRIDE_FILE': f'{out}/local.mk', 'FOO_VERSION': '1.0',
-                  'MILAN_BRIDGE_VERSION': ''}
-            release_guard.check_vars(ok, out)
-            for change, message in (({'CONFIG_DIR': '/br'}, 'configuration from /br'),
-                                    ({'CONFIG_DIR': None}, r'configuration from \(not reported\)'),
-                                    ({'BR2_CCACHE': 'y'}, 'ccache'), ({'CCACHE': '/h/ccache'}, 'ccache'),
-                                    ({'FOO_VERSION': 'custom'}, 'override.*: FOO$')):
-                found = {k: v for k, v in {**ok, **change}.items() if v is not None}
-                with self.assertRaisesRegex(release_guard.Refused, message):
-                    release_guard.check_vars(found, out)
+    def test_the_makefile_passes_the_inputs(self):
+        text = (ROOT / 'Makefile').read_text()
+        for name in release_guard.INPUTS:
+            self.assertIn(name, text)
 
-    def test_parse_takes_only_variable_lines(self):
-        self.assertEqual(release_guard.parse('make[1]: Entering\nA=1\nB_VERSION=\nC=x=y\n'),
-                         {'A': '1', 'B_VERSION': '', 'C': 'x=y'})
+    def test_the_kernel_pin_names_the_scripts_tag(self):
+        script = (ROOT / 'build-tdm8-uac2-pb2.sh').read_text()
+        self.assertIn(f'KVER="${{KVER:-{release_guard.pin("linux.pin", "KERNEL_TAG")}}}"', script)
 
 
 if __name__ == '__main__':

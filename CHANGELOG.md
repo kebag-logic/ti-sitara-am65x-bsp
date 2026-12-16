@@ -18,9 +18,13 @@ VERSION reads 4.0.4-rc13 for board tests: not a release, no tag. Hosts see USB d
 
   `KL_DEVELOPER=1` adds ccache, for developer builds.
 
-  `make release` refuses ccache and packages from local source trees, from the environment, the command line or `local.mk`.
+  `make release` runs `tools/release.sh` under `env -i`, with its documented inputs only. It refuses any other variable on the command line.
 
-  It also refuses an output folder that is not new or cannot be listed. It checks before the kernel, the first package and the bundle ([what make release refuses](docs/build/reproducible-build.md#what-make-release-refuses)).
+  It builds in a new output folder it makes under `KL_RELEASE_ROOT`, and packages with that run's host tools only.
+
+  It refuses a BSP, Buildroot or kernel checkout that is not clean or not at its pin (`buildroot.pin`, the new `linux.pin`).
+
+  The receipt records the folder and each checkout ([what make release guarantees](docs/build/reproducible-build.md#what-make-release-guarantees)).
 
   The defconfig names the bundle's and the cards' host tools, so `make rootfs` builds them in its one Buildroot run.
 

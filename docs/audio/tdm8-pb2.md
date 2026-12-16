@@ -85,9 +85,9 @@ belongs below:
   script points at the MYIR GP chain, and `TISPL`/`UB` share a directory with
   the `*_unsigned` twins you must not flash on HS-FS. (5.6)
 
-`make rootfs` builds as many packages at once as it has CPUs ([parallel build](../build/buildroot.md#the-numbers)).
-On a very-high-core-count host, cap it with `BR_JOBS=32`: glibc's `manual/`
-build races at `-j128` and dies with an empty `libc.info`.
+`make rootfs` builds as many packages at once as it has CPUs, at most 32
+([parallel build](../build/buildroot.md#the-numbers)): glibc's `manual/` build
+races at `-j128` and dies with an empty `libc.info`.
 
 Verify after 5, before 6:
 

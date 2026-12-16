@@ -12,6 +12,8 @@
 #                          the LOADERS folder, separated by spaces
 #        BR_SRC, BR_OUT    the Buildroot tree and output folder, by default
 #                          ../buildroot and ../buildroot-pb2 as in the Makefile
+#        KL_RELEASE_ROOT   where make release makes its own output folder, by
+#                          default ../release as in the Makefile
 #        RAUC_KEY (mounted read-only), BR2_DL_DIR and BR2_CCACHE_DIR (mounted),
 #        SOURCE_DATE_EPOCH, JOBS, BR_JOBS, BR2_JLEVEL, BR_PER_PACKAGE,
 #        KL_DEVELOPER, TZ: passed on when set
@@ -33,15 +35,16 @@ FILE=$ROOT/tools/Containerfile
 IMAGE=localhost/bsp-build:$(sha256sum "$FILE" | cut -c1-12)
 export BR_SRC=${BR_SRC:-$(dirname "$ROOT")/buildroot}
 export BR_OUT=${BR_OUT:-$(dirname "$ROOT")/buildroot-pb2}
+export KL_RELEASE_ROOT=${KL_RELEASE_ROOT:-$(dirname "$ROOT")/release}
 
 [ $# -gt 0 ] || { echo "usage: tools/in-container.sh COMMAND..." >&2; exit 2; }
 
 read -ra extra <<<"${CONTAINER_MOUNTS:-}"
-mounts=("$ROOT" "$BR_SRC" "$BR_OUT" ${BR2_DL_DIR:+"$BR2_DL_DIR"} ${BR2_CCACHE_DIR:+"$BR2_CCACHE_DIR"} "${extra[@]}")
+mounts=("$ROOT" "$BR_SRC" "$BR_OUT" "$KL_RELEASE_ROOT" ${BR2_DL_DIR:+"$BR2_DL_DIR"} ${BR2_CCACHE_DIR:+"$BR2_CCACHE_DIR"} "${extra[@]}")
 for path in "${mounts[@]}" ${RAUC_KEY:+"$RAUC_KEY"}; do
 	[[ $path == /* ]] || { echo "in-container.sh: not an absolute path: $path" >&2; exit 2; }
 done
-mkdir -p "$BR_OUT" ${BR2_CCACHE_DIR:+"$BR2_CCACHE_DIR"}
+mkdir -p "$BR_OUT" "$KL_RELEASE_ROOT" ${BR2_CCACHE_DIR:+"$BR2_CCACHE_DIR"}
 cpus=$(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' /proc/self/status)
 
 "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1 || "$ENGINE" build -t "$IMAGE" - <"$FILE"
@@ -57,7 +60,7 @@ done
 [ -z "${RAUC_KEY:-}" ] || args+=(-v "$RAUC_KEY:$RAUC_KEY:ro")
 [ ! -e /etc/localtime ] || args+=(-v /etc/localtime:/etc/localtime:ro)
 # --env NAME passes NAME only when it is set.
-for var in BR_SRC BR_OUT RAUC_KEY BR2_DL_DIR BR2_CCACHE_DIR SOURCE_DATE_EPOCH JOBS BR_JOBS BR2_JLEVEL \
+for var in BR_SRC BR_OUT KL_RELEASE_ROOT RAUC_KEY BR2_DL_DIR BR2_CCACHE_DIR SOURCE_DATE_EPOCH JOBS BR_JOBS BR2_JLEVEL \
 	BR_PER_PACKAGE KL_DEVELOPER TZ; do
 	args+=(--env "$var")
 done

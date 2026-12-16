@@ -512,8 +512,8 @@ AB_DATA_MB="${AB_DATA_MB:-256}"
 RAUC_COMPATIBLE="pocketbeagle2-am62x"
 RAUC_CERT="${RAUC_CERT:-$HERE/res/rauc/rauc-dev.cert.pem}"
 RAUC_KEY="${RAUC_KEY:-$HERE/res/rauc/rauc-dev.key.pem}"
-# host-rauc and mksquashfs, from a Buildroot output that built them
-BR_HOST="${BR_HOST:-$HERE/../buildroot/output/host}"
+# host-rauc and mksquashfs: BR_OUT/host of the make rootfs that built them (make passes it)
+BR_HOST="${BR_HOST:-$HERE/../buildroot-pb2/host}"
 
 # The boot region: p1 and an unused half as large, from 1 MiB. It must match
 # the bootloader slot's region-size in the image's /etc/rauc/system.conf.

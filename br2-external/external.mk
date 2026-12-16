@@ -36,7 +36,7 @@ endif
 ifeq ($(BR2_PER_PACKAGE_DIRECTORIES)$(BR2_PACKAGE_UTIL_LINUX)$(BR2_PACKAGE_UTIL_LINUX_LIBS),yyy)
 define KL_UTIL_LINUX_LIBS_FROM_UTIL_LINUX
 	sed -n 's/^util-linux,//p' $(UTIL_LINUX_DIR)/.files-list.txt | sort -u > $(BUILD_DIR)/kl-util-linux-files.txt
-	sed -n 's/^util-linux-libs,//p' $(UTIL_LINUX_LIBS_DIR)/.files-list.txt | sort -u \
+	set -o pipefail; sed -n 's/^util-linux-libs,//p' $(UTIL_LINUX_LIBS_DIR)/.files-list.txt | sort -u \
 		| comm -12 - $(BUILD_DIR)/kl-util-linux-files.txt \
 		| rsync -a --ignore-times --files-from=- $(PER_PACKAGE_DIR)/util-linux/target/ $(TARGET_DIR)/
 endef

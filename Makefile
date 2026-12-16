@@ -1,7 +1,8 @@
 # One target per build step. The release build is `make release`: kernel,
-# rootfs, bundle, the cards and the receipt, the recipe
-# docs/build/reproducible-build.md cites; tools/test_makefile.py holds each
-# target to its command lines.
+# rootfs, bundle, the cards and the receipt in a new output folder of its own,
+# run by tools/release.sh (docs/build/reproducible-build.md);
+# tools/test_makefile.py holds each target to its command lines, and
+# tools/test_release_guard.py runs make release on stand-ins.
 #
 # The scripts read their variables (BOARD, RAUC_KEY, KVER, ...) from the
 # environment; one given on make's command line gets there too.
@@ -41,31 +42,40 @@ CPUS := $(shell env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc)
 # refuses it.
 BR_PER_PACKAGE ?= 1
 KL_DEVELOPER ?= 0
+# make release passes on only a BR_JOBS its caller gave
+KL_CALLER_BR_JOBS := $(if $(filter environment% command%,$(origin BR_JOBS)),$(BR_JOBS))
 ifeq ($(BR_PER_PACKAGE),0)
 BR2_JLEVEL ?= $(CPUS)
 BR_MAKE_JOBS :=
 else
-BR_JOBS ?= $(shell echo $$(( $(CPUS) < 32 ? $(CPUS) : 32 )))
+# (an empty BR_JOBS takes the default: a bare -j would start every job at once)
+override BR_JOBS := $(or $(strip $(BR_JOBS)),$(shell echo $$(( $(CPUS) < 32 ? $(CPUS) : 32 ))))
 BR2_JLEVEL ?= 1
 BR_MAKE_JOBS := -j$(BR_JOBS)
 endif
 BR_CONFIG := $(BR_SRC)/utils/config --file $(BR_OUT)/.config
 
-# make release takes no developer switch from the environment or the command
-# line. Buildroot reads any BR2_ symbol its configuration leaves unset (so
-# BR2_CCACHE=y would add ccache), <PKG>_OVERRIDE_SRCDIR builds a package from a
-# local tree, and the scripts' environment reaches Buildroot. Kept: the download
-# and ccache folders, and the job count. tools/release_guard.py then checks the
-# values Buildroot builds with, and what it built.
-KL_RELEASE_KEEP := BR2_DL_DIR BR2_CCACHE_DIR BR2_JLEVEL
-KL_RELEASE_REFUSED := $(sort $(foreach v,$(filter-out $(KL_RELEASE_KEEP),$(filter BR2_% %_OVERRIDE_SRCDIR,$(.VARIABLES))),\
-	$(if $(filter environment% command%,$(origin $(v))),$(v))))
+# make release takes only its inputs, and nothing else of the caller's
+# environment or command line: it starts tools/release.sh under env -i with
+# these, which makes its own new output folder under KL_RELEASE_ROOT.
+KL_RELEASE_ROOT ?= $(abspath ../release)
+KL_RELEASE_INPUTS := LOADERS SK_LOADERS RAUC_KEY BR_SRC BR2_DL_DIR BR_JOBS KL_RELEASE_ROOT TZ
 ifneq ($(filter release,$(MAKECMDGOALS)),)
+ifneq ($(MAKECMDGOALS),release)
+$(error make release runs alone, not with $(filter-out release,$(MAKECMDGOALS)))
+endif
+KL_RELEASE_REFUSED := $(sort $(foreach v,$(.VARIABLES),$(if $(findstring command line,$(origin $(v))),\
+	$(if $(filter $(v),$(KL_RELEASE_INPUTS)),,$(v)))))
 ifneq ($(KL_RELEASE_REFUSED),)
-$(error make release: $(KL_RELEASE_REFUSED) set in the environment or on the command line: a release takes none)
+$(error make release: $(KL_RELEASE_REFUSED) on the command line: a release takes only $(KL_RELEASE_INPUTS))
 endif
-export CCACHE_DISABLE := 1
 endif
+# One shell word: VALUE in single quotes.
+quote = '$(subst ','\'',$(1))'
+KL_RELEASE_ENV = $(foreach v,BR_SRC KL_RELEASE_ROOT,$(v)=$(call quote,$(abspath $($(v))))) \
+	$(foreach v,LOADERS SK_LOADERS RAUC_KEY BR2_DL_DIR TZ HOME BUILD_CONTAINER,\
+		$(if $(filter-out undefined,$(origin $(v))),$(v)=$(call quote,$($(v))))) \
+	$(if $(KL_CALLER_BR_JOBS),BR_JOBS=$(call quote,$(KL_CALLER_BR_JOBS)))
 
 .PHONY: help kernel kernel-myir loaders-pb2 loaders-sk loaders-myir \
 	build-pb2 build-sk build-myir rootfs bundle sd sd-sk receipt release check
@@ -81,7 +91,9 @@ help:
 	@echo '    DIR holds the pinned loaders (res/sdcard/*-loaders.sha256)'
 	@echo '  make receipt LOADERS="DIR..."'
 	@echo '                         IMAGES/receipt-VERSION.json: inputs, host, tools, image hashes'
-	@echo 'make release LOADERS=DIR [SK_LOADERS=DIR]  all of these in one run'
+	@echo 'make release LOADERS=DIR [SK_LOADERS=DIR]  all of these in one run, from clean'
+	@echo '                  checkouts at their pins, in a new folder under KL_RELEASE_ROOT;'
+	@echo '                  it takes only $(KL_RELEASE_INPUTS)'
 	@echo 'The loaders, ./build.sh BOARD (the cards take the pinned ones):'
 	@echo '  make loaders-pb2, loaders-sk, loaders-myir'
 	@echo '  make build-pb2, build-sk, build-myir: the loaders, then the kernel'
@@ -93,7 +105,7 @@ help:
 	@echo '                  and a flexPTP fork clone, FLEXPTP_TREE=DIR'
 	@echo 'kernel and kernel-myir set BOARD=offline.invalid unless BOARD is given:'
 	@echo 'a BOARD that answers ssh gives its own kernel configuration.'
-	@echo 'Variables: BR_SRC BR_OUT BR_HOST BR_JOBS BR2_JLEVEL BR_PER_PACKAGE KL_DEVELOPER IMAGES'
+	@echo 'Variables: BR_SRC BR_OUT BR_HOST BR_JOBS BR2_JLEVEL BR_PER_PACKAGE KL_DEVELOPER IMAGES KL_RELEASE_ROOT'
 	@echo '  LOADERS SK_LOADERS PATCHED_KERNEL FLEXPTP_TREE;'
 	@echo 'the scripts read their own: docs/build/config-map.md.'
 
@@ -129,7 +141,6 @@ rootfs:
 	$(if $(filter 0,$(BR_PER_PACKAGE)),$(BR_CONFIG) --disable PER_PACKAGE_DIRECTORIES)
 	$(if $(filter 1,$(KL_DEVELOPER)),$(BR_CONFIG) --enable CCACHE)
 	$(if $(filter 0,$(BR_PER_PACKAGE))$(filter 1,$(KL_DEVELOPER)),$(MAKE) -C $(BR_SRC) O=$(BR_OUT) olddefconfig)
-	$(if $(filter 1,$(KL_RELEASE)),python3 tools/release_guard.py vars "$(BR_SRC)" "$(BR_OUT)")
 	$(strip $(MAKE) -C $(BR_SRC) O=$(BR_OUT) $(BR_MAKE_JOBS) BR2_JLEVEL=$(BR2_JLEVEL))
 
 bundle:
@@ -154,22 +165,17 @@ sd-sk:
 
 receipt:
 	python3 tools/build-receipt.py --version "$(BSP_VERSION)" --images $(IMAGES) \
-		--br-src $(BR_SRC) --br-host $(BR_HOST) --loaders $(LOADERS)
+		--br-src $(BR_SRC) --br-host $(BR_HOST) --loaders $(LOADERS) \
+		$(if $(KL_RELEASE_OUT),--release-output $(KL_RELEASE_OUT))
 
 # One run, so the receipt records the host and tools that built the images.
-# Every package is built for it from its pinned source, in an output folder no
-# earlier build has touched, and without ccache: a reused tree kept a stale
-# package once. The checks (tools/release_guard.py) run before the kernel,
-# before the first package and before the bundle.
+# Its recipe is tools/release.sh, started with nothing of the caller's
+# environment but the release's inputs: clean checkouts at their pins, a new
+# output folder of its own, this run's tools only. A reused tree kept a stale
+# package once.
 release:
 	@test -n "$(LOADERS)" || { echo 'usage: make release LOADERS=DIR [SK_LOADERS=DIR]' >&2; exit 1; }
-	@test "$(KL_DEVELOPER)" != 1 || { echo 'make release: KL_DEVELOPER=1 is for developer builds' >&2; exit 1; }
-	python3 tools/release_guard.py claim "$(BR_OUT)" "$(BR_SRC)"
-	$(MAKE) kernel rootfs KL_RELEASE=1
-	python3 tools/release_guard.py built "$(BR_OUT)"
-	$(MAKE) bundle sd LOADERS=$(LOADERS)
-	$(if $(SK_LOADERS),$(MAKE) sd-sk LOADERS=$(SK_LOADERS))
-	$(MAKE) receipt LOADERS="$(strip $(LOADERS) $(SK_LOADERS))"
+	exec /usr/bin/env -i $(strip $(KL_RELEASE_ENV)) /bin/bash tools/release.sh
 
 check:
 	PATCHED_KERNEL=$(PATCHED_KERNEL) FLEXPTP_TREE=$(FLEXPTP_TREE) tools/local-ci.sh

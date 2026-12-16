@@ -46,9 +46,14 @@ If you have an older Buildroot `.config` lying around it still points at the sin
 
 ## Build
 
-PocketBeagle 2 and SK, from the BSP root, with the parallel settings below:
+PocketBeagle 2 and SK, from the BSP root, with the parallel settings below.
+
+The root file system takes the kernel's modules, so run `make kernel` first.
+
+A build without them on purpose sets `KL_MODDIR=none`. The MYIR image takes the modules `build-tdm8-uac2.sh` stages.
 
 ```sh
+make kernel
 make rootfs BR_SRC=/path/to/buildroot BR_OUT=/path/to/new-output
 ```
 
@@ -124,7 +129,7 @@ The image is the same: both cards and the bundle's payload are byte-identical be
 
 - `KL_DEVELOPER=1 make rootfs` turns on Buildroot's ccache (`BR2_CCACHE`) after the defconfig.
 - The cache is `BR2_CCACHE_DIR`, by default `$HOME/.buildroot-ccache`. In the container `HOME` is `/tmp`, so set `BR2_CCACHE_DIR` to an absolute folder: `tools/in-container.sh` mounts it.
-- `make release` refuses ccache and local source trees however they are given, and an output folder that is not new: see [reproducible build](reproducible-build.md#what-make-release-refuses).
+- `make release` takes none of this: it runs under `env -i` with its inputs only, in a new output folder of its own, from clean checkouts at their pins: see [reproducible build](reproducible-build.md#what-make-release-guarantees).
 - A reused output folder once shipped a stale package.
 - Changing `KL_DEVELOPER` needs another `BR_OUT`: an output folder keeps the compiler wrapper it built with ccache.
 - The first developer build in an output folder waits for host-ccache. It needs host-cmake, whose bootstrap runs with `BR2_JLEVEL`, one job.
@@ -137,7 +142,7 @@ The image is the same: both cards and the bundle's payload are byte-identical be
 4. Find the package that installs the missing file: grep it in `BR_OUT/build/*/.files-list*.txt`.
 5. Add it to `PACKAGE_DEPENDENCIES` in the package's `.mk`, guarded by `ifeq ($(BR2_PACKAGE_X),y)` when optional, as `br2-external/package/pipewire-upstream/pipewire-upstream.mk` does.
 6. For a package of Buildroot's own, add it in `br2-external/external.mk`, with an order-only rule on its configure step, as for stress-ng.
-7. Rebuild the package alone: `make -C ../buildroot O=BR_OUT PACKAGE-dirclean` then `make rootfs`.
+7. Rebuild the package alone: `make -C "$BR_SRC" O="$BR_OUT" PACKAGE-dirclean`, then the same `make rootfs` command, with the same `BR_SRC`, `BR_OUT` and settings.
 8. To compare with the old behaviour, build with `BR_PER_PACKAGE=0` in another `BR_OUT` and compare the two `rootfs.tar.gz` file lists and hashes.
 
 An optional (`auto`) feature is the quiet case: nothing fails, the feature is just left out. Declare the library, or turn the feature off explicitly.

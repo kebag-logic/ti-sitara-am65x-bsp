@@ -427,7 +427,7 @@ bundle() {
 ab_bundle_slot() {
 	local f
 	for f in rauc unsquashfs; do
-		[ -x "$BR_HOST/bin/$f" ] || { echo "missing: $BR_HOST/bin/$f (make -C $BR_SRC O=$BR_OUT host-$f)" >&2; exit 1; }
+		[ -x "$BR_HOST/bin/$f" ] || { echo "missing: $BR_HOST/bin/$f (make rootfs builds it in BR_OUT/host; BR_HOST names that folder)" >&2; exit 1; }
 	done
 	mkdir -p "$2/slot"
 	# rauc runs unsquashfs from PATH: Buildroot's
