@@ -78,11 +78,17 @@
  * (gpioget/gpioset on them), then a gpio-hog here for the state that routes
  * McASP1 to the codec.
  *
- * EXTINTn is shared: the SK ties both DP83867 INT/PWDN_N outputs to it as well
- * (SPRUJ40F 2.1.6.12). Neither PHY is given an interrupt here, so phylib polls
- * them and never enables a PHY interrupt source (MICR stays 0 from reset); the
- * line is then the PMIC's alone. Give a PHY an interrupt and the PMIC's
- * handler sees its events too.
+ * EXTINTn is shared: the SK ties both DP83867 INT/PWDN_N pins to it as well
+ * (SPRUJ40F 2.1.6.12). After a reset that pin is the PHY's power-down input
+ * (DP83867 datasheet SNLS484J, CFG3 INT_OE), so a PMIC holding nINT low
+ * powered the AVB PHY down (BMCR 0x1940). ti,int-pwdn-output (ethcap patches
+ * 0041, 0042) makes it an open-drain interrupt output at every PHY reset.
+ * Neither PHY is given an interrupt here, so phylib polls them and never
+ * enables a PHY interrupt source (MICR stays 0): the PHYs never drive the
+ * line, which is the PMIC's alone. Give a PHY an interrupt and the PMIC's
+ * handler sees its events too. The PHY at address 0 is disabled, never probed,
+ * and keeps its pin a power-down input: a held line powers down only that
+ * unused PHY.
  */
 
 #include <dt-bindings/net/ti-dp83867.h>
@@ -242,6 +248,8 @@
 	 * admission.
 	 */
 	kebag-logic,boot-training;
+	/* INT/PWDN_N shares EXTINTn with the PMIC: never a power-down input */
+	ti,int-pwdn-output;
 	eee-broken-100tx;
 	eee-broken-1000t;
 };

@@ -17,6 +17,14 @@ for prop in eee-broken-100tx eee-broken-1000t; do
 	# Boolean properties have zero length; successful lookup is the test.
 	fdtget "$dtb" "$phy" "$prop" >/dev/null || fail "$phy lacks $prop"
 done
+# INT/PWDN_N: on the SK it shares EXTINTn with the PMIC and must be an
+# interrupt output (ti,int-pwdn-output), never a power-down input. The cap
+# wires it to a GPIO with a pull-up of its own: no change there.
+if [ "${2:-0}" = 1 ]; then
+	fdtget "$dtb" "$phy" ti,int-pwdn-output >/dev/null 2>&1 || fail "$phy lacks ti,int-pwdn-output"
+elif fdtget "$dtb" "$phy" ti,int-pwdn-output >/dev/null 2>&1; then
+	fail "$phy has ti,int-pwdn-output, which is for the SK only"
+fi
 # Strict TX DMA priority from probe (docs/traffic-priority.md): four channels.
 cpsw=/bus@f0000/ethernet@8000000
 for prop in ti,tx-dma-strict-priority ti,host-port-fixed-priority; do
