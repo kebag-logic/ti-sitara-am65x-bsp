@@ -90,6 +90,9 @@ In detail:
   SW5, the Identify key, then sent no press for that boot. Warm reboots did not stall.
 
   The PocketBeagle 2 runs the same kernel, and its PMIC has the same interrupt line.
+- When the boot's early opening of eth0 fails, the kernel log names the failed step, with its last output lines (`S95avb: prepare-boot:`). Before, only the serial console showed them.
+
+  The step's output is also kept in `/run/avb/prepare-boot.out`. What the boot does is unchanged.
 - Continuous integration, no change to what the boards run. Each pull request runs `make check` and a privacy scan on GitHub Actions, with no secret and no board ([continuous integration](docs/developer/ci.md)).
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 

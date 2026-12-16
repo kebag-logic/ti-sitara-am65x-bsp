@@ -30,7 +30,7 @@ sed -E "s@/(etc/init.d/|usr/sbin/|proc/|run/)@$t/\1@g" \
 	"$overlay/etc/network/if-pre-up.d/avb-pause" > "$t/hook"
 sed -E "s@/(etc/init.d/|proc/)@$t/\1@g" "$overlay/etc/network/if-method" > "$t/method"
 method() { ADDRFAM=inet sh "$t/method" "$1"; }
-export PATH="$t/bin:$PATH" TRACE="$t/trace" IFACE=eth0 NETFLAGS="$t/sys/class/net/eth0/flags"
+export PATH="$t/bin:$PATH" TRACE="$t/trace" IFACE=eth0 NETFLAGS="$t/sys/class/net/eth0/flags" AVB_KMSG="$t/kmsg"
 for s in usr/sbin/avb-shaper.sh usr/sbin/avb-prio.sh usr/sbin/avb-link.sh usr/sbin/avb-gptp.sh \
 	usr/sbin/avb-irq.sh usr/sbin/avb-cgroup.sh usr/sbin/milan-bridge.sh etc/init.d/S41ptp0prio \
 	etc/init.d/S51cgroups bin/ip bin/logger; do
@@ -39,7 +39,7 @@ for s in usr/sbin/avb-shaper.sh usr/sbin/avb-prio.sh usr/sbin/avb-link.sh usr/sb
 call="${0##*/} $*"
 if [ "$call" = "avb-shaper.sh admit 1" ]; then call="avb-shaper.sh admit"; fi
 echo "$call" >> "$TRACE"
-[ "$call" != "${FAIL_CALL:-}" ] || exit 1
+[ "$call" != "${FAIL_CALL:-}" ] || { echo "refused: $call" >&2; exit 1; }
 # a check that cannot read the PHY: PENDING, kept as avb-link.sh keeps it
 if [ "$call" = "${PENDING_CALL:-}" ]; then
 	echo "avb-link: RESULT: PENDING" > "$AVB_RUN_DIR/link-check"
@@ -73,7 +73,7 @@ reject() { if "$@"; then echo "unexpected success: $*" >&2; exit 1; fi; }
 reset_boot() {
 	verifier_pid=$(cut -d' ' -f1 "$t/run/avb/link-verify" 2>/dev/null || :)
 	[ -z "$verifier_pid" ] || kill "$verifier_pid" 2>/dev/null || :
-	rm -f "$t/run/avb.boot" "$t/run/ifstate" "$t/run/avb/link-check" "$t/run/avb/link-verify" "$t/run/avb.stopped"
+	rm -f "$t/run/avb.boot" "$t/run/ifstate" "$t/run/avb/link-check" "$t/run/avb/link-verify" "$t/run/avb.stopped" "$AVB_KMSG"
 	: > "$TRACE"; echo held > "$TRACE.gate"
 	echo 0x1002 > "$NETFLAGS"; unset FAIL_CALL PENDING_CALL VERIFIER_RUNS
 }

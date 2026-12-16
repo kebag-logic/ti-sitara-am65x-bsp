@@ -32,7 +32,18 @@ for failure in 'avb-shaper.sh queues' 'avb-prio.sh start' 'avb-shaper.sh attach'
 	reset_boot; export FAIL_CALL="$failure"
 	reject s05; s07; reject sh "$t/hook"; reject s95
 	no_stack; grep -qx 'ip link set eth0 down' "$TRACE"
+	# S05's output reaches only the console: the kernel log names the step and keeps what it said
+	case "$failure" in
+	'avb-shaper.sh queues') step=prepare_queues ;;
+	'avb-shaper.sh attach') step=attach_port ;;
+	'avb-link.sh check') step=link_check ;;
+	*) step=$failure ;;
+	esac
+	grep -qxF "<3>S95avb: prepare-boot: $step: refused: $failure" "$AVB_KMSG"
+	grep -qxF "<3>S95avb: prepare-boot: $step exited 1: eth0 taken down, no AVB stack" "$AVB_KMSG"
+	grep -qxF "refused: $failure" "$t/run/avb/prepare-boot.out"
 done
+reset_boot; s05; [ ! -e "$AVB_KMSG" ]
 for failure in 'avb-shaper.sh verify' 'avb-link.sh check' 'avb-irq.sh napi' 'S51cgroups start' 'S41ptp0prio start' 'avb-shaper.sh admit'; do
 	reset_boot; s05; export FAIL_CALL="$failure"
 	reject s07; reject sh "$t/hook"; reject s95; no_stack
