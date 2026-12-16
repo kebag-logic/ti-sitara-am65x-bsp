@@ -17,7 +17,7 @@
 # steps for the SK, and makes what is the SK's own:
 #
 #   k3-am625-sk-usb.dtb      the USB-to-Milan bridge: DP83867 on CPSW3G port 2
-#                            (RGMII2) -> eth0; identify on SW5 and LD11. The
+#                            (RGMII2) -> eth0; Identify on LD11 (no key). The
 #                            tree the SK's A/B card boots
 #   k3-am625-sk-tdm8*.dtb    the TDM8 link on McASP1 / McASP0 (five trees)
 #   k3-am625-sk.dtb          the untouched mainline tree
@@ -302,8 +302,9 @@ ab_check_board() {
 	[ -x "$r/usr/sbin/board-detect.sh" ] || { echo "$r: no /usr/sbin/board-detect.sh" >&2; bad=1; }
 	grep -q '^if ! /usr/sbin/board-detect.sh; then$' "$r/etc/init.d/rcS" ||
 		{ echo "$r/etc/init.d/rcS: does not run board-detect.sh" >&2; bad=1; }
-	grep -qx 'AVB_IDENTIFY_BUTTON=tps65219-pwrbutton' "$b/etc/avb/avb.env" 2>/dev/null ||
-		{ echo "$b: no SK identify button" >&2; bad=1; }
+	# no identify key: SW5 is the PMIC's power button, never Identify
+	grep -qx 'AVB_IDENTIFY_BUTTON=none' "$b/etc/avb/avb.env" 2>/dev/null ||
+		{ echo "$b: the SK must have no identify key (AVB_IDENTIFY_BUTTON=none)" >&2; bad=1; }
 	grep -qx 'AVB_JACK_PCM=hw:CARD=AM62xSKEVM,DEV=0' "$b/etc/avb/avb.env" 2>/dev/null ||
 		{ echo "$b: no SK jack PCM" >&2; bad=1; }
 	grep -qx 'entity_model_id=0x024B4C534B000103' "$b/etc/milan/entity.conf" 2>/dev/null ||

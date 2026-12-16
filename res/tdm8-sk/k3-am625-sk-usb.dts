@@ -22,19 +22,18 @@
  *   Identify LED  LD11, "User Test LED 2", TCA6424 exp1 (0x22 on main_i2c1)
  *                 line 23, IO_EXP_TEST_LED (SPRUJ40F Table 2-26). The SoC-GPIO
  *                 user LED, LD1 on GPIO1_49, keeps mainline's heartbeat, as
- *                 the PocketBeagle 2's LED1 does.
- *   Identify key  SW5, wired only to the TPS6521904 PMIC's EN/PB/VSENSE pin
+ *                 the PocketBeagle 2's LED1 does. The SK has no identify key:
+ *                 AVDECC IDENTIFY blinks LD11 (AVB_IDENTIFY_BUTTON=none).
+ *   Power button  SW5, wired only to the TPS6521904 PMIC's EN/PB/VSENSE pin
  *                 (U14 pin 25, net PMIC_PBN, "configured as PB (active
  *                 low)"). It reaches Linux as the PMIC's power-button events,
  *                 through its nINT on the SoC's EXTINTn (ball D16, through
- *                 R678); the evdev device is "tps65219-pwrbutton", key
- *                 KEY_POWER. milan-ctrld reads it with -b tps65219-pwrbutton
- *                 (AVB_IDENTIFY_BUTTON in /etc/avb/avb.env).
+ *                 R678): the evdev device "tps65219-pwrbutton", KEY_POWER.
+ *                 It is not an identify key.
  *
  *                 HOLDING SW5 FOR 7.2 s TO 8.8 s POWERS THE BOARD OFF. That
  *                 is the PMIC's own long press (TPS65219 datasheet SLVSGA0D,
  *                 tPB_OFF, "not configurable"), not something Linux can veto.
- *                 Identify needs a short press only.
  *
  * The PMIC
  * --------
@@ -157,7 +156,7 @@
 		interrupt-controller;
 		#interrupt-cells = <1>;
 
-		/* SW5: the PB_FALLING/PB_RISING_EDGE_DETECT interrupts as KEY_POWER */
+		/* SW5: its PB edge interrupts have a consumer, which acks them */
 		ti,power-button;
 	};
 };

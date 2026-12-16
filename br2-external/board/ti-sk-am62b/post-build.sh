@@ -9,9 +9,9 @@
 # the SK's over the image's files when the device tree says ti,am625-sk. This
 # makes it from the PocketBeagle 2's own files, each change checked:
 #
-#   /etc/avb/avb.env         AVB_IDENTIFY_BUTTON: SW5, the PMIC's push button
-#                            (tps65219-pwrbutton), for the PB2's USER gpio-key;
-#                            AVB_JACK_PCM, the codec's playback PCM, and
+#   /etc/avb/avb.env         AVB_IDENTIFY_BUTTON=none: the SK has no identify
+#                            key (SW5 is the power button), AVDECC IDENTIFY
+#                            blinks LD11 alone; AVB_JACK_PCM, the codec's playback PCM, and
 #                            AVB_JACK_SETUP, its mixer set once (sk-jack-mixer.sh),
 #                            for the headphone jack the PB2 does not have
 #   /etc/avb/uac2-milan.env  TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2 and
@@ -58,7 +58,7 @@ add_key() {
 }
 
 board_copy etc/avb/avb.env
-set_key etc/avb/avb.env AVB_IDENTIFY_BUTTON tps65219-pwrbutton
+set_key etc/avb/avb.env AVB_IDENTIFY_BUTTON none
 add_key etc/avb/avb.env AVB_JACK_PCM hw:CARD=AM62xSKEVM,DEV=0
 add_key etc/avb/avb.env AVB_JACK_SETUP /usr/sbin/sk-jack-mixer.sh
 [ -x "$TARGET_DIR/usr/sbin/sk-jack-mixer.sh" ] || { echo "post-build: no /usr/sbin/sk-jack-mixer.sh" >&2; exit 1; }
