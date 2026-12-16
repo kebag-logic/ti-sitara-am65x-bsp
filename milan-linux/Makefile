@@ -78,7 +78,7 @@ CTRLD_SRCS := src/identify.c src/identify_button.c src/milan_ctrld.c src/usb_con
 	src/nvm_file.c src/aecp_far.c src/media.c src/cbs_qdisc.c src/binding_log.c src/crc32.c src/model_update.c src/maap_store.c \
 	src/cluster_names.c
 CTRLD_OBJS := $(addprefix $(O)/,$(notdir $(CTRLD_SRCS:.c=.o)))
-MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/servo.c src/talker_fifo.c src/cushion.c \
+MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/pace.c src/servo.c src/talker_fifo.c src/cushion.c \
 	src/gptp_time.c src/alsa_port.c src/audio_alsa.c src/audio_sim.c src/asrc.c src/jack_in.c src/loopback.c src/datapath.c src/media.c \
 	src/shmblk.c src/media_clock.c
 MEDIAD_OBJS := $(addprefix $(O)/,$(notdir $(MEDIAD_SRCS:.c=.o)))
@@ -169,7 +169,7 @@ check-milan-roundtrip: all
 # Scope diagnostic evidence to the lifetime of the qualification processes.
 check check-journal check-process-exit check-wallclock: export AVB_DIAGNOSTICS = 1
 
-check: all check-playout-sampling check-backpressure check-phyreg check-journal check-config check-identify check-identify2 check-identify-integration $(O)/test_media $(O)/test_gptp $(O)/test_clock $(O)/test_xsk $(O)/test_talker_fifo $(O)/test_cushion $(O)/test_binding_log \
+check: all check-playout-sampling check-backpressure check-phyreg check-journal check-config check-identify check-identify2 check-identify-integration $(O)/test_media $(O)/test_gptp $(O)/test_clock $(O)/test_xsk $(O)/test_pace $(O)/test_talker_fifo $(O)/test_cushion $(O)/test_binding_log \
 		$(O)/test_audio_sim $(O)/test_audio_alsa $(O)/test_listener_lock $(O)/rxfail.so $(O)/slowsync.so \
 		$(O)/exitcheck.so $(O)/test_softfab_order $(O)/test_loop_order $(O)/test_loop_order_plant
 	$(O)/test_loop_order
@@ -180,6 +180,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	$(O)/test_clock
 	$(O)/test_listener_lock
 	$(O)/test_xsk
+	$(O)/test_pace
 	$(O)/test_talker_fifo
 	$(O)/test_cushion
 	$(O)/test_binding_log
@@ -235,6 +236,10 @@ $(O)/test_gptp: tests/test_gptp.c src/gptp_time.c src/gptp_shm.c src/gptp_time.h
 $(O)/test_xsk: tests/test_xsk.c src/xsk.c src/xsk.h
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_xsk.c
+
+$(O)/test_pace: tests/test_pace.c src/pace.c src/pace.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_pace.c
 
 $(O)/test_talker_fifo: tests/test_talker_fifo.c src/talker_fifo.c src/talker_fifo.h
 	@mkdir -p $(O)
@@ -489,7 +494,7 @@ check-binding-burst: $(O)/test_binding_burst
 
 check: check-binding-burst
 
-$(O)/test_talker_recovery: tests/test_talker_recovery.c src/talker.c src/talker.h $(addprefix src/,aaf.c crf.c servo.c talker_fifo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c gptp_shm.c xsk.c)
+$(O)/test_talker_recovery: tests/test_talker_recovery.c src/talker.c src/talker.h $(addprefix src/,aaf.c crf.c pace.c servo.c talker_fifo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c gptp_shm.c xsk.c)
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(filter-out src/talker.c src/talker.h,$^) -lpthread -lm -lrt
 
@@ -497,7 +502,7 @@ check-talker-recovery: $(O)/test_talker_recovery
 	$(O)/test_talker_recovery
 
 # which cluster each tap takes on both models, with and without the loopback (talker.c cluster_source)
-$(O)/test_talker_taps: tests/test_talker_taps.c src/talker.c src/talker.h $(addprefix src/,aaf.c crf.c servo.c talker_fifo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c gptp_shm.c xsk.c)
+$(O)/test_talker_taps: tests/test_talker_taps.c src/talker.c src/talker.h $(addprefix src/,aaf.c crf.c pace.c servo.c talker_fifo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c gptp_shm.c xsk.c)
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(filter-out src/talker.c src/talker.h,$^) -lpthread -lm -lrt
 

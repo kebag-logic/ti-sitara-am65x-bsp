@@ -22,6 +22,7 @@
 #include "aaf.h"
 #include "cbs_qdisc.h"
 #include "crf.h"
+#include "pace.h"
 #include "servo.h"
 #include "talker_fifo.h"
 #include "xsk.h"
@@ -43,7 +44,6 @@
 #define UNCERTAIN_HOLD_NS 2000000000LL  // tu stays set this long after a discontinuity of gPTP time
 #define GM_CHANGE_HOLD_NS 250000000LL   // or this long after a clean grandmaster handover (Milan v1.2 Annex B.1.1)
 #define UNMAPPED (-1)                   // a route: no USB channel feeds this stream channel, it carries silence
-#define PACE_SPIN_NS 20000              // the last stretch of a pace wait, spun: about a sleep's own overshoot
 
 // One output as the datapath block describes it.
 struct stream {
@@ -74,26 +74,6 @@ static void timeline(struct talker *tk)
 	if (tk->cfg.mc != NULL) {
 		media_clock_read(tk->cfg.mc, &tk->clock);
 	}
-}
-
-// Waits for earliest on the monotonic clock: a sleep to PACE_SPIN_NS before it, then a spin. A wait spun whole
-// holds the CPU for all of a catch-up, slot after slot, and the NAPI thread that takes the AF_XDP queue's
-// descriptors can share that CPU below the talker's priority: no PDU the talker posts would go until the
-// catch-up ends, and then all of them at once. Returns the next slot's mark, earliest: when this slot could go,
-// not when the wait saw it, so what a wait overshoots its time by does not add up and eat the pace (a spin's
-// overshoot on a VM was 1.2 us, all of a pace of 10 Gb/s).
-static int64_t pace_wait(int64_t earliest)
-{
-	if (earliest - milan_mono_ns() > PACE_SPIN_NS) {
-		int64_t until = earliest - PACE_SPIN_NS;
-		struct timespec ts = {.tv_sec = (time_t)(until / 1000000000), .tv_nsec = (long)(until % 1000000000)};
-		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {
-			// a signal woke it early: sleep on to the same instant
-		}
-	}
-	while (milan_mono_ns() < earliest) {
-	}
-	return earliest;
 }
 
 static void mac_bytes(uint8_t out[6], uint64_t mac)
@@ -790,16 +770,11 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		// stream leaves as its own credit-based shaper would send it, no
 		// sooner than SLOT_NS less the pace after its last PDU (talker.h).
 		// The class's shaper paces the class, not a stream. The wait is
-		// under a slot and only after a late wake (pace_wait: slept, its
-		// last stretch spun). It is on the local clock, which no gPTP step
-		// moves: the spacing is the wire's.
+		// under a slot and only after a late wake (pace.h: slept, its last
+		// stretch spun). It is on the local clock, which no gPTP step moves:
+		// the spacing is the wire's.
 		int64_t pace = atomic_load_explicit(&tk->pace_ns, memory_order_relaxed);
-		now_mono = milan_mono_ns();
-		if (pace > 0 && pace_mark != 0 && now_mono < pace_mark + SLOT_NS - pace) {
-			pace_mark = pace_wait(pace_mark + SLOT_NS - pace);
-		} else {
-			pace_mark = now_mono;
-		}
+		pace_mark = pace > 0 && pace_mark != 0 ? pace_wait(pace_mark + SLOT_NS - pace) : milan_mono_ns();
 		int ok = 0;
 		if (xs != NULL && np > 0) {
 			const uint8_t *ptrs[MAX_PDUS];
