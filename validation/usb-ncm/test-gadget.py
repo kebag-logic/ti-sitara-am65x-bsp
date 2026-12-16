@@ -65,6 +65,15 @@ def run_builder(bsp_root, out, identity, stderr=None, profile=None, trace=False)
                 printf '5\n' > "$arg/qmult"  # u_ether's QMULT_DEFAULT
                 # a kernel without the NCM interface string patch lacks if_ctrl_name
                 [ -n "${FAKE_NO_IF_CTRL_NAME:-}" ] || : > "$arg/if_ctrl_name" ;;
+            */functions/rndis.usb0)
+                command mkdir -p "$arg/os_desc/interface.rndis"
+                : > "$arg/ifname"
+                [ -n "${FAKE_NO_BULK_MBPS:-}" ] || echo 50 > "$arg/bulk_mbps"
+                printf '5\n' > "$arg/qmult"
+                # f_rndis's IAD class triple, as its configfs shows it
+                printf '02\n' > "$arg/class"
+                printf '06\n' > "$arg/subclass"
+                printf '00\n' > "$arg/protocol" ;;
             */functions/uac2.0)
                 for attr in c_sync fb_max req_number p_hs_bint c_hs_bint function_name \
                             c_terminal_type p_terminal_type; do
@@ -80,11 +89,14 @@ def run_builder(bsp_root, out, identity, stderr=None, profile=None, trace=False)
         done
     }
     echo() {
-        if [ "$*" = fixture-udc ] && [ -f "$G/functions/ncm.usb0/ifname" ]; then
-            printf 'bcdDevice before UDC bind: %s\n' "$(cat "$G/bcdDevice")" >> "$TEST_LOG"
-            # u_ether requires exactly one %d in a requested name template.
-            [ "$(cat "$G/functions/ncm.usb0/ifname")" = 'usb%d' ] || exit 77
-            printf 'usb0\n' > "$G/functions/ncm.usb0/ifname"
+        if [ "$*" = fixture-udc ]; then
+            for fake_net in "$G/functions/ncm.usb0" "$G/functions/rndis.usb0"; do
+                [ -f "$fake_net/ifname" ] || continue
+                printf 'bcdDevice before UDC bind: %s\n' "$(cat "$G/bcdDevice")" >> "$TEST_LOG"
+                # u_ether requires exactly one %d in a requested name template.
+                [ "$(cat "$fake_net/ifname")" = 'usb%d' ] || exit 77
+                printf 'usb0\n' > "$fake_net/ifname"
+            done
         fi
         command echo "$@"
     }
