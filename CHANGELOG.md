@@ -12,21 +12,29 @@ VERSION reads 4.0.4-rc15 for board tests: not a release, no tag. Hosts see USB d
 
   On the SK the PMIC's nINT, the SoC's EXTINTn and both DP83867 INT/PWDN_N pins are one net. After a reset that pin is the PHY's power-down input.
 
-  The PMIC driver acknowledges, as it starts, the interrupts the PMIC latched before Linux (kernel patch `0040`). It masks them in software only, so a latched interrupt held the line.
+  The PMIC driver now clears, once at probe, the interrupt flags already pending (kernel patch `0040`). It masks them in software only, so a pending flag held the line.
 
-  Most likely a rail still fed through the USB cable latched one at power-on. The TPS65219's residual-voltage bit stays set "even if the discharge is successful at a later time".
+  It logs what it found, once: `pending at probe: INT_SOURCE ...` with the raw flags, `MASK_CONFIG` and `POWER_UP_STATUS`. A boot with nothing latched prints nothing.
 
-  The PMIC driver names what it acknowledges, once, in the kernel log: `interrupts latched before Linux, acked` (kernel patch `0043`). A power-on with nothing latched prints nothing.
+  Which flag held the line on the board is still open. That log line names it on the next such power-on.
 
-  The PocketBeagle 2 runs the same kernel and PMIC, so it gains the acknowledgement and the log line too.
+  The driver does not use regmap's `init_ack_masked`. That acks every masked flag at each interrupt request, and could lose a power-button release.
+
+  The PocketBeagle 2 runs the same kernel and PMIC, so it gains the clear and the log line too.
 
   The SK's AVB PHY makes INT/PWDN_N an interrupt output at every reset, `ti,int-pwdn-output` (kernel patches `0041`, `0042`). A held line can no longer power it down.
 
-  Every PHY interrupt source stays masked, so the PHY never drives the line. Wake-on-LAN is refused for that PHY.
+  The driver writes that setting from known bits and reads it back. A missed MDIO read can no longer make the PHY drive the line.
+
+  Every PHY interrupt source stays masked, so the PHY never drives the line. Wake-on-LAN is neither offered nor accepted for that PHY.
 
   The PocketBeagle 2 Ethernet Cap wires the pin to a GPIO of its own and is unchanged. Its build fails if its tree sets `ti,int-pwdn-output`.
 
   The `avb-link` check that refuses a powered-down PHY is unchanged.
+
+- The SK-AM62B-P1 has no identify key. A controller's IDENTIFY blinks LD11; SW5 is the power button only (`AVB_IDENTIFY_BUTTON=none`, `milan-ctrld -B none`).
+
+  The PocketBeagle 2's USER button still toggles Identify, unchanged.
 
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
