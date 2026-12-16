@@ -56,6 +56,10 @@
 #   0039  AF_XDP frames queued while a port was down dropped as it opens, counted in tx_dropped
 #   0040  the TPS65219's interrupt flags latched before Linux cleared once at probe and logged, before its
 #         IRQ chip registers (no IRQ storm at power-on; validation/pb2-tsn/test-pmic-irq-ack.py)
+#   0041  device tree binding: ti,int-pwdn-output (DP83867)
+#   0042  DP83867 INT/PWDN an interrupt output at every reset with ti,int-pwdn-output, never a power-down
+#         input, written from known bits and read back (the SK's PHY pin shares EXTINTn with the PMIC;
+#         validation/pb2-tsn/test-sk-phy-int-output.py)
 #
 # Idempotent and all-or-nothing, from any prefix of the series: the patches
 # touch the same functions, so a tree is taken as carrying the first k

@@ -1,0 +1,28 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] dt-bindings: net: ti,dp83867: ti,int-pwdn-output
+
+The DP83867's INT/PWDN pin is a power-down input after every reset. On a
+board that wires it to an interrupt line shared with other devices (the
+SK-AM62B-P1 ties both PHYs' pins to the PMIC's nINT, the SoC's EXTINTn),
+any device holding that line low powers the PHY down. Describe such a
+board, so that the driver makes the pin an interrupt output.
+
+--- a/Documentation/devicetree/bindings/net/ti,dp83867.yaml
++++ b/Documentation/devicetree/bindings/net/ti,dp83867.yaml
+@@ -111,6 +111,16 @@
+       This denotes which SGMII configuration is used (4 or 6-wire modes).
+       Some MACs work with differential SGMII clock. See data manual for details.
+ 
++  ti,int-pwdn-output:
++    type: boolean
++    description: |
++      The INT/PWDN pin is wired to an interrupt line that other devices can
++      hold low, so it must never act as the power-down input it is after a
++      reset. The driver makes the pin an open-drain interrupt output (CFG3
++      INT_OE) at each reset, also when the PHY has no interrupt. Without an
++      interrupt, every PHY interrupt source stays masked, and Wake-on-LAN is
++      refused.
++
+   ti,fifo-depth:
+     deprecated: true
+     $ref: /schemas/types.yaml#/definitions/uint32
