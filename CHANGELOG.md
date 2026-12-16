@@ -2,7 +2,31 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+VERSION reads 4.0.4-rc15 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
+
+- The SK-AM62B-P1 starts its AVB stack after a power-on that left the PMIC's interrupt line held low.
+
+  The board's supply was removed while its USB cable stayed connected. Every later boot, on either slot, stalled 28.7 s (`irq 25: nobody cared`).
+
+  The AVB PHY then read as powered down (BMCR `0x1940`), so `avb-link` refused it and the stack never started. Only removing the supply and the USB cable cleared it.
+
+  On the SK the PMIC's nINT, the SoC's EXTINTn and both DP83867 INT/PWDN_N pins are one net. After a reset that pin is the PHY's power-down input.
+
+  The PMIC driver acknowledges, as it starts, the interrupts the PMIC latched before Linux (kernel patch `0040`). It masks them in software only, so a latched interrupt held the line.
+
+  Most likely a rail still fed through the USB cable latched one at power-on. The TPS65219's residual-voltage bit stays set "even if the discharge is successful at a later time".
+
+  The PMIC driver names what it acknowledges, once, in the kernel log: `interrupts latched before Linux, acked` (kernel patch `0043`). A power-on with nothing latched prints nothing.
+
+  The PocketBeagle 2 runs the same kernel and PMIC, so it gains the acknowledgement and the log line too.
+
+  The SK's AVB PHY makes INT/PWDN_N an interrupt output at every reset, `ti,int-pwdn-output` (kernel patches `0041`, `0042`). A held line can no longer power it down.
+
+  Every PHY interrupt source stays masked, so the PHY never drives the line. Wake-on-LAN is refused for that PHY.
+
+  The PocketBeagle 2 Ethernet Cap wires the pin to a GPIO of its own and is unchanged. Its build fails if its tree sets `ti,int-pwdn-output`.
+
+  The `avb-link` check that refuses a powered-down PHY is unchanged.
 
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
