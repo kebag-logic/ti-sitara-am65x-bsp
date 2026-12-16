@@ -13,6 +13,7 @@ The main changes, each detailed in the list below:
 - flexptpd stays locked through a CPU load step: its servo follows the clock's frequency as board power moves it.
 - The USB loopback is a Talker source a controller can map. Updating to 4.0.3 resets the controller settings once: the entity model changes.
 - The SK-AM62B-P1 runs the same image; its 3.5 mm jack plays at 0 dB, and its AVB stack starts when its PHY attaches late.
+- The SK-AM62B-P1 starts AVB after a power-on that held the PMIC's interrupt line. It has no identify key: IDENTIFY blinks LD11, and SW5 is the power button only.
 - Maintainability, no change to what the boards run: one make target per build step, each board's facts in one file, the documentation in one place.
 - A release build in a pinned container with a build receipt, and continuous integration on every pull request.
 
@@ -81,15 +82,37 @@ In detail:
   The jack's playout now measures that latency after each placement and skips as many frames. Any later error past 1 ms still places it again.
 
   milan-mediad logs the latency it measured, once per placement, at most once every 10 s. The USB gadget's playout does not measure and is unchanged.
-- The PMIC driver acknowledges, as it starts, the interrupts the PMIC latched before Linux (kernel patch `0040`).
+- The SK-AM62B-P1 starts its AVB stack after a power-on that left the PMIC's interrupt line held low.
 
-  The driver masks the PMIC's interrupts in software only. An interrupt latched at power-on, with no driver yet to take it, held the PMIC's interrupt line.
+  The board's supply was removed while its USB cable stayed connected. Every later boot, on either slot, stalled 28.7 s (`irq 25: nobody cared`).
 
-  Both SK-AM62B-P1 power-on boots seen stalled 28.7 s in the kernel, until the kernel disabled the line (`irq 25: nobody cared`).
+  The AVB PHY then read as powered down (BMCR `0x1940`), so `avb-link` refused it and the stack never started. Only removing the supply and the USB cable cleared it.
 
-  SW5, the Identify key, then sent no press for that boot. Warm reboots did not stall.
+  On the SK the PMIC's nINT, the SoC's EXTINTn and both DP83867 INT/PWDN_N pins are one net. After a reset that pin is the PHY's power-down input.
 
-  The PocketBeagle 2 runs the same kernel, and its PMIC has the same interrupt line.
+  The PMIC driver now clears, once at probe, the interrupt flags already pending (kernel patch `0040`). It masks them in software only, so a pending flag held the line.
+
+  It logs what it found, once: `pending at probe: INT_SOURCE ...` with the raw flags, `MASK_CONFIG` and `POWER_UP_STATUS`. A boot with nothing latched prints nothing.
+
+  Which flag held the line on the board is still open. That log line names it on the next such power-on.
+
+  The driver does not use regmap's `init_ack_masked`. That acks every masked flag at each interrupt request, and could lose a power-button release.
+
+  The PocketBeagle 2 runs the same kernel and PMIC, so it gains the clear and the log line too.
+
+  The SK's AVB PHY makes INT/PWDN_N an interrupt output at every reset, `ti,int-pwdn-output` (kernel patches `0041`, `0042`). A held line can no longer power it down.
+
+  The driver writes that setting from known bits and reads it back. A missed MDIO read can no longer make the PHY drive the line.
+
+  Every PHY interrupt source stays masked, so the PHY never drives the line. Wake-on-LAN is neither offered nor accepted for that PHY.
+
+  The PocketBeagle 2 Ethernet Cap wires the pin to a GPIO of its own and is unchanged. Its build fails if its tree sets `ti,int-pwdn-output`.
+
+  The `avb-link` check that refuses a powered-down PHY is unchanged.
+
+- The SK-AM62B-P1 has no identify key. A controller's IDENTIFY blinks LD11; SW5 is the power button only (`AVB_IDENTIFY_BUTTON=none`, `milan-ctrld -B none`).
+
+  The PocketBeagle 2's USER button still toggles Identify, unchanged.
 - When the boot's early opening of eth0 fails, the kernel log names the failed step, with its last output lines (`S95avb: prepare-boot:`). Before, only the serial console showed them.
 
   The step's output is also kept in `/run/avb/prepare-boot.out`. What the boot does is unchanged.
