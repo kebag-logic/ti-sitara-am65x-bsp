@@ -24,7 +24,7 @@ The ethcap device tree sets the strict DMA layout at probe (ethcap 0024 to 0034)
 
 | Traffic | skb priority | TX DMA channel | PKTDMA bin | Bus level | TX FIFO | RX flow | Host queue | NAPI priority: RX / TX |
 |---|---:|---:|---:|---:|---:|---|---:|---|
-| class A, AAF **and** CRF | 3, PCP 3 | 3 | 0 | 0 | 7, one CBS | 2, zero-copy | 7 | 68 CPU 2 / 68 CPU 1 |
+| class A, AAF **and** CRF | 3, PCP 3 | 3 | 0 | 0 | 7, one CBS | 2, zero-copy | 7 | 68 CPU 2 / 71 CPU 1 |
 | gPTP | 7 | 2 | 1 | 2 | 6 | 5 | 6 | 66 / 64 |
 | MRP: MSRP, MVRP, MMRP | 4 | 1 | 2 | 3 | 5 | 6 | 6 | 58 / 57 |
 | ATDECC + MAAP, relayed and unicast AECP | 6 | 0, band 0 | 3 | 4 | 4 | 4 | 6 | 39 / 38 |
@@ -39,6 +39,8 @@ The host queue is the one received frames take toward the CPU, for untagged cont
 CPU service priorities:
 
 - The table gives every SCHED_FIFO NAPI priority. Class A runs RX on CPU 2 and TX on CPU 1; everything else is on CPU 0.
+- Class A's TX thread (`AVB_NAPI_A_TX_PRIO`, 71) is above milan-talker (70) on CPU 1, so a talker catching up
+  after a late wake cannot hold off the thread that takes its PDUs. Its RX thread stays below milan-listener (69).
 - Best effort is SCHED_OTHER at nice 19 (`AVB_NAPI_BE_PRIO=0`, `AVB_NAPI_BE_NICE=19` in `avb.env`): RX flows 1, 3 and 0, bulk, reserved and spare.
 - TX channel 0 also carries ATDECC and MAAP, so its thread stays SCHED_FIFO 38.
 - So best effort shares CPU 0 with logins and the bulk cgroup instead of holding it.

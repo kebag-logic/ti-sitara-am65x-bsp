@@ -80,7 +80,7 @@ def run(ntx,env_file,rx,tx,be):
   for q,want in enumerate(expected):assert rows[kind,str(q)]==want,(kind,q,rows)
  nice={tuple(a[:2]):a[11] for a in map(str.split,r.splitlines()) if a[0] in ("rx","tx")}
  assert all(nice[k]=='19' for k in be),nice
- assert rows['tx',str(ntx-1)]==(1,68,1) and (d/'proc/200/status').read_text().strip()=='Cpus_allowed_list:\t1'
+ assert rows['tx',str(ntx-1)]==tx[ntx-1] and tx[ntx-1][2]==1 and (d/'proc/200/status').read_text().strip()=='Cpus_allowed_list:\t1'
  return d
 
 
@@ -92,8 +92,8 @@ d=run(8,'/dev/null',
 print('PASS Q8: actual napi assignment/readback by milan-napi queue rows, all 16 NAPI threads and 16 effective/requested IRQ affinities; retained fixture',d)
 d=run(4,shipped,
  [(0,0,0),(0,0,0),(1,68,2),(0,0,0),(1,39,0),(1,66,0),(1,58,0),(1,2,0)],
- [(1,38,0),(1,57,0),(1,64,0),(1,68,1)],
+ [(1,38,0),(1,57,0),(1,64,0),(1,71,1)],
  [('rx','0'),('rx','1'),('rx','3')])
-print('PASS strict layout (shipped avb.env): class A TX3/RX2 68 on CPUs 1/2, gPTP RX5 66 TX2 64, MRP RX6 58 TX1 57,'
+print('PASS strict layout (shipped avb.env): class A TX3 71 on CPU 1 (AVB_NAPI_A_TX_PRIO), RX2 68 on CPU 2, gPTP RX5 66 TX2 64, MRP RX6 58 TX1 57,'
       ' ATDECC RX4 39, shared TX0 38, interactive RX7 2, best effort RX 0 1 3 SCHED_OTHER nice 19,'
       ' all 12 threads and IRQ affinities read back; retained fixture',d)
