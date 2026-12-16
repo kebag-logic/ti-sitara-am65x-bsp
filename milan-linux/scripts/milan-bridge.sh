@@ -65,11 +65,13 @@ SRP=${AVB_SRP_DOMAIN:-msrp}
 VERSION_FILE=${AVB_VERSION_FILE:-/etc/bsp-version}
 SERIAL=${TDM8_SERIAL:-}
 # the identify key's evdev device (milan-ctrld -b): the board's device tree
-# decides which exists, pb2-identify or tps65219-pwrbutton (IDENTIFY.md);
-# none on a board without one (SK-AM62B-P1): the LED alone (milan-ctrld -B none)
+# decides which exists, pb2-identify or tps65219-pwrbutton (IDENTIFY.md)
 BUTTON=${AVB_IDENTIFY_BUTTON:-pb2-identify}
 INPUT=auto
-if [ "$BUTTON" = none ]; then
+# The SK-AM62B-P1 has no identify key: SW5 is its PMIC's power button. Its
+# device tree (the test board-detect.sh makes) gives the LED alone, whatever
+# avb.env or /data's local.env say.
+if tr '\0' '\n' 2> /dev/null < "${AVB_DT_COMPAT:-/proc/device-tree/compatible}" | grep -qx 'ti,am625-sk'; then
 	INPUT=none
 	BUTTON=pb2-identify
 fi

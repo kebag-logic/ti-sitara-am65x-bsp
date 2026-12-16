@@ -1433,7 +1433,7 @@ static void usage(FILE *to)
 		"  -i IFACE   AVB interface (eth0)\n"
 		"  -B INPUT   the USER button toggles Identify (IDENTIFY.md): its evdev device, \"auto\" for\n"
 		"             the one -b names, read on CPU 0 at SCHED_OTHER; \"none\" for a board without\n"
-		"             one (SK-AM62B-P1): the LED alone shows AVDECC IDENTIFY\n"
+		"             one (milan-bridge.sh gives it on the SK-AM62B-P1): the LED alone shows IDENTIFY\n"
 		"  -b NAME    the identify key's evdev device: pb2-identify (KEY_PROG1, PocketBeagle 2 USER,\n"
 		"             the default) or tps65219-pwrbutton (KEY_POWER, a TPS65219 PMIC's push button)\n"
 		"  -I LED     the LED Identify blinks, a sysfs directory (auto: the device tree's leds/led-3)\n"

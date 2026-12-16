@@ -302,9 +302,12 @@ ab_check_board() {
 	[ -x "$r/usr/sbin/board-detect.sh" ] || { echo "$r: no /usr/sbin/board-detect.sh" >&2; bad=1; }
 	grep -q '^if ! /usr/sbin/board-detect.sh; then$' "$r/etc/init.d/rcS" ||
 		{ echo "$r/etc/init.d/rcS: does not run board-detect.sh" >&2; bad=1; }
-	# no identify key: SW5 is the PMIC's power button, never Identify
-	grep -qx 'AVB_IDENTIFY_BUTTON=none' "$b/etc/avb/avb.env" 2>/dev/null ||
-		{ echo "$b: the SK must have no identify key (AVB_IDENTIFY_BUTTON=none)" >&2; bad=1; }
+	# no identify key: SW5 is the PMIC's power button, never Identify. The SK's
+	# board data names none, and the launcher gives the SK the LED alone
+	[ -f "$b/etc/avb/avb.env" ] && ! grep -q '^AVB_IDENTIFY_BUTTON=' "$b/etc/avb/avb.env" ||
+		{ echo "$b: the SK's avb.env must not set AVB_IDENTIFY_BUTTON" >&2; bad=1; }
+	grep -qF "grep -qx 'ti,am625-sk'; then" "$r/usr/sbin/milan-bridge.sh" 2>/dev/null ||
+		{ echo "$r/usr/sbin/milan-bridge.sh: does not force -B none on the SK" >&2; bad=1; }
 	grep -qx 'AVB_JACK_PCM=hw:CARD=AM62xSKEVM,DEV=0' "$b/etc/avb/avb.env" 2>/dev/null ||
 		{ echo "$b: no SK jack PCM" >&2; bad=1; }
 	grep -qx 'entity_model_id=0x024B4C534B000103' "$b/etc/milan/entity.conf" 2>/dev/null ||

@@ -18,7 +18,8 @@ for prop in eee-broken-100tx eee-broken-1000t; do
 	fdtget "$dtb" "$phy" "$prop" >/dev/null || fail "$phy lacks $prop"
 done
 # INT/PWDN_N: on the SK it shares EXTINTn with the PMIC and must be an
-# interrupt output (ti,int-pwdn-output), never a power-down input. The cap
+# interrupt output after every reset (ti,int-pwdn-output), not left a
+# power-down input. The cap
 # wires it to a GPIO with a pull-up of its own: no change there.
 # The PHY stays polled there: it keeps every PHY interrupt source masked.
 if [ "${2:-0}" = 1 ]; then
@@ -26,6 +27,9 @@ if [ "${2:-0}" = 1 ]; then
 	for prop in interrupts interrupts-extended; do
 		! fdtget "$dtb" "$phy" "$prop" >/dev/null 2>&1 || fail "$phy has $prop: it must stay polled"
 	done
+	# SW5's PB edges need their consumer (tps65219-pwrbutton), which acks them
+	fdtget "$dtb" /bus@f0000/i2c@20000000/pmic@30 ti,power-button >/dev/null 2>&1 ||
+		fail "the PMIC lacks ti,power-button: SW5's interrupts would have no consumer"
 elif fdtget "$dtb" "$phy" ti,int-pwdn-output >/dev/null 2>&1; then
 	fail "$phy has ti,int-pwdn-output, which is for the SK only"
 fi
