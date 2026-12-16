@@ -18,15 +18,19 @@ The main changes, each detailed in the list below:
 
 In detail:
 
-- A late talker wake no longer holds the PDUs it posts on the AF_XDP queue until it has caught up.
+- After a late wake, the talker sleeps out its pace waits and spins only their last 20 us.
 
-  The talker spun its pace waits whole. It now sleeps them out and spins only their last 20 us.
-
-  After a wake some 50 us late, the Ethernet driver's TX NAPI thread, on the talker's CPU below its priority, got no CPU until the catch-up ended.
+  It spun them whole. During a catch-up, the Ethernet driver's TX NAPI thread, on the talker's CPU below its priority, then got no CPU.
 
   The PDUs posted meanwhile were held for up to about 1 ms, then sent at once.
 
   The class A shaper then delivered the PDUs after them late, outside a 125 us presentation time offset's window.
+
+  A catch-up whose slots leave the talker no time to sleep still holds them; that needs the NAPI thread's priority or CPU changed.
+
+  A pace wait that ends late no longer shortens the next slot's spacing: two slots leave at least the pace's spacing less 1 us apart.
+
+  Nor does a skip: the first slot after the slots a late wake skips still leaves the pace after the PDUs before it.
 - GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it. Boot, or a link flap while the board is grandmaster, counts 0.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
