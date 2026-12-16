@@ -20,6 +20,8 @@ VERSION reads 4.0.4-rc10 for board tests: not a release, no tag. Hosts see USB d
 
   The defconfig names the bundle's and the cards' host tools, so `make rootfs` builds them in its one Buildroot run.
 
+  On 8 CPUs the root file system step went from about 50 to 35-38 minutes. Both cards and the bundle's payload are byte-identical to the old serial build's.
+
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.

@@ -94,12 +94,20 @@ On a very large host, set `BR_JOBS` lower: glibc's manual build has raced at `-j
 
 ### Measured
 
-| Build | CPUs | Root file system step | make release |
-| --- | --- | --- | --- |
-| Before (`BR_PER_PACKAGE=0`) | TBD | TBD | TBD |
-| After (default) | TBD | TBD | TBD |
+| Build | CPUs | Kernel step | Root file system step | make release |
+| --- | --- | --- | --- | --- |
+| Before (`BR_PER_PACKAGE=0`), run 1 | 8 | 686 s | 3009 s (50 min) | 3724 s (62 min) |
+| Before (`BR_PER_PACKAGE=0`), run 2 | 8 | 653 s | 3041 s (51 min) | 3722 s (62 min) |
+| After (default), run 1 | 8 | 1322 s | 2292 s (38 min) | 3643 s (61 min) |
+| After (default), run 2 | 8 | 665 s | 2116 s (35 min) | 2808 s (47 min) |
 
-Both are fresh trees of the same commit, on the same CPUs, in the container.
+All four are fresh trees of the same commit, on the same 8 CPUs, in the container, with `make release`.
+
+The kernel step does the same work in every run. The first per-package run's took twice as long: the host was busy. Its `make release` time is not comparable.
+
+The root file system step went from about 50 minutes to 35-38 minutes, 24-30 % less. The serial build kept the 8 CPUs about 59 % busy, the per-package build about 90 %.
+
+The image is the same: both cards and the bundle's payload are byte-identical between the serial and the per-package builds.
 
 ### Developer builds: ccache
 
