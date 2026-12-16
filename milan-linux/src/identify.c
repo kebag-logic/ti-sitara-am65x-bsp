@@ -3,7 +3,7 @@
 //
 // identify.c - the USER button's Identify (IDENTIFY.md): a worker thread on
 // CPU 0, SCHED_OTHER, reads the board's identify key (-b: pb2-identify or
-// tps65219-pwrbutton, identify_source_find) and drives one LED;
+// tps65219-pwrbutton, identify_source_find; none with -B none) and drives one LED;
 // the control loop alone toggles CONTROL_IDENTIFY (identify_service), and the
 // AECP core notifies every registered controller (IEEE 1722.1-2021 7.3.4,
 // 7.5.2; Milan v1.2 5.3.12, 5.4.5.2). The LED blinks at five times the
@@ -40,7 +40,7 @@
 static pthread_t worker;
 static struct thread_end worker_end;    // the worker has ended (identify_stop_within)
 static bool started;
-static const char *input_path;          // -B: "auto" or an evdev path (a glob pattern)
+static const char *input_path;          // -B: "auto", an evdev path (a glob pattern), or "none": no key
 static const struct identify_source *source; // -b: the evdev device's name and its key
 static const char *led_path;            // -I: "auto" or an LED's sysfs directory
 static atomic_bool stopping;
@@ -259,7 +259,7 @@ static void *run(void *unused)
 
 	while (!atomic_load(&stopping)) {
 		uint64_t now = now_ms();
-		if (fd < 0 && now >= retry_input) {
+		if (fd < 0 && now >= retry_input && strcmp(input_path, "none") != 0) {
 			fd = input_open(&button);
 			retry_input = now + RETRY_MS;
 			if (fd < 0 && !missing) {

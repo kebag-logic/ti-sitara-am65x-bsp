@@ -65,8 +65,14 @@ SRP=${AVB_SRP_DOMAIN:-msrp}
 VERSION_FILE=${AVB_VERSION_FILE:-/etc/bsp-version}
 SERIAL=${TDM8_SERIAL:-}
 # the identify key's evdev device (milan-ctrld -b): the board's device tree
-# decides which exists, pb2-identify or tps65219-pwrbutton (IDENTIFY.md)
+# decides which exists, pb2-identify or tps65219-pwrbutton (IDENTIFY.md);
+# none on a board without one (SK-AM62B-P1): the LED alone (milan-ctrld -B none)
 BUTTON=${AVB_IDENTIFY_BUTTON:-pb2-identify}
+INPUT=auto
+if [ "$BUTTON" = none ]; then
+	INPUT=none
+	BUTTON=pb2-identify
+fi
 # Separate model journals preserve A/B rollback; milan-ctrld validates and
 # imports a known predecessor of the same entity before creating this one.
 # Derive from entity.conf, the identity source shared with AEM and USB.
@@ -220,7 +226,7 @@ start() {
 
 	daemon milan-ctrld \
 		-i "$IF" \
-		-B auto \
+		-B "$INPUT" \
 		-b "$BUTTON" \
 		-e "$ENTITY" \
 		-V "$VID" \

@@ -22,8 +22,8 @@ struct identify_source {
 };
 
 // The source named `name`: "pb2-identify" (the PocketBeagle 2 USER button,
-// gpio-keys, KEY_PROG1) or "tps65219-pwrbutton" (the TPS65219 PMIC's push
-// button, KEY_POWER: SW5 on the SK-AM62B-P1). NULL for any other name.
+// gpio-keys, KEY_PROG1) or "tps65219-pwrbutton" (a TPS65219 PMIC's push
+// button, KEY_POWER). NULL for any other name.
 const struct identify_source *identify_source_find(const char *name);
 
 // The identify key through its debounce (identify_button.c)
@@ -44,7 +44,7 @@ void identify_button_event(struct identify_button *b, const struct input_event *
 bool identify_button_tick(struct identify_button *b, uint64_t now);
 
 // Start the worker on CPU 0 at SCHED_OTHER: `input` is "auto" or an evdev
-// path, `source` the device and key read there (identify_source_find), `led`
+// path, or "none" (no key: the LED alone), `source` the device and key read there (identify_source_find), `led`
 // "auto" (the device-tree's leds/led-3) or an LED's sysfs directory. 0, or -1
 // with errno.
 int identify_start(const char *input, const struct identify_source *source, const char *led);
