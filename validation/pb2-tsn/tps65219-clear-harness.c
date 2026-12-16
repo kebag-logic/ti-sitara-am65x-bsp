@@ -5,7 +5,8 @@
 //
 // The model (TPS65219 datasheet SLVSGA0D): flags 0x2C-0x33 are R/W1C; INT_SOURCE 0x2B (read-only) has one bit per
 // flag register, set while a flag of that register asserts nINT; INT_PB bit 2 is the live button level (1 released),
-// no interrupt. A fault injection makes one read or one write fail, or keeps a flag set (a condition still present).
+// no interrupt. A fault injection makes reads or writes of one register fail, once (the driver tries again) or every
+// time, or keeps a flag set (a condition still present).
 #include <assert.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -21,7 +22,6 @@ typedef uint32_t u32;
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define WARN_ON(c) (c)
 #define KERN_WARNING "\0014"
-#define KERN_INFO "\0016"
 struct device;
 struct regmap;
 struct regmap_irq_chip_data;
@@ -42,6 +42,9 @@ static u8 reg[0x40];
 static u8 nint[0x40];           // flag bits that assert nINT (MASK_CONFIG, INT_MASK_UV as the NVM set them)
 static u8 sticky[0x40];         // flags a W1C cannot clear: the condition is still present
 static unsigned int fail_read = 0x100, fail_write = 0x100;
+static int fail_read_n, fail_write_n;
+static bool fail_all_writes;           // every write fails   // how many transfers of that register fail
+static int fail_read_skip;              // reads of it that succeed before the failures start
 static int nwrites;
 static unsigned int wreg[16], wval[16];
 static char line[512];
@@ -52,8 +55,10 @@ static const u8 source_bit[8] = {6, 5, 4, 3, 2, 1, 0, 7}; // INT_SOURCE bit of f
 static int regmap_read(struct regmap *m, unsigned int r, unsigned int *v)
 {
 	(void)m;
-	if (r == fail_read) {
-		fail_read = 0x100;
+	if (r == fail_read && fail_read_skip > 0) {
+		--fail_read_skip;
+	} else if (r == fail_read && fail_read_n > 0) {
+		--fail_read_n;
 		return -5;
 	}
 	if (r == 0x2b) {
@@ -76,7 +81,11 @@ static int regmap_write(struct regmap *m, unsigned int r, unsigned int v)
 	assert(nwrites < 16);
 	wreg[nwrites] = r;
 	wval[nwrites++] = v;
-	if (r == fail_write) {
+	if (fail_all_writes) {
+		return -5;
+	}
+	if (r == fail_write && fail_write_n > 0) {
+		--fail_write_n;
 		return -5;
 	}
 	assert(r >= 0x2c && r <= 0x33 && "only the flag registers are written");
@@ -124,9 +133,7 @@ static void capture(const char *lvl, const char *fmt, ...)
 	*o = 0;
 	va_end(ap);
 }
-#define dev_printk(lvl, dev, ...) ((void)(dev), capture(lvl, __VA_ARGS__))
 #define dev_warn(dev, ...) ((void)(dev), capture(KERN_WARNING, __VA_ARGS__))
-#define dev_info(dev, ...) ((void)(dev), capture(KERN_INFO, __VA_ARGS__))
 
 #include "tps65219-extracted.inc"
 
@@ -140,6 +147,8 @@ static void start(void)
 	memset(sticky, 0, sizeof sticky);
 	reg[0x33] = 0x04;               // button released
 	fail_read = fail_write = 0x100;
+	fail_read_n = fail_write_n = fail_read_skip = 0;
+	fail_all_writes = false;
 	nwrites = 0;
 	line[0] = level = 0;
 }
@@ -154,85 +163,137 @@ static void expect(const char *what, char lvl, const char *has, const char *lack
 	fflush(stdout);
 }
 
+// <reg> <value>: the n-th write was this one
+static bool wrote(int n, unsigned int r, unsigned int v)
+{
+	return n < nwrites && wreg[n] == r && wval[n] == v;
+}
+
+static const char *const off = ": interrupts left disabled";
+
 int main(void)
 {
 	const struct regmap_irq_chip *chip = &tps65219_irq_chip;
 	assert(chip->main_status == 0x2b && chip->status_base == 0x2c && chip->num_regs == 8);
 
-	// residual voltage on BUCK3 at power-on (INT_RV 0x31 bit 2), asserting nINT
+	// residual voltage on BUCK3 at power-on (INT_RV 0x31 bit 2), asserting nINT: cleared, interrupts enabled
 	start();
 	reg[0x31] = 0x04;
-	tps65219_clear_pending(&tps, chip);
-	assert(nwrites == 1 && wreg[0] == 0x31 && wval[0] == 0x04 && reg[0x31] == 0);
-	expect("residual voltage latched", '6',
-	       "INT_SOURCE 0x02, flags 0x2c-0x33 00 00 00 00 00 04 00 04 (pending 00 00 00 00 00 04 00 00)", "after");
+	assert(tps65219_clear_pending(&tps, chip));
+	assert(nwrites == 1 && wrote(0, 0x31, 0x04) && reg[0x31] == 0);
+	expect("residual voltage latched", '4',
+	       "INT_SOURCE 0x02, flags 0x2c-0x33 00 00 00 00 00 04 00 04 (pending 00 00 00 00 00 04 00 00), "
+	       "MASK_CONFIG 0x00, POWER_UP_STATUS 0x00: cleared", off);
 
 	// a button press and release before its driver: both edges, then nothing left
 	start();
 	reg[0x33] = 0x07;
-	reg[0x25] = 0x00;
-	tps65219_clear_pending(&tps, chip);
-	assert(nwrites == 1 && wreg[0] == 0x33 && wval[0] == 0x03 && reg[0x33] == 0x04);
-	expect("button edges latched", '6', "INT_SOURCE 0x80", NULL);
+	assert(tps65219_clear_pending(&tps, chip));
+	assert(nwrites == 1 && wrote(0, 0x33, 0x03) && reg[0x33] == 0x04);
+	expect("button edges latched", '4', "INT_SOURCE 0x80, flags 0x2c-0x33 00 00 00 00 00 00 00 07", off);
 
 	// the same edges with MASK_INT_FOR_PB set: no nINT now, but they would assert it once the driver unmasks
 	start();
 	reg[0x33] = 0x07;
 	reg[0x25] = 0x80;
 	nint[0x33] = 0;
-	tps65219_clear_pending(&tps, chip);
-	assert(nwrites == 1 && wreg[0] == 0x33 && wval[0] == 0x03);
-	expect("button edges masked from nINT", '6', "INT_SOURCE 0x00, ", NULL);
-	expect("MASK_CONFIG logged", '6', "MASK_CONFIG 0x80", NULL);
+	assert(tps65219_clear_pending(&tps, chip));
+	assert(nwrites == 1 && wrote(0, 0x33, 0x03));
+	expect("button edges masked from nINT", '4', "INT_SOURCE 0x00, ", off);
+	expect("MASK_CONFIG logged", '4', "MASK_CONFIG 0x80, POWER_UP_STATUS 0x00: cleared", NULL);
 
 	// nothing pending: the live level alone is no interrupt
 	start();
-	tps65219_clear_pending(&tps, chip);
+	assert(tps65219_clear_pending(&tps, chip));
 	assert(nwrites == 0);
 	expect("nothing pending", 0, NULL, NULL);
 
-	// INT_SOURCE set by a flag the driver does not define: nothing written, and said so
+	// INT_SOURCE set by a flag the driver does not define: nothing written, the line still asserted
 	start();
 	reg[0x2c] = 0x80;
-	tps65219_clear_pending(&tps, chip);
+	assert(!tps65219_clear_pending(&tps, chip));
 	assert(nwrites == 0);
-	expect("undefined flag", '4', "INT_SOURCE 0x40, flags 0x2c-0x33 80 00 00 00 00 00 00 04", ": cleared");
-	expect("undefined flag named", '4', "no defined flag set", NULL);
+	expect("undefined flag", '4', "flags 0x2c-0x33 80 00 00 00 00 00 00 04 (pending 00 00 00 00 00 00 00 00)", "cleared");
+	expect("undefined flag, interrupts off", '4', "nothing written, INT_SOURCE 0x40 after: interrupts left disabled", NULL);
 
-	// a W1C that fails: nothing is claimed cleared
+	// one failed read of an unrelated flag register, then the bus answers: tried again, cleared
+	start();
+	reg[0x31] = 0x04;
+	fail_read = 0x2c;
+	fail_read_n = 1;
+	assert(tps65219_clear_pending(&tps, chip));
+	assert(nwrites == 1 && reg[0x31] == 0 && fail_read_n == 0);
+	expect("one failed read, tried again", '4', "(pending 00 00 00 00 00 04 00 00), MASK_CONFIG 0x00, POWER_UP_STATUS 0x00: cleared", off);
+
+	// one failed write: tried again, cleared
 	start();
 	reg[0x31] = 0x04;
 	fail_write = 0x31;
-	tps65219_clear_pending(&tps, chip);
-	expect("clear fails", '4', "clearing 0x31 failed (-5)", ": cleared");
+	fail_write_n = 1;
+	assert(tps65219_clear_pending(&tps, chip));
+	assert(nwrites == 2 && wrote(1, 0x31, 0x04) && reg[0x31] == 0);
+	expect("one failed write, tried again", '4', ": cleared", off);
 
-	// INT_SOURCE or a flag register unreadable: no write, and said so
+	// a write that keeps failing: the other banks are still cleared, the line stays asserted, interrupts left off
+	start();
+	reg[0x31] = 0x04;
+	reg[0x33] = 0x07;
+	fail_write = 0x31;
+	fail_write_n = 99;
+	assert(!tps65219_clear_pending(&tps, chip));
+	assert(nwrites == 4 && wrote(3, 0x33, 0x03) && reg[0x33] == 0x04 && reg[0x31] == 0x04);
+	expect("a write that keeps failing", '4', ": clearing 0x31 failed (-5): interrupts left disabled", "cleared,");
+
+	// no write ever takes: both banks tried, the first failure named
+	start();
+	reg[0x31] = 0x04;
+	reg[0x33] = 0x07;
+	fail_all_writes = true;
+	assert(!tps65219_clear_pending(&tps, chip));
+	assert(nwrites == 6 && wrote(3, 0x33, 0x03));
+	expect("no write takes", '4', ": clearing 0x31 failed (-5): interrupts left disabled", "0x33 failed");
+
+	// INT_SOURCE or a flag register that never answers: nothing written, interrupts left off
 	start();
 	reg[0x31] = 0x04;
 	fail_read = 0x2b;
-	tps65219_clear_pending(&tps, chip);
+	fail_read_n = 99;
+	assert(!tps65219_clear_pending(&tps, chip));
 	assert(nwrites == 0);
-	expect("INT_SOURCE unreadable", '4', "INT_SOURCE unreadable", "cleared,");
+	expect("INT_SOURCE unreadable", '4', "INT_SOURCE unreadable (-5), nothing cleared: interrupts left disabled", NULL);
 	start();
 	reg[0x31] = 0x04;
 	fail_read = 0x31;
-	tps65219_clear_pending(&tps, chip);
+	fail_read_n = 99;
+	assert(!tps65219_clear_pending(&tps, chip));
 	assert(nwrites == 0);
-	expect("a flag register unreadable", '4', "flag register 0x31 unreadable", "cleared,");
+	expect("a flag register unreadable", '4', "flag register 0x31 unreadable (-5), nothing cleared: interrupts left disabled",
+	       NULL);
 
-	// a condition still present: the flag stays, and the line says so
+	// INT_SOURCE readable before, never after: the state is unknown, interrupts left off
+	start();
+	reg[0x31] = 0x04;
+	fail_read = 0x2b;
+	fail_read_skip = 1;
+	fail_read_n = 99;
+	assert(!tps65219_clear_pending(&tps, chip));
+	assert(nwrites == 1 && reg[0x31] == 0);
+	expect("INT_SOURCE unreadable after", '4', ": written, INT_SOURCE unreadable after: interrupts left disabled", "cleared");
+
+	// a condition still present: the flag stays, the line stays asserted, interrupts left off
 	start();
 	reg[0x31] = 0x04;
 	sticky[0x31] = 0x04;
-	tps65219_clear_pending(&tps, chip);
-	expect("condition still present", '4', "cleared, INT_SOURCE 0x02 after", NULL);
+	assert(!tps65219_clear_pending(&tps, chip));
+	expect("condition still present", '4', ": written, INT_SOURCE 0x02 after: interrupts left disabled", "cleared");
 
-	// MASK_CONFIG unreadable: logged as 0x100, the clear still done
+	// MASK_CONFIG never readable: logged as 0x100, the clear still done
 	start();
 	reg[0x31] = 0x04;
 	fail_read = 0x25;
-	tps65219_clear_pending(&tps, chip);
+	fail_read_n = 99;
+	assert(tps65219_clear_pending(&tps, chip));
 	assert(nwrites == 1 && reg[0x31] == 0);
-	expect("MASK_CONFIG unreadable", '6', "MASK_CONFIG 0x100", NULL);
+	expect("MASK_CONFIG unreadable", '4', "MASK_CONFIG 0x100, POWER_UP_STATUS 0x00: cleared", off);
 	return 0;
 }

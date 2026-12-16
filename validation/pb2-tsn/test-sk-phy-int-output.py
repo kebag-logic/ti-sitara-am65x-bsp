@@ -72,6 +72,12 @@ for p, v in (('interrupts', ['-t', 'u', '0']), ('interrupts-extended', ['-t', 'u
     rc, err = gate(irq, '1')
     assert rc != 0 and f'has {p}: it must stay polled' in err, (rc, err)
 print('PASS SK tree with interrupts or interrupts-extended on the PHY fails the build gate')
+nopb = work / 'sk-no-power-button.dtb'
+shutil.copyfile(sk, nopb)
+subprocess.run(['fdtput', '-d', str(nopb), '/bus@f0000/i2c@20000000/pmic@30', 'ti,power-button'], check=True)
+rc, err = gate(nopb, '1')
+assert rc != 0 and 'lacks ti,power-button' in err, (rc, err)
+print('PASS SK tree without the PMIC\'s ti,power-button fails the build gate')
 
 # The cap: unchanged, and refused if it ever carries the SK's property.
 cap = bsp / 'res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dtb'
@@ -130,7 +136,8 @@ for name in helpers:
         if name == 'dp83867_int_output_set':
             parts.insert(0, '#define HAVE_INT_OUTPUT_SET 1')
 for head in ('static int dp83867_set_wol(', 'static void dp83867_get_wol(',
-             'static int dp83867_phy_reset(struct phy_device *phydev)\n{'):
+             'static int dp83867_phy_reset(struct phy_device *phydev)\n{',
+             'static int dp83867_boot_train(', 'static int dp83867_probe('):
     parts.append(body(drv, head))
 (work / 'dp83867-extracted.inc').write_text('\n'.join(parts) + '\n')
 exe = work / 'dp83867-int-output'

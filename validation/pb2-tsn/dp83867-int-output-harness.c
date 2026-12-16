@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef uint8_t u8;
@@ -43,7 +44,9 @@ typedef uint32_t u32;
 #define WAKE_MAGICSECURE BIT(6)
 
 struct net_device { u8 dev_addr[6]; };
-struct phy_device { void *priv; struct net_device *attached_dev; int irq; };
+struct device { void *of_node; };
+struct mdio_device { struct device dev; };
+struct phy_device { void *priv; struct net_device *attached_dev; int irq; struct mdio_device mdio; };
 struct ethtool_wolinfo { u32 supported; u32 wolopts; u8 sopass[6]; };
 
 // the model
@@ -54,6 +57,10 @@ static bool bad_bmcr;             // BMCR written with reset or loopback
 static int miss[32];              // the next miss[r] reads of r return 0xffff
 static int miss_all = -1;         // every read of this register returns 0xffff
 static int writes;
+static int drop_cfg3;                // the next CFG3 writes never land (a bit-banged write has no ack)
+static int bmcr_writes;              // writes to BMCR
+static bool pdown_stuck;              // BMCR power-down sets again after every write
+static int force_cfg3;               // the next CFG3 writes land with FORCE_INTERRUPT set
 #define CFG3 0x1e
 #define MICR 0x12
 #define CTRL 0x1f
@@ -67,7 +74,7 @@ static void settle(void)
 	if (output && ((reg[CFG3] & CFG3_FORCE) || reg[MICR] != 0)) {
 		drove = true;           // MICR sources are pending often enough: an enabled one drives the line
 	}
-	if (held && !output) {
+	if ((held && !output) || pdown_stuck) {
 		reg[MII_BMCR] |= BMCR_PDOWN;
 	}
 }
@@ -102,8 +109,19 @@ static int phy_write(struct phy_device *p, u32 r, u16 v)
 		sw_reset();
 		return 0;
 	}
+	if (r == MII_BMCR) {
+		++bmcr_writes;
+	}
 	if (r == MII_BMCR && (v & (BMCR_RESET | BMCR_LOOPBACK))) {
 		bad_bmcr = true;
+	}
+	if (r == CFG3 && drop_cfg3 > 0) {
+		--drop_cfg3;
+		return 0;
+	}
+	if (r == CFG3 && force_cfg3 > 0) {
+		--force_cfg3;
+		v |= CFG3_FORCE;
 	}
 	if (r == CFG3) {
 		v = (v & CFG3_RW) | 0x0002;
@@ -134,8 +152,24 @@ static bool is_valid_ether_addr(const u8 *a) { return a[0] != 0; }
 static void usleep_range(unsigned long a, unsigned long b) { (void)a; (void)b; }
 #define phydev_err(p, ...) ((void)(p), fprintf(stderr, __VA_ARGS__))
 #define phydev_info(p, ...) ((void)(p), fprintf(stderr, __VA_ARGS__))
+#define phydev_warn(p, ...) ((void)(p), fprintf(stderr, __VA_ARGS__))
+#define GFP_KERNEL 0
+static void *devm_kzalloc(struct device *d, size_t n, int gfp) { (void)d; (void)gfp; return calloc(1, n); }
+static bool of_property_read_bool(const void *node, const char *name)
+{
+	(void)node;
+	return !strcmp(name, "kebag-logic,boot-training");
+}
+static bool of_int_output;            // the tree's ti,int-pwdn-output, for dp83867_of_init
+static int dp83867_of_init(struct phy_device *p);
 
 #include "dp83867-extracted.inc"
+
+static int dp83867_of_init(struct phy_device *p)
+{
+	((struct dp83867_private *)p->priv)->int_output = of_int_output;
+	return 0;
+}
 
 static struct dp83867_private priv;
 static struct net_device ndev = {.dev_addr = {2, 1, 2, 3, 4, 5}};
@@ -150,6 +184,8 @@ static void start(bool int_output, bool line_held)
 	held = line_held;
 	drove = bad_bmcr = false;
 	writes = 0;
+	drop_cfg3 = force_cfg3 = bmcr_writes = 0;
+	pdown_stuck = false;
 	sw_reset();             // power-on
 }
 
@@ -203,6 +239,56 @@ int main(void)
 	assert(dp83867_int_output_set(&phy, CFG3_INT_OE | BIT(9)) == 0 && reg[CFG3] == (CFG3_INT_OE | BIT(9) | 0x0002));
 	up("config_init's CFG3 write, its reads missed once");
 #endif
+
+#ifdef HAVE_INT_OUTPUT_SET
+	// a CFG3 write that lands with FORCE_INTERRUPT set is read back and written again: the pin ends an output, not forced
+	start(true, false);
+	force_cfg3 = 1;
+	assert(dp83867_phy_reset(&phy) == 0 && (reg[CFG3] & 0xc0) == CFG3_INT_OE);
+	puts("PASS a CFG3 write that set FORCE_INTERRUPT: read back and written again, CFG3 bits 7:6 = 10");
+
+	// config_init on a polled PHY whose MICR is not 0 (an earlier Wake-on-LAN): MICR written 0 and read back
+	start(true, true);
+	assert(dp83867_phy_reset(&phy) == 0);
+	reg[MICR] = 0x0008;
+	drove = false;
+	assert(dp83867_int_output_set(&phy, CFG3_INT_OE | BIT(9)) == 0 && reg[MICR] == 0);
+	puts("PASS config_init with MICR left at 0x0008: MICR written 0 and read back");
+#endif
+
+	// a power-down that sets again after every write: three writes, each read back, then the reset fails
+	start(true, false);
+	pdown_stuck = true;
+	int prc = dp83867_phy_reset(&phy);
+	assert(prc < 0 && bmcr_writes == 3 && !bad_bmcr);
+	printf("PASS a power-down that never clears: 3 writes, each read back, reset fails (%d)\n", prc);
+
+	// the probe's early training on the SK, its CFG3 writes lost (the line high): the driver stays bound,
+	// training is off, and the attach resets and verifies again
+	for (int persistent = 0; persistent < 2; ++persistent) {
+		start(true, false);
+		of_int_output = true;
+		struct phy_device p = {.attached_dev = &ndev, .irq = -1};
+		drop_cfg3 = 3;
+		assert(dp83867_probe(&p) == 0 && "a failed early training must keep the vendor driver bound");
+		struct dp83867_private *dp = p.priv;
+		assert(dp->int_output && !dp->boot_training && (reg[CFG3] & CFG3_INT_OE) == 0);
+		drop_cfg3 = persistent ? 99 : 0;
+		held = true;
+		// the attach: phy_init_hw runs soft_reset (dp83867_phy_reset), then config_init's CFG3 write
+		int rc = dp83867_phy_reset(&p);
+		if (!persistent) {
+			assert(rc == 0 && dp83867_int_output_set(&p, CFG3_INT_OE | BIT(9)) == 0);
+			phy.priv = p.priv;
+			up("probe training failed, then the attach: reset and verified");
+			phy.priv = &priv;
+		} else {
+			assert(rc < 0 && !drove && !bad_bmcr);
+			printf("PASS probe training failed, CFG3 never takes: the attach fails (%d), so the open does\n", rc);
+		}
+		free(p.priv);
+	}
+	of_int_output = false;
 
 	// Wake-on-LAN: neither offered nor accepted; a disable keeps MICR 0 even when its read misses
 	start(true, true);
