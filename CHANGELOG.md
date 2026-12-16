@@ -2,13 +2,19 @@
 
 ## Unreleased
 
-VERSION reads 4.0.4-rc12 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
+VERSION reads 4.0.4-rc14 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
 
-- A Windows host without a working NCM adapter gets the USB network over RNDIS: `TDM8_NET_FUNCTION=rndis` in `/data/etc/avb/local.env` selects it at the next boot.
+- A Windows host without a working NCM adapter gets the USB network over RNDIS: `TDM8_NET_FUNCTION=rndis` in `/data/etc/avb/usb-net.env` selects it at the next boot.
+
+  That file is not `local.env`: an image from before RNDIS never reads it, so a fallback to one keeps NCM and its gadget.
 
   NCM stays the default, its gadget unchanged. RNDIS carries Windows' compatible ID (`RNDIS`, `5162001`) and comes first in the configuration.
 
   usb0 keeps its 50 Mbit/s cap each way (kernel patch `0005`), its ATDECC-first priority bands and its Ethernet control bridge, whichever function carries it.
+
+  Patch `0005` also registers RNDIS's usb0 with `tso_max_segs 1`, as NCM's: `sch_prio` splits GSO trains at enqueue, so ATDECC never waits behind one.
+
+  An empty `TDM8_NET_FUNCTION` now stops the gadget like an unknown value. It no longer builds ECM without the cap, the bands or Windows' driver.
 
   `validation/usb-ncm/test-net-function.py` compares the configfs tree of each function with a fixture; the NCM and ECM fixtures come from the builder before this change.
 
