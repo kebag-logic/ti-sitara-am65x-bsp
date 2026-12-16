@@ -28,6 +28,8 @@ The setting changes the USB network function only. usb0 keeps its name, its addr
 
 Both functions get the same Microsoft OS descriptors: the OS 1.0 string and the OS 2.0 set in the BOS, vendor code `0xbc`, USB version 2.10.
 
+The OS 2.0 set names the only configuration by its index, 0, as Windows reads it: [patch `0006`](../../res/tdm8-pb2/ncm-patches/0006-usb-gadget-ms-os-20-configuration-index.patch). Before it, Windows could skip the set and miss the compatible ID.
+
 RNDIS goes first in the configuration, interfaces 0 and 1, the order Windows expects of a composite device with RNDIS. NCM keeps the audio first.
 
 The cap is the kernel's: [patch `0005`](../../res/tdm8-pb2/ncm-patches/0005-usb-gadget-f_rndis-pace-bulk-requests.patch) gives RNDIS the `bulk_mbps` attribute NCM has. `u_ether` then paces both alike, one request in flight each way.
@@ -60,9 +62,15 @@ Use that file, never `local.env`. Both slots read `local.env`, and an image from
 
 An image from before RNDIS never reads `usb-net.env`, so a fallback to it keeps NCM and its gadget.
 
-Check the spelling. An empty value, or any value other than `ecm`, `ncm` or `rndis`, stops the whole gadget at boot, audio included. The log says `unsupported TDM8_NET_FUNCTION`.
+Check the spelling. An empty value, or any value other than `ecm`, `ncm` or `rndis`, stops the whole gadget at boot, audio included. The serial console shows `unsupported TDM8_NET_FUNCTION`.
 
-Reach the board over Ethernet to correct it.
+Reach the board over Ethernet to correct it. There, `/run/rcS.failures` names the gadget script that failed, and this shows the value it read:
+
+```sh
+sh -c '. /data/etc/avb/usb-net.env; echo "[$TDM8_NET_FUNCTION]"'
+```
+
+Never select `ecm` on this board: ECM has no cap, no priority bands and no Microsoft OS descriptors.
 
 `TDM8_NCM_BULK_MBPS` in `local.env`, 1 to 50, sets the cap for either function. [Owner provisioning](../owner-provisioning.md) describes `local.env`.
 
@@ -217,52 +225,74 @@ Before you start:
 
    Plug the RJ45 cable back and reopen ssh. The controller must find the remote entities again, and a remote control change must work.
 
-8. Check what crosses the bridge, both ways, while the controller works as in step 6. On the board, capture 60 s in four files:
+8. Check what crosses the bridge, both ways, while the controller works as in step 6. On the board, capture 60 s in four files, each with its log:
 
    ```sh
    ssh TARGET
    for c in "eth0 in" "eth0 out" "usb0 in" "usb0 out"; do
-   	set -- $c
-   	avb-management.sh exec timeout 60 tcpdump -ni "$1" -Q "$2" -s 96 -w "/tmp/$1-$2.pcap" 2>/dev/null &
+       set -- $c
+       avb-management.sh exec timeout 60 tcpdump -ni "$1" -Q "$2" -s 96 -w "/tmp/$1-$2.pcap" 2> "/tmp/$1-$2.log" &
    done
    wait
    ```
 
-   Then count each class the bridge must never carry, untagged and behind one or two VLAN tags:
+   Check that each capture is whole:
 
    ```sh
-   cls() { # <class> <tags>: a filter for one class behind 0, 1 or 2 VLAN tags
-   	t=$((12 + 4 * $2)) s=$((14 + 4 * $2))
-   	case $2 in
-   	0) tags= ;;
-   	1) tags='(ether[12:2] = 0x8100 or ether[12:2] = 0x88a8) and ' ;;
-   	2) tags='(ether[12:2] = 0x8100 or ether[12:2] = 0x88a8) and ether[16:2] = 0x8100 and ' ;;
-   	esac
-   	case $1 in
-   	gptp) echo "${tags}ether[$t:2] = 0x88f7" ;;
-   	msrp) echo "${tags}ether[$t:2] = 0x22ea" ;;
-   	mvrp) echo "${tags}ether[$t:2] = 0x88f5" ;;
-   	mmrp) echo "${tags}ether[$t:2] = 0x88f6" ;;
-   	maap) echo "${tags}ether[$t:2] = 0x22f0 and ether[$s] = 0xfe" ;;
-   	avtp) echo "${tags}ether[$t:2] = 0x22f0 and ether[$s] < 0xfa" ;;
-   	esac
-   }
-   n() { tcpdump -nr "/tmp/$1.pcap" "$2" 2>/dev/null | wc -l; }
-   host=$(cat /sys/kernel/config/usb_gadget/g/functions/rndis.usb0/host_addr)
-   for c in gptp msrp mvrp mmrp maap avtp; do
-   	for d in 0 1 2; do
-   		f=$(cls $c $d)
-   		echo "$c tags $d: eth0-in $(n eth0-in "$f") usb0-out $(n usb0-out "$f")" \
-   		     "usb0-in $(n usb0-in "$f") eth0-out $(n eth0-out "ether src $host and ($f)")"
-   	done
+   for f in eth0-in eth0-out usb0-in usb0-out; do
+       if grep -q '^0 packets dropped by kernel' "/tmp/$f.log" && ! grep -q 'dropped by interface' "/tmp/$f.log" &&
+           tcpdump -r "/tmp/$f.pcap" -c 1 > /dev/null 2>&1; then echo "$f: whole"; else echo "$f: capture again"; fi
    done
    ```
 
+   Every line must say whole. Otherwise capture all four again: a capture that dropped packets proves nothing.
+
+   Then count each class the bridge must never carry, untagged and behind one or two VLAN tags, 0x8100 or 0x88a8 each:
+
+   ```sh
+   cls() { # <class> <tags>: a filter for one class behind 0, 1 or 2 VLAN tags
+       t=$((12 + 4 * $2)) s=$((14 + 4 * $2))
+       case $2 in
+       0) tags= ;;
+       1) tags='(ether[12:2] = 0x8100 or ether[12:2] = 0x88a8) and ' ;;
+       2) tags='(ether[12:2] = 0x8100 or ether[12:2] = 0x88a8) and (ether[16:2] = 0x8100 or ether[16:2] = 0x88a8) and ' ;;
+       esac
+       case $1 in
+       gptp) echo "${tags}ether[$t:2] = 0x88f7" ;;
+       msrp) echo "${tags}ether[$t:2] = 0x22ea" ;;
+       mvrp) echo "${tags}ether[$t:2] = 0x88f5" ;;
+       mmrp) echo "${tags}ether[$t:2] = 0x88f6" ;;
+       maap) echo "${tags}ether[$t:2] = 0x22f0 and ether[$s] = 0xfe" ;;
+       avtp) echo "${tags}ether[$t:2] = 0x22f0 and ether[$s] != 0xfa and ether[$s] != 0xfb and ether[$s] != 0xfc and ether[$s] != 0xfe" ;;
+       esac
+   }
+   n() { # <capture> <filter>: the packets that match, one timestamped line each
+       tcpdump -ttnr "/tmp/$1.pcap" "$2" > /tmp/match.txt 2> /dev/null || { echo unreadable; return; }
+       grep -c '^[0-9]' /tmp/match.txt
+   }
+   host=$(cat /sys/kernel/config/usb_gadget/g/functions/rndis.usb0/host_addr)
+   for c in gptp msrp mvrp mmrp maap avtp; do
+       for d in 0 1 2; do
+           f=$(cls $c $d)
+           echo "$c tags $d: eth0-in $(n eth0-in "$f") usb0-out $(n usb0-out "$f")" \
+                "usb0-in $(n usb0-in "$f") eth0-out $(n eth0-out "ether src $host and ($f)")"
+       done
+   done
+   ```
+
+   `avtp` is every AVTP subtype but ATDECC's three and MAAP. `n` counts packets, not lines: tcpdump prints an unknown frame over several lines.
+
    `usb0-out` must be 0 on every line: nothing of these classes reaches the laptop. `eth0-in` is the source: a line where it is 0 is untested toward the laptop.
+
+   The `avtp` lines may read 0 on `eth0-in`. The streams the board listens to reach its listeners over AF_XDP (`AVB_XSK` in `avb.env`), before tcpdump and the bridge.
+
+   Only other streams count there. With none, record those lines as untested.
 
    `eth0-out` counts only frames with the laptop's source address, the bridge's copies. It must be 0 on every line.
 
    `usb0-in` is that direction's source. The laptop rarely sends these classes, so record such lines as untested.
+
+   A line that says unreadable fails: capture again.
 
    Then the ATDECC that must cross, each way:
 
@@ -273,7 +303,7 @@ Before you start:
    echo "laptop to Ethernet: $(n eth0-out "$atdecc and ether src $host")"
    ```
 
-   Both must be above 0. Keep the five files and the printed lines with the result.
+   Both must be above 0. Keep the four captures, their logs and the printed lines with the result.
 
 9. Check the cap and the priority under load. On the board, start the iperf3 server in the bulk group:
 
@@ -295,13 +325,15 @@ Before you start:
 
    Both directions must stay at most 50 Mbit/s.
 
-   During the board to laptop run, change a control in the controller: it must answer at once. Then, in a second ssh session:
+   In a second ssh session, read the band counters just before the board to laptop run:
 
    ```sh
    tc -s qdisc show dev usb0
    ```
 
-   The first band, `qdisc pfifo 511:`, must show sent packets and `dropped 0`. Stop the server with Ctrl+C afterwards.
+   During that run, change a control in the controller: it must answer at once. Read the counters again, then restore the control.
+
+   Between the two reads, the sent packets of `qdisc pfifo 511:`, the ATDECC band, must grow, with `dropped 0`. Those of `qdisc pfifo 512:`, the bulk band, must grow too. Stop the server with Ctrl+C afterwards.
 
 10. Back to NCM. Remove the file on the board and reboot:
 
