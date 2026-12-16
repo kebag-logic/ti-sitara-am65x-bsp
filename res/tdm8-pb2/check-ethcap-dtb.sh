@@ -20,8 +20,12 @@ done
 # INT/PWDN_N: on the SK it shares EXTINTn with the PMIC and must be an
 # interrupt output (ti,int-pwdn-output), never a power-down input. The cap
 # wires it to a GPIO with a pull-up of its own: no change there.
+# The PHY stays polled there: it keeps every PHY interrupt source masked.
 if [ "${2:-0}" = 1 ]; then
 	fdtget "$dtb" "$phy" ti,int-pwdn-output >/dev/null 2>&1 || fail "$phy lacks ti,int-pwdn-output"
+	for prop in interrupts interrupts-extended; do
+		! fdtget "$dtb" "$phy" "$prop" >/dev/null 2>&1 || fail "$phy has $prop: it must stay polled"
+	done
 elif fdtget "$dtb" "$phy" ti,int-pwdn-output >/dev/null 2>&1; then
 	fail "$phy has ti,int-pwdn-output, which is for the SK only"
 fi
