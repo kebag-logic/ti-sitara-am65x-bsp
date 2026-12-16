@@ -28,7 +28,7 @@ accepts() {
 	TDM8_DIRECTION) pattern='duplex|capture|playback' ;;
 	TDM8_FORMAT) pattern='S16_LE|S24_3LE|S32_LE' ;;
 	TDM8_OUT_SYNC) pattern='async|adaptive' ;;
-	TDM8_NET_FUNCTION) pattern='ecm|ncm' ;;
+	TDM8_NET_FUNCTION) pattern='ecm|ncm|rndis' ;;
 	TDM8_USB_PROFILE) pattern='|ios' ;;
 	TDM8_RATE | TDM8_CHANNELS | TDM8_LATENCY_US | TDM8_WAIT_CARDS | TDM8_REQ_NUMBER | \
 		TDM8_OUT_REQ_NUMBER | TDM8_FB_MAX | TDM8_LOOPBACK_CHANNELS | TDM8_CHANNEL_NAMES_LOOPBACK)
