@@ -154,32 +154,13 @@ admit_port() {
 	check_port && /usr/sbin/avb-shaper.sh admit "$open_id" && rm -f "$STOPPED" && verify_later
 }
 
-# One step of prepare_boot. S05 runs before syslog, and its output reaches
-# only the console: the step's output is kept in AVB_RUN_DIR, and a failed
-# step is named in the kernel log with its last lines, as dmesg keeps them.
-prepare_step() { # <command> [args]
-	out=${AVB_RUN_DIR:-/run/avb}/prepare-boot.out
-	mkdir -p "${out%/*}" || return 1
-	"$@" > "$out" 2>&1
-	rc=$?
-	cat "$out"
-	[ "$rc" -eq 0 ] && return 0
-	step="${1##*/}${2:+ $2}"
-	tail -n 4 "$out" | while IFS= read -r line; do
-		{ echo "<3>S95avb: prepare-boot: $step: $line" >> "${AVB_KMSG:-/dev/kmsg}"; } 2>/dev/null
-	done
-	{ echo "<3>S95avb: prepare-boot: $step exited $rc: $AVB_INTERFACE taken down, no AVB stack" >> "${AVB_KMSG:-/dev/kmsg}"; } 2>/dev/null
-	return 1
-}
-
 prepare_boot() {
 	echo failed > "$BOOT_STATE" || return 1
 	# Only S05 enters here, on a fresh strict open. Start copper training
 	# while the host and external ports are disabled. RX filter insertion
 	# and the later CPU handoff can take place during training.
-	prepare_step prepare_queues && prepare_step attach_port &&
-		prepare_step /usr/sbin/avb-link.sh train &&
-		prepare_step /usr/sbin/avb-prio.sh start && prepare_step link_check ||
+	prepare_queues && attach_port && /usr/sbin/avb-link.sh train &&
+		/usr/sbin/avb-prio.sh start && link_check ||
 		{ port_failed; return 1; }
 	echo prepared > "$BOOT_STATE"
 }
