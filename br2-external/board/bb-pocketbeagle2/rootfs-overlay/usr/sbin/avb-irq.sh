@@ -130,9 +130,12 @@
 #
 # check [seconds]
 #   With the streams running, whether the layout napi set holds: the class A
-#   TX channel's NAPI thread on AVB_RT_CPU and the AVTP RX flow's on
-#   AVB_RX_CPU, each at SCHED_FIFO AVB_NAPI_PRIO, below milan-talker's and
-#   milan-listener's priority. The threads are the ones milan-napi names for
+#   TX channel's NAPI thread on AVB_RT_CPU at SCHED_FIFO AVB_NAPI_A_TX_PRIO
+#   and the AVTP RX flow's on AVB_RX_CPU at AVB_NAPI_PRIO, the RX thread below
+#   milan-listener's priority and the TX thread below milan-talker's (above
+#   it when AVB_NAPI_A_TX_PRIO is set above AVB_NAPI_PRIO, never at it: a
+#   talker spinning through a late catch-up then cannot keep the thread that
+#   takes its PDUs off its CPU). The threads are the ones milan-napi names for
 #   the channel and the flow. Over the window (5 s), with class A traffic, the
 #   TX threads ranked by wakes must pair with the TX channels ranked by
 #   interrupts: the class A channel's thread the busiest, a cross-check of the
@@ -163,6 +166,8 @@ MATCH=${AVB_IRQ_MATCH:-'8000000\.ethernet$'}
 USB_CPU=${AVB_USB_IRQ_CPU:-3}
 USB_MATCH=${AVB_USB_IRQ_MATCH:-'dwc3|xhci-hcd'}
 NAPI_PRIO=${AVB_NAPI_PRIO:-68}
+# class A's TX channel alone, when it differs from the RX flow's
+A_TX_PRIO=${AVB_NAPI_A_TX_PRIO:-$NAPI_PRIO}
 NETCTL_NAPI_PRIO=${AVB_NAPI_NETCTL_PRIO:-66}
 MRP_NAPI_PRIO=${AVB_NAPI_MRP_PRIO:-58}
 MRP_RX=${AVB_MRP_RX_FLOW:-6}
@@ -335,7 +340,7 @@ roles() { # [relay]
 	echo "rx ${MRP_RX:--} ${MRP_NAPI_PRIO:-?} 0 1 AVB_MRP_RX_FLOW MRP"
 	echo "rx ${AVDECC_RX:--} ${AVDECC_NAPI_PRIO:-?} 0 1 AVB_AVDECC_RX_FLOW ATDECC"
 	echo "rx ${INTERACTIVE_RX:--} ${INTERACTIVE_PRIO:-?} 0 0 AVB_INTERACTIVE_RX_FLOW interactive"
-	echo "tx ${TX_CHANNEL:--} ${NAPI_PRIO:-?} $TX_CPU 1 AVB_NAPI_TX_CHANNEL class A"
+	echo "tx ${TX_CHANNEL:--} ${A_TX_PRIO:-?} $TX_CPU 1 AVB_NAPI_TX_CHANNEL class A"
 	echo "tx ${NETCTL_TX:--} ${NETCTL_TX_PRIO:-?} 0 1 AVB_NAPI_NETCTL_TX_CHANNEL gPTP"
 	echo "tx ${MRP_TX:--} ${MRP_TX_PRIO:-?} 0 1 AVB_NAPI_MRP_TX_CHANNEL MRP"
 	echo "tx ${AVDECC_TX:--} ${AVDECC_TX_PRIO:-?} 0 1 AVB_NAPI_AVDECC_TX_CHANNEL ATDECC"
@@ -783,7 +788,8 @@ check() { # [seconds]
 	$SLEEP "$s"
 	after_sample=$(check_sample)
 	printf '%s\n' "$before_sample" "--" "$after_sample" | awk -v ifc="$IF" -v txc="$TX_CHANNEL" -v rxf="$RX_FLOW" -v rxpid="$rx" \
-		-v txpid="$tx" -v txset="$txset" -v txcpu="$TX_CPU" -v rxcpu="$RX_CPU" -v prio="$NAPI_PRIO" -v s="$s" '
+		-v txpid="$tx" -v txset="$txset" -v txcpu="$TX_CPU" -v rxcpu="$RX_CPU" -v prio="$NAPI_PRIO" \
+		-v txprio="$A_TX_PRIO" -v s="$s" '
 		$1 == "--" { second = 1; next }
 		$1 == "T" {
 			k = $2
@@ -799,11 +805,13 @@ check() { # [seconds]
 			if ($2 == "tx") txs[$3] = 1
 			next
 		}
-		function place(what, k, cpu, above, aname,    ok) {
-			ok = (cpus[k] == cpu && pol[k] == 1 && pr[k] == prio && (above == "" || pr[k] < above))
+		# the thread on its CPU at its priority, below the program it serves (or
+		# above it, when may_be_above), never at it
+		function place(what, k, cpu, want, above, aname, may_be_above,    ok, rel) {
+			ok = (cpus[k] == cpu && pol[k] == 1 && pr[k] == want && (above == "" || pr[k] < above || (may_be_above && pr[k] > above)))
+			rel = (above == "" ? "no " aname " seen" : (pr[k] > above ? "above " : pr[k] == above ? "at " : "below ") aname "'"'"'s " above)
 			printf "avb-irq: check: %s: pid %s on CPU %s, policy %s priority %s, %s%s: %s\n", what, k, cpus[k],
-				pol[k], pr[k], (above == "" ? "no " aname " seen" : "below " aname "'"'"'s " above),
-				", want CPU " cpu " SCHED_FIFO " prio, ok ? "PASS" : "FAIL"
+				pol[k], pr[k], rel, ", want CPU " cpu " SCHED_FIFO " want, ok ? "PASS" : "FAIL"
 			return ok
 		}
 		END {
@@ -837,14 +845,14 @@ check() { # [seconds]
 				printf "avb-irq: check: TX channel %s: thread pid %s not seen: FAIL\n", txc, k
 				exit 1
 			}
-			if (!place("TX channel " txc " (class A)", k, txcpu, talker, "milan-talker")) fail = 1
+			if (!place("TX channel " txc " (class A)", k, txcpu, txprio, talker, "milan-talker", txprio + 0 > prio + 0)) fail = 1
 			if (rxpid == "" || !(rxpid in comm)) {
 				printf "avb-irq: check: RX flow %s: no threaded NAPI named: FAIL\n", rxf
 				fail = 1
 			} else {
 				printf "avb-irq: check: RX flow %s: %d interrupts in %s s; pid %s: %d wakes\n", rxf, irq_delta["rx", rxf], s,
 					rxpid, wake_delta[rxpid]
-				if (!place("RX flow " rxf " (AVTP)", rxpid, rxcpu, listener, "milan-listener")) fail = 1
+				if (!place("RX flow " rxf " (AVTP)", rxpid, rxcpu, prio, listener, "milan-listener", 0)) fail = 1
 			}
 			exit fail
 		}'

@@ -57,6 +57,16 @@ qdisc.write_text(original)
 napi.write_text(napi.read_text().replace('chip MSI-INTA', 'chip GIC')); run(kit / 'check-prio.sh', '--files', sample, want=1)
 napi.write_text(orig_napi.replace('cpu 2', 'cpu 0')); run(kit / 'check-prio.sh', '--files', sample, want=1)
 print('PASS mqprio hardware evidence, INTA-only unavailable masks, wrong NAPI rejected')
+# Class A's TX thread alone at AVB_NAPI_A_TX_PRIO (71, above milan-talker), its RX flow's at AVB_NAPI_PRIO.
+napi.write_text(orig_napi.replace('tx 3 pid 613 policy 1 prio 68 ', 'tx 3 pid 613 policy 1 prio 71 '))
+assert napi.read_text() != orig_napi
+run(kit / 'check-prio.sh', '--files', sample, want=1)
+env['AVB_NAPI_A_TX_PRIO'] = '71'
+run(kit / 'check-prio.sh', '--files', sample)
+napi.write_text(orig_napi); run(kit / 'check-prio.sh', '--files', sample, want=1)
+del env['AVB_NAPI_A_TX_PRIO']
+run(kit / 'check-prio.sh', '--files', sample)
+print('PASS class A TX NAPI at AVB_NAPI_A_TX_PRIO alone (71 wrong without it, 68 wrong with it)')
 
 # Exercise the producer of IRQ rows, including the formerly empty column.
 proc = tmp / 'proc'; proc.mkdir(); sysfs = tmp / 'sys'; sysfs.mkdir()

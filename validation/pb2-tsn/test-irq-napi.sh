@@ -34,6 +34,10 @@
 #   busiest TX thread is not the one milan-napi names for channel 7, or the
 #   class A thread is misplaced; without class A traffic placement is still
 #   judged (exit 0) and the cross-check said skipped.
+# - AVB_NAPI_A_TX_PRIO: class A's TX thread alone at it (71, above
+#   milan-talker's 70), RX flow 2 kept at AVB_NAPI_PRIO, napi-verify and check
+#   PASS; check FAILs it at the talker's priority (70), and a TX thread above
+#   the talker without the setting.
 # - the layout before any write: the shipped profile on four TX channels, a
 #   selector out of range or not a number, two roles on one queue, a required
 #   role without a queue, priorities out of the owner's order, a value
@@ -598,6 +602,46 @@ if [ "$rc" = 1 ] && grep -q 'check: unresolved: tx 0' "$T/out"; then
 	ok "check on 3.96.11's kernel: the TX threads unresolved, FAIL"
 else
 	bad "check on 3.96.11's kernel: exit $rc, output: $(out)"
+fi
+
+# --- AVB_NAPI_A_TX_PRIO: class A's TX thread alone above milan-talker ---
+envwith AVB_NAPI_A_TX_PRIO=71
+tree 1
+run napi
+if [ "$(prio "$(txpid 7)")" = 1/71/0 ] && [ "$(prio 602)" = 1/68/0 ] && run napi-verify; then
+	ok "AVB_NAPI_A_TX_PRIO=71: class A's TX thread at 71, RX flow 2 at 68, napi-verify PASS"
+else
+	bad "AVB_NAPI_A_TX_PRIO=71, napi: tx7 $(prio "$(txpid 7)"), rx2 $(prio 602), output: $(out)"
+fi
+next $BOARD
+if run check && grep -q "TX channel 7 (class A): pid $(txpid 7) on CPU 1, policy 1 priority 71, above milan-talker.s 70, want CPU 1 SCHED_FIFO 71: PASS" "$T/out" &&
+	grep -q 'RX flow 2 (AVTP): pid 602 on CPU 2, policy 1 priority 68, below milan-listener.s 69, want CPU 2 SCHED_FIFO 68: PASS' "$T/out"; then
+	ok "check with AVB_NAPI_A_TX_PRIO=71: the TX thread above milan-talker PASS, the RX thread below milan-listener PASS"
+else
+	bad "check, AVB_NAPI_A_TX_PRIO=71: exit $?, output: $(out)"
+fi
+envwith AVB_NAPI_A_TX_PRIO=70
+tree 1
+run napi
+next $BOARD
+run check
+rc=$?
+if [ "$rc" = 1 ] && grep -q "TX channel 7 (class A): pid $(txpid 7) on CPU 1, policy 1 priority 70, at milan-talker.s 70, want CPU 1 SCHED_FIFO 70: FAIL" "$T/out"; then
+	ok "check with AVB_NAPI_A_TX_PRIO=70: the TX thread at milan-talker's priority fails"
+else
+	bad "check, AVB_NAPI_A_TX_PRIO=70: exit $rc, output: $(out)"
+fi
+envwith
+tree 1
+run napi
+"$T/chrt" -f -p 71 "$(txpid 7)"
+next $BOARD
+run check
+rc=$?
+if [ "$rc" = 1 ] && grep -q "TX channel 7 (class A): pid $(txpid 7) on CPU 1, policy 1 priority 71, above milan-talker.s 70, want CPU 1 SCHED_FIFO 68: FAIL" "$T/out"; then
+	ok "check without AVB_NAPI_A_TX_PRIO: the TX thread moved above milan-talker fails"
+else
+	bad "check, TX thread above the talker by hand: exit $rc, output: $(out)"
 fi
 
 # --- readback ---
