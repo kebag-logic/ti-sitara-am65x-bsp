@@ -23,8 +23,8 @@ The setting changes the USB network function only. usb0 keeps its name, its addr
 | Function class (IAD) | CDC NCM | Miscellaneous, RNDIS over Ethernet (`EF/04/01`) |
 | Interface string | `TDM8_NCM_NAME` | the kernel's RNDIS strings |
 | usb0 cap, each way | 50 Mbit/s, `bulk_mbps` (NCM patch `0004`) | 50 Mbit/s, `bulk_mbps` (patch `0005`) |
-| Priority | ATDECC band first ([`usb-net-priority.sh`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/usb-net-priority.sh)) | the same |
-| Ethernet control bridge | [`control-relay.sh`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/control-relay.sh) on usb0 | the same |
+| Priority | ATDECC band first ([`usb-net-priority.sh`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/usb-net-priority.sh)), usb0 with `tso_max_segs 1` | the same |
+| Ethernet control bridge | [`control-relay.sh`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/control-relay.sh) on usb0: never gPTP, SRP, AVTP or MAAP | the same |
 
 Both functions get the same Microsoft OS descriptors: the OS 1.0 string and the OS 2.0 set in the BOS, vendor code `0xbc`, USB version 2.10.
 
@@ -32,31 +32,39 @@ RNDIS goes first in the configuration, interfaces 0 and 1, the order Windows exp
 
 The cap is the kernel's: [patch `0005`](../../res/tdm8-pb2/ncm-patches/0005-usb-gadget-f_rndis-pace-bulk-requests.patch) gives RNDIS the `bulk_mbps` attribute NCM has. `u_ether` then paces both alike, one request in flight each way.
 
-The kernel configuration keeps `CONFIG_USB_CONFIGFS_RNDIS=y` ([`pb2_linux_defconfig`](../../res/pb2_linux_defconfig)), so RNDIS needs no other image.
+The same patch registers usb0 with `tso_max_segs 1`, as NCM's does. `sch_prio` then splits a GSO train into its band at enqueue, so ATDECC never waits behind one.
+
+The bridge's policy is its own, unchanged: the [USB control bridge](../control-relay.md) page lists what crosses. It works on usb0 whichever function makes it.
+
+The kernel fragment [`kl-pb2-am62.config`](../../res/kl-pb2-am62.config) pins `CONFIG_USB_CONFIGFS_RNDIS=y` beside NCM. `build-tdm8-uac2-pb2.sh config` merges it over the board's configuration or arm64 defconfig.
 
 ## Select RNDIS
 
-Add one line to the owner's settings and reboot. The gadget is built once per boot, from [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh).
+Write the selection to `/data/etc/avb/usb-net.env` and reboot. The gadget is built once per boot, from [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh).
 
 ```sh
 ssh TARGET
-echo TDM8_NET_FUNCTION=rndis >> /data/etc/avb/local.env
+echo TDM8_NET_FUNCTION=rndis > /data/etc/avb/usb-net.env
 reboot
 ```
 
-Back to NCM: delete that line and reboot.
+Back to NCM: remove the file and reboot.
 
 ```sh
 ssh TARGET
-sed -i '/^TDM8_NET_FUNCTION=rndis$/d' /data/etc/avb/local.env
+rm /data/etc/avb/usb-net.env
 reboot
 ```
 
-Check the spelling. Any value other than `ecm`, `ncm` or `rndis` stops the whole gadget at boot, audio included, with `unsupported TDM8_NET_FUNCTION` in the log.
+Use that file, never `local.env`. Both slots read `local.env`, and an image from before RNDIS refuses the value: after a fallback to it, the board would have no USB gadget, audio included.
+
+An image from before RNDIS never reads `usb-net.env`, so a fallback to it keeps NCM and its gadget.
+
+Check the spelling. An empty value, or any value other than `ecm`, `ncm` or `rndis`, stops the whole gadget at boot, audio included. The log says `unsupported TDM8_NET_FUNCTION`.
 
 Reach the board over Ethernet to correct it.
 
-`TDM8_NCM_BULK_MBPS`, 1 to 50, sets the cap for either function. [Owner provisioning](../owner-provisioning.md) describes `local.env`.
+`TDM8_NCM_BULK_MBPS` in `local.env`, 1 to 50, sets the cap for either function. [Owner provisioning](../owner-provisioning.md) describes `local.env`.
 
 ## Host test
 
@@ -68,7 +76,11 @@ python3 validation/usb-ncm/test-net-function.py --out NEWDIR
 
 Each dump must match its fixture in [`validation/usb-ncm/fixtures`](../../validation/usb-ncm/fixtures). The NCM and ECM fixtures were taken from the builder before RNDIS existed.
 
-A change to the default gadget's tree fails the test. `validation/usb-ncm/selftest.sh` runs it, and local CI runs that.
+A change to the default gadget's tree fails the test. So does an empty value that binds a gadget.
+
+The test also runs the builder from before RNDIS, taken from git history, on the same owner files. It must keep NCM.
+
+[`test-paced-functions.py`](../../validation/usb-ncm/test-paced-functions.py) reads the patched kernel. Each paced function must register usb0 with `tso_max_segs 1`. `validation/usb-ncm/selftest.sh` runs both, and local CI runs that.
 
 ## Windows 10 and 11 manual check
 
@@ -96,11 +108,15 @@ Before you start:
 
 - Have Npcap, an AVDECC controller and iperf3 for Windows on the laptop, and an Ethernet path to the board for ssh.
 
+- Have the board's Ethernet network active: a gPTP peer, an SRP talker and listener with a running stream, a remote AVDECC entity.
+
+   A class with no traffic there stays untested in step 8.
+
 1. Select RNDIS on the board, over ssh on Ethernet:
 
    ```sh
    ssh TARGET
-   echo TDM8_NET_FUNCTION=rndis >> /data/etc/avb/local.env
+   echo TDM8_NET_FUNCTION=rndis > /data/etc/avb/usb-net.env
    reboot
    ```
 
@@ -116,22 +132,24 @@ Before you start:
 
    The list must show rndis.usb0 and uac2.0. There must be no ncm.usb0.
 
-   Check the cap:
+   Check the cap and the GSO limit:
 
    ```sh
    cat /sys/kernel/config/usb_gadget/g/functions/rndis.usb0/bulk_mbps
+   ip -d link show usb0 | grep -o 'tso_max_segs [0-9]*'
    ```
 
-   It must print 50.
+   They must print 50, then `tso_max_segs 1`, as with NCM.
 
-   Check the compatible ID Windows reads:
+   Check the compatible ID Windows reads. configfs pads each value with NUL bytes:
 
    ```sh
    cd /sys/kernel/config/usb_gadget/g/functions/rndis.usb0/os_desc/interface.rndis
-   cat compatible_id sub_compatible_id
+   tr -s '\0' '\n' < compatible_id
+   tr -s '\0' '\n' < sub_compatible_id
    ```
 
-   It must print RNDIS, then 5162001.
+   They must print RNDIS, then 5162001.
 
    Check the qdisc:
 
@@ -145,13 +163,17 @@ Before you start:
 
    Device Manager under Network adapters must show Remote NDIS Compatible Device. Localized names may differ. There must be no warning sign.
 
-   The adapter under Other devices without a driver is a failure: save its Compatible Ids and stop.
-
    Open Properties, then Details. Compatible Ids must contain `USB\MS_COMP_RNDIS&MS_SUBCOMP_5162001`.
 
    The Inf name must be rndiscmp.inf. On the Driver tab, the provider must be Microsoft.
 
    Save screenshots and the matching part of `C:\Windows\INF\setupapi.dev.log`.
+
+   A laptop that saw the board with NCM may keep the old binding: a warning sign, Code 10, or the adapter under Other devices.
+
+   Then, once: choose View, Devices by connection, show hidden devices. Uninstall the board's USB Composite Device, unplug, plug again. Record that this was needed.
+
+   Still no driver after that is a failure: save the Compatible Ids and stop.
 
 4. Check that audio still works.
 
@@ -187,56 +209,110 @@ Before you start:
 
    On a remote entity, read the descriptors, change one reversible control, and restore it.
 
-7. While step 6 runs, check the bridge policy on the board side over ssh.
+7. Check the board's entity without an Ethernet link.
 
-   Positive control first. Run:
+   Unplug the board's RJ45 cable; keep USB plugged. Restart discovery in the controller, or close and reopen it, so no cached entity remains.
 
-   ```sh
-   timeout 20 tcpdump -ni usb0 -c 5 'ether proto 0x22f0 and ether[14] = 0xfa'
-   ```
+   The board's own entity must appear over USB, and its descriptors must read.
 
-   It must show ADP frames.
+   Plug the RJ45 cable back and reopen ssh. The controller must find the remote entities again, and a remote control change must work.
 
-   Now the policy capture. Run:
+8. Check what crosses the bridge, both ways, while the controller works as in step 6. On the board, capture 60 s in four files:
 
    ```sh
-   timeout 60 tcpdump -ni usb0 'ether proto 0x88f7 or ether proto 0x22ea or ether proto 0x88f5 or ether proto 0x88f6 or (ether proto 0x22f0 and ether[14] != 0xfa and ether[14] != 0xfb and ether[14] != 0xfc)'
+   ssh TARGET
+   for c in "eth0 in" "eth0 out" "usb0 in" "usb0 out"; do
+   	set -- $c
+   	avb-management.sh exec timeout 60 tcpdump -ni "$1" -Q "$2" -s 96 -w "/tmp/$1-$2.pcap" 2>/dev/null &
+   done
+   wait
    ```
 
-   It must report 0 packets captured: no gPTP, no SRP/MRP, no AVTP stream, no MAAP.
-
-8. Cap at 50 Mbit/s each way. On the board, start the iperf3 server:
+   Then count each class the bridge must never carry, untagged and behind one or two VLAN tags:
 
    ```sh
-   iperf3 -s
+   cls() { # <class> <tags>: a filter for one class behind 0, 1 or 2 VLAN tags
+   	t=$((12 + 4 * $2)) s=$((14 + 4 * $2))
+   	case $2 in
+   	0) tags= ;;
+   	1) tags='(ether[12:2] = 0x8100 or ether[12:2] = 0x88a8) and ' ;;
+   	2) tags='(ether[12:2] = 0x8100 or ether[12:2] = 0x88a8) and ether[16:2] = 0x8100 and ' ;;
+   	esac
+   	case $1 in
+   	gptp) echo "${tags}ether[$t:2] = 0x88f7" ;;
+   	msrp) echo "${tags}ether[$t:2] = 0x22ea" ;;
+   	mvrp) echo "${tags}ether[$t:2] = 0x88f5" ;;
+   	mmrp) echo "${tags}ether[$t:2] = 0x88f6" ;;
+   	maap) echo "${tags}ether[$t:2] = 0x22f0 and ether[$s] = 0xfe" ;;
+   	avtp) echo "${tags}ether[$t:2] = 0x22f0 and ether[$s] < 0xfa" ;;
+   	esac
+   }
+   n() { tcpdump -nr "/tmp/$1.pcap" "$2" 2>/dev/null | wc -l; }
+   host=$(cat /sys/kernel/config/usb_gadget/g/functions/rndis.usb0/host_addr)
+   for c in gptp msrp mvrp mmrp maap avtp; do
+   	for d in 0 1 2; do
+   		f=$(cls $c $d)
+   		echo "$c tags $d: eth0-in $(n eth0-in "$f") usb0-out $(n usb0-out "$f")" \
+   		     "usb0-in $(n usb0-in "$f") eth0-out $(n eth0-out "ether src $host and ($f)")"
+   	done
+   done
    ```
 
-   The laptop runs the client for 30 seconds. Use any build of iperf3 for Windows:
+   `usb0-out` must be 0 on every line: nothing of these classes reaches the laptop. `eth0-in` is the source: a line where it is 0 is untested toward the laptop.
+
+   `eth0-out` counts only frames with the laptop's source address, the bridge's copies. It must be 0 on every line.
+
+   `usb0-in` is that direction's source. The laptop rarely sends these classes, so record such lines as untested.
+
+   Then the ATDECC that must cross, each way:
+
+   ```sh
+   own="not ether src $(cat /sys/class/net/usb0/address) and not ether src $(cat /sys/class/net/eth0/address)"
+   atdecc='ether[12:2] = 0x22f0 and ether[14] >= 0xfa and ether[14] <= 0xfc'
+   echo "remote entities to the laptop: $(n usb0-out "$atdecc and $own")"
+   echo "laptop to Ethernet: $(n eth0-out "$atdecc and ether src $host")"
+   ```
+
+   Both must be above 0. Keep the five files and the printed lines with the result.
+
+9. Check the cap and the priority under load. On the board, start the iperf3 server in the bulk group:
+
+   ```sh
+   ssh TARGET
+   avb-management.sh exec iperf3 -s
+   ```
+
+   On the laptop, run the client for 30 seconds each way:
 
    ```powershell
    iperf3 -c USB0_ADDRESS -t 30
-   ```
-
-   Then the other direction, board to laptop:
-
-   ```powershell
    iperf3 -c USB0_ADDRESS -t 30 -R
    ```
 
-   `USB0_ADDRESS` is the address you pinged in step 5. Stop the server with Ctrl+C afterwards.
+   `USB0_ADDRESS` is the address you pinged in step 5. For an `fe80::` address, add `%<ifIndex>`. A build that refuses the scope needs a provisioned IPv4 address, `TDM8_USB0_IP` in `local.env`.
 
-   Both directions must stay at most 50 Mbit/s. During the run, the controller keeps the entities and a control change still answers (ATDECC first inside the cap).
+   With an IPv4 address, `Find-NetRoute -RemoteIPAddress USB0_ADDRESS` must name this adapter.
 
-9. Back to NCM. Remove the line from /data/etc/avb/local.env on the board and reboot:
+   Both directions must stay at most 50 Mbit/s.
+
+   During the board to laptop run, change a control in the controller: it must answer at once. Then, in a second ssh session:
 
    ```sh
-   sed -i '/^TDM8_NET_FUNCTION=rndis$/d' /data/etc/avb/local.env
-   reboot
+   tc -s qdisc show dev usb0
    ```
 
-   Device Manager shows the NCM adapter again, UsbNcm Host Device, on hosts that have UsbNcm.
+   The first band, `qdisc pfifo 511:`, must show sent packets and `dropped 0`. Stop the server with Ctrl+C afterwards.
 
-Record the result privately: pass or fail for each step, for each Windows version.
+10. Back to NCM. Remove the file on the board and reboot:
+
+    ```sh
+    rm /data/etc/avb/usb-net.env
+    reboot
+    ```
+
+    Device Manager shows the NCM adapter again, UsbNcm Host Device, on hosts that have UsbNcm. A stale binding is cleared as in step 3.
+
+Record the result privately: pass, fail or untested for each step, for each Windows version.
 
 ## References
 
