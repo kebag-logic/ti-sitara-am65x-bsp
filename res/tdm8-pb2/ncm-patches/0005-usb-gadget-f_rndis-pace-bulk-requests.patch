@@ -6,13 +6,20 @@ Subject: [PATCH] usb: gadget: f_rndis: pace bulk requests like NCM
 Give RNDIS the bulk_mbps attribute NCM has, 1..50 Mbit/s, default 50,
 and hand it to u_ether through the link. u_ether's pacing then keeps
 one request in flight each way and charges each completion against the
-budget, as for NCM. A host-selected RNDIS link gets the same cap, and
-the same priority band order from the root qdisc, as the NCM link.
+budget, as for NCM.
+
+Register the network device with tso_max_segs 1, as f_ncm does. The
+paced link sends one frame per request, so sch_prio splits a GSO skb
+into its class FIFO at enqueue. A whole low-priority GSO train no
+longer waits on the generic requeue list ahead of the first band.
+
+A host-selected RNDIS link then gets the same cap, and the same
+priority band order from the root qdisc, as the NCM link.
 ---
  .../ABI/testing/configfs-usb-gadget-rndis     |  4 +++
- drivers/usb/gadget/function/f_rndis.c         | 32 +++++++++++++++++++
+ drivers/usb/gadget/function/f_rndis.c         | 33 +++++++++++++++++++
  drivers/usb/gadget/function/u_rndis.h         |  3 ++
- 3 files changed, 39 insertions(+)
+ 3 files changed, 40 insertions(+)
 
 diff --git a/Documentation/ABI/testing/configfs-usb-gadget-rndis b/Documentation/ABI/testing/configfs-usb-gadget-rndis
 index 9416eda..d87c264 100644
@@ -28,10 +35,18 @@ index 9416eda..d87c264 100644
 +				in flight each way.
  		=========	=============================================
 diff --git a/drivers/usb/gadget/function/f_rndis.c b/drivers/usb/gadget/function/f_rndis.c
-index 7de1c5f..0fc423a 100644
+index 7de1c5f..59b6277 100644
 --- a/drivers/usb/gadget/function/f_rndis.c
 +++ b/drivers/usb/gadget/function/f_rndis.c
-@@ -852,6 +852,35 @@ USB_ETHER_CONFIGFS_ITEM_ATTR_U8_RW(rndis, subclass);
+@@ -687,6 +687,7 @@ rndis_bind(struct usb_configuration *c, struct usb_function *f)
+ 
+ 		if (rndis_opts->bind_count == 0 && !rndis_opts->borrowed_net) {
+ 			if (!device_is_registered(&rndis_opts->net->dev)) {
++				netif_set_tso_max_segs(rndis_opts->net, 1);
+ 				gether_set_gadget(rndis_opts->net, cdev->gadget);
+ 				status = gether_register_netdev(rndis_opts->net);
+ 			} else
+@@ -852,6 +853,35 @@ USB_ETHER_CONFIGFS_ITEM_ATTR_U8_RW(rndis, subclass);
  /* f_rndis_opts_protocol */
  USB_ETHER_CONFIGFS_ITEM_ATTR_U8_RW(rndis, protocol);
  
@@ -67,7 +82,7 @@ index 7de1c5f..0fc423a 100644
  static struct configfs_attribute *rndis_attrs[] = {
  	&rndis_opts_attr_dev_addr,
  	&rndis_opts_attr_host_addr,
-@@ -860,6 +889,7 @@ static struct configfs_attribute *rndis_attrs[] = {
+@@ -860,6 +890,7 @@ static struct configfs_attribute *rndis_attrs[] = {
  	&rndis_opts_attr_class,
  	&rndis_opts_attr_subclass,
  	&rndis_opts_attr_protocol,
@@ -75,7 +90,7 @@ index 7de1c5f..0fc423a 100644
  	NULL,
  };
  
-@@ -910,6 +940,7 @@ static struct usb_function_instance *rndis_alloc_inst(void)
+@@ -910,6 +941,7 @@ static struct usb_function_instance *rndis_alloc_inst(void)
  	opts->class = rndis_iad_descriptor.bFunctionClass;
  	opts->subclass = rndis_iad_descriptor.bFunctionSubClass;
  	opts->protocol = rndis_iad_descriptor.bFunctionProtocol;
@@ -83,7 +98,7 @@ index 7de1c5f..0fc423a 100644
  
  	descs[0] = &opts->rndis_os_desc;
  	names[0] = "rndis";
-@@ -978,6 +1009,7 @@ static struct usb_function *rndis_alloc(struct usb_function_instance *fi)
+@@ -978,6 +1010,7 @@ static struct usb_function *rndis_alloc(struct usb_function_instance *fi)
  	gether_get_host_addr_u8(opts->net, rndis->ethaddr);
  	rndis->vendorID = opts->vendor_id;
  	rndis->manufacturer = opts->manufacturer;
