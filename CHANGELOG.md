@@ -81,6 +81,15 @@ In detail:
   The jack's playout now measures that latency after each placement and skips as many frames. Any later error past 1 ms still places it again.
 
   milan-mediad logs the latency it measured, once per placement, at most once every 10 s. The USB gadget's playout does not measure and is unchanged.
+- The PMIC driver acknowledges, as it starts, the interrupts the PMIC latched before Linux (kernel patch `0040`).
+
+  The driver masks the PMIC's interrupts in software only. An interrupt latched at power-on, with no driver yet to take it, held the PMIC's interrupt line.
+
+  Both SK-AM62B-P1 power-on boots seen stalled 28.7 s in the kernel, until the kernel disabled the line (`irq 25: nobody cared`).
+
+  SW5, the Identify key, then sent no press for that boot. Warm reboots did not stall.
+
+  The PocketBeagle 2 runs the same kernel, and its PMIC has the same interrupt line.
 - Continuous integration, no change to what the boards run. Each pull request runs `make check` and a privacy scan on GitHub Actions, with no secret and no board ([continuous integration](docs/developer/ci.md)).
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 
