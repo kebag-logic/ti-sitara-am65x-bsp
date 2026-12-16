@@ -23,7 +23,8 @@
  *                 line 23, IO_EXP_TEST_LED (SPRUJ40F Table 2-26). The SoC-GPIO
  *                 user LED, LD1 on GPIO1_49, keeps mainline's heartbeat, as
  *                 the PocketBeagle 2's LED1 does. The SK has no identify key:
- *                 AVDECC IDENTIFY blinks LD11 (AVB_IDENTIFY_BUTTON=none).
+ *                 AVDECC IDENTIFY blinks LD11 (milan-bridge.sh starts
+ *                 milan-ctrld -B none on this tree's ti,am625-sk).
  *   Power button  SW5, wired only to the TPS6521904 PMIC's EN/PB/VSENSE pin
  *                 (U14 pin 25, net PMIC_PBN, "configured as PB (active
  *                 low)"). It reaches Linux as the PMIC's power-button events,
@@ -247,7 +248,7 @@
 	 * admission.
 	 */
 	kebag-logic,boot-training;
-	/* INT/PWDN_N shares EXTINTn with the PMIC: never a power-down input */
+	/* INT/PWDN_N shares EXTINTn with the PMIC: an output after every reset */
 	ti,int-pwdn-output;
 	eee-broken-100tx;
 	eee-broken-1000t;

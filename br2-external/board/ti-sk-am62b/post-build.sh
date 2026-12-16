@@ -9,9 +9,9 @@
 # the SK's over the image's files when the device tree says ti,am625-sk. This
 # makes it from the PocketBeagle 2's own files, each change checked:
 #
-#   /etc/avb/avb.env         AVB_IDENTIFY_BUTTON=none: the SK has no identify
-#                            key (SW5 is the power button), AVDECC IDENTIFY
-#                            blinks LD11 alone; AVB_JACK_PCM, the codec's playback PCM, and
+#   /etc/avb/avb.env         no AVB_IDENTIFY_BUTTON: the SK has no identify
+#                            key (SW5 is the power button; milan-bridge.sh
+#                            gives the LED alone there); AVB_JACK_PCM, the codec's playback PCM, and
 #                            AVB_JACK_SETUP, its mixer set once (sk-jack-mixer.sh),
 #                            for the headphone jack the PB2 does not have
 #   /etc/avb/uac2-milan.env  TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2 and
@@ -51,6 +51,13 @@ set_key() {
 	echo "post-build: sk-am62b /$1 $2=$3"
 }
 
+# <file> <key>: drop the key from the board's file, and fail if it stays
+del_key() {
+	sed -i "/^$2=/d" "$D/$1"
+	! grep -q "^$2=" "$D/$1" || { echo "post-build: could not drop $2 from $BOARD/$1" >&2; exit 1; }
+	echo "post-build: sk-am62b /$1 no $2"
+}
+
 # <file> <key> <value>: a key the PocketBeagle 2's file does not have
 add_key() {
 	grep -q "^$2=" "$D/$1" || printf '%s=%s\n' "$2" "$3" >> "$D/$1"
@@ -58,7 +65,7 @@ add_key() {
 }
 
 board_copy etc/avb/avb.env
-set_key etc/avb/avb.env AVB_IDENTIFY_BUTTON none
+del_key etc/avb/avb.env AVB_IDENTIFY_BUTTON
 add_key etc/avb/avb.env AVB_JACK_PCM hw:CARD=AM62xSKEVM,DEV=0
 add_key etc/avb/avb.env AVB_JACK_SETUP /usr/sbin/sk-jack-mixer.sh
 [ -x "$TARGET_DIR/usr/sbin/sk-jack-mixer.sh" ] || { echo "post-build: no /usr/sbin/sk-jack-mixer.sh" >&2; exit 1; }

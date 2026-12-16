@@ -104,7 +104,7 @@ Anything else is a PocketBeagle 2: nothing is mounted, so its `/etc` is exactly 
 
 | SK file | What it changes |
 |---|---|
-| `etc/avb/avb.env` | `AVB_IDENTIFY_BUTTON=none` (Identify on LD11 alone), the jack's PCM and mixer step |
+| `etc/avb/avb.env` | no `AVB_IDENTIFY_BUTTON` (`milan-bridge.sh` gives the SK `-B none`: Identify on LD11 alone), the jack's PCM and mixer step |
 | `etc/avb/uac2-milan.env` | `TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2` |
 | `etc/tdm8/tdm8.env` | the SK's TDM8 settings |
 | `etc/inittab` | the getty on `ttyS2`; `init` reloads it |

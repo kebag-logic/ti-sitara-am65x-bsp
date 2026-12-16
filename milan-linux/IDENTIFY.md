@@ -136,11 +136,15 @@ Any other name is refused at start.
 
 `milan-ctrld -B none` reads no key: the LED alone shows Identify, which a controller sets.
 
-`milan-bridge.sh` passes `AVB_IDENTIFY_BUTTON` from `/etc/avb/avb.env`; `none` gives `-B none`.
+`milan-bridge.sh` passes `AVB_IDENTIFY_BUTTON` from `/etc/avb/avb.env` as `-b`, with `-B auto`.
 
-The SK-AM62B-P1 has no identify key: its image's post-build sets `AVB_IDENTIFY_BUTTON=none`.
+The SK-AM62B-P1 has no identify key. Its `avb.env` sets no `AVB_IDENTIFY_BUTTON`.
 
-SW5, the TPS6521904's push button, is the power button only. **Holding it for 7.2 to 8.8 s powers the board off** (`tPB_OFF`, SLVSGA0D, not configurable).
+On a device tree compatible with `ti,am625-sk`, `milan-bridge.sh` always starts `milan-ctrld -B none -b pb2-identify`. A value in `avb.env` or in `/data/etc/avb/local.env` does not change that.
+
+SW5, the TPS6521904's push button, is the power button only. A short press while the bridge runs does nothing: Linux reports `KEY_POWER`, and nothing in the image acts on it.
+
+**Holding SW5 for 7.2 to 8.8 s cuts the board's power at once** (`tPB_OFF`, SLVSGA0D, not configurable). It is an unclean hard power-off: Linux does not shut down first.
 
 The LED is LD11, "User Test LED 2", TCA6424 line 23 (`IO_EXP_TEST_LED`, SPRUJ40F Table 2-26), labelled `kl:identify` at `/leds/led-3` as on the PocketBeagle 2.
 
