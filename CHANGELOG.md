@@ -16,6 +16,10 @@ VERSION reads 4.0.4-rc15 for board tests: not a release, no tag. Hosts see USB d
 
   It logs what it found, once: `pending at probe: INT_SOURCE ...` with the raw flags, `MASK_CONFIG` and `POWER_UP_STATUS`. A boot with nothing latched prints nothing.
 
+  `POWER_UP_STATUS` is cumulative: nothing clears it, so it does not show how this power-up happened.
+
+  Failed I2C transfers are retried. If the line is not read back released, the PMIC's interrupt stays disabled until the next boot, and the line says so.
+
   Which flag held the line on the board is still open. That log line names it on the next such power-on.
 
   The driver does not use regmap's `init_ack_masked`. That acks every masked flag at each interrupt request, and could lose a power-button release.
@@ -26,13 +30,19 @@ VERSION reads 4.0.4-rc15 for board tests: not a release, no tag. Hosts see USB d
 
   The driver writes that setting from known bits and reads it back. A missed MDIO read can no longer make the PHY drive the line.
 
+  If that setting fails at probe, the driver stays bound and the port's open retries it. A second failure refuses the open, never the generic PHY driver.
+
   Every PHY interrupt source stays masked, so the PHY never drives the line. Wake-on-LAN is neither offered nor accepted for that PHY.
 
   The PocketBeagle 2 Ethernet Cap wires the pin to a GPIO of its own and is unchanged. Its build fails if its tree sets `ti,int-pwdn-output`.
 
   The `avb-link` check that refuses a powered-down PHY is unchanged.
 
-- The SK-AM62B-P1 has no identify key. A controller's IDENTIFY blinks LD11; SW5 is the power button only (`AVB_IDENTIFY_BUTTON=none`, `milan-ctrld -B none`).
+- The SK-AM62B-P1 has no identify key. A controller's IDENTIFY blinks LD11; SW5 is the power button only.
+
+  `milan-bridge.sh` starts `milan-ctrld -B none` on the SK's device tree, whatever `avb.env` or `/data`'s `local.env` set. The SK's `avb.env` no longer sets `AVB_IDENTIFY_BUTTON`.
+
+  A short SW5 press while running does nothing. Holding SW5 for 7.2 to 8.8 s is an unclean hard power-off, as before.
 
   The PocketBeagle 2's USER button still toggles Identify, unchanged.
 
