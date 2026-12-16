@@ -40,25 +40,34 @@ br2-external/
     rootfs-overlay/usr/sbin/sk-jack-mixer.sh
 ```
 
-`BR2_ROOTFS_OVERLAY` in each defconfig lists **two** directories — `common` first, the board's own second, so a board can override a shared file.
+`BR2_ROOTFS_OVERLAY` lists `common` first, then the board's own, so a board can override a shared file. MYIR has two; the PocketBeagle 2 and SK image has three (`common`, `bb-pocketbeagle2`, `ti-sk-am62b`).
 
 If you have an older Buildroot `.config` lying around it still points at the single `board/myir-am62x/rootfs-overlay` path and will silently produce a rootfs with no `tdm8-uac2.sh`: re-run the defconfig target, do not just `make`.
 
 ## Build
 
+PocketBeagle 2 and SK, from the BSP root, with the parallel settings below:
+
 ```sh
-cd <buildroot>
+make rootfs BR_SRC=/path/to/buildroot BR_OUT=/path/to/new-output
+```
+
+MYIR, from the Buildroot folder:
+
+```sh
 make BR2_EXTERNAL=/path/to/ti-sitara-am65x-bsp/br2-external myir_am62x_avb_defconfig
-# or:                                                       bb_pocketbeagle2_avb_defconfig (PB2 and SK)
 make
 ```
 
-Output: `output/images/rootfs.ext4` (+ `rootfs.tar.gz`). Deploy per the BSP
+Output: `images/rootfs.ext4` (+ `rootfs.tar.gz`) in `BR_OUT`, or `output/` for MYIR.
+
+Deploy per the BSP
 [SD card layout](sd-card.md) / TFTP-NFS instructions, or feed `rootfs.tar.gz` to
 `build-spare-sd.sh` (see [MYIR TDM8 and UAC2, section 5](../audio/tdm8-uac2.md#5-build-it-into-the-image) / [TI SK-AM62B TDM8 and UAC2, section 5](../audio/tdm8-sk-am62b.md#5-build-it-into-the-image)).
 
-Build one board at a time: the two defconfigs share `output/` unless you pass
-`O=`.
+Give each board, and each change of `BR_PER_PACKAGE` or `KL_DEVELOPER`, its own
+output folder (`BR_OUT`, or `O=`): Buildroot keeps what an output folder has
+built and does not rebuild it for a new setting.
 
 ## Per-package directories and parallel build
 
@@ -78,19 +87,21 @@ Build one board at a time: the two defconfigs share `output/` unless you pass
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `CPUS` | `nproc`: the CPUs the build may use (its affinity) | the budget everything below fits |
-| `BR_JOBS` | `CPUS` | packages built at once (top-level `make -j`). The package builds' `make` and `ninja` take their jobs from these same slots (make's jobserver) |
+| `CPUS` | `nproc`: the CPUs the build may use (its affinity), whatever `OMP_NUM_THREADS` says | the budget everything below fits |
+| `BR_JOBS` | `CPUS`, at most 32 | packages built at once (top-level `make -j`). The package builds' `make` and `ninja` take their jobs from these same slots (make's jobserver) |
 | `BR2_JLEVEL` | 1 | the `-j` of the tools that take their own: cmake builds (flexptp-gptp, libubootenv, host-ninja), host-cmake's bootstrap, fix-rpath |
 | `BR_PER_PACKAGE` | 1 | 0 builds as before: one package at a time, `BR2_JLEVEL` (default `CPUS`) jobs each |
 | `KL_DEVELOPER` | 0 | 1 adds ccache (developer builds only) |
 
-`BR_JOBS` x `BR2_JLEVEL` = `CPUS`: at most `CPUS` jobs run at once.
+The defaults size the build: `BR_JOBS` x `BR2_JLEVEL` is at most `CPUS`. Values you set yourself can go past it.
+
+With one CPU, `make -j1` offers no shared slots, and ninja then runs its own default number of jobs. The affinity still holds them to that CPU.
 
 `tools/in-container.sh` runs the build on the caller's CPUs (`taskset` in the container), so `nproc` there counts only those.
 
 Example: `taskset -c 8-15 tools/in-container.sh make rootfs` builds on 8 CPUs.
 
-On a very large host, set `BR_JOBS` lower: glibc's manual build has raced at `-j128`.
+The 32 cap is for very large hosts: glibc's manual build has raced at `-j128`.
 
 ### Measured
 
@@ -113,15 +124,16 @@ The image is the same: both cards and the bundle's payload are byte-identical be
 
 - `KL_DEVELOPER=1 make rootfs` turns on Buildroot's ccache (`BR2_CCACHE`) after the defconfig.
 - The cache is `BR2_CCACHE_DIR`, by default `$HOME/.buildroot-ccache`. In the container `HOME` is `/tmp`, so set `BR2_CCACHE_DIR` to an absolute folder: `tools/in-container.sh` mounts it.
-- `make release` refuses `KL_DEVELOPER=1`, refuses an output folder that is not empty (give a new `BR_OUT`), and checks that the finished configuration has no ccache.
+- `make release` refuses ccache and local source trees however they are given, and an output folder that is not new: see [reproducible build](reproducible-build.md#what-make-release-refuses).
 - A reused output folder once shipped a stale package.
+- Changing `KL_DEVELOPER` needs another `BR_OUT`: an output folder keeps the compiler wrapper it built with ccache.
 - The first developer build in an output folder waits for host-ccache. It needs host-cmake, whose bootstrap runs with `BR2_JLEVEL`, one job.
 
 ### A per-package dependency error
 
 1. Symptom: a package fails to configure or link for a header, library, pkg-config file or host program in the image. Or the image differs from a `BR_PER_PACKAGE=0` build.
 2. Find what it looked for: the package's `config.log`, `meson-logs/meson-log.txt` or `CMakeCache.txt` in `BR_OUT/build/PACKAGE-VERSION/`.
-3. Check its folders: `BR_OUT/per-package/PACKAGE/host/` and its sysroot hold only its dependencies. `make PACKAGE-show-recursive-depends` lists them.
+3. Check its folders: `BR_OUT/per-package/PACKAGE/host/` and its sysroot hold only its dependencies. `make -C "$BR_SRC" O="$BR_OUT" PACKAGE-show-recursive-depends` lists them.
 4. Find the package that installs the missing file: grep it in `BR_OUT/build/*/.files-list*.txt`.
 5. Add it to `PACKAGE_DEPENDENCIES` in the package's `.mk`, guarded by `ifeq ($(BR2_PACKAGE_X),y)` when optional, as `br2-external/package/pipewire-upstream/pipewire-upstream.mk` does.
 6. For a package of Buildroot's own, add it in `br2-external/external.mk`, with an order-only rule on its configure step, as for stress-ng.
@@ -132,9 +144,10 @@ An optional (`auto`) feature is the quiet case: nothing fails, the feature is ju
 
 ## PipeWire integration — two options
 
-1. **Bake it in** (this defconfig): `BR2_PACKAGE_PIPEWIRE_MILAN=y` builds the
-   Milan fork (pinned to the helper's submodule commit) with `module-avb`. It
-   conflicts with the stock `BR2_PACKAGE_PIPEWIRE`, so only one is selected.
+1. **Bake it in**: both defconfigs select `BR2_PACKAGE_PIPEWIRE_UPSTREAM=y`,
+   official master with `module-avb`. `BR2_PACKAGE_PIPEWIRE_MILAN=y` builds the
+   Milan fork instead (pinned to the helper's submodule commit). Each conflicts
+   with the stock `BR2_PACKAGE_PIPEWIRE`, so only one is selected.
 2. **Deploy at runtime**: keep stock Buildroot PipeWire and cross-build + push
    the Milan build with the pipewire-helper `build-and-install` script. Then
    `S95avb` and the helper run scripts drive it from `/opt/pipewire-helper`.

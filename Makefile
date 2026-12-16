@@ -28,12 +28,14 @@ SD_WORK := $(IMAGES)/work-$(BSP_VERSION)
 
 # The root file system's build (docs/build/buildroot.md). CPUS is the CPUs this
 # build may use: nproc counts the ones its affinity allows (taskset;
-# tools/in-container.sh hands the caller's to the container).
-CPUS := $(shell nproc)
+# tools/in-container.sh hands the caller's to the container). nproc also obeys
+# OMP_NUM_THREADS and OMP_THREAD_LIMIT, which are not for this build.
+CPUS := $(shell env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc)
 # With per-package directories (the defconfig), Buildroot builds up to BR_JOBS
 # packages at once, and their make and ninja runs take their jobs from the same
-# BR_JOBS slots. BR2_JLEVEL is the -j of the few tools given their own (cmake
-# builds, host-cmake's bootstrap, fix-rpath): 1, so BR_JOBS x BR2_JLEVEL = CPUS.
+# BR_JOBS slots: CPUS, at most 32 (glibc's manual build has raced at -j128).
+# BR2_JLEVEL is the -j of the few tools given their own (cmake builds,
+# host-cmake's bootstrap, fix-rpath): 1, so BR_JOBS x BR2_JLEVEL <= CPUS.
 # BR_PER_PACKAGE=0 builds as before them: one package at a time, BR2_JLEVEL jobs
 # each. KL_DEVELOPER=1 adds ccache, for developer builds only: make release
 # refuses it.
@@ -43,11 +45,27 @@ ifeq ($(BR_PER_PACKAGE),0)
 BR2_JLEVEL ?= $(CPUS)
 BR_MAKE_JOBS :=
 else
-BR_JOBS ?= $(CPUS)
+BR_JOBS ?= $(shell echo $$(( $(CPUS) < 32 ? $(CPUS) : 32 )))
 BR2_JLEVEL ?= 1
 BR_MAKE_JOBS := -j$(BR_JOBS)
 endif
 BR_CONFIG := $(BR_SRC)/utils/config --file $(BR_OUT)/.config
+
+# make release takes no developer switch from the environment or the command
+# line. Buildroot reads any BR2_ symbol its configuration leaves unset (so
+# BR2_CCACHE=y would add ccache), <PKG>_OVERRIDE_SRCDIR builds a package from a
+# local tree, and the scripts' environment reaches Buildroot. Kept: the download
+# and ccache folders, and the job count. tools/release_guard.py then checks the
+# values Buildroot builds with, and what it built.
+KL_RELEASE_KEEP := BR2_DL_DIR BR2_CCACHE_DIR BR2_JLEVEL
+KL_RELEASE_REFUSED := $(sort $(foreach v,$(filter-out $(KL_RELEASE_KEEP),$(filter BR2_% %_OVERRIDE_SRCDIR,$(.VARIABLES))),\
+	$(if $(filter environment% command%,$(origin $(v))),$(v))))
+ifneq ($(filter release,$(MAKECMDGOALS)),)
+ifneq ($(KL_RELEASE_REFUSED),)
+$(error make release: $(KL_RELEASE_REFUSED) set in the environment or on the command line: a release takes none)
+endif
+export CCACHE_DISABLE := 1
+endif
 
 .PHONY: help kernel kernel-myir loaders-pb2 loaders-sk loaders-myir \
 	build-pb2 build-sk build-myir rootfs bundle sd sd-sk receipt release check
@@ -111,6 +129,7 @@ rootfs:
 	$(if $(filter 0,$(BR_PER_PACKAGE)),$(BR_CONFIG) --disable PER_PACKAGE_DIRECTORIES)
 	$(if $(filter 1,$(KL_DEVELOPER)),$(BR_CONFIG) --enable CCACHE)
 	$(if $(filter 0,$(BR_PER_PACKAGE))$(filter 1,$(KL_DEVELOPER)),$(MAKE) -C $(BR_SRC) O=$(BR_OUT) olddefconfig)
+	$(if $(filter 1,$(KL_RELEASE)),python3 tools/release_guard.py vars "$(BR_SRC)" "$(BR_OUT)")
 	$(strip $(MAKE) -C $(BR_SRC) O=$(BR_OUT) $(BR_MAKE_JOBS) BR2_JLEVEL=$(BR2_JLEVEL))
 
 bundle:
@@ -138,14 +157,17 @@ receipt:
 		--br-src $(BR_SRC) --br-host $(BR_HOST) --loaders $(LOADERS)
 
 # One run, so the receipt records the host and tools that built the images.
-# Every package is built for it, in an output folder no earlier build has
-# touched, and without ccache: a reused tree kept a stale package once.
+# Every package is built for it from its pinned source, in an output folder no
+# earlier build has touched, and without ccache: a reused tree kept a stale
+# package once. The checks (tools/release_guard.py) run before the kernel,
+# before the first package and before the bundle.
 release:
 	@test -n "$(LOADERS)" || { echo 'usage: make release LOADERS=DIR [SK_LOADERS=DIR]' >&2; exit 1; }
 	@test "$(KL_DEVELOPER)" != 1 || { echo 'make release: KL_DEVELOPER=1 is for developer builds' >&2; exit 1; }
-	@test -z "$$(ls -A $(BR_OUT) 2>/dev/null)" || { echo 'make release: $(BR_OUT) is not empty: give a new BR_OUT' >&2; exit 1; }
-	$(MAKE) kernel rootfs bundle sd LOADERS=$(LOADERS)
-	! grep -qx 'BR2_CCACHE=y' $(BR_OUT)/.config
+	python3 tools/release_guard.py claim "$(BR_OUT)" "$(BR_SRC)"
+	$(MAKE) kernel rootfs KL_RELEASE=1
+	python3 tools/release_guard.py built "$(BR_OUT)"
+	$(MAKE) bundle sd LOADERS=$(LOADERS)
 	$(if $(SK_LOADERS),$(MAKE) sd-sk LOADERS=$(SK_LOADERS))
 	$(MAKE) receipt LOADERS="$(strip $(LOADERS) $(SK_LOADERS))"
 

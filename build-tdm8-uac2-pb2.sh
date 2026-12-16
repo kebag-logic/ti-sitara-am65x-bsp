@@ -749,7 +749,7 @@ bootbundle() {
 	version="${VERSION:-boot-$(ab_bootver)}"
 
 	export PATH="$BR_HOST/bin:$PATH"
-	command -v rauc >/dev/null || { echo "no rauc: make -C ../buildroot host-rauc (or BR_HOST=)" >&2; exit 1; }
+	command -v rauc >/dev/null || { echo "no rauc in $BR_HOST/bin: make rootfs builds it (or set BR_HOST=)" >&2; exit 1; }
 	command -v mksquashfs >/dev/null || { echo "no mksquashfs in $BR_HOST/bin" >&2; exit 1; }
 
 	for f in "$RAUC_CERT" "$RAUC_KEY"; do
@@ -804,7 +804,7 @@ bundle() {
 	rel=$(ab_inputs "$roottar")
 
 	export PATH="$BR_HOST/bin:$PATH"
-	command -v rauc >/dev/null || { echo "no rauc: make -C ../buildroot host-rauc (or BR_HOST=)" >&2; exit 1; }
+	command -v rauc >/dev/null || { echo "no rauc in $BR_HOST/bin: make rootfs builds it (or set BR_HOST=)" >&2; exit 1; }
 	command -v mksquashfs >/dev/null || { echo "no mksquashfs in $BR_HOST/bin" >&2; exit 1; }
 
 	for f in "$RAUC_CERT" "$RAUC_KEY"; do

@@ -74,10 +74,21 @@ class DryRunTests(unittest.TestCase):
             f'{base} BR2_JLEVEL=6'])
         self.assertEqual(self.lines('rootfs', 'CPUS=6', 'KL_DEVELOPER=1'), [
             defconfig, f'{config} --enable CCACHE', f'{base} olddefconfig', f'{base} -j6 BR2_JLEVEL=1'])
+        # make release's: the values Buildroot builds with are checked before the first package
+        self.assertEqual(self.lines('rootfs', 'CPUS=6', 'KL_RELEASE=1'), [
+            defconfig, f'python3 tools/release_guard.py vars "{self.br}" "{self.out}"', f'{base} -j6 BR2_JLEVEL=1'])
+        # at most 32 packages at once
+        self.assertEqual(self.lines('rootfs', 'CPUS=96')[-1], f'{base} -j32 BR2_JLEVEL=1')
 
     def test_rootfs_cpus_are_the_affinity(self):
-        cpus = len(os.sched_getaffinity(0))
-        self.assertEqual(self.lines('rootfs')[-1], f'make -C {self.br} O={self.out} -j{cpus} BR2_JLEVEL=1')
+        cpus = min(len(os.sched_getaffinity(0)), 32)
+        last = f'make -C {self.br} O={self.out} -j{cpus} BR2_JLEVEL=1'
+        self.assertEqual(self.lines('rootfs')[-1], last)
+        # not OpenMP's thread settings, which nproc obeys too
+        env = {k: v for k, v in os.environ.items() if k not in ROOTFS_ENV}
+        out = make('-n', f'BR_SRC={self.br}', f'BR_OUT={self.out}', 'rootfs',
+                   env={**env, 'OMP_NUM_THREADS': '1', 'OMP_THREAD_LIMIT': '1'})
+        self.assertIn(last, out.splitlines())
 
     def test_bundle(self):
         self.assertEqual(self.lines('bundle'), [
@@ -110,30 +121,43 @@ class DryRunTests(unittest.TestCase):
         self.assertEqual(self.lines('receipt', 'LOADERS=/L /M'), [f'{base} /L /M'])
 
     def test_release_is_the_steps_then_the_receipt(self):
-        steps = self.lines('kernel', 'rootfs', 'bundle', 'sd', 'LOADERS=/L')
+        # the checks (tools/test_release_guard.py runs them): before the kernel, the first package, the bundle
+        claim = f'python3 tools/release_guard.py claim "{self.out}" "{self.br}"'
+        built = f'python3 tools/release_guard.py built "{self.out}"'
+        build = [*self.lines('kernel', 'rootfs', 'KL_RELEASE=1')]
+        cards = self.lines('bundle', 'sd', 'LOADERS=/L')
         sk_card = self.lines('sd-sk', 'LOADERS=/M')
-        no_ccache = f"! grep -qx 'BR2_CCACHE=y' {self.out}/.config"
-        self.assertEqual(self.lines('release', 'LOADERS=/L', 'SK_LOADERS=/M')[3:], [
-            'make kernel rootfs bundle sd LOADERS=/L', *steps, no_ccache,
+        self.assertEqual(self.lines('release', 'LOADERS=/L', 'SK_LOADERS=/M')[2:], [
+            claim, 'make kernel rootfs KL_RELEASE=1', *build, built, 'make bundle sd LOADERS=/L', *cards,
             'make sd-sk LOADERS=/M', *sk_card,
             'make receipt LOADERS="/L /M"', *self.lines('receipt', 'LOADERS=/L /M')])
-        self.assertEqual(self.lines('release', 'LOADERS=/L')[3:], [
-            'make kernel rootfs bundle sd LOADERS=/L', *steps, no_ccache,
+        self.assertEqual(self.lines('release', 'LOADERS=/L')[2:], [
+            claim, 'make kernel rootfs KL_RELEASE=1', *build, built, 'make bundle sd LOADERS=/L', *cards,
             'make receipt LOADERS="/L"', *self.lines('receipt', 'LOADERS=/L')])
         run = subprocess.run(['make', '-s', 'release'], cwd=ROOT, capture_output=True, text=True)
         self.assertIn('usage: make release LOADERS=DIR', run.stderr)
 
-    def test_release_needs_a_new_output_folder_and_no_ccache(self):
-        def release(*args):
-            return subprocess.run(['make', '-s', 'release', 'LOADERS=/L', f'BR_SRC={self.br}', *args],
-                                  cwd=ROOT, capture_output=True, text=True)
-        (self.out / 'build').mkdir(parents=True)
-        run = release(f'BR_OUT={self.out}')
-        self.assertNotEqual(run.returncode, 0)
-        self.assertIn(f'make release: {self.out} is not empty', run.stderr)
-        run = release(f'BR_OUT={self.out}/new', 'KL_DEVELOPER=1')
+    def test_release_refuses_developer_switches(self):
+        def release(*args, **env):
+            clean = {k: v for k, v in os.environ.items()
+                     if not (k.startswith(('BR2_', 'KL_')) or k.endswith('_OVERRIDE_SRCDIR'))}
+            return subprocess.run(['make', '-s', 'release', 'LOADERS=/L', f'BR_SRC={self.br}',
+                                   f'BR_OUT={self.out}', *args], cwd=ROOT, capture_output=True, text=True,
+                                  env={**clean, **env})
+        run = release('KL_DEVELOPER=1')
         self.assertNotEqual(run.returncode, 0)
         self.assertIn('make release: KL_DEVELOPER=1 is for developer builds', run.stderr)
+        # any BR2_ symbol or source override from the environment or the command line, when make reads the
+        # Makefile: make -n shows it (a Makefile without the check would start a real release here;
+        # tools/test_release_guard.py runs whole releases against stand-ins)
+        for name in ('BR2_CCACHE', 'BR2_PACKAGE_OVERRIDE_FILE', 'BR2_EXTERNAL', 'FLEXPTP_GPTP_OVERRIDE_SRCDIR'):
+            for run in (release('-n', f'{name}=x'), release('-n', **{name: 'x'})):
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn(f'make release: {name} set in the environment or on the command line', run.stderr)
+        self.assertFalse(self.out.exists())
+        # the download and ccache folders and the job count stay allowed
+        self.assertEqual(self.lines('release', 'LOADERS=/L', 'BR2_DL_DIR=/d', 'BR2_CCACHE_DIR=/c', 'BR2_JLEVEL=1')[2],
+                         f'python3 tools/release_guard.py claim "{self.out}" "{self.br}"')
 
     def test_check(self):
         self.assertEqual(self.lines('check', 'PATCHED_KERNEL=/K', 'FLEXPTP_TREE=/F'),

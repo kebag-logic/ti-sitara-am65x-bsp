@@ -31,14 +31,14 @@ endif
 # installs after it. Without per-package directories the later install wins:
 # util-linux's copies, the ones its programs were built with and every image
 # carried. With them, Buildroot merges the target folders in name order, and
-# util-linux-libs' copies would win. The files both list are taken from
-# util-linux's folder again, before the target is stripped.
+# util-linux-libs' copies would win. The files both list are copied from
+# util-linux's folder again, all of them, before the target is stripped.
 ifeq ($(BR2_PER_PACKAGE_DIRECTORIES)$(BR2_PACKAGE_UTIL_LINUX)$(BR2_PACKAGE_UTIL_LINUX_LIBS),yyy)
 define KL_UTIL_LINUX_LIBS_FROM_UTIL_LINUX
 	sed -n 's/^util-linux,//p' $(UTIL_LINUX_DIR)/.files-list.txt | sort -u > $(BUILD_DIR)/kl-util-linux-files.txt
 	sed -n 's/^util-linux-libs,//p' $(UTIL_LINUX_LIBS_DIR)/.files-list.txt | sort -u \
 		| comm -12 - $(BUILD_DIR)/kl-util-linux-files.txt \
-		| rsync -a --files-from=- $(PER_PACKAGE_DIR)/util-linux/target/ $(TARGET_DIR)/
+		| rsync -a --ignore-times --files-from=- $(PER_PACKAGE_DIR)/util-linux/target/ $(TARGET_DIR)/
 endef
 TARGET_FINALIZE_HOOKS += KL_UTIL_LINUX_LIBS_FROM_UTIL_LINUX
 endif

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-VERSION reads 4.0.4-rc10 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
+VERSION reads 4.0.4-rc13 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
 
 - The root file system builds with Buildroot's per-package directories, as many packages at once as the build has CPUs ([parallel build](docs/build/buildroot.md#per-package-directories-and-parallel-build)).
 
@@ -12,11 +12,15 @@ VERSION reads 4.0.4-rc10 for board tests: not a release, no tag. Hosts see USB d
 
   The image keeps util-linux's libblkid, libfdisk, libmount and libsmartcols, not util-linux-libs' copies, which the merge of per-package folders would pick.
 
-  `BR_JOBS` packages build at once, `CPUS` by default; their make and ninja jobs share those slots. `BR2_JLEVEL` is 1, for the few tools with their own.
+  `BR_JOBS` packages build at once, `CPUS` by default and at most 32; their make and ninja jobs share those slots. `BR2_JLEVEL` is 1, for the few tools with their own.
 
   `BR_PER_PACKAGE=0` builds the old way. `tools/in-container.sh` now runs the build on the caller's CPUs, not on every CPU of the host.
 
-  `KL_DEVELOPER=1` adds ccache, for developer builds. `make release` refuses it, and refuses an output folder that is not empty.
+  `KL_DEVELOPER=1` adds ccache, for developer builds.
+
+  `make release` refuses ccache and packages from local source trees, from the environment, the command line or `local.mk`.
+
+  It also refuses an output folder that is not new or cannot be listed. It checks before the kernel, the first package and the bundle ([what make release refuses](docs/build/reproducible-build.md#what-make-release-refuses)).
 
   The defconfig names the bundle's and the cards' host tools, so `make rootfs` builds them in its one Buildroot run.
 

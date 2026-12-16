@@ -17,11 +17,11 @@ This page tells you what the tag fixes, what your build host still supplies, and
 | Input | Pinned by | Source |
 |---|---|---|
 | This tree | the tag `vX.Y.Z`, set on the release commit itself | [Versioning](../versioning.md#tagging-and-merging) |
-| Buildroot | `BUILDROOT_REV` on branch `2026.08.x`; the build refuses any other revision or local changes | [`buildroot.pin`](../../buildroot.pin), [`external.mk`](../../br2-external/external.mk#L33) |
+| Buildroot | `BUILDROOT_REV` on branch `2026.08.x`; the build refuses any other revision or local changes | [`buildroot.pin`](../../buildroot.pin), [`external.mk`](../../br2-external/external.mk#L50) |
 | gPTP daemon | the fork revision in `flexptp.pin` | [`flexptp.pin`](../../br2-external/package/flexptp-gptp/flexptp.pin) |
 | milan-fpga sources | `milan-fpga.pin`, sha256 checked | [`milan-fpga.pin`](../../milan-linux/milan-fpga.pin) |
 | Kernel | the `linux` gitlink; the `v7.1` tag that the `fetch` phase clones into an empty `linux/` gives the same bytes | [`.gitmodules`](../../.gitmodules), [`KVER`](../../build-tdm8-uac2-pb2.sh#L73), [the clone](../../scripts/lib/board-build.sh#L10) |
-| Every build date | `SOURCE_DATE_EPOCH` = the release commit's committer date, from `tools/version.py epoch`; the kernel's version string gives it in UTC | [`version.py`](../../tools/version.py), [`build-date.sh`](../../res/build-date.sh), [`external.mk`](../../br2-external/external.mk#L44) |
+| Every build date | `SOURCE_DATE_EPOCH` = the release commit's committer date, from `tools/version.py epoch`; the kernel's version string gives it in UTC | [`version.py`](../../tools/version.py), [`build-date.sh`](../../res/build-date.sh), [`external.mk`](../../br2-external/external.mk#L61) |
 | Build ID | `VERSION` + the commit's 12-digit SHA | [`version.py`](../../tools/version.py#L44) |
 | Card loaders | `tiboot3.bin`, `tispl.bin` and `u-boot.img` by sha256 only: they are built outside this tree | [`pb2-loaders.sha256`](../../res/sdcard/pb2-loaders.sha256) |
 
@@ -31,7 +31,7 @@ This page tells you what the tag fixes, what your build host still supplies, and
 |---|---|---|
 | `BR2_REPRODUCIBLE=y` | Buildroot's own reproducibility mode: dates, locale, sorted archives | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L5), [Buildroot manual, "Reproducible builds"](https://buildroot.org/downloads/manual/manual.html#reproducible) |
 | Per-package directories | each package sees only the packages it declares, so the order packages build in cannot change the image; a build without them gives the same root file system | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L10), [Buildroot](buildroot.md#per-package-directories-and-parallel-build) |
-| A new output folder, no ccache | `make release` refuses an output folder that is not empty and `KL_DEVELOPER=1`, and checks that the configuration has no ccache | [`Makefile`](../../Makefile) |
+| A new output folder, no ccache, no local source | `make release` refuses an output folder that is not new, ccache and local source trees, however they are given ([below](#what-make-release-refuses)) | [`Makefile`](../../Makefile), [`release_guard.py`](../../tools/release_guard.py) |
 | Root password as a fixed-salt hash | the password is still `root`; a clear-text value got a random salt on every build | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L19) |
 | `-ffile-prefix-map` on the kernel | the tree's path leaves the debug info that build IDs hash | [`kernel-build-stamps.sh`](../../res/kernel-build-stamps.sh) |
 | libtool and CMake build RPATHs | no build-directory bytes stay in a binary | [`libtool-no-build-rpath.py`](../../br2-external/board/common/libtool-no-build-rpath.py) |
@@ -78,7 +78,20 @@ RAUC_KEY=YOUR_KEY make release LOADERS=LOADER_DIR
 
 `make release` runs the steps in order: kernel, root file system, bundle, card, receipt. The [`Makefile`](../../Makefile) holds their commands, the one copy of this recipe; `make -n release LOADERS=LOADER_DIR` prints them.
 
-It builds in a new, empty `BR_OUT` folder only, every package from source, without ccache.
+It builds in a new, empty `BR_OUT` folder only, every package from its pinned source, without ccache.
+
+### What make release refuses
+
+[`tools/release_guard.py`](../../tools/release_guard.py) checks three times, so a refused release stops before it builds anything it would ship:
+
+| When | What is refused |
+| --- | --- |
+| Before anything runs | `KL_DEVELOPER=1`. Any `BR2_` symbol or `PACKAGE_OVERRIDE_SRCDIR` from the environment or the command line, apart from `BR2_DL_DIR`, `BR2_CCACHE_DIR` and `BR2_JLEVEL`. |
+| Before the kernel | A `BR_OUT` inside the Buildroot folder, one that is not empty, cannot be listed, or that another `make release` holds. It is created if absent, then claimed (`BR_OUT/.kl-release`). |
+| Before the first package | What Buildroot will build with (`make printvars`): ccache, a package from a local source tree (`local.mk` or an override), a configuration outside `BR_OUT`. |
+| Before the bundle | What it built: `host-ccache`, a package folder named `-custom`, a configuration that does not say `# BR2_CCACHE is not set`. |
+
+Buildroot reads any `BR2_` symbol that its configuration leaves unset from the environment, so `BR2_CCACHE=y` there would add ccache. The release also runs with `CCACHE_DISABLE=1`.
 
 The outputs go to `images/`: the bundle `bosphorus-X.Y.Z.raucb`, the card `sd/sdcard-X.Y.Z.img` with its `.xz`, and the [receipt](container.md#the-receipt) `receipt-X.Y.Z.json`.
 
