@@ -21,16 +21,21 @@ from pathlib import Path
 PACED = ["f_ncm.c", "f_rndis.c"]
 
 
+def code(path):
+    """The C source with its comments blanked: a commented-out call does not count."""
+    return re.sub(r"/\*.*?\*/|//[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group()), path.read_text(), flags=re.S)
+
+
 def main():
     kernel = Path(sys.argv[1])
-    prio = (kernel / "net/sched/sch_prio.c").read_text()
+    prio = code(kernel / "net/sched/sch_prio.c")
     assert re.search(r"skb_is_gso\(skb\) && READ_ONCE\(qdisc_dev\(sch\)->tso_max_segs\) == 1", prio), \
         "sch_prio.c does not split GSO skbs at enqueue (ncm-patches/0004)"
     functions = kernel / "drivers/usb/gadget/function"
-    paced = sorted(p.name for p in functions.glob("f_*.c") if re.search(r"->port\.bulk_mbps\s*=", p.read_text()))
+    paced = sorted(p.name for p in functions.glob("f_*.c") if re.search(r"->port\.bulk_mbps\s*=", code(p)))
     assert paced == PACED, f"functions that set port.bulk_mbps: {paced}, want {PACED}"
     for name in paced:
-        source = (functions / name).read_text()
+        source = code(functions / name)
         register = source.find("gether_register_netdev(")
         assert register >= 0, f"{name}: no gether_register_netdev()"
         calls = list(re.finditer(r"netif_set_tso_max_segs\(\w+->net, 1\);", source[:register]))
