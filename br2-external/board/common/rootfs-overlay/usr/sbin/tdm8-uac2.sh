@@ -123,8 +123,9 @@ TDM8_CHANNEL_NAMES_LOOPBACK=${TDM8_CHANNEL_NAMES_LOOPBACK:-0}
 # TDM8_ECM and its address variables remain the provisioned network policy.
 # Only the USB-to-Milan profile selects NCM; other board profiles keep ECM.
 # rndis replaces NCM for a Windows host whose NCM adapter does not work
-# (docs/integrator/usb-rndis.md).
-TDM8_NET_FUNCTION=${TDM8_NET_FUNCTION:-ecm}
+# (docs/integrator/usb-rndis.md). ECM only when unset: an empty value is
+# refused like any other unknown one, never built unpaced.
+TDM8_NET_FUNCTION=${TDM8_NET_FUNCTION-ecm}
 # NCM only: the network interface's own USB string (iInterface), which a host
 # may show as the interface's description. Empty keeps the kernel's default.
 TDM8_NCM_NAME=${TDM8_NCM_NAME:-}
