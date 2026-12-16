@@ -1,0 +1,50 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] mfd: tps65219: name the interrupts latched before Linux
+
+Registering the IRQ chip acks the interrupts the PMIC latched before
+Linux (init_ack_masked), so the record of a power-on event is gone once
+the driver probes. Print INT_SOURCE and the eight status registers once,
+before the ack, when INT_SOURCE is not 0. On the SK-AM62B-P1 a supply
+removed while the USB cable stayed connected left nINT held on every
+boot; this line shows which source a power-on latched.
+
+--- a/drivers/mfd/tps65219.c
++++ b/drivers/mfd/tps65219.c
+@@ -477,6 +477,28 @@
+ 	},
+ };
+ 
++/*
++ * Name the interrupts the PMIC latched before Linux, which registering the
++ * IRQ chip acks (init_ack_masked): an event at power-on leaves a record.
++ */
++static void tps65219_log_latched(struct tps65219 *tps,
++				 const struct regmap_irq_chip *chip)
++{
++	unsigned int source, val;
++	u8 status[8];
++	int i;
++
++	if (regmap_read(tps->regmap, chip->main_status, &source) || !source)
++		return;
++	for (i = 0; i < ARRAY_SIZE(status) && i < chip->num_regs; i++) {
++		if (regmap_read(tps->regmap, chip->status_base + i, &val))
++			return;
++		status[i] = val;
++	}
++	dev_info(tps->dev, "interrupts latched before Linux, acked: INT_SOURCE %#04x, status from %#04x: %*ph\n",
++		 source, chip->status_base, i, status);
++}
++
+ static int tps65219_probe(struct i2c_client *client)
+ {
+ 	struct tps65219 *tps;
+@@ -511,6 +533,8 @@
+ 		}
+ 	}
+ 
++	tps65219_log_latched(tps, pmic->irq_chip);
++
+ 	ret = devm_regmap_add_irq_chip(tps->dev, tps->regmap, client->irq,
+ 				       IRQF_ONESHOT, 0, pmic->irq_chip,
+ 				       &tps->irq_data);

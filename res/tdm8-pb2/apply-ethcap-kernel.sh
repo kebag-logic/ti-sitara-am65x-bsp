@@ -59,6 +59,8 @@
 #   0041  device tree binding: ti,int-pwdn-output (DP83867)
 #   0042  DP83867 INT/PWDN an interrupt output at every reset with ti,int-pwdn-output, never a power-down
 #         input (the SK's PHY pin shares EXTINTn with the PMIC; validation/pb2-tsn/test-sk-phy-int-output.py)
+#   0043  the TPS65219's interrupts latched before Linux named in the kernel log before they are acked
+#         (validation/pb2-tsn/test-pmic-latched-log.py)
 #
 # Idempotent and all-or-nothing, from any prefix of the series: the patches
 # touch the same functions, so a tree is taken as carrying the first k
