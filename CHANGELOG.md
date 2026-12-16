@@ -2,8 +2,17 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+VERSION reads 4.0.4-rc12 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
 
+- A Windows host without a working NCM adapter gets the USB network over RNDIS: `TDM8_NET_FUNCTION=rndis` in `/data/etc/avb/local.env` selects it at the next boot.
+
+  NCM stays the default, its gadget unchanged. RNDIS carries Windows' compatible ID (`RNDIS`, `5162001`) and comes first in the configuration.
+
+  usb0 keeps its 50 Mbit/s cap each way (kernel patch `0005`), its ATDECC-first priority bands and its Ethernet control bridge, whichever function carries it.
+
+  `validation/usb-ncm/test-net-function.py` compares the configfs tree of each function with a fixture; the NCM and ECM fixtures come from the builder before this change.
+
+  The [RNDIS page](docs/integrator/usb-rndis.md) says when to select it and how to check it by hand on Windows 10 and 11.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
