@@ -54,8 +54,8 @@
 #         CBS applied and read back before the MAC is enabled at link-up
 #   0038  DP83867 copper training started at probe (kebag-logic,boot-training)
 #   0039  AF_XDP frames queued while a port was down dropped as it opens, counted in tx_dropped
-#   0040  the TPS65219's interrupts latched before Linux acked when its IRQ chip is registered (no IRQ storm
-#         at power-on; validation/pb2-tsn/test-pmic-irq-ack.py)
+#   0040  the TPS65219's interrupt flags latched before Linux cleared once at probe and logged, before its
+#         IRQ chip registers (no IRQ storm at power-on; validation/pb2-tsn/test-pmic-irq-ack.py)
 #
 # Idempotent and all-or-nothing, from any prefix of the series: the patches
 # touch the same functions, so a tree is taken as carrying the first k
