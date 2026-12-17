@@ -307,14 +307,17 @@ static void route_samples(int32_t *samples, const int32_t *usb, const int32_t *t
 	}
 }
 
-// Every tap's frames of the slot from frame f, side by side in one frame of tap_width.
-static void read_taps(const struct talker_cfg *c, int64_t f, long late, bool skipped, int32_t *tap, unsigned frames,
+// Every tap's frames of the slot from frame f, side by side in one frame of tap_width. Each tap is told how
+// late the slot is as it reads, not as it woke: a talker held between its wake and the tap's read finds the
+// frames of that hold in the tap's source too, and they are no excess either.
+static void read_taps(const struct talker_cfg *c, int64_t f, int64_t due, bool skipped, int32_t *tap, unsigned frames,
 		      unsigned tap_width)
 {
 	int32_t one[MAX_FRAMES * TALKER_MAX_TAP_CHANNELS];
 	for (unsigned i = 0, at = 0; i < c->n_taps; at += c->taps[i]->channels, ++i) {
 		const unsigned ch = c->taps[i]->channels;
-		c->taps[i]->late = late;
+		int64_t late = gptp_now(c->clk) - due;
+		c->taps[i]->late = late > 0 ? (long)(late * 48 / 1000000) : 0;
 		c->taps[i]->skipped = skipped;
 		c->taps[i]->read(c->taps[i], f, one, frames);
 		for (unsigned k = 0; k < frames; ++k) {
@@ -715,7 +718,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		if (c->loopback != NULL) {
 			c->loopback->write(c->loopback, f, have ? usb : NULL, fpp, c->usb_channels);
 		}
-		read_taps(c, f, lag, skip, tap, fpp, tap_width);
+		read_taps(c, f, t - c->lead_ns, skip, tap, fpp, tap_width);
 
 		if (phc_stepped(tk)) {
 			tu = true;

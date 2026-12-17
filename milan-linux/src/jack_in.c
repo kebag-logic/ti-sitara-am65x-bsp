@@ -85,9 +85,9 @@ static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fr
 		start_over(j);
 		return;
 	}
-	// The frames the codec captured after the slot's wake was due, because the
-	// talker was late, are not an excess: judge, and steer, the level its wake
-	// saw. The frames of the slots skipped go with them, so what is sent next
+	// The frames the codec captured after the slot was due, because the talker
+	// was late, up to this read, are not an excess: judge, and steer, the level
+	// the slot was due to see. The frames of the slots skipped go with them, so what is sent next
 	// is what the codec captures now (as the talker does for the USB channels)
 	long late = t->late > 0 ? t->late : 0;
 	long seen = level > late ? level - late : 0;
