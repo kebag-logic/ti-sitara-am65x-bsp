@@ -192,6 +192,8 @@ In detail:
   A short SW5 press while running does nothing. Holding SW5 for 7.2 to 8.8 s is an unclean hard power-off, as before.
 
   The PocketBeagle 2's USER button still toggles Identify, unchanged.
+
+  The SK card build checks `-B none` in the image's `milan-bridge.sh`, and now extracts that file first. A local CI test checks that the card checks read only extracted files.
 - Continuous integration, no change to what the boards run. Each pull request runs `make check` and a privacy scan on GitHub Actions, with no secret and no board ([continuous integration](docs/developer/ci.md)).
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 
