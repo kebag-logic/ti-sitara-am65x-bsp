@@ -32,7 +32,7 @@ Log in on `ttyS2`, the XDS110 USB port.
 | 12 | usb0 cap | `cat /sys/kernel/config/usb_gadget/g/functions/ncm.*/bulk_mbps` | `50` | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L339) |
 | 13 | Diagnostics off | `avb-diag enabled; echo $?` | `1` | [`avb-diag`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-diag) |
 | 14 | gPTP running | `milan-dp -g` | `port_state=SLAVE`, then `locked=1` | [`milan_dp.c`](../../milan-linux/src/milan_dp.c#L52) |
-| 15 | Bridge daemons | `/etc/init.d/S95avb status` | interrupts, shaper, gPTP and stack sections, no errors | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L243) |
+| 15 | Bridge daemons | `/etc/init.d/S95avb status` | interrupts, shaper, gPTP and stack sections, no errors | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L240) |
 | 15a | Identify key | `cat /proc/bus/input/devices`, then a short SW5 press | a `tps65219-pwrbutton` device; the press blinks LD11 and toggles Identify. Never hold SW5 for 7 s: the PMIC powers the board off | [Identify](../../milan-linux/IDENTIFY.md#sk-am62b-p1-sw5-and-ld11) |
 | 15b | Only if 15a sees the device but no press | `i2cget -f -y 0 0x30 0x25`, from i2c-tools (not in the image) | bit 7, `MASK_INT_FOR_PB`, clear; set in the PMIC's NVM, it never interrupts for SW5 | TPS65219 datasheet SLVSGA0D, `MASK_CONFIG` |
 

@@ -36,6 +36,16 @@ In detail:
   A stamp a few frames off the stream but not yet past is not counted, also just after a step of gPTP time back.
 
   While the USB host takes no audio, a PDU stamped more than 250 us in the past is counted too.
+- After a link-up the entity announces itself after a random 0 to 4 s delay, then every 5 to 9 s (Milan v1.2 5.6.3.5.3).
+
+  It no longer repeats that 13 times, 500 ms apart.
+
+  One ENTITY_DISCOVER soon after a link-up got 11 to 13 ENTITY_AVAILABLEs in 6 s; now it gets 1 or 2.
+
+  At a start with the link already up, a service restart too, the delay is 0 to 2 s (5.6.3.5.2).
+- `milan-linux/tools/fetch-milan-fpga.sh` fetches its tree again when a patch was added, edited or dropped, and `make` rebuilds from it.
+
+  A reused tree kept a dropped patch, so a host build could still hold the repeats.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.

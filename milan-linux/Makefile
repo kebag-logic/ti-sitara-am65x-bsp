@@ -268,14 +268,22 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 # milan-ctrld the model-change tests start after this one, as a fallback to
 # the other slot would: this directory at PREVIOUS_REV, from this clone's
 # history, built with the same milan-fpga tree, which its pin and patches
-# must match (checked).
+# must match (checked). PREVIOUS_DROPPED names the patches dropped since,
+# each gone from this directory and used by none of PREVIOUS_REV's sources:
+# 0019, the ADP link-up repeats, changed only tsn-c-stack's ADP timing.
 PREVIOUS_REV ?= fc9bb492e5b2a56194aa34537bb360451f008d5f
+PREVIOUS_DROPPED := 0019-adp-announce-at-link-up.patch
 PREVIOUS := $(O)/previous-$(PREVIOUS_REV)
 $(PREVIOUS)/config/entity.conf:
 	@git cat-file -e $(PREVIOUS_REV)^{commit} || \
 		{ echo "PREVIOUS_REV $(PREVIOUS_REV) is not in this clone's history: fetch it" >&2; exit 1; }
-	@git diff --quiet $(PREVIOUS_REV) -- milan-fpga.pin patches/milan-fpga || \
+	@git diff --quiet $(PREVIOUS_REV) -- milan-fpga.pin patches/milan-fpga \
+		$(addprefix ':!patches/milan-fpga/',$(PREVIOUS_DROPPED)) || \
 		{ echo "the milan-fpga pin or patches differ from PREVIOUS_REV's" >&2; exit 1; }
+	@for p in $(PREVIOUS_DROPPED); do \
+		test ! -e patches/milan-fpga/$$p && git cat-file -e $(PREVIOUS_REV):milan-linux/patches/milan-fpga/$$p || \
+		{ echo "PREVIOUS_DROPPED: $$p is not a patch dropped since PREVIOUS_REV" >&2; exit 1; }; \
+	done
 	mkdir -p $(PREVIOUS)
 	git -C "$$(git rev-parse --show-toplevel)" archive $(PREVIOUS_REV):milan-linux | tar -x -C $(PREVIOUS)
 	test -f $@
@@ -435,7 +443,10 @@ $(O)/identify_evdev.so: tests/identify_evdev.c
 	@mkdir -p $(O)
 	$(CC) -std=gnu11 -Wall -Wextra -Werror -shared -fPIC -o $@ $< -ldl
 
-# A refreshed firmware patch must not leave objects with the old core layout.
+# A refreshed firmware tree must not leave objects of the old one: the fetch
+# script writes the tree's .pin last (Buildroot's tree has none, its builds are
+# clean).
+$(FW_OBJS) $(LWSRP_OBJS) $(CTRLD_OBJS) $(MEDIAD_OBJS) $(DP_OBJS): $(wildcard $(MILAN_FPGA)/.pin)
 $(FW_OBJS) $(CTRLD_OBJS): $(CTRL)/aecp/aecp.h $(STACK)/include/adp.h $(STACK)/include/maap.h
 $(O)/fw/adp.o: $(STACK)/src/adp.c
 $(O)/fw/maap.o: $(STACK)/src/maap.c
@@ -743,7 +754,7 @@ $(O)/test_ethernet_adp: tests/test_ethernet_adp.c src/milan_ctrld.c $(O)/fw/adp.
 	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(O)/fw/adp.o
 
 # the ENTITY_AVAILABLEs a far side sees when it passes frames seconds after
-# the local carrier returns (patches/milan-fpga/0019)
+# the local carrier returns, and after one ENTITY_DISCOVER (Milan v1.2 5.6.3.5.3, 5.6.3.5.4)
 .PHONY: check-adp-link-return
 check: check-adp-link-return
 check-adp-link-return: $(O)/test_adp_link_return
