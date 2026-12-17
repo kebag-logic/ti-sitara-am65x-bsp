@@ -147,6 +147,12 @@ struct talker_tap {
 	void (*read)(struct talker_tap *t, int64_t f, int32_t *buf, unsigned frames);
 	// The talker starts its slots again (after none of its outputs streamed).
 	void (*restart)(struct talker_tap *t);
+	// Set by the talker before each read(): how many frames its slot's wake
+	// was late by, and whether slots were skipped before this one. A tap with
+	// a source on its own clock (the microphone) holds more frames by that
+	// much: they are not an excess (talker.c, as for the USB channels).
+	long late;
+	bool skipped;
 };
 #define TALKER_MAX_TAPS 2u
 #define TALKER_MAX_TAP_CHANNELS 4u
