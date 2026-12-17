@@ -70,7 +70,6 @@ struct softfab_stats {
 	uint64_t tx_frames;             // frames the model sent and we transmitted
 	uint64_t tx_errors;             // sendto() failures
 	uint64_t tx_lost;               // frames the capture lost before we sent them
-	uint64_t gm_changes;
 	uint64_t gptp_reads;            // consistent status block reads
 	uint64_t gptp_expiries;         // live status that went stale (softfab.c poll_gptp)
 };
@@ -93,13 +92,10 @@ struct softfab {
 	uint64_t gm_id;
 	uint8_t gm_domain;
 	bool as_capable;
-	// whether the grandmaster is this clock before any Announce was heard
-	// (aecp_far_poll's GPTP_GM_CHANGED): gm_heard is set once announce_rx
-	// moves while the port is up and asCapable, and cleared while it is not,
-	// and at each (re)mapped block's baseline
-	bool gm_own;                    // gm_id is the block's own_identity
-	bool gm_heard;                  // an Announce was received since the port last came up
-	uint32_t gm_announce_rx;        // announce_rx, as last read
+	// GPTP_GM_CHANGED (softfab.c count_gm_changes)
+	uint32_t gm_changes;            // changes since boot, the first grandmaster none
+	bool gm_elected;                // that first grandmaster is known
+	uint32_t gptp_gm_changes;       // the block's gm_changes, as last read
 	struct gptp_shm gptp;
 	bool gptp_open;
 	uint64_t gptp_next_ms;          // the next poll

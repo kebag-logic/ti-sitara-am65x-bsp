@@ -245,6 +245,40 @@ static void rx_netlink(struct softfab *sf)
 // the same name, so the mapping is dropped and made again at the next poll.
 #define GPTP_STALE_MS 2000u
 
+// `later` read after `earlier` from a counter that wraps at 2^32: it went back
+static bool went_back(uint32_t earlier, uint32_t later)
+{
+	return (int32_t)(later - earlier) < 0;
+}
+
+// GPTP_GM_CHANGED (Milan v1.2 Table 5.1, "Number of gPTP GM changes, since
+// boot"), from a live status whose grandmaster is gm. flexptpd counts each
+// change as it selects (gm_changes), so one that came and went between two
+// polls counts too. Its count says nothing at the first read of a block (the
+// count read then is the baseline), after a restart (`restarted`, or the count
+// went back) or from 0, where it has selected none yet: then a grandmaster
+// other than the last one known is one change.
+//
+// The first grandmaster since boot replaces none. Until then, this clock named
+// by a port that is down, not asCapable or listening only stands in: it is the
+// grandmaster once the port is MASTER (IEEE 802.1AS-2011 10.3.12). So boot
+// counts none, whichever clock is grandmaster.
+static void count_gm_changes(struct softfab *sf, const struct gptp_status *st, uint64_t gm, bool restarted)
+{
+	uint32_t n = st->gm_changes - sf->gptp_gm_changes;
+	if (n == 0u || restarted || sf->gptp_gm_changes == 0u || went_back(sf->gptp_gm_changes, st->gm_changes)) {
+		n = sf->gm_known && gm != sf->gm_id ? 1u : 0u;
+	}
+	sf->gptp_gm_changes = st->gm_changes;
+	if (!sf->gm_elected) {
+		sf->gm_elected = n > 0u || gm != st->own_identity || st->port_state == GPTP_PORT_MASTER;
+		if (n > 0u) {
+			n--;
+		}
+	}
+	sf->gm_changes += n;
+}
+
 // Freshness. The status is live (gptp_seen) only while `updates` is seen to
 // move: the first read of a block, a block mapped again, or a block that
 // replaced the old one under its name, is not yet evidence of a live
@@ -267,17 +301,18 @@ static void poll_gptp(struct softfab *sf)
 	}
 	sf->gptp_next_ms = now + sf->cfg.gptp_poll_ms;
 
-	// flexptpd not running yet is not an error: the next poll looks again
+	// flexptpd not running yet, or its new block not written yet
+	// (own_identity 0), is not an error: the next poll looks again
 	struct gptp_status st;
-	bool read = gptp_shm_read(&sf->gptp, &st);
+	bool read = gptp_shm_read(&sf->gptp, &st) && st.own_identity != 0u;
 	bool moved = false;
+	bool restarted = false;
 	if (read) {
 		sf->stats.gptp_reads++;
 		moved = sf->gptp_counted && st.updates != sf->gptp_updates;
+		restarted = moved && went_back(sf->gptp_updates, st.updates);
 		if (!sf->gptp_counted) {
-			// a (re)mapped block: its Announce count is a baseline, and nothing is heard yet
-			sf->gm_announce_rx = st.announce_rx;
-			sf->gm_heard = false;
+			sf->gptp_gm_changes = st.gm_changes;
 		}
 		if (!sf->gptp_counted || moved) {
 			sf->gptp_counted = true;
@@ -309,23 +344,11 @@ static void poll_gptp(struct softfab *sf)
 
 	uint64_t gm = gptp_status_grandmaster(&st);
 
-	// flexptpd counts an Announce only while the port is up and asCapable, and
-	// runs the BMCA on it before it publishes the count (gptp_bmca.c), so the
-	// read that shows the count moved shows the grandmaster it chose too. A
-	// count gone back is a new flexptpd writing the same block: nothing heard
-	if (!st.link_up || !st.as_capable || st.announce_rx < sf->gm_announce_rx) {
-		sf->gm_heard = false;
-	} else if (st.announce_rx != sf->gm_announce_rx) {
-		sf->gm_heard = true;
-	}
-	sf->gm_announce_rx = st.announce_rx;
-	sf->gm_own = gm == st.own_identity;
-
+	count_gm_changes(sf, &st, gm, restarted);
 	if (!sf->gm_known || gm != sf->gm_id || st.domain != sf->gm_domain) {
 		sf->gm_known = true;
 		sf->gm_id = gm;
 		sf->gm_domain = st.domain;
-		sf->stats.gm_changes++;
 		mbx_model_gm_change(&sf->model, 0, gm, st.domain);
 	}
 }

@@ -400,6 +400,8 @@ class Flexptpd(peer.FakeFlexptpd):
     while its link is down or not asCapable, and while it listens before it takes the grandmaster role."""
 
     listening = False
+    selected = None                 # the grandmaster last published, and how many changes of it
+    gm_changes = 0
 
     def pause(self) -> None:
         """Stop updating; the block keeps its last consistent write."""
@@ -431,22 +433,26 @@ class Flexptpd(peer.FakeFlexptpd):
             f.write(b"\0" * self.BLOCK_BYTES)
         self.f = open(self.path, "r+b")
         self.map = mmap.mmap(self.f.fileno(), self.BLOCK_BYTES)
-        self.seq = self.updates = 0
+        self.seq = self.updates = self.gm_changes = 0
+        self.selected = None
         self._write()
         if live:
             self.resume()
 
     def _status(self) -> bytes:
         self.updates += 1
+        gm = 0 if self.listening else self.gm
+        self.gm_changes += gm != self.selected
+        self.selected = gm
         if self.listening:
             # gmPresent 0, gmIdentity 0 and no grandmaster quality, as flexptpd's status publishes them
             return peer.SHM_STATUS.pack(
                 1, self.updates, PORT_LISTENING, 1, 1, 1, 0, 0, 0, 0, self.own, 0,
-                0, 0, 0, 0, 0, 0, 0, 0, 1,
+                0, 0, 0, 0, 0, 0, 0, 0, self.gm_changes,
                 200, 1.0, 1.0, 0, 0.0, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0)
         return peer.SHM_STATUS.pack(
             1, self.updates, peer.PORT_SLAVE, 1, 1, 1, 0, 1, 1, 0, self.own, self.gm,
-            246, 248, 0xFE, 248, 0x4100, 0, 0, 0, 1,
+            246, 248, 0xFE, 248, 0x4100, 0, 0, 0, self.gm_changes,
             200, 1.0, 1.0, 0, 0.0, -3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0)
 
 
@@ -1291,6 +1297,14 @@ def check_gm_changes(g: peer.Grader, c: Controller, ptp: Flexptpd) -> None:
     g.check("flexptpd's port listening as its own grandmaster (the grandmaster lost), then the same grandmaster "
             "again: GPTP_GM_CHANGED +2, each notified", lost is not None and back is not None and gm_changed() == n + 2,
             f"{n} -> {gm_changed()}")
+    n += 2
+    time.sleep(1.1)
+    # the grandmaster lost and back between two polls: the same one is read, flexptpd's count is 2 further
+    t = time.monotonic()
+    ptp.gm_changes += 2
+    both = notified(n + 2, t)
+    g.check("the grandmaster lost and back between two polls: GPTP_GM_CHANGED +2, notified",
+            both is not None and gm_changed() == n + 2, f"{n} -> {gm_changed()}")
     n += 2
     time.sleep(1.1)
     for k, gm in ((1, peer.GM_B), (2, GM)):
