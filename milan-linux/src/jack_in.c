@@ -98,6 +98,19 @@ static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fr
 		j->n.running = true;
 		publish(j);
 	}
+	// Later than the tap holds (max), the converter's queue may be full and the
+	// rest still in the codec's buffer: its level says nothing. The slot's
+	// frames are taken, nothing dropped or steered; once the talker is back
+	// within max, what is still in excess goes as above
+	if (late > (long)j->max) {
+		if (level < (long)frames) {
+			j->n.underruns++;
+			start_over(j);
+			return;
+		}
+		take(j, buf, frames);
+		return;
+	}
 	if (seen > (long)j->max || (t->skipped && seen > (long)j->target)) {
 		long excess = seen - (long)j->target;
 		drop(j, excess);

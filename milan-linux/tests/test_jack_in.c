@@ -21,7 +21,8 @@
 //   - a codec that stops is an underrun: silence, then primes again;
 //   - a talker late on its slots (talker_tap late, as the talker sets it):
 //     the frames the codec captured meanwhile are no excess, so a wake 1.5 ms
-//     late for 2 s, or 5 ms late, then catching up at the pace of 1 Gb/s,
+//     late for 2 s, 5 ms late, or 45 ms late for 1 s (more than the
+//     converter's queue holds), then catching up at the pace of 1 Gb/s,
 //     drops no frame and leaves the pitch where the crystal holds it; after
 //     skipped slots (talker_tap skipped) their frames go at once, as the USB
 //     channels' do, and the pitch stays.
@@ -220,13 +221,14 @@ static void late_talker(double ppm)
 	} cases[] = {
 		{"1.5 ms late for 2 s, then the catch-up at 12.176 us a slot", 1500000, 2},
 		{"5 ms late at once, then the catch-up", 5000000, 0},
+		{"45 ms late for 1 s, past the converter's queue, then the catch-up", 45000000, 1},
 	};
-	for (unsigned c = 0; c < 2; ++c) {
+	for (unsigned c = 0; c < 3; ++c) {
 		L.pitch_lo = L.pitch_hi = a.pitch;
 		L.big = 0;
 		jack_in_report(j, &a);
 		late_slots(j, &L, (unsigned)(cases[c].hold_s * SLOTS_PER_S), cases[c].lag_ns, 0, false);
-		late_slots(j, &L, 4u * SLOTS_PER_S, cases[c].lag_ns, 12176.0, false);
+		late_slots(j, &L, 6u * SLOTS_PER_S, cases[c].lag_ns, 12176.0, false);
 		late_slots(j, &L, 2u * SLOTS_PER_S, 0, 0, false);
 		jack_in_report(j, &n);
 		snprintf(d, sizeof d, "%+.0f ppm, %s: overruns +%llu, underruns +%llu, %llu wrong steps, pitch %ld..%ld (want "
