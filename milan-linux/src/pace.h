@@ -10,24 +10,46 @@
 // talker's priority: no PDU posted would go until the catch-up ends, then all
 // of them at once.
 //
-// The next slot's pace counts from the mark the wait returns: its time when the
-// wait ends on it, or within PACE_LATE_NS of it, so a clock read's overshoot
-// does not add up and eat the pace (a spin's on a VM was 1.2 us, all of a pace
-// of 10 Gb/s); the time it ended, less PACE_LATE_NS, when it ended later (a
-// sleep that overshot its spin, a thread preempted, a wait already past), so a
-// slot sent late does not take its lateness off the next one's spacing. Two
-// slots are then at least the pace's spacing less PACE_LATE_NS apart, and ten
-// at least nine times the spacing less PACE_LATE_NS.
+// The pace keeps a schedule: a slot's mark is the last mark plus the spacing
+// when it waited, or the time it found when it had nothing to wait for. A wait
+// that ends late, or one the window below held longer (a sleep
+// that overshot its spin, a thread preempted) leaves the schedule where it was,
+// so the catch-up still gains the pace every slot and its lag closes. A clock
+// read's overshoot does not add up either (a spin's on a VM was 1.2 us, all of
+// a pace of 10 Gb/s). Marking the late end instead kept every overshoot: with
+// waits ending later than the pace, a catch-up's lag no longer closed.
+//
+// The next slot after a late end may then go sooner than the spacing after it,
+// by that lateness. The window bounds what that can add up to: a slot goes no
+// sooner than PACE_WINDOW spacings less PACE_LATE_NS after the PDUs
+// PACE_WINDOW slots before it actually could, so any ten slots span at least
+// nine spacings less PACE_LATE_NS (at 1 Gb/s 1.014 ms: at most nine PDUs of a
+// stream in any 1 ms).
 #ifndef MILAN_PACE_H
 #define MILAN_PACE_H
 
 #include <stdint.h>
 
 #define PACE_SPIN_NS 20000              // the last stretch of a wait, spun: about a sleep's own overshoot
-#define PACE_LATE_NS 1000               // a wait ending this long past its time still marks its time
+#define PACE_LATE_NS 1000               // the window's allowance for a clock read's overshoot
+#define PACE_WINDOW 9u                  // slots the window spans: ten slots at least nine spacings apart
 
-// Waits until earliest on the monotonic clock (milan_mono_ns), and returns the
-// mark the next slot's pace counts from (above).
-int64_t pace_wait(int64_t earliest);
+struct pace {
+	int64_t mark;                   // the last slot's time on the schedule (0: none yet)
+	int64_t sent[PACE_WINDOW];      // when the last PACE_WINDOW slots' PDUs could go, the oldest at next
+	unsigned next, count;
+};
+
+// Waits until `until` on the monotonic clock (milan_mono_ns): sleeps to
+// PACE_SPIN_NS before it and spins the rest. Returns the time it ended, never
+// before `until`.
+int64_t pace_wait(int64_t until);
+
+// A slot's wait: its PDUs go no sooner than `spacing` after the last slot's
+// mark, nor sooner than PACE_WINDOW spacings less PACE_LATE_NS after when the
+// PDUs PACE_WINDOW slots before could go. Returns when they can go. A spacing
+// of 0 or less, or no slot before: no wait, the slot's mark is now. A skip or
+// a rebase of the talker keeps it: the monotonic clock moves with neither.
+int64_t pace_slot(struct pace *p, int64_t spacing);
 
 #endif // MILAN_PACE_H

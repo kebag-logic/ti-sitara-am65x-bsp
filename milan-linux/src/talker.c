@@ -528,8 +528,8 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 	uint64_t late_last = 0;
 	uint64_t overruns = 0, late = 0;
 	long pitch = 1000000;
-	int64_t pace_mark = 0;          // when the last slot's PDUs could go, on the monotonic clock (0: none yet). A skip or
-	                                // a rebase keeps it: a slot after either still leaves the pace after the PDUs before
+	struct pace pk = {0};           // the pace's schedule and window (pace.h). A skip or a rebase keeps it: a slot after
+	                                // either still leaves the pace after the PDUs before
 	uint64_t skipped = 0;           // slots not sent, owed after a wake too late for them
 	int64_t prev_gptp = 0, prev_mono = 0; // the last wake, on gPTP time and on the monotonic clock
 
@@ -776,7 +776,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		// stretch spun). It is on the local clock, which no gPTP step moves:
 		// the spacing is the wire's.
 		int64_t pace = atomic_load_explicit(&tk->pace_ns, memory_order_relaxed);
-		pace_mark = pace > 0 && pace_mark != 0 ? pace_wait(pace_mark + SLOT_NS - pace) : milan_mono_ns();
+		(void)pace_slot(&pk, pace > 0 ? SLOT_NS - pace : 0);
 		int ok = 0;
 		if (xs != NULL && np > 0) {
 			const uint8_t *ptrs[MAX_PDUS];

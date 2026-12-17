@@ -1,14 +1,18 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 // SPDX-License-Identifier: Apache-2.0
 //
-// test_pace.c - pace_wait (pace.h) on a fake monotonic clock and a fake clock_nanosleep:
-//   - a wait no further out than the spin never sleeps, and one past it sleeps once;
+// test_pace.c - pace_wait and pace_slot (pace.h) on a fake monotonic clock and a fake clock_nanosleep:
+//   - a wait no further out than the spin never sleeps, and one past it sleeps once; it ends no sooner than its time;
 //   - a sleep target crossing a second boundary splits into sound seconds and nanoseconds;
 //   - a signal interrupts the sleep, and the wait sleeps on to the same instant;
-//   - a wait entered already past its time marks its time within PACE_LATE_NS of it, else the time less that;
-//   - a sleep that ends late does not shorten the next spacing, nor puts ten sends inside 1 ms (at 1 Gb/s: a
-//     first wake 120 us late, 40 us of work a slot, one timer 40 us or 10 us late);
-//   - a clock read's overshoot does not add up across thirty waits.
+//   - a slot entered already past its time does not wait and marks the time it found;
+//   - a sleep that ends late shortens only the next spacing, by its lateness, and never puts ten sends inside nine
+//     spacings less PACE_LATE_NS, 1.014 ms at 1 Gb/s (a first wake 120 us late, 40 us of work a slot, one timer
+//     40 us or 10 us late);
+//   - a clock read's overshoot does not add up across thirty slots;
+//   - a catch-up's lag closes although its waits end late: a first wake 2 ms late, at 1 Gb/s with every sleep
+//     30 us late, and at 10 Gb/s with every tenth 40 us late. Marking a late wait's end kept every overshoot, and
+//     that lag did not close (the microphone input then took it for frames in excess).
 
 #include <errno.h>
 #include <stdint.h>
@@ -99,7 +103,8 @@ static void spin_threshold(void)
 		int64_t e = now_ns + d;
 		int expected_sleeps = d > 20000;
 		int64_t m = pace_wait(e);
-		CHECK(m == e, "d %lld: mark %lld, expected %lld", (long long)d, (long long)m, (long long)e);
+		CHECK(m >= e && m < e + 100, "d %lld: ended %lld, expected %lld to %lld", (long long)d, (long long)m,
+		      (long long)e, (long long)(e + 99));
 		CHECK(now_ns >= e, "d %lld: clock %lld, expected at least %lld", (long long)d, (long long)now_ns, (long long)e);
 		CHECK(sleeps == expected_sleeps, "d %lld: sleeps %d, expected %d", (long long)d, sleeps, expected_sleeps);
 		CHECK(bad_args == 0, "d %lld: bad args %d, expected 0", (long long)d, bad_args);
@@ -113,7 +118,7 @@ static void second_boundary(void)
 	int64_t e = 2000050000;
 	int64_t expected = e - PACE_SPIN_NS;
 	int64_t m = pace_wait(e);
-	CHECK(m == e, "mark %lld, expected %lld", (long long)m, (long long)e);
+	CHECK(m >= e && m < e + 100, "ended %lld, expected %lld to %lld", (long long)m, (long long)e, (long long)(e + 99));
 	CHECK(sleeps == 1, "sleeps %d, expected 1", sleeps);
 	CHECK(last_target == expected, "last target %lld, expected %lld", (long long)last_target, (long long)expected);
 	CHECK(bad_args == 0, "bad args %d, expected 0", bad_args);
@@ -127,7 +132,7 @@ static void a_signal(void)
 	int64_t e = now_ns + 100000;
 	int64_t expected = e - PACE_SPIN_NS;
 	int64_t m = pace_wait(e);
-	CHECK(m == e, "mark %lld, expected %lld", (long long)m, (long long)e);
+	CHECK(m >= e && m < e + 100, "ended %lld, expected %lld to %lld", (long long)m, (long long)e, (long long)(e + 99));
 	CHECK(sleeps == 2, "sleeps %d, expected 2", sleeps);
 	CHECK(eintr_target == expected, "eintr target %lld, expected %lld", (long long)eintr_target, (long long)expected);
 	CHECK(bad_args == 0, "bad args %d, expected 0", bad_args);
@@ -136,15 +141,19 @@ static void a_signal(void)
 // Case 4: already past.
 static void already_past(void)
 {
-	const int64_t e0 = 7000000000;
-	int64_t expected = e0 + 5000 - PACE_LATE_NS;
-	reset(e0 + 5000, 50);
-	int64_t m = pace_wait(e0);
-	CHECK(m == expected, "mark %lld, expected %lld", (long long)m, (long long)expected);
-	CHECK(sleeps == 0, "sleeps %d, expected 0", sleeps);
-	reset(e0 + 500, 50);
-	m = pace_wait(e0);
-	CHECK(m == e0, "mark %lld, expected %lld", (long long)m, (long long)e0);
+	const int64_t spacing = 112824;
+	for (int64_t past = 500; past <= 5000; past += 4500) {
+		reset(7000000000, 50);
+		struct pace p = {0};
+		(void)pace_slot(&p, spacing);
+		int64_t m0 = p.mark;
+		now_ns = m0 + spacing + past;
+		int64_t found = now_ns;
+		int64_t at = pace_slot(&p, spacing);
+		CHECK(at == found && p.mark == found, "past %lld: went %lld, mark %lld, expected both %lld", (long long)past,
+		      (long long)at, (long long)p.mark, (long long)found);
+		CHECK(sleeps == 0, "past %lld: sleeps %d, expected 0", (long long)past, sleeps);
+	}
 }
 
 // Case 5's slot rhythm: a send every SLOT ns, WORK ns of work per slot, and the
@@ -154,38 +163,43 @@ static void already_past(void)
 #define GAP (SLOT - PACE)
 #define WORK 40000
 
-// Case 5: a late sleep must not shorten the next spacing.
+// Case 5: a late sleep shortens only the next spacing, by its lateness, and ten sends never fit in nine spacings
+// less PACE_LATE_NS.
 static void late_sleep(int64_t latency)
 {
 	reset(1000000000 + 120000, 50);
 	int64_t start = 1000000000;
-	int64_t mark = 0;
-	int64_t sends[20];
-	for (int i = 0; i < 20; i++) {
+	struct pace p = {0};
+	int64_t sends[40];
+	int late_at = -1;
+	for (int i = 0; i < 40; i++) {
 		int64_t wake = start + (int64_t)i * SLOT;
 		if (now_ns < wake) {
 			now_ns = wake;
 		}
 		now_ns += WORK;
-		if (i == 1) {
+		if (i == 1 || i == 15) {
 			sleep_late_ns = latency;
+			late_at = i;
 		}
-		if (mark == 0) {
-			mark = milan_mono_ns();
-		} else {
-			mark = pace_wait(mark + GAP);
+		int s0 = sleeps;
+		sends[i] = pace_slot(&p, GAP);
+		if (late_at == i && sleeps == s0) {
+			sleep_late_ns = 0;   // no sleep took it
+			late_at = -1;
 		}
-		sends[i] = now_ns;
 	}
-	for (int i = 1; i < 20; i++) {
+	int64_t over = latency > PACE_SPIN_NS ? latency - PACE_SPIN_NS : 0;
+	for (int i = 1; i < 40; i++) {
 		int64_t gap = sends[i] - sends[i - 1];
-		CHECK(gap >= GAP - PACE_LATE_NS, "latency %lld, slot %d: gap %lld, expected %lld", (long long)latency, i,
-		      (long long)gap, (long long)(GAP - PACE_LATE_NS));
+		int64_t want = GAP - over - PACE_LATE_NS;
+		CHECK(gap >= want, "latency %lld, slot %d: gap %lld, expected at least %lld", (long long)latency, i,
+		      (long long)gap, (long long)want);
 	}
-	for (int i = 9; i < 20; i++) {
+	for (int i = 9; i < 40; i++) {
 		int64_t span = sends[i] - sends[i - 9];
-		CHECK(span >= 1000000, "latency %lld, slot %d: span %lld, expected at least 1000000", (long long)latency, i,
-		      (long long)span);
+		CHECK(span >= 9 * GAP - PACE_LATE_NS && span >= 1000000, "latency %lld, slot %d: span %lld, expected at "
+		      "least %lld", (long long)latency, i, (long long)span, (long long)(9 * GAP - PACE_LATE_NS));
 	}
 }
 
@@ -193,13 +207,44 @@ static void late_sleep(int64_t latency)
 static void read_overshoot(void)
 {
 	reset(3000000000, 800);
-	int64_t mark = milan_mono_ns();
-	int64_t m0 = mark;
+	struct pace p = {0};
+	(void)pace_slot(&p, 112824);
+	int64_t m0 = p.mark;
 	for (int i = 1; i <= 30; i++) {
-		mark = pace_wait(mark + 112824);
-		CHECK(mark == m0 + (int64_t)i * 112824, "i %d: mark %lld, expected %lld", i, (long long)mark,
+		(void)pace_slot(&p, 112824);
+		CHECK(p.mark == m0 + (int64_t)i * 112824, "i %d: mark %lld, expected %lld", i, (long long)p.mark,
 		      (long long)(m0 + (int64_t)i * 112824));
 	}
+}
+
+// Case 7: a catch-up's lag closes although its waits end late. The talker wakes for slot i at start + i x SLOT, or
+// at once when it is behind; WORK2 ns of work a slot; the lag is how late a slot's PDUs go after its time.
+#define WORK2 20000
+static void catch_up(int64_t pace, int every, int64_t latency, int slots, int64_t want_lag)
+{
+	reset(5000000000, 50);
+	const int64_t start = 5000000000 - 2000000;   // the first wake 2 ms late
+	struct pace p = {0};
+	int64_t lag = 0, worst_end = 0;
+	for (int i = 0; i < slots; i++) {
+		int64_t wake = start + (int64_t)i * SLOT;
+		if (now_ns < wake) {
+			now_ns = wake;
+		}
+		now_ns += WORK2;
+		if (i % every == 0) {
+			sleep_late_ns = latency;
+		}
+		int64_t at = pace_slot(&p, SLOT - pace);
+		sleep_late_ns = 0;
+		lag = at - wake;
+		if (i >= slots - 100 && lag > worst_end) {
+			worst_end = lag;
+		}
+	}
+	CHECK(worst_end <= want_lag, "pace %lld, every %d waits %lld ns late: lag over the last 100 of %d slots up to "
+	      "%lld ns, expected at most %lld", (long long)pace, every, (long long)latency, slots, (long long)worst_end,
+	      (long long)want_lag);
 }
 
 int main(void)
@@ -211,6 +256,8 @@ int main(void)
 	late_sleep(40000);
 	late_sleep(10000);
 	read_overshoot();
+	catch_up(12176, 1, 30000, 1000, 2 * WORK2);
+	catch_up(1217, 10, 40000, 4000, 2 * WORK2);
 	if (failures != 0) {
 		printf("test_pace: %d FAILED\n", failures);
 		return 1;

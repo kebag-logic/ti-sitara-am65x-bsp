@@ -9,19 +9,54 @@
 
 #include "media.h"
 
-int64_t pace_wait(int64_t earliest)
+int64_t pace_wait(int64_t until)
 {
 	int64_t now = milan_mono_ns();
-	if (earliest - now > PACE_SPIN_NS) {
-		int64_t until = earliest - PACE_SPIN_NS;
-		struct timespec ts = {.tv_sec = (time_t)(until / 1000000000), .tv_nsec = (long)(until % 1000000000)};
+	if (until - now > PACE_SPIN_NS) {
+		int64_t to = until - PACE_SPIN_NS;
+		struct timespec ts = {.tv_sec = (time_t)(to / 1000000000), .tv_nsec = (long)(to % 1000000000)};
 		while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {
 			// a signal woke it early: sleep on to the same instant
 		}
 		now = milan_mono_ns();
 	}
-	while (now < earliest) {
+	while (now < until) {
 		now = milan_mono_ns();
 	}
-	return now - earliest > PACE_LATE_NS ? now - PACE_LATE_NS : earliest;
+	return now;
+}
+
+static void sent(struct pace *p, int64_t at)
+{
+	p->sent[p->next] = at;
+	p->next = (p->next + 1u) % PACE_WINDOW;
+	if (p->count < PACE_WINDOW) {
+		p->count++;
+	}
+}
+
+int64_t pace_slot(struct pace *p, int64_t spacing)
+{
+	int64_t now = milan_mono_ns();
+	if (spacing <= 0 || p->mark == 0) {
+		p->mark = now;
+		sent(p, now);
+		return now;
+	}
+	int64_t scheduled = p->mark + spacing;
+	int64_t earliest = scheduled;
+	if (p->count == PACE_WINDOW) {
+		// sent[next] is the oldest: PACE_WINDOW slots before this one
+		int64_t window = p->sent[p->next] + (int64_t)PACE_WINDOW * spacing - PACE_LATE_NS;
+		earliest = window > earliest ? window : earliest;
+	}
+	if (now < earliest) {
+		// the schedule moves on by the spacing, whatever held this slot later
+		now = pace_wait(earliest);
+		p->mark = scheduled;
+	} else {
+		p->mark = now;
+	}
+	sent(p, now);
+	return now;
 }

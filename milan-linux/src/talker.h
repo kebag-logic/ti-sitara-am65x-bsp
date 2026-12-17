@@ -93,7 +93,10 @@
 // maxInterferenceSize / portTransmitRate (Annex L): the pace is that, a
 // 1522-octet frame's time on the link (talker_pace_ns), 12.176 us at 1 Gb/s,
 // so at most 9 PDUs of a stream in any 1 ms. The pace spaces the sends; what
-// the kernel and the driver add after a send begins is theirs. The class's own
+// the kernel and the driver add after a send begins is theirs. Its schedule
+// forgives a wait that ends late, so the lag closes at the pace whatever the
+// waits' overshoot; the next slot then goes sooner by that overshoot, and a
+// window keeps any ten slots nine spacings less 1 us apart (pace.h). The class's own
 // shaper (cbs_qdisc.h) does not do this: it shapes the class's aggregate, at
 // the sum of its reservations, and a burst of one stream fits under it.
 //
