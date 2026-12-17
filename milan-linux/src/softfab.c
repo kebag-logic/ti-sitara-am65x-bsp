@@ -252,38 +252,67 @@ static bool went_back(uint32_t earlier, uint32_t later)
 }
 
 // GPTP_GM_CHANGED (Milan v1.2 Table 5.1, "Number of gPTP GM changes, since
-// boot"), from a live status whose grandmaster is gm. flexptpd counts each
-// change as it selects (gm_changes), so one that came and went between two
-// polls counts too. Its count says nothing at the first read of a block (the
-// count read then is the baseline), after a restart (`restarted`, or the count
-// went back) or from 0, where it has selected none yet: then a grandmaster
-// other than the last one counted is one change.
+// boot"), from each read of flexptpd's status that names a grandmaster: the
+// first read of a block, and each read showing that it moved (`live`).
+//
+// flexptpd counts each change of grandmaster as it selects (gm_changes), so a
+// change that came and went between two polls counts too. The changes counted
+// since the last read are its count minus the last one read, wrapping at 2^32;
+// a count that does not move while the grandmaster does (a publisher that does
+// not count) is one. A new flexptpd (`new_publisher`: its block's updates, or
+// its count, went back) counts from its own start, where its first selection
+// is this clock's own vector: that one is a change only from another
+// grandmaster. Changes read from a block not yet seen to move are owed, and
+// counted at the first read that shows it live: a gone flexptpd's block is not
+// evidence of anything.
 //
 // The first grandmaster since boot replaces none. Until then, this clock named
 // by a port that is down, not asCapable or listening only stands in: it is the
 // grandmaster once the port is MASTER (IEEE 802.1AS-2011 10.3.12). So boot
 // counts none, whichever clock is grandmaster.
-static void count_gm_changes(struct softfab *sf, const struct gptp_status *st, uint64_t gm, bool restarted)
+//
+// Limits, both from what one read can see: a restart of flexptpd together with
+// changes inside one 100 ms poll can count fewer; and the board MASTER for less
+// than a poll as the first grandmaster since boot, then a better one, looks
+// like an ordinary boot beside that one: 1 change too few.
+static void count_gm_changes(struct softfab *sf, const struct gptp_status *st, bool new_publisher, bool live)
 {
-	uint32_t before = sf->gptp_gm_changes;
-	uint32_t n = st->gm_changes - before;
-	sf->gptp_gm_changes = st->gm_changes;
+	uint64_t gm = gptp_status_grandmaster(st);
 	if (gm == 0u) {
 		return;                 // none named, not even this clock: a new block not written yet
 	}
-	if (n == 0u || restarted || before == 0u || went_back(before, st->gm_changes)) {
-		n = sf->gm_counted != 0u && gm != sf->gm_counted ? 1u : 0u;
-	}
-	if (sf->gm_counted == 0u) {
-		if (n == 0u && gm == st->own_identity && st->port_state != GPTP_PORT_MASTER) {
-			return;         // this clock only stands in
+	if (!sf->gm_read || new_publisher) {
+		// counting starts here: at this count, or a new flexptpd's from its start
+		sf->gm_read_changes = sf->gm_read ? 0u : st->gm_changes;
+		sf->gm_from_start = sf->gm_read_changes == 0u;
+		if (!sf->gm_read) {
+			sf->gm_read_id = gm;
 		}
+	}
+	uint32_t n = st->gm_changes - sf->gm_read_changes;
+	if (n > 0u && sf->gm_from_start) {
+		n = n - 1u + (sf->gm_read_id != st->own_identity ? 1u : 0u);
+		sf->gm_from_start = false;
+	} else if (n == 0u && gm != sf->gm_read_id) {
+		n = 1u;
+	}
+	sf->gm_read = true;
+	sf->gm_read_id = gm;
+	sf->gm_read_changes = st->gm_changes;
+
+	if (!sf->gm_elected) {
 		if (n > 0u) {
-			n--;            // the first grandmaster
+			sf->gm_elected = true;  // the first change out of this clock standing in
+			n--;
+		} else {
+			sf->gm_elected = gm != st->own_identity || st->port_state == GPTP_PORT_MASTER;
 		}
 	}
-	sf->gm_counted = gm;
-	sf->gm_changes += n;
+	sf->gm_owed += n;
+	if (live) {
+		sf->gm_changes += sf->gm_owed;
+		sf->gm_owed = 0u;
+	}
 }
 
 // Freshness. The status is live (gptp_seen) only while `updates` is seen to
@@ -312,15 +341,13 @@ static void poll_gptp(struct softfab *sf)
 	struct gptp_status st;
 	bool read = gptp_shm_read(&sf->gptp, &st);
 	bool moved = false;
-	bool restarted = false;
 	if (read) {
 		sf->stats.gptp_reads++;
 		moved = sf->gptp_counted && st.updates != sf->gptp_updates;
-		restarted = moved && went_back(sf->gptp_updates, st.updates);
-		if (!sf->gptp_counted) {
-			sf->gptp_gm_changes = st.gm_changes;
-		}
 		if (!sf->gptp_counted || moved) {
+			bool new_publisher = went_back(sf->gptp_updates, st.updates) ||
+					     went_back(sf->gm_read_changes, st.gm_changes);
+			count_gm_changes(sf, &st, sf->gm_read && new_publisher, moved);
 			sf->gptp_counted = true;
 			sf->gptp_updates = st.updates;
 			sf->gptp_fresh_ms = now;
@@ -334,7 +361,7 @@ static void poll_gptp(struct softfab *sf)
 			sf->gptp_seen = false;
 			sf->as_capable = false;
 			// map it again at the next poll, in case a new flexptpd made a new block;
-			// the count read there is a baseline, not a change
+			// the changes read there are owed until it is seen live
 			gptp_shm_close(&sf->gptp);
 			sf->gptp_counted = false;
 			sf->gptp_fresh_ms = now;
@@ -350,7 +377,6 @@ static void poll_gptp(struct softfab *sf)
 
 	uint64_t gm = gptp_status_grandmaster(&st);
 
-	count_gm_changes(sf, &st, gm, restarted);
 	if (!sf->gm_known || gm != sf->gm_id || st.domain != sf->gm_domain) {
 		sf->gm_known = true;
 		sf->gm_id = gm;

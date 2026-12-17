@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // GPTP_GM_CHANGED (Milan v1.2 Table 5.1, "Number of gPTP GM changes, since
 // boot") through the real status reader: softfab's poll_gptp reads a
-// flexptpd status block this test publishes, and aecp_far_poll counts.
+// flexptpd status block this test publishes and counts, and aecp_far_poll
+// publishes the count and notifies it.
 //
 // flexptpd reports this clock as grandmaster while its port is down, not
 // asCapable, or listening. Before the first grandmaster since boot, that is no
@@ -46,7 +47,7 @@ static uint64_t mono_ms(void)
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
-// one poll of the control plane: softfab reads the block, aecp_far counts
+// one poll of the control plane: softfab reads the block and counts, aecp_far publishes
 static void ctrl_poll(void)
 {
     fab.gptp_next_ms = 0;
@@ -375,12 +376,99 @@ static void test_between_polls(void)
     expect(3, "one more change after the wrap");
 }
 
+// flexptpd as its own grandmaster with its port MASTER, or slave to the far one
+static void own_master(void)
+{
+    write_status(true, true, GPTP_PORT_MASTER, 0, 0);
+}
+
+static void far_slave(void)
+{
+    write_status(true, true, GPTP_PORT_SLAVE, FAR_GM, 1);
+}
+
+// The first read of a block, before it is seen to move: what it shows is kept
+// and counted from at the next read that shows it live
+static void test_first_reads(void)
+{
+    // milan-ctrld restarted while flexptpd runs: one read, then a change before the next
+    publisher_start();
+    own_master();
+    ctrld_start();
+    ctrl_poll();
+    far_slave();
+    ctrl_poll();
+    ctrl_poll();
+    expect(1, "milan-ctrld restart on this board MASTER, taken over before the next poll");
+    publisher_start();
+    far_slave();
+    ctrld_start();
+    ctrl_poll();
+    own_master();
+    ctrl_poll();
+    ctrl_poll();
+    expect(1, "milan-ctrld restart on the far grandmaster, lost before the next poll");
+
+    // a new flexptpd's block replaces the old one, the far grandmaster known
+    publisher_start();
+    far_slave();
+    ctrld_start();
+    settle();
+    publisher_start();
+    usleep(STALE_WAIT_MS * 1000);
+    ctrl_poll();                    // the old mapping expires
+    ctrl_poll();                    // the new block, read once: this clock standing in
+    far_slave();
+    ctrl_poll();
+    ctrl_poll();
+    expect(2, "a new flexptpd's block: this clock, then the far grandmaster");
+    for (int k = 0; k < 4; ++k) {
+        settle();                   // the old flexptpd runs on: its updates beyond a new one's
+    }
+    publisher_start();
+    far_slave();
+    usleep(STALE_WAIT_MS * 1000);
+    ctrl_poll();
+    settle();
+    expect(4, "a new flexptpd's block already on the far grandmaster when read");
+
+    // flexptpd's count wraps to exactly 0
+    publisher_start();
+    far_slave();
+    blk->status.gm_changes = UINT32_MAX;
+    ctrld_start();
+    settle();
+    own_master();
+    ctrl_poll();
+    ctrl_poll();
+    assert(blk->status.gm_changes == 0u);
+    expect(1, "flexptpd's count wraps to 0: one change");
+    far_slave();
+    own_master();
+    ctrl_poll();
+    ctrl_poll();
+    expect(3, "then two changes between two polls, from 0");
+
+    // the stated limit: this board MASTER for less than a poll at boot, then a
+    // better grandmaster, reads as an ordinary boot beside that one
+    publisher_start();
+    ctrld_start();
+    settle();
+    publish(true, true, GPTP_PORT_LISTENING, 0, 0);
+    own_master();
+    far_slave();
+    ctrl_poll();
+    ctrl_poll();
+    expect(0, "limit: MASTER then taken over inside one poll at boot, not seen");
+}
+
 int main(void)
 {
     snprintf(shm_name, sizeof shm_name, "/milan-gm-changed-%ld", (long)getpid());
     test_far_first();
     test_own_first();
     test_between_polls();
+    test_first_reads();
     munmap(blk, sizeof *blk);
     shm_unlink(shm_name);
     if (failures != 0) {

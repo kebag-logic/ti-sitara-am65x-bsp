@@ -18,11 +18,11 @@ The main changes, each detailed in the list below:
 
 In detail:
 
-- GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it. Boot, or a link flap while the board is grandmaster, counts 0.
+- GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it. Boot beside a grandmaster that already announces, or a link flap while the board is grandmaster, counts 0.
 
   The first grandmaster after boot can be the board itself: another one taking over then counts 1.
 
-  Changes that come and go between two 100 ms polls are counted too, from flexptpd's own count.
+  Changes that come and go between two 100 ms polls are counted too, from flexptpd's own count, also across a restart of milan-ctrld or flexptpd.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
