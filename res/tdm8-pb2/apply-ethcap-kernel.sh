@@ -54,6 +54,8 @@
 #         CBS applied and read back before the MAC is enabled at link-up
 #   0038  DP83867 copper training started at probe (kebag-logic,boot-training)
 #   0039  AF_XDP frames queued while a port was down dropped as it opens, counted in tx_dropped
+#   0040  combined-napi private flag (off by default): an RX flow's NAPI also serves a TX channel
+#         (combined_napi_flows=, default 4,6,5,2), so a busy poller polls one NAPI per queue
 #
 # Idempotent and all-or-nothing, from any prefix of the series: the patches
 # touch the same functions, so a tree is taken as carrying the first k

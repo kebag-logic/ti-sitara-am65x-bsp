@@ -1,0 +1,455 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: ethernet: ti: am65-cpsw: combined-napi, one NAPI for a queue's RX flow and TX channel
+
+Each TX channel has a NAPI of its own beside the RX flows' NAPIs, so a
+busy poller that is to own the whole data path polls two NAPIs per queue,
+and an AF_XDP socket's busy poll (which follows the RX queue's NAPI) never
+reaches the TX channel. The combined-napi private flag (off by default)
+lets one RX flow's NAPI serve a TX channel too: its completions and its
+AF_XDP transmit, first, then the flow's receive. The pairs come from
+ti_am65_cpsw_nuss.combined_napi_flows (default 4,6,5,2: channel 3, class
+A, with flow 2; 2, gPTP, with 5; 1, MRP, with 6; 0 with 4). Every place
+that schedules TX work (the TX IRQ, the AF_XDP wakeup, the AF_XDP pool
+changes) goes to the serving NAPI, and that NAPI's completion re-enables
+both IRQs; a poll of a served channel's own NAPI does nothing. The flag
+changes with the port up (the two NAPIs of each pair are switched off
+and on, the channels stay); it is applied when the port opens and taken
+off before it stops, so the teardown and the channel changes run as
+without it. The TX queues keep naming their own NAPI in the netdev
+netlink family, so the thread placement by queue is unchanged.
+---
+--- a/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-ethtool.c
+@@ -380,6 +380,8 @@ static const char am65_cpsw_ethtool_priv_flags[][ETH_GSTRING_LEN] = {
+ 	"dma-bus-levels",
+ #define	AM65_CPSW_PRIV_TX_DMA_BINS_RESET	BIT(3)
+ 	"tx-dma-bins-reset",
++#define	AM65_CPSW_PRIV_COMBINED_NAPI		BIT(4)
++	"combined-napi",
+ };
+ 
+ /* After the hardware statistics: the DMA scheduling bin sent for each TX
+@@ -869,6 +871,8 @@ static u32 am65_cpsw_get_ethtool_priv_flags(struct net_device *ndev)
+ 		priv_flags |= AM65_CPSW_PRIV_DMA_BUS_LEVELS;
+ 	if (common->pf_tx_dma_bins_reset)
+ 		priv_flags |= AM65_CPSW_PRIV_TX_DMA_BINS_RESET;
++	if (common->pf_combined_napi)
++		priv_flags |= AM65_CPSW_PRIV_COMBINED_NAPI;
+ 
+ 	return priv_flags;
+ }
+@@ -887,13 +891,30 @@ static bool am65_cpsw_any_mqprio(struct am65_cpsw_common *common)
+ static int am65_cpsw_set_ethtool_priv_flags(struct net_device *ndev, u32 flags)
+ {
+ 	struct am65_cpsw_common *common = am65_ndev_to_common(ndev);
+-	bool rrobin, strict, levels, reset;
++	bool rrobin, strict, levels, reset, combined;
+ 	int ret;
+ 
+ 	rrobin = !!(flags & AM65_CPSW_PRIV_P0_RX_PTYPE_RROBIN);
+ 	strict = !!(flags & AM65_CPSW_PRIV_TX_DMA_STRICT_BINS);
+ 	levels = !!(flags & AM65_CPSW_PRIV_DMA_BUS_LEVELS);
+ 	reset = !!(flags & AM65_CPSW_PRIV_TX_DMA_BINS_RESET);
++	combined = !!(flags & AM65_CPSW_PRIV_COMBINED_NAPI);
++
++	/* combined-napi alone changes with the port up: the NAPIs of the
++	 * pairs are switched off and on, the channels stay
++	 */
++	if (rrobin == common->pf_p0_rx_ptype_rrobin &&
++	    strict == common->pf_tx_dma_strict_bins &&
++	    levels == common->pf_dma_bus_levels &&
++	    reset == common->pf_tx_dma_bins_reset &&
++	    am65_cpsw_nuss_chns_ready(common)) {
++		if (combined != common->pf_combined_napi) {
++			common->pf_combined_napi = combined;
++			if (common->usage_count)
++				am65_cpsw_napi_combine(common, combined, true);
++		}
++		return 0;
++	}
+ 
+ 	if (common->usage_count)
+ 		return -EBUSY;
+@@ -978,6 +999,8 @@ static int am65_cpsw_set_ethtool_priv_flags(struct net_device *ndev, u32 flags)
+ 
+ 	/* only once the bins hold: never strict bins with a round robin port */
+ 	common->pf_p0_rx_ptype_rrobin = rrobin;
++	/* the port is down: applied when it opens */
++	common->pf_combined_napi = combined;
+ 	return 0;
+ }
+ 
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.c
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.c
+@@ -198,6 +198,19 @@ static bool dscp_map;
+ module_param(dscp_map, bool, 0444);
+ MODULE_PARM_DESC(dscp_map, "Map an IP frame's DSCP to its RX priority, which the RX flows go by (RFC 8325; default off)");
+ 
++/* combined-napi (ethtool private flag): the RX flow whose NAPI serves each TX
++ * channel, by channel; -1 or a flow out of range keeps the channel's own NAPI.
++ * The default pairs the Q8 layout's classes: channel 3 (class A) with flow 2,
++ * 2 (gPTP) with 5, 1 (MRP) with 6, 0 (ATDECC, MAAP, best effort) with 4.
++ * Read when the flag is set or the port opens.
++ */
++static int combined_napi_flows[AM65_CPSW_MAX_QUEUES] = {
++	4, 6, 5, 2, -1, -1, -1, -1
++};
++module_param_array(combined_napi_flows, int, NULL, 0644);
++MODULE_PARM_DESC(combined_napi_flows,
++		 "combined-napi: RX flow serving each TX channel, -1 for none (default 4,6,5,2)");
++
+ /* umem buffers handed to the hardware per refill batch */
+ #define AM65_CPSW_XSK_RX_BATCH	32
+ 
+@@ -1065,6 +1078,105 @@ static inline void am65_cpsw_put_page(struct am65_cpsw_rx_flow *flow,
+ static void am65_cpsw_nuss_rx_cleanup(void *data, dma_addr_t desc_dma);
+ static void am65_cpsw_nuss_tx_cleanup(void *data, dma_addr_t desc_dma);
+ static void am65_cpsw_xsk_rx_refill(struct am65_cpsw_rx_flow *flow);
++static int am65_cpsw_nuss_tx_compl_packets(struct am65_cpsw_common *common,
++					   int chn, unsigned int budget, bool *tdown);
++static bool am65_cpsw_xsk_xmit_zc(struct am65_cpsw_tx_chn *tx_chn, int budget);
++
++/* The NAPI that serves a TX channel: its own, or with combined-napi the RX
++ * flow's. Every schedule of TX work goes through here, so a channel's
++ * completions and transmit never run in two NAPIs at once.
++ */
++static struct napi_struct *am65_cpsw_tx_napi(struct am65_cpsw_tx_chn *tx_chn)
++{
++	struct am65_cpsw_rx_flow *flow = READ_ONCE(tx_chn->served_by);
++
++	return flow ? &flow->napi_rx : &tx_chn->napi_tx;
++}
++
++/* napi_disable() leaves SCHED and NPSVC set until napi_enable(); no netpoll
++ * here, so NPSVC alone means the NAPI is off
++ */
++static bool am65_cpsw_napi_on(struct napi_struct *napi)
++{
++	return !test_bit(NAPI_STATE_NPSVC, &napi->state);
++}
++
++/* combined-napi on or off. One NAPI then does a queue's RX flow and its TX
++ * channel, so a busy poller (io_uring NAPI tracking) polls one NAPI per queue
++ * and no TX NAPI thread is ever woken. The TX queue keeps its own NAPI in the
++ * netdev netlink family: thread placement by queue is unchanged.
++ * Under RTNL; @running: the NAPIs are enabled (port open). Off while the port
++ * is down, so the teardown and the channel changes run as without it.
++ */
++void am65_cpsw_napi_combine(struct am65_cpsw_common *common, bool on,
++			    bool running)
++{
++	struct am65_cpsw_rx_chn *rx_chn = &common->rx_chns;
++	int i;
++
++	ASSERT_RTNL();
++
++	for (i = 0; i < common->tx_ch_num; i++) {
++		struct am65_cpsw_tx_chn *tx_chn = &common->tx_chns[i];
++		struct am65_cpsw_rx_flow *cur = tx_chn->served_by;
++		struct am65_cpsw_rx_flow *new = NULL;
++		int f = combined_napi_flows[i];
++		bool cur_off = false;
++
++		if (on && f >= 0 && f < common->rx_ch_num_flows) {
++			new = &rx_chn->flows[f];
++			/* one channel per flow: a second one keeps its own;
++			 * never a flow whose NAPI is off (an RX restart that
++			 * failed): the channel's work would wait for it
++			 */
++			if ((new->tx_pair && new->tx_pair != tx_chn) ||
++			    (running && !am65_cpsw_napi_on(&new->napi_rx)))
++				new = NULL;
++		}
++		if (new == cur)
++			continue;
++
++		if (running) {
++			if (cur && am65_cpsw_napi_on(&cur->napi_rx))
++				napi_disable(&cur->napi_rx);
++			else
++				cur_off = true;
++			if (new)
++				napi_disable(&new->napi_rx);
++			napi_disable(&tx_chn->napi_tx);
++		}
++
++		if (cur)
++			cur->tx_pair = NULL;
++		if (new)
++			new->tx_pair = tx_chn;
++		WRITE_ONCE(tx_chn->served_by, new);
++
++		if (!running)
++			continue;
++
++		napi_enable(&tx_chn->napi_tx);
++		if (new)
++			napi_enable(&new->napi_rx);
++		if (cur && !cur_off)
++			napi_enable(&cur->napi_rx);
++
++		/* an IRQ that fired while its NAPI was off left itself disabled
++		 * (acquire: pairs with the release in the IRQ handlers)
++		 */
++		local_bh_disable();
++		if (smp_load_acquire(&tx_chn->irq_disabled))
++			napi_schedule(am65_cpsw_tx_napi(tx_chn));
++		if (new && smp_load_acquire(&new->irq_disabled))
++			napi_schedule(&new->napi_rx);
++		if (cur && !cur_off && smp_load_acquire(&cur->irq_disabled))
++			napi_schedule(&cur->napi_rx);
++		local_bh_enable();
++
++		netdev_dbg(common->dma_ndev, "TX channel %d: %s NAPI\n", i,
++			   new ? new->name : "own");
++	}
++}
+ 
+ /* Each port's queue id names the flow or channel's NAPI, so the netdev
+  * netlink family reports which NAPI (and, threaded, which kernel thread)
+@@ -1548,13 +1660,15 @@ static void am65_cpsw_xsk_tx_drop(struct am65_cpsw_common *common,
+ 	for (id = 0; id < common->tx_ch_num; id++) {
+ 		struct am65_cpsw_tx_chn *tx_chn = &common->tx_chns[id];
+ 		struct xsk_buff_pool *pool = tx_chn->xsk_pool;
++		struct napi_struct *napi = am65_cpsw_tx_napi(tx_chn);
++		bool off = running && am65_cpsw_napi_on(napi);
+ 		u32 n = 0;
+ 
+ 		if (!pool || tx_chn->xsk_ndev != ndev)
+ 			continue;
+ 
+-		if (running)
+-			napi_disable(&tx_chn->napi_tx);
++		if (off)
++			napi_disable(napi);
+ 
+ 		while (xsk_tx_peek_desc(pool, &desc))
+ 			n++;
+@@ -1567,13 +1681,13 @@ static void am65_cpsw_xsk_tx_drop(struct am65_cpsw_common *common,
+ 				    n, id);
+ 		}
+ 
+-		if (running) {
+-			napi_enable(&tx_chn->napi_tx);
++		if (off) {
++			napi_enable(napi);
+ 
+ 			/* an IRQ that fired while NAPI was off left itself disabled */
+ 			if (tx_chn->irq_disabled) {
+ 				local_bh_disable();
+-				napi_schedule(&tx_chn->napi_tx);
++				napi_schedule(napi);
+ 				local_bh_enable();
+ 			}
+ 		}
+@@ -1662,6 +1776,9 @@ static int am65_cpsw_nuss_common_open(struct am65_cpsw_common *common)
+ 	if (ret)
+ 		goto cleanup_rx;
+ 
++	if (common->pf_combined_napi)
++		am65_cpsw_napi_combine(common, true, true);
++
+ 	dev_dbg(common->dev, "cpsw_nuss started\n");
+ 	return 0;
+ 
+@@ -1678,6 +1795,8 @@ static int am65_cpsw_nuss_common_stop(struct am65_cpsw_common *common)
+ 
+ 	am65_cpsw_host_dma_ready(common, false);
+ 
++	/* each channel back on its own NAPI: the teardown as without combined-napi */
++	am65_cpsw_napi_combine(common, false, true);
+ 	am65_cpsw_destroy_txqs(common);
+ 	am65_cpsw_destroy_rxqs(common, false);
+ 	cpsw_ale_stop(common->ale);
+@@ -2542,11 +2661,30 @@ static int am65_cpsw_nuss_rx_poll(struct napi_struct *napi_rx, int budget)
+ {
+ 	struct am65_cpsw_rx_flow *flow = am65_cpsw_napi_to_rx_flow(napi_rx);
+ 	struct am65_cpsw_common *common = flow->common;
++	/* combined-napi: changes only with this NAPI off */
++	struct am65_cpsw_tx_chn *tx_chn = flow->tx_pair;
++	bool tx_more = false;
+ 	int xdp_state_or = 0;
+ 	int cur_budget, ret;
++	int num_tx = 0;
+ 	int xdp_state;
+ 	int num_rx = 0;
+ 
++	/* the paired TX channel first, as its own NAPI does: completions,
++	 * then the AF_XDP transmit (class A's PDUs before any receive)
++	 */
++	if (tx_chn) {
++		bool tdown = false;
++
++		num_tx = am65_cpsw_nuss_tx_compl_packets(common, tx_chn->id,
++							 budget, &tdown);
++		if (num_tx >= budget)
++			tx_more = true;
++		if (READ_ONCE(tx_chn->xsk_pool) && !tdown && budget &&
++		    !am65_cpsw_xsk_xmit_zc(tx_chn, budget))
++			tx_more = true;
++	}
++
+ 	/* process only this flow; its owner changes only with the NAPI off */
+ 	if (flow->xsk_pool) {
+ 		num_rx = am65_cpsw_xsk_rx_packets(flow, budget, &xdp_state_or);
+@@ -2570,7 +2708,11 @@ static int am65_cpsw_nuss_rx_poll(struct napi_struct *napi_rx, int budget)
+ 
+ 	dev_dbg(common->dev, "%s num_rx:%d %d\n", __func__, num_rx, budget);
+ 
+-	if (num_rx < budget && napi_complete_done(napi_rx, num_rx)) {
++	/* more TX work: poll again, as the TX NAPI would */
++	if (tx_more)
++		return budget;
++
++	if (num_rx < budget && napi_complete_done(napi_rx, num_rx + num_tx)) {
+ 		if (smp_load_acquire(&flow->irq_disabled)) {
+ 			WRITE_ONCE(flow->irq_disabled, false);
+ 			if (unlikely(flow->rx_pace_timeout)) {
+@@ -2581,6 +2723,17 @@ static int am65_cpsw_nuss_rx_poll(struct napi_struct *napi_rx, int budget)
+ 				enable_irq(flow->irq);
+ 			}
+ 		}
++		/* the paired channel's IRQ, only if its handler disabled it */
++		if (tx_chn && smp_load_acquire(&tx_chn->irq_disabled)) {
++			WRITE_ONCE(tx_chn->irq_disabled, false);
++			if (unlikely(tx_chn->tx_pace_timeout)) {
++				hrtimer_start(&tx_chn->tx_hrtimer,
++					      ns_to_ktime(tx_chn->tx_pace_timeout),
++					      HRTIMER_MODE_REL_PINNED);
++			} else {
++				enable_irq(tx_chn->irq);
++			}
++		}
+ 	}
+ 
+ 	return num_rx;
+@@ -2812,6 +2965,14 @@ static int am65_cpsw_nuss_tx_poll(struct napi_struct *napi_tx, int budget)
+ 	bool tdown = false;
+ 	int num_tx;
+ 
++	/* combined-napi: an RX flow's NAPI serves this channel; a busy poll of
++	 * this NAPI does nothing (served_by changes only with it off)
++	 */
++	if (tx_chn->served_by) {
++		napi_complete_done(napi_tx, 0);
++		return 0;
++	}
++
+ 	num_tx = am65_cpsw_nuss_tx_compl_packets(tx_chn->common,
+ 						 tx_chn->id, budget, &tdown);
+ 
+@@ -2870,7 +3031,7 @@ static irqreturn_t am65_cpsw_nuss_tx_irq(int irq, void *dev_id)
+ 	 */
+ 	disable_irq_nosync(irq);
+ 	smp_store_release(&tx_chn->irq_disabled, true);
+-	napi_schedule(&tx_chn->napi_tx);
++	napi_schedule(am65_cpsw_tx_napi(tx_chn));
+ 
+ 	return IRQ_HANDLED;
+ }
+@@ -3265,7 +3426,11 @@ static int am65_cpsw_rx_start(struct am65_cpsw_common *common)
+ 	/* an IRQ that fired while its NAPI was off left itself disabled: the NAPI's next poll enables it again */
+ 	local_bh_disable();
+ 	for (i = 0; i < common->rx_ch_num_flows; i++) {
+-		if (smp_load_acquire(&rx_chn->flows[i].irq_disabled))
++		struct am65_cpsw_tx_chn *tx_pair = rx_chn->flows[i].tx_pair;
++
++		/* combined-napi: the paired TX channel's IRQ too */
++		if (smp_load_acquire(&rx_chn->flows[i].irq_disabled) ||
++		    (tx_pair && smp_load_acquire(&tx_pair->irq_disabled)))
+ 			napi_schedule(&rx_chn->flows[i].napi_rx);
+ 	}
+ 	local_bh_enable();
+@@ -3288,11 +3453,16 @@ static void am65_cpsw_xsk_tx_set(struct am65_cpsw_common *common,
+ 				 struct net_device *ndev,
+ 				 struct xsk_buff_pool *pool)
+ {
+-	bool running = common->usage_count;
++	/* the serving NAPI, off while the pool changes (with combined-napi an
++	 * RX flow's, which may be off already after a failed RX restart)
++	 */
++	struct napi_struct *napi = am65_cpsw_tx_napi(tx_chn);
++	bool open = common->usage_count;
++	bool running = open && am65_cpsw_napi_on(napi);
+ 	int i;
+ 
+ 	if (running)
+-		napi_disable(&tx_chn->napi_tx);
++		napi_disable(napi);
+ 
+ 	if (pool) {
+ 		tx_chn->xsk_ndev = ndev;
+@@ -3301,7 +3471,7 @@ static void am65_cpsw_xsk_tx_set(struct am65_cpsw_common *common,
+ 		/* the frames still on the wire name the pool in their
+ 		 * completion: let the channel drain first (at most ~150 ms)
+ 		 */
+-		for (i = 0; running && i < 200; i++) {
++		for (i = 0; open && i < 200; i++) {
+ 			bool tdown = false;
+ 
+ 			if (k3_cppi_desc_pool_avail(tx_chn->desc_pool) >=
+@@ -3318,12 +3488,12 @@ static void am65_cpsw_xsk_tx_set(struct am65_cpsw_common *common,
+ 	}
+ 
+ 	if (running) {
+-		napi_enable(&tx_chn->napi_tx);
++		napi_enable(napi);
+ 
+ 		/* an IRQ that fired while NAPI was off left itself disabled */
+ 		if (tx_chn->irq_disabled) {
+ 			local_bh_disable();
+-			napi_schedule(&tx_chn->napi_tx);
++			napi_schedule(napi);
+ 			local_bh_enable();
+ 		}
+ 	}
+@@ -3502,7 +3672,7 @@ static int am65_cpsw_xsk_wakeup(struct net_device *ndev, u32 qid, u32 flags)
+ 			any = true;
+ 
+ 			if (flags & XDP_WAKEUP_TX)
+-				napi_schedule(&tx_chn->napi_tx);
++				napi_schedule(am65_cpsw_tx_napi(tx_chn));
+ 		}
+ 	}
+ 
+--- a/drivers/net/ethernet/ti/am65-cpsw-nuss.h
++++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.h
+@@ -114,6 +114,11 @@ struct am65_cpsw_tx_chn {
+ 	s8 sched_bin;
+ 	/* bus priority level sent in a configuration TISCI accepted, or -1 */
+ 	s8 bus_level;
++	/* combined-napi: the RX flow whose NAPI also serves this channel
++	 * (completions and AF_XDP transmit), or NULL for its own NAPI.
++	 * Changed under RTNL with both NAPIs disabled.
++	 */
++	struct am65_cpsw_rx_flow *served_by;
+ };
+ 
+ struct am65_cpsw_rx_flow {
+@@ -136,6 +141,8 @@ struct am65_cpsw_rx_flow {
+ 	u64 zc_rx_packets;
+ 	u64 zc_rx_dropped;
+ 	u64 zc_fill_empty;	/* polls that left the FDQ short of buffers: the fill ring ran dry */
++	/* combined-napi: the TX channel this flow's NAPI also serves, or NULL */
++	struct am65_cpsw_tx_chn *tx_pair;
+ 	char name[32];
+ };
+ 
+@@ -254,6 +261,8 @@ struct am65_cpsw_common {
+ 	bool			pf_tx_dma_bins_reset;
+ 	/* every DMA channel on a bus priority level of its own */
+ 	bool			pf_dma_bus_levels;
++	/* combined-napi asked for (applied while the port is open) */
++	bool			pf_combined_napi;
+ 	/* a bus level was set: set every level at channel request */
+ 	bool			dma_bus_levels_set;
+ 	u8			rx_dma_bus_level;
+@@ -306,6 +315,8 @@ extern const struct ethtool_ops am65_cpsw_ethtool_ops_slave;
+ 
+ void am65_cpsw_nuss_set_p0_ptype(struct am65_cpsw_common *common);
+ bool am65_cpsw_nuss_chns_ready(struct am65_cpsw_common *common);
++void am65_cpsw_napi_combine(struct am65_cpsw_common *common, bool on,
++			    bool running);
+ int am65_cpsw_nuss_update_tx_rx_chns(struct am65_cpsw_common *common,
+ 				     int num_tx, int num_rx);
+ u8 am65_cpsw_tx_bus_level(struct am65_cpsw_common *common, int i);
