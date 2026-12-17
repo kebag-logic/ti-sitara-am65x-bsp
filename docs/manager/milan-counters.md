@@ -47,7 +47,7 @@ On the board, values print in this fixed order.
 | 4 | `MEDIA_RESET` | the sender restarted its media | still |
 | 5 | `TIMESTAMP_UNCERTAIN` | the sender's time was unsure | still |
 | 8 | `UNSUPPORTED_FORMAT` | packets in a format not accepted | `0` |
-| 9 | `LATE_TIMESTAMP` | packets lost, arrived too late to be played | still |
+| 9 | `LATE_TIMESTAMP` | packets whose play time had already passed | still |
 | 10 | `EARLY_TIMESTAMP` | packets arrived far too early | still |
 | 11 | `FRAMES_RX` | packets received | grows steadily |
 

@@ -35,10 +35,20 @@
 //   5. The input's stream ID also sent by a second talker to another
 //      destination (the bench at 12-03 00:11): the input takes its binding's
 //      destination's PDUs only, each once, bit-exact.
-//   6. LATE_TIMESTAMP only for a PDU whose frames are lost: one drained after
-//      its presentation time but still ahead of the playout is played and not
+//   6. LATE_TIMESTAMP for a PDU on the media clock: one drained after its
+//      presentation time but still ahead of the playout is played and not
 //      counted (the board at PTO 125 us, 12-12); one the playout already
-//      passed is counted once.
+//      passed is counted once. (A PDU held off the media clock counts by its
+//      own stamp: sections 7 and 8.)
+//   7. A PDU of a locked stream stamped 100 ms in the past (a tester's shifted
+//      stamp, on four inputs bound to the stream): one LATE_TIMESTAMP on each
+//      input, no other counter moves, the playback bit-exact; one stamped a
+//      few frames off the media clock but still ahead (jitter) counts nothing.
+//   8. LATE_TIMESTAMP while the playout does not follow gPTP time: gPTP steps
+//      back under a stream stamped on time, none counted, though the playout
+//      still stands at the old time, also for a stamp only 10 or 20 us ahead;
+//      10 or 20 us in the past, it counts; the playout idle in its USB
+//      back-off, a PDU stamped in the past counted, jitter and a late drain not.
 
 #include "../src/listener.c"
 
@@ -51,7 +61,8 @@
 #define PTO_NS 2000000ll
 #define USB_CH 32u
 #define RING_FRAMES 4096u
-#define TAKE_AHEAD_NS 1000000ll         // the playout's USB IN pipeline plus its queue (milan-mediad's defaults)
+#define RESET_FRAMES 48                 // playout.c: 1 ms off its time, the playout is placed again,
+#define BACKOFF_NS 100000000ll          // after this long idle
 #define FMT_4CH 0x0205022001006000ull   // Milan v1.2 Table 6.2
 #define FMT_8CH 0x0205022002006000ull
 #define REFERENCE_SID 0x0200000000120000ull // the REFERENCE's AAF stream on the reference switch (board test, 19:57)
@@ -93,6 +104,7 @@ struct usb_ch {
 static struct usb_ch usb[USB_CH];
 static int64_t wpos;
 static bool wrun;
+static int64_t wresume;                 // idle until then
 
 // inputs with these runs of USB channels, as listener_main sets them up
 static void setup(unsigned n, const unsigned *runs)
@@ -143,6 +155,7 @@ static void setup(unsigned n, const unsigned *runs)
 	dpb.n_sinks = n + 1;            // the CRF input after the AAF inputs
 	now_ns = T0;
 	wrun = false;
+	wresume = 0;
 }
 
 static void sink_set(unsigned k, uint64_t sid, uint64_t dmac, uint64_t format)
@@ -181,6 +194,8 @@ struct talker {
 	uint64_t s;                     // the next PDU's first sample
 	uint64_t sent;
 	uint64_t tu_from, tu_to;        // PDUs [tu_from, tu_to) carry tu (the REFERENCE's, around a GM change)
+	int64_t shift_ns;               // added to the AVTP timestamp of its next shift_n PDUs (a tester's shifted stamp)
+	unsigned shift_n;
 	int64_t last_arrival;
 	uint32_t rng;
 };
@@ -223,7 +238,12 @@ static void talker_pdu(struct talker *t, int64_t now)
 	}
 	p.src[0] = 0x3c;
 	uint8_t frame[1600];
-	size_t len = aaf_build(frame, sizeof frame, &p, t->seq, true, (uint32_t)pres_of(t, t->s), samples);
+	int64_t stamp = pres_of(t, t->s);
+	if (t->shift_n > 0u) {
+		stamp += t->shift_ns;
+		t->shift_n--;
+	}
+	size_t len = aaf_build(frame, sizeof frame, &p, t->seq, true, (uint32_t)stamp, samples);
 	dispatch(&ls, &st, frame, len, now, true);
 	t->seq++;
 	t->s += 6;
@@ -266,7 +286,8 @@ static void crf_send(int64_t now)
 	}
 }
 
-// ---- the playout's writer, as playout.c takes the ring
+// ---- the playout's writer, as playout.c takes the ring: a frame at its
+// presentation time, none presented after the listener's last drain
 
 static void take_cell(const int32_t *cell)
 {
@@ -291,16 +312,33 @@ static void take_cell(const int32_t *cell)
 	}
 }
 
+// the USB host stops taking frames: the playout is idle, then placed again
+static void writer_stop(int64_t now)
+{
+	atomic_store(&pob.running, false);
+	wrun = false;
+	wresume = now + BACKOFF_NS;
+}
+
+// just after a drain at `now`
 static void writer(int64_t now)
 {
+	if (!wrun && now < wresume) {
+		return;
+	}
 	if (!wrun) {
-		wpos = media_clock_frame_at(&ls.clock, now + TAKE_AHEAD_NS) + 1;
+		memset(pob.ring, 0, sizeof(int32_t) * RING_FRAMES * USB_CH);
+		wpos = media_clock_frame_at(&ls.clock, now) + 1;
 		atomic_store(&pob.next, wpos);
 		atomic_store(&pob.running, true);
 		wrun = true;
 		return;
 	}
-	int64_t end = media_clock_frame_at(&ls.clock, now + TAKE_AHEAD_NS);
+	int64_t end = media_clock_frame_at(&ls.clock, now);
+	if (end - wpos > RESET_FRAMES || wpos - end > RESET_FRAMES) {
+		writer_stop(now);
+		return;
+	}
 	for (; wpos < end; ++wpos) {
 		int32_t *cell = &pob.ring[(size_t)((uint64_t)wpos & (RING_FRAMES - 1u)) * USB_CH];
 		take_cell(cell);
@@ -311,33 +349,38 @@ static void writer(int64_t now)
 
 // ---- the board's threads, tick by tick
 
+static void tick(void)
+{
+	now_ns += TICK;
+	media_clock_read(&mc, &ls.clock);
+	crf_send(now_ns);
+	for (unsigned i = 0; i < 2; ++i) {
+		talker_send(&tk[i], now_ns);
+	}
+	interruptions(&ls, &st, now_ns);
+	writer(now_ns);
+	if ((now_ns - T0) % 10000000 == 0) {
+		follow(&ls, &st);
+	}
+	if ((now_ns - T0) % 50000000 == 0) {
+		for (unsigned i = 0; i < ls.cfg.n_streams; ++i) {
+			milan_obs_close(&st.in[i].obs, &st.in[i].rep.milan, -1);
+		}
+		report_interval(&ls, &st);
+	}
+	if ((now_ns - T0) % 100000000 == 0) {
+		// milan-mediad's main loop (follow_clock_source)
+		const struct media_ref *ref = clock_source == MEDIA_CLOCK_CRF ? &refs[0]
+					      : clock_source >= MEDIA_CLOCK_AAF0 ? &refs[1 + clock_source - MEDIA_CLOCK_AAF0]
+					      : NULL;
+		media_clock_follow(&mc, clock_source, ref, now_ns);
+	}
+}
+
 static void run_ms(unsigned ms)
 {
 	for (unsigned n = 0; n < ms * 8u; ++n) {
-		now_ns += TICK;
-		media_clock_read(&mc, &ls.clock);
-		crf_send(now_ns);
-		for (unsigned i = 0; i < 2; ++i) {
-			talker_send(&tk[i], now_ns);
-		}
-		interruptions(&ls, &st, now_ns);
-		writer(now_ns);
-		if ((now_ns - T0) % 10000000 == 0) {
-			follow(&ls, &st);
-		}
-		if ((now_ns - T0) % 50000000 == 0) {
-			for (unsigned i = 0; i < ls.cfg.n_streams; ++i) {
-				milan_obs_close(&st.in[i].obs, &st.in[i].rep.milan, -1);
-			}
-			report_interval(&ls, &st);
-		}
-		if ((now_ns - T0) % 100000000 == 0) {
-			// milan-mediad's main loop (follow_clock_source)
-			const struct media_ref *ref = clock_source == MEDIA_CLOCK_CRF ? &refs[0]
-						      : clock_source >= MEDIA_CLOCK_AAF0 ? &refs[1 + clock_source - MEDIA_CLOCK_AAF0]
-						      : NULL;
-			media_clock_follow(&mc, clock_source, ref, now_ns);
-		}
+		tick();
 	}
 }
 
@@ -653,6 +696,9 @@ static void test_late(void)
 	// a. drained 30 us after its presentation time, its frames not yet taken
 	uint64_t s = tk[0].s;
 	int64_t pres = pres_of(&tk[0], s), f = media_clock_frame_at(&ls.clock, pres);
+	while (now_ns + TICK < pres) {
+		tick();
+	}
 	bool ahead = f >= atomic_load(&pob.next) + (int64_t)playout_guard(&pob.cfg);
 	talker_pdu(&tk[0], pres + 30000);
 	milan_obs_close(&in->obs, &in->rep.milan, -1);
@@ -683,6 +729,185 @@ static void test_late(void)
 	      d);
 }
 
+// ---- 7. LATE_TIMESTAMP for one PDU stamped in the past on a locked stream
+//
+// One PDU's stamp off the media clock after a run on it is held where the
+// stream leaves off and played there; a held PDU whose own presentation time
+// the playout has already passed is late all the same, counted once (the
+// tester's avtp_timestamp shifted 100 ms back). Stamps a few frames off but
+// still ahead of the playout are not late.
+
+static void shift_one(int64_t shift_ns, const char *what, uint32_t late_add)
+{
+	uint32_t v0[4][MILAN_COUNTERS];
+	uint64_t raw0[4], jumps0[4];
+	uint64_t slips0[4], holes0[4], wrong0[4];
+	for (unsigned k = 0; k < 4; ++k) {
+		milan_obs_close(&st.in[k].obs, &st.in[k].rep.milan, -1);
+		memcpy(v0[k], st.in[k].rep.milan.value, sizeof v0[k]);
+		raw0[k] = st.in[k].rep.late_timestamp;
+		jumps0[k] = st.in[k].rep.jumps;
+		slips0[k] = usb[st.in[k].offset].slips;
+		holes0[k] = usb[st.in[k].offset].holes;
+		wrong0[k] = usb[st.in[k].offset].wrong;
+	}
+	tk[0].shift_ns = shift_ns;
+	tk[0].shift_n = 1;
+	run_ms(1000);
+	char d[256];
+	for (unsigned k = 0; k < 4; ++k) {
+		milan_obs_close(&st.in[k].obs, &st.in[k].rep.milan, -1);
+		unsigned moved = 0;
+		for (unsigned i = 0; i < MILAN_COUNTERS; ++i) {
+			if (i != MILAN_SI_FRAMES_RX && i != MILAN_SI_LATE_TIMESTAMP &&
+			    st.in[k].rep.milan.value[i] != v0[k][i]) {
+				++moved;
+			}
+		}
+		snprintf(d, sizeof d,
+			 "input %u: LATE_TIMESTAMP %u -> %u (raw %llu -> %llu), other quadlets moved %u, "
+			 "jumps %llu -> %llu, USB ch %u: %llu slips, %llu holes, %llu wrong",
+			 k, v0[k][MILAN_SI_LATE_TIMESTAMP], q(k, MILAN_SI_LATE_TIMESTAMP),
+			 (unsigned long long)raw0[k], (unsigned long long)st.in[k].rep.late_timestamp, moved,
+			 (unsigned long long)jumps0[k], (unsigned long long)st.in[k].rep.jumps, st.in[k].offset,
+			 (unsigned long long)(usb[st.in[k].offset].slips - slips0[k]),
+			 (unsigned long long)(usb[st.in[k].offset].holes - holes0[k]),
+			 (unsigned long long)(usb[st.in[k].offset].wrong - wrong0[k]));
+		check(what,
+		      q(k, MILAN_SI_LATE_TIMESTAMP) == v0[k][MILAN_SI_LATE_TIMESTAMP] + late_add &&
+			      st.in[k].rep.late_timestamp == raw0[k] + late_add && moved == 0 &&
+			      st.in[k].rep.jumps == jumps0[k] && usb[st.in[k].offset].slips == slips0[k] &&
+			      usb[st.in[k].offset].holes == holes0[k] && usb[st.in[k].offset].wrong == wrong0[k],
+		      d);
+	}
+}
+
+static void test_late_shift(void)
+{
+	const unsigned runs[4] = {8, 8, 8, 8};
+	setup(4, runs);
+	reset_talkers();
+	clock_source = MEDIA_CLOCK_AAF0 + 0;
+	dpb.clock_source = MEDIA_CLOCK_AAF0 + 0;
+	for (unsigned k = 0; k < 4; ++k) {
+		sink_set(k, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);
+		expect_usb(st.in[k].offset, 4, 1);
+	}
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, 0.0);
+	run_ms(3000);
+	shift_one(-100000000,
+		  "a PDU of a locked stream stamped 100 ms in the past: one LATE_TIMESTAMP, nothing else moves, bit-exact",
+		  1u);
+	shift_one(-100000000, "a second such PDU a second later: one more LATE_TIMESTAMP", 1u);
+	shift_one(62500, "a PDU stamped 3 frames late on the media clock, still ahead of the playout: no LATE_TIMESTAMP",
+		  0u);
+	shift_one(-62500,
+		  "a PDU stamped 3 frames early on the media clock, still ahead of the playout: no LATE_TIMESTAMP", 0u);
+}
+
+// ---- 8. LATE_TIMESTAMP while the playout does not follow gPTP time
+
+// the board's and the talker's gPTP time steps by step_ns, between two drains
+static void gptp_step(int64_t step_ns)
+{
+	now_ns += step_ns;
+	tk[0].t0 += step_ns;
+	tk[0].last_arrival += step_ns;
+}
+
+// LATE_TIMESTAMP since `raw0` on input 0, still locked or not judged
+static void expect_late(const char *what, uint64_t raw0, uint64_t add, bool locked)
+{
+	const struct milan_media_listener *r = &st.in[0].rep;
+	char d[160];
+	snprintf(d, sizeof d, "LATE_TIMESTAMP +%llu (want +%llu), locked %u, MEDIA_UNLOCKED %u",
+		 (unsigned long long)(r->late_timestamp - raw0), (unsigned long long)add, r->locked,
+		 q(0, MILAN_SI_MEDIA_UNLOCKED));
+	check(what, r->late_timestamp == raw0 + add && (!locked || r->locked == 1u), d);
+}
+
+// A stream stamped `lead` ahead of each drain, the playout following it.
+// gPTP steps 5 ms back, and the next PDU, its stamp moved by `shift`, is
+// drained before the playout wakes: held, the playout still at the old time.
+static void step_then_pdu(int64_t lead, int64_t shift, uint64_t add, const char *what)
+{
+	const unsigned runs[1] = {8};
+	setup(1, runs);
+	reset_talkers();
+	sink_set(0, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, 0.0);
+	tk[0].t0 = T0 + lead;
+	writer(T0 - TICK);
+	for (int64_t i = 0; i < 24000; ++i) {
+		now_ns = T0 + i * TICK;
+		talker_pdu(&tk[0], now_ns);
+		writer(now_ns);
+	}
+	report_interval(&ls, &st);      // locked, as a report would show it
+	now_ns += TICK;
+	gptp_step(-5000000);
+	uint64_t raw0 = st.in[0].rep.late_timestamp;
+	tk[0].shift_ns = shift;
+	tk[0].shift_n = 1;
+	talker_pdu(&tk[0], now_ns);
+	check(what, st.in[0].held, "held where the stream leaves off");
+	expect_late(what, raw0, add, true);
+}
+
+static void test_late_playout_off_time(void)
+{
+	const unsigned runs[1] = {8};
+	uint64_t raw0;
+	setup(1, runs);
+	reset_talkers();
+	sink_set(0, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);
+	expect_usb(0, 4, 1);
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, 0.0);
+	run_ms(3000);
+
+	// the next drain comes before the playout sees the step
+	raw0 = st.in[0].rep.late_timestamp;
+	gptp_step(-5000000);
+	run_ms(1000);
+	expect_late("gPTP time 5 ms back, every stamp still ahead of it: no LATE_TIMESTAMP", raw0, 0u, true);
+
+	raw0 = st.in[0].rep.late_timestamp;
+	writer_stop(now_ns);
+	run_ms(10);
+	tk[0].shift_ns = -100000000;
+	tk[0].shift_n = 1;
+	run_ms(10);
+	expect_late("the playout idle, a PDU of a locked stream stamped 100 ms in the past: one LATE_TIMESTAMP", raw0, 1u, true);
+	for (int64_t shift = -62500; shift <= 62500; shift += 125000) {
+		tk[0].shift_ns = shift;
+		tk[0].shift_n = 1;
+		run_ms(10);
+	}
+	expect_late("the playout idle, a PDU stamped 3 frames early, one late, both ahead: no LATE_TIMESTAMP", raw0, 1u, true);
+
+	tk[0].on = false;
+	int64_t pres = pres_of(&tk[0], tk[0].s);
+	while (now_ns + TICK < pres) {
+		tick();
+	}
+	talker_pdu(&tk[0], pres + 100000);
+	expect_late("the playout idle, a PDU on the media clock drained 100 us after its time: no LATE_TIMESTAMP", raw0, 1u, true);
+	tk[0].shift_ns = -100000000;
+	tk[0].shift_n = 3;
+	for (unsigned n = 0; n < 3; ++n) {
+		talker_pdu(&tk[0], pres + 100000 + (int64_t)(n + 1u) * TICK);
+	}
+	expect_late("the playout idle, three PDUs in a row stamped 100 ms in the past: three LATE_TIMESTAMP", raw0, 4u, false);
+	check("the playout idle throughout", !atomic_load(&pob.running), "in its back-off");
+
+	step_then_pdu(10000, 0, 0u, "gPTP time 5 ms back, a stamp 10 us ahead, the playout not woken: no LATE_TIMESTAMP");
+	step_then_pdu(20000, 0, 0u, "gPTP time 5 ms back, a stamp 20 us ahead, the playout not woken: no LATE_TIMESTAMP");
+	step_then_pdu(10000, -20000, 1u,
+		      "gPTP time 5 ms back, a stamp 10 us past, the playout not woken: one LATE_TIMESTAMP");
+	step_then_pdu(20000, -40000, 1u,
+		      "gPTP time 5 ms back, a stamp 20 us past, the playout not woken: one LATE_TIMESTAMP");
+}
+
 int main(void)
 {
 	test_fanout();
@@ -699,6 +924,8 @@ int main(void)
 	test_narrowed();
 	test_destination();
 	test_late();
+	test_late_shift();
+	test_late_playout_off_time();
 	free(pob.ring);
 	printf("test_listener_rx: %s (%d failures)\n", failures == 0 ? "PASS" : "FAIL", failures);
 	return failures == 0 ? 0 : 1;

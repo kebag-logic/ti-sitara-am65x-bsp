@@ -29,6 +29,13 @@ In detail:
   An ordinary restart of milan-ctrld counts nothing. A restart of flexptpd under another grandmaster counts 2: it names the board's own clock first, then that grandmaster again.
 
   Rare cases around a restart or a first read can still count wrong, until milan-ctrld restarts or the board reboots. `softfab.c` lists them.
+- LATE_TIMESTAMP again counts a single PDU stamped in the past on a locked input, once per PDU.
+
+  Since 4.0.2-rc3 such a PDU was played where the stream left off, and not counted.
+
+  A stamp a few frames off the stream but not yet past is not counted, also just after a step of gPTP time back.
+
+  While the USB host takes no audio, a PDU stamped more than 250 us in the past is counted too.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
