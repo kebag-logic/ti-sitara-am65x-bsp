@@ -23,6 +23,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <syslog.h>
@@ -66,6 +67,10 @@ struct iou_napi {
 #define FLAG_NAME "combined-napi"
 #define MAP_PARAM "/sys/module/ti_am65_cpsw_nuss/parameters/combined_napi_flows"
 #define MAX_IDS (2 * RTC_POLL_MAX_Q)
+#define DEBUGFS "/sys/kernel/debug"
+#define FS_KNOB DEBUGFS "/sched/fair_server/cpu%d/%s"
+#define FS_RUNTIME_NS 20000u    // the fair server on the loop's core: 20 us ...
+#define FS_PERIOD_NS 1000000u   // ... per 1 ms (2%, as against 50 ms per 1 s)
 
 struct order {
 	const struct rtc_poll_queues *q;
@@ -169,6 +174,9 @@ static struct {
 	int flag_bit;           // the combined-napi bit, -1 when the driver has none
 	bool flag_set;          // set by this, to clear at stop
 	char map_was[64];       // combined_napi_flows as found, "" when not changed
+	char fs_runtime_was[24], fs_period_was[24];
+	bool fs_set;            // the fair server narrowed, to put back at stop
+	bool fs_mounted;        // debugfs mounted by this, to unmount at stop
 	unsigned tick;
 	unsigned rebuilds, wakeups;
 } S = {.nl = -1, .ring = -1, .flag_bit = -1};
@@ -547,6 +555,69 @@ static void hk_back(void)
 	S.n_hk = 0;
 }
 
+// The fair server of the loop's core: runtime first when narrowing and period
+// first when putting back, so that runtime <= period at each step (the kernel
+// refuses the write otherwise).
+static void fs_path(char *buf, size_t len, const char *knob)
+{
+	snprintf(buf, len, FS_KNOB, S.cfg.cpu, knob);
+}
+
+static void fs_narrow(void)
+{
+	char rt[96], pd[96], v[24];
+	fs_path(rt, sizeof rt, "runtime");
+	fs_path(pd, sizeof pd, "period");
+	if (access(rt, F_OK) != 0 && mount("debugfs", DEBUGFS, "debugfs", 0, NULL) == 0) {
+		S.fs_mounted = true;
+	}
+	if (file_read(rt, S.fs_runtime_was, sizeof S.fs_runtime_was) != 0 ||
+	    file_read(pd, S.fs_period_was, sizeof S.fs_period_was) != 0) {
+		say(LOG_WARNING, "no fair server knob for CPU %d: a fair task there takes 50 ms of each second from the loop",
+		    S.cfg.cpu);
+		if (S.fs_mounted) {
+			(void)umount2(DEBUGFS, MNT_DETACH);
+			S.fs_mounted = false;
+		}
+		return;
+	}
+	S.fs_set = true;
+	snprintf(v, sizeof v, "%u", FS_RUNTIME_NS);
+	int rc = file_write(rt, v);
+	if (rc == 0) {
+		snprintf(v, sizeof v, "%u", FS_PERIOD_NS);
+		rc = file_write(pd, v);
+	}
+	if (rc != 0) {
+		say(LOG_WARNING, "fair server on CPU %d not narrowed: %s", S.cfg.cpu, strerror(-rc));
+	} else {
+		say(LOG_INFO, "fair server on CPU %d: %u ns per %u ns (was %s per %s)", S.cfg.cpu, FS_RUNTIME_NS,
+		    FS_PERIOD_NS, S.fs_runtime_was, S.fs_period_was);
+	}
+}
+
+static void fs_back(void)
+{
+	if (S.fs_set) {
+		char rt[96], pd[96];
+		fs_path(rt, sizeof rt, "runtime");
+		fs_path(pd, sizeof pd, "period");
+		int rc = file_write(pd, S.fs_period_was);
+		if (rc == 0) {
+			rc = file_write(rt, S.fs_runtime_was);
+		}
+		if (rc != 0) {
+			say(LOG_ERR, "fair server on CPU %d not put back to %s per %s: %s", S.cfg.cpu, S.fs_runtime_was,
+			    S.fs_period_was, strerror(-rc));
+		}
+		S.fs_set = false;
+	}
+	if (S.fs_mounted) {
+		(void)umount2(DEBUGFS, MNT_DETACH);
+		S.fs_mounted = false;
+	}
+}
+
 // ---- the io_uring ----
 
 static int ring_open(void)
@@ -748,6 +819,7 @@ void rtc_poll_stop(void)
 	}
 	moved_back();
 	hk_back();
+	fs_back();
 	if (S.nl >= 0) {
 		close(S.nl);
 		S.nl = -1;
@@ -822,6 +894,7 @@ int rtc_poll_start(const struct rtc_poll_cfg *cfg)
 		say(LOG_WARNING, "the driver has no %s flag: its TX channels' NAPIs are polled on their own", FLAG_NAME);
 	}
 	hk_raise();
+	fs_narrow();
 	rc = ring_open();
 	if (rc != 0) {
 		return fail("io_uring SQPOLL", rc);
