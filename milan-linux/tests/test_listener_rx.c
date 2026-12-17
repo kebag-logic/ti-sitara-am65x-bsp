@@ -35,18 +35,20 @@
 //   5. The input's stream ID also sent by a second talker to another
 //      destination (the bench at 12-03 00:11): the input takes its binding's
 //      destination's PDUs only, each once, bit-exact.
-//   6. LATE_TIMESTAMP only for a PDU whose frames are lost: one drained after
-//      its presentation time but still ahead of the playout is played and not
+//   6. LATE_TIMESTAMP for a PDU on the media clock: one drained after its
+//      presentation time but still ahead of the playout is played and not
 //      counted (the board at PTO 125 us, 12-12); one the playout already
-//      passed is counted once.
+//      passed is counted once. (A PDU held off the media clock counts by its
+//      own stamp: sections 7 and 8.)
 //   7. A PDU of a locked stream stamped 100 ms in the past (a tester's shifted
 //      stamp, on four inputs bound to the stream): one LATE_TIMESTAMP on each
 //      input, no other counter moves, the playback bit-exact; one stamped a
 //      few frames off the media clock but still ahead (jitter) counts nothing.
 //   8. LATE_TIMESTAMP while the playout does not follow gPTP time: gPTP steps
 //      back under a stream stamped on time, none counted, though the playout
-//      still stands at the old time; the playout idle in its USB back-off, a
-//      PDU stamped in the past counted, jitter and a late drain not.
+//      still stands at the old time, also for a stamp only 10 or 20 us ahead;
+//      10 or 20 us in the past, it counts; the playout idle in its USB
+//      back-off, a PDU stamped in the past counted, jitter and a late drain not.
 
 #include "../src/listener.c"
 
@@ -824,6 +826,34 @@ static void expect_late(const char *what, uint64_t raw0, uint64_t add, bool lock
 	check(what, r->late_timestamp == raw0 + add && (!locked || r->locked == 1u), d);
 }
 
+// A stream stamped `lead` ahead of each drain, the playout following it.
+// gPTP steps 5 ms back, and the next PDU, its stamp moved by `shift`, is
+// drained before the playout wakes: held, the playout still at the old time.
+static void step_then_pdu(int64_t lead, int64_t shift, uint64_t add, const char *what)
+{
+	const unsigned runs[1] = {8};
+	setup(1, runs);
+	reset_talkers();
+	sink_set(0, REFERENCE_SID, REFERENCE_DMAC, FMT_4CH);
+	talker_start(&tk[0], 1, REFERENCE_SID, REFERENCE_DMAC, 4, 0.0);
+	tk[0].t0 = T0 + lead;
+	writer(T0 - TICK);
+	for (int64_t i = 0; i < 24000; ++i) {
+		now_ns = T0 + i * TICK;
+		talker_pdu(&tk[0], now_ns);
+		writer(now_ns);
+	}
+	report_interval(&ls, &st);      // locked, as a report would show it
+	now_ns += TICK;
+	gptp_step(-5000000);
+	uint64_t raw0 = st.in[0].rep.late_timestamp;
+	tk[0].shift_ns = shift;
+	tk[0].shift_n = 1;
+	talker_pdu(&tk[0], now_ns);
+	check(what, st.in[0].held, "held where the stream leaves off");
+	expect_late(what, raw0, add, true);
+}
+
 static void test_late_playout_off_time(void)
 {
 	const unsigned runs[1] = {8};
@@ -869,6 +899,13 @@ static void test_late_playout_off_time(void)
 	}
 	expect_late("the playout idle, three PDUs in a row stamped 100 ms in the past: three LATE_TIMESTAMP", raw0, 4u, false);
 	check("the playout idle throughout", !atomic_load(&pob.running), "in its back-off");
+
+	step_then_pdu(10000, 0, 0u, "gPTP time 5 ms back, a stamp 10 us ahead, the playout not woken: no LATE_TIMESTAMP");
+	step_then_pdu(20000, 0, 0u, "gPTP time 5 ms back, a stamp 20 us ahead, the playout not woken: no LATE_TIMESTAMP");
+	step_then_pdu(10000, -20000, 1u,
+		      "gPTP time 5 ms back, a stamp 10 us past, the playout not woken: one LATE_TIMESTAMP");
+	step_then_pdu(20000, -40000, 1u,
+		      "gPTP time 5 ms back, a stamp 20 us past, the playout not woken: one LATE_TIMESTAMP");
 }
 
 int main(void)

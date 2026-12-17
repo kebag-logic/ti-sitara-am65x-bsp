@@ -632,8 +632,9 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		// clock, and at the playout, which already took the frame its stamp
 		// names or will no longer take it (playout_write_record). The
 		// playout alone would be wrong for a tick after gPTP time steps
-		// back. An idle playout is judged below
-		late = margin < playout_lead_ns(&c->out->cfg) &&
+		// back: it still stands at the old time, so a stamp a few us ahead
+		// would look passed. An idle playout is judged below
+		late = margin < 0 &&
 		       atomic_load_explicit(&c->out->running, memory_order_acquire) &&
 		       f < atomic_load_explicit(&c->out->next, memory_order_acquire) +
 				   (int64_t)playout_guard(&c->out->cfg);

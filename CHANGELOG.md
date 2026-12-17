@@ -23,9 +23,9 @@ In detail:
 
   Since 4.0.2-rc3 such a PDU was played where the stream left off, and not counted.
 
-  A stamp a few frames off but still ahead of the playout is not counted.
+  A stamp a few frames off the stream but not yet past is not counted, also just after a step of gPTP time back.
 
-  It is counted too while the USB host takes no audio. A step of gPTP time back counts none.
+  While the USB host takes no audio, a PDU stamped more than 250 us in the past is counted too.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
