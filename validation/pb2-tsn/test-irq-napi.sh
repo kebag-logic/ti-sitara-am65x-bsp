@@ -36,8 +36,10 @@
 #   judged (exit 0) and the cross-check said skipped.
 # - AVB_NAPI_A_TX_PRIO: class A's TX thread alone at it (71, above
 #   milan-talker's 70), RX flow 2 kept at AVB_NAPI_PRIO, napi-verify and check
-#   PASS; check FAILs it at the talker's priority (70), and a TX thread above
-#   the talker without the setting.
+#   PASS; empty: 68, napi and napi-verify PASS; a thread that does not take 71
+#   fails closed; the layout refuses it at the talker's priority
+#   (AVB_MEDIAD_PRIO) or as no number; check FAILs a TX thread above the
+#   talker without the setting.
 # - the layout before any write: the shipped profile on four TX channels, a
 #   selector out of range or not a number, two roles on one queue, a required
 #   role without a queue, priorities out of the owner's order, a value
@@ -620,17 +622,34 @@ if run check && grep -q "TX channel 7 (class A): pid $(txpid 7) on CPU 1, policy
 else
 	bad "check, AVB_NAPI_A_TX_PRIO=71: exit $?, output: $(out)"
 fi
-envwith AVB_NAPI_A_TX_PRIO=70
+# the boot path (S95avb: napi places and reads back, napi-verify, both fail
+# closed): an empty setting is the RX flow's 68; a thread that does not take 71
+# is put back and fails; 70, milan-talker's own, or no number fails the layout
+envwith "AVB_NAPI_A_TX_PRIO="
 tree 1
-run napi
-next $BOARD
-run check
-rc=$?
-if [ "$rc" = 1 ] && grep -q "TX channel 7 (class A): pid $(txpid 7) on CPU 1, policy 1 priority 70, at milan-talker.s 70, want CPU 1 SCHED_FIFO 70: FAIL" "$T/out"; then
-	ok "check with AVB_NAPI_A_TX_PRIO=70: the TX thread at milan-talker's priority fails"
+if run napi && [ "$(prio "$(txpid 7)")" = 1/68/0 ] && [ "$(prio 602)" = 1/68/0 ] && run napi-verify; then
+	ok "AVB_NAPI_A_TX_PRIO empty: class A's TX thread at AVB_NAPI_PRIO's 68, napi and napi-verify PASS"
 else
-	bad "check, AVB_NAPI_A_TX_PRIO=70: exit $rc, output: $(out)"
+	bad "AVB_NAPI_A_TX_PRIO empty: tx7 $(prio "$(txpid 7)"), output: $(out)"
 fi
+envwith AVB_NAPI_A_TX_PRIO=71
+tree 1
+before=$(state)
+txpid 7 > "$T/chrt-silent"
+if ! run napi && [ "$(state)" = "$before" ] && grep -q "(tx 7, NAPI [0-9]*, class A) did not take CPU 1, SCHED_FIFO 71" "$T/out" &&
+	grep -q "FAIL CLOSED" "$T/out"; then
+	ok "AVB_NAPI_A_TX_PRIO=71, class A's TX thread not taking it: read back, FAIL CLOSED, all back as they were"
+else
+	bad "AVB_NAPI_A_TX_PRIO=71, chrt-silent: state $(state) (before $before), output: $(out)"
+fi
+tree 0
+layout_fails "class A's TX channel at milan-talker's priority (AVB_NAPI_A_TX_PRIO=70)" \
+	"tx class A: priority 70 (AVB_NAPI_A_TX_PRIO), milan-talker's own (AVB_MEDIAD_PRIO) on its CPU: never at it" AVB_NAPI_A_TX_PRIO=70
+tree 0
+layout_fails "class A's TX channel at AVB_MEDIAD_PRIO=72's own" \
+	"tx class A: priority 72 (AVB_NAPI_A_TX_PRIO), milan-talker's own" AVB_MEDIAD_PRIO=72 AVB_NAPI_A_TX_PRIO=72
+tree 0
+layout_fails "AVB_NAPI_A_TX_PRIO no number" 'tx class A: priority "7x" is not SCHED_FIFO 1-99' AVB_NAPI_A_TX_PRIO=7x
 envwith
 tree 1
 run napi

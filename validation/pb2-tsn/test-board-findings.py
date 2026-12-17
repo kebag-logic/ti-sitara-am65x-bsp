@@ -64,9 +64,11 @@ run(kit / 'check-prio.sh', '--files', sample, want=1)
 env['AVB_NAPI_A_TX_PRIO'] = '71'
 run(kit / 'check-prio.sh', '--files', sample)
 napi.write_text(orig_napi); run(kit / 'check-prio.sh', '--files', sample, want=1)
+env['AVB_NAPI_A_TX_PRIO'] = ''
+run(kit / 'check-prio.sh', '--files', sample)
 del env['AVB_NAPI_A_TX_PRIO']
 run(kit / 'check-prio.sh', '--files', sample)
-print('PASS class A TX NAPI at AVB_NAPI_A_TX_PRIO alone (71 wrong without it, 68 wrong with it)')
+print('PASS class A TX NAPI at AVB_NAPI_A_TX_PRIO alone (71 wrong without it, 68 wrong with it, empty is 68)')
 
 # Exercise the producer of IRQ rows, including the formerly empty column.
 proc = tmp / 'proc'; proc.mkdir(); sysfs = tmp / 'sys'; sysfs.mkdir()

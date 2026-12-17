@@ -166,8 +166,10 @@ MATCH=${AVB_IRQ_MATCH:-'8000000\.ethernet$'}
 USB_CPU=${AVB_USB_IRQ_CPU:-3}
 USB_MATCH=${AVB_USB_IRQ_MATCH:-'dwc3|xhci-hcd'}
 NAPI_PRIO=${AVB_NAPI_PRIO:-68}
-# class A's TX channel alone, when it differs from the RX flow's
+# class A's TX channel alone, when it differs from the RX flow's (empty: the
+# RX flow's); never milan-talker's own (AVB_MEDIAD_PRIO), on the same CPU
 A_TX_PRIO=${AVB_NAPI_A_TX_PRIO:-$NAPI_PRIO}
+MEDIAD_PRIO=${AVB_MEDIAD_PRIO:-70}
 NETCTL_NAPI_PRIO=${AVB_NAPI_NETCTL_PRIO:-66}
 MRP_NAPI_PRIO=${AVB_NAPI_MRP_PRIO:-58}
 MRP_RX=${AVB_MRP_RX_FLOW:-6}
@@ -357,15 +359,17 @@ roles() { # [relay]
 # between ATDECC and interactive) strictly above every priority of each tier
 # below it, since all of them but class A share CPU 0; and flexptpd, gPTP's
 # daemon on CPU 0 (AVB_GPTP_PRIO), above every tier below gPTP's (MRP,
-# ATDECC, the relay, interactive). Each record of roles must have its
-# fields alone: a value holding a space or empty (a quoted several-word value
-# in avb.env) is refused, not read into the fields after it. Nothing is read
-# but sysfs's queue directories.
+# ATDECC, the relay, interactive). Class A's TX channel is never at
+# milan-talker's priority (AVB_MEDIAD_PRIO): the two share AVB_RT_CPU, and one
+# priority there would leave which runs first to the order they woke in. Each
+# record of roles must have its fields alone: a value holding a space or empty
+# (a quoted several-word value in avb.env) is refused, not read into the
+# fields after it. Nothing is read but sysfs's queue directories.
 plan() { # [relay]
 	nrx=$(ls -d "$SYS/class/net/$IF"/queues/rx-* 2>/dev/null | wc -l)
 	ntx=$(ls -d "$SYS/class/net/$IF"/queues/tx-* 2>/dev/null | wc -l)
 	{ echo "N $nrx $ntx"; roles "${1:-}"; } | awk -v ifc="$IF" -v wrx="$WANT_RXQ" -v wtx="$WANT_TXQ" -v be="$BE_NAPI_PRIO" \
-		-v nice="$BE_NICE" -v gptpd="$GPTP_PRIO" '
+		-v nice="$BE_NICE" -v gptpd="$GPTP_PRIO" -v talker="$MEDIAD_PRIO" '
 		function bad(m) { err[++ne] = m }
 		function num(v) { return v ~ /^[0-9]+$/ }
 		$1 == "N" { n["rx"] = $2; n["tx"] = $3; next }
@@ -404,6 +408,8 @@ plan() { # [relay]
 			k = d SUBSEP (s + 0)
 			if (k in at) { bad(d " " (s + 0) ": named by two roles, " at[k] " and " name " (" var ")"); next }
 			at[k] = name; pr[k] = p + 0; cpu[k] = c
+			if (d == "tx" && name == "class A" && num(talker) && p + 0 == talker + 0)
+				bad("tx class A: priority " p " (AVB_NAPI_A_TX_PRIO), milan-talker'"'"'s own (AVB_MEDIAD_PRIO) on its CPU: never at it")
 		}
 		END {
 			if (!num(wrx) || !num(wtx)) bad("AVB_NAPI_RX_QUEUES=\"" wrx "\", AVB_NAPI_TX_QUEUES=\"" wtx "\": not queue counts")
