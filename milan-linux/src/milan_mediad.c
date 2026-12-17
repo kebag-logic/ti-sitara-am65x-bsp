@@ -48,6 +48,7 @@
 #include "jack_in.h"
 #include "datapath.h"
 #include "gptp_time.h"
+#include "rtc_poll.h"
 #include "crf_rx.h"
 #include "cushion.h"
 #include "media.h"
@@ -96,6 +97,8 @@ static struct {
 	unsigned link_mbps;             // -B: the link rate the pace is from, 0 for the interface's
 	int64_t lead_ns;                // -w: each slot's PDUs go this long before its time
 	int xsk_tx, xsk_rx;             // -x: AF_XDP queues, -1 for the packet sockets
+	int rtc_cpu;                    // -Y: the polling core (rtc_poll.h), -1 for none
+	bool rtc_class_a;               // -Y CPU,a: the class A queue pair only
 	bool use_syslog;
 } opt = {
 	.ifname = "eth0",
@@ -127,6 +130,7 @@ static struct {
 	.playout_cpu = -2,
 	.xsk_tx = -1,
 	.xsk_rx = -1,
+	.rtc_cpu = -1,
 };
 
 // -X's source MAC, locally administered
@@ -305,6 +309,9 @@ static void usage(FILE *to)
 		"  -x TX,RX    AF_XDP: the talker on TX queue TX (the class A channel, 1), the AAF inputs on\n"
 		"              RX queue RX (the AVTP flow, 2) behind an XDP program; each falls back to\n"
 		"              its packet socket when the kernel refuses it\n"
+		"  -Y CPU[,a]  run-to-completion polling (a prototype, off by default): one loop on CPU polls\n"
+		"              every NAPI of the -i interface, RX flows and TX channels, its interrupts held\n"
+		"              off; ,a: the -x class A pair only. Put no other real-time thread on CPU\n"
 		"  -X          self-loop test through the MAC loopback: every input takes the board's own\n"
 		"              output of its index, and the talker sends from " SELF_LOOP_MAC_TEXT "\n"
 		"              (the switch's ALE drops a looped frame carrying the board's own MAC)\n"
@@ -384,7 +391,7 @@ static int fifo_prio(const char *s)
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:J:T:S:W:j:p:q:Kk:G:B:w:c:u:o:e:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
+	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:J:T:S:W:j:p:q:Kk:G:B:w:c:u:o:e:F:L:M:P:a:b:A:x:XY:d:m:g:sh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'I': opt.vlan_ifname = optarg; break;
@@ -437,6 +444,16 @@ static int parse(int argc, char **argv)
 		case 'b': opt.rx_cpu = atoi(optarg); break;
 		case 'A': opt.playout_cpu = atoi(optarg); break;
 		case 'X': opt.self_loop = true; break;
+		case 'Y': {
+			char tail[8] = "";
+			int got = sscanf(optarg, "%d,%7s", &opt.rtc_cpu, tail);
+			if (got < 1 || opt.rtc_cpu < 0 || (got == 2 && strcmp(tail, "a") != 0)) {
+				fprintf(stderr, "milan-mediad: -Y '%s': a CPU, or CPU,a\n", optarg);
+				return -1;
+			}
+			opt.rtc_class_a = got == 2;
+			break;
+		}
 		case 'x':
 			if (sscanf(optarg, "%d,%d", &opt.xsk_tx, &opt.xsk_rx) != 2) {
 				usage(stderr);
@@ -1109,6 +1126,13 @@ int main(int argc, char **argv)
 		m.diag_start_ns = (uint64_t)milan_mono_ns();
 	m.n_talkers = tcfg.n_streams;
 	m.n_listeners = opt.listener ? (unsigned)nl : 0u;
+	if (opt.rtc_cpu >= 0) {
+		// the sockets are bound by now (a bind renumbers the NAPIs); a start that fails leaves the interrupts
+		struct rtc_poll_cfg rc_cfg = {.ifname = opt.ifname, .cpu = opt.rtc_cpu, .hk_cpu = 0,
+					      .xsk_tx = opt.xsk_tx, .xsk_rx = opt.xsk_rx,
+					      .class_a_only = opt.rtc_class_a, .log = say};
+		(void)rtc_poll_start(&rc_cfg);
+	}
 	for (unsigned tick = 0; !stop_requested; ++tick) {
 		struct timespec ts = {0, 100000000};
 		nanosleep(&ts, NULL);
@@ -1117,6 +1141,9 @@ int main(int argc, char **argv)
 		// measured now, not at the second's end: the talker has set tu since
 		// the slot it came in, and the time model takes it within a tick
 		gptp_time_watch_follow(&clk);
+		if (opt.rtc_cpu >= 0) {
+			rtc_poll_tick();
+		}
 		uint32_t steps = gptp_phc_steps(&clk);
 		bool second = tick % 10u == 9u;
 		if (second || (steps != measured_steps && (steps & 1u) == 0u)) {
@@ -1222,6 +1249,9 @@ int main(int argc, char **argv)
 		}
 	}
 	loop_report();
+	if (opt.rtc_cpu >= 0) {
+		rtc_poll_stop();
+	}
 	if (need_src && opt.pace_ns < 0 && !opt.link_mbps) {
 		atomic_store(&link_stop, true);
 		pthread_join(link_thread, NULL);

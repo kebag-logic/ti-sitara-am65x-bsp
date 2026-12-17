@@ -19,6 +19,9 @@
 #                 after AVB_JACK_SETUP has set a mixer it finds; the USB
 #                 loopback's channels after them (TDM8_LOOPBACK_CHANNELS)
 #
+# AVB_RTC_POLL_CPU (empty: off) runs milan-mediad with -Y: run-to-completion
+# polling of the interface on that CPU (a prototype, src/rtc_poll.h).
+#
 # AVB_SRP_DOMAIN=none runs milan-ctrld with -n, for a direct link to a peer
 # without SRP: a settled listener does not wait for a talker registration that
 # cannot come, and a talker sends without a registered Listener.
@@ -55,6 +58,7 @@ QUEUE=${AVB_PLAYOUT_QUEUE_NS:-500000}
 # no input writes a frame the playout takes within this; 20833 is one frame
 GUARD=${AVB_PLAYOUT_GUARD_NS:-20833}
 XSK=${AVB_XSK-3,2}
+RTCPOLL=${AVB_RTC_POLL_CPU:-}
 ENTITY=${AVB_ENTITY_CONF:-/etc/milan/entity.conf}
 PTO=${AVB_PTO_NS:-2000000}
 LEVEL=${AVB_TALKER_LEVEL:-48}
@@ -244,6 +248,10 @@ start() {
 	if [ -n "$XSK" ]; then
 		xsk="-x $XSK"
 	fi
+	rtc=
+	if [ -n "$RTCPOLL" ]; then
+		rtc="-Y $RTCPOLL"
+	fi
 	jack=
 	if [ -n "$JACK_PCM" ]; then
 		if [ -n "$JACK_SETUP" ] && ! "$JACK_SETUP"; then
@@ -254,6 +262,7 @@ start() {
 	daemon milan-mediad \
 		-i "$IF" \
 		$xsk \
+		$rtc \
 		-D "hw:CARD=$CARD,DEV=0" \
 		-E "hw:CARD=$CARD,DEV=0" \
 		-C "hw:CARD=$CARD" \

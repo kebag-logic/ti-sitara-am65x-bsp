@@ -62,6 +62,14 @@ struct xsk {
 	int map_fd, prog_fd, link_fd;
 };
 
+// rtc_poll.c's loop serves the zero-copy sockets' queues: no kicks (xsk.h)
+static bool polled;
+
+void xsk_set_polled(bool on)
+{
+	__atomic_store_n(&polled, on, __ATOMIC_RELEASE);
+}
+
 static int sys_bpf(int cmd, union bpf_attr *a)
 {
 	return (int)syscall(__NR_bpf, cmd, a, sizeof *a);
@@ -249,7 +257,8 @@ unsigned xsk_tx_send(struct xsk *x, const uint8_t *const *frames, const size_t *
 	// (XDP_USE_NEED_WAKEUP). A ring the driver left full, its wakeups refused while the port was down, would
 	// otherwise never be woken again: this call adds nothing to a full ring, and with nothing in flight the
 	// driver has no completion to poll for. The streams then stay silent (the board after eth0 down and up).
-	if (prod != cons && (!x->zero_copy || (__atomic_load_n(x->ring.flags, __ATOMIC_ACQUIRE) & XDP_RING_NEED_WAKEUP))) {
+	if (prod != cons && (!x->zero_copy || (!__atomic_load_n(&polled, __ATOMIC_RELAXED) &&
+					       (__atomic_load_n(x->ring.flags, __ATOMIC_ACQUIRE) & XDP_RING_NEED_WAKEUP)))) {
 		(void)sendto(x->fd, NULL, 0, MSG_DONTWAIT, NULL, 0);
 	}
 	return j;
@@ -382,7 +391,8 @@ void xsk_rx_release(struct xsk *x, unsigned n)
 	// (XDP_USE_NEED_WAKEUP: the driver sets the flag, a receive call wakes its NAPI) before it takes the buffers
 	// returned since. A flow that ran dry receives nothing, so it raises no interrupt that would refill it either:
 	// without the wakeup it stays dry, and the AAF inputs receive nothing again.
-	if (x->zero_copy && (__atomic_load_n(x->fill.flags, __ATOMIC_ACQUIRE) & XDP_RING_NEED_WAKEUP)) {
+	if (x->zero_copy && !__atomic_load_n(&polled, __ATOMIC_RELAXED) &&
+	    (__atomic_load_n(x->fill.flags, __ATOMIC_ACQUIRE) & XDP_RING_NEED_WAKEUP)) {
 		(void)recvfrom(x->fd, NULL, 0, MSG_DONTWAIT, NULL, NULL);
 	}
 }

@@ -44,6 +44,10 @@ void xsk_rx_release(struct xsk *x, unsigned n);
 // Frames the kernel dropped: its ring or fill ring was full (XDP_STATISTICS).
 uint64_t xsk_rx_drops(const struct xsk *x);
 
+// rtc_poll.h: while a polling loop serves the sockets' queues, no kick (sendto, recvfrom) is made on a
+// zero-copy socket; the loop takes the descriptors on its next pass. A kick would wake a NAPI thread.
+void xsk_set_polled(bool polled);
+
 bool xsk_zero_copy(const struct xsk *x);
 bool xsk_huge_pages(const struct xsk *x);
 void xsk_close(struct xsk *x);
