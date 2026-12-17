@@ -32,9 +32,15 @@ In detail:
 
   Nor does a skip: the first slot after the slots a late wake skips still leaves the pace after the PDUs before it.
 
-  A catch-up so paced closes its lag only as fast as its waits end on time: a wait that ends late keeps the talker that much later. The SK-AM62B-P1's microphone (Jack In) took the frames its codec captured meanwhile for an excess. Its rate servo moved the pitch by up to 1000 ppm, and past twice its queue it dropped frames.
+  A catch-up so paced closes its lag only as fast as its waits end on time: a wait that ends late keeps the talker that much later.
 
-  Jack In now judges its queue at the level the talker's wake saw, as the talker does for the USB channels. After skipped slots, their frames go at once.
+  The SK-AM62B-P1's microphone (Jack In) took the frames its codec captured during that lag for an excess.
+
+  Its rate servo then moved the pitch by up to 1000 ppm, and past twice its queue it dropped frames.
+
+  Jack In now judges its queue at the level the talker's wake saw, as the talker does for the USB channels.
+
+  After skipped slots, their frames go at once. A talker later than Jack In's queue leaves the level unjudged.
 - GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it. Boot, or a link flap while the board is grandmaster, counts 0.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
