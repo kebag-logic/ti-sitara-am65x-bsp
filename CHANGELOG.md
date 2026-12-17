@@ -18,7 +18,9 @@ The main changes, each detailed in the list below:
 
 In detail:
 
-- GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it. Boot beside a grandmaster that already announces, or a link flap while the board is grandmaster, counts 0.
+- GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it.
+
+  Boot beside a grandmaster that already announces counts 0, and so does a link flap while the board is grandmaster.
 
   The first grandmaster after boot can be the board itself: another one taking over then counts 1.
 
