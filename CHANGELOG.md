@@ -13,6 +13,9 @@ The main changes, each detailed in the list below:
 - flexptpd stays locked through a CPU load step: its servo follows the clock's frequency as board power moves it.
 - A new grandmaster a few ms off is followed at the clock's full rate: flexptpd's servo no longer winds up. Some grandmaster-change orderings still overshoot ([#83](https://github.com/kebag-logic/ti-sitara-am65x-bsp/issues/83)).
 - The USB loopback is a Talker source a controller can map. Updating to 4.0.3 resets the controller settings once: the entity model changes.
+- A talker catching up after a late wake no longer holds back its PDUs: its pace waits sleep, and class A's TX NAPI thread runs above it.
+- ADP announces once after a link-up draw, not 13 times. LATE_TIMESTAMP again counts a single PDU stamped in the past.
+- GPTP_GM_CHANGED counts a grandmaster lost and back. A late talker no longer moves the SK-AM62B-P1 microphone's pitch or drops its frames.
 - The SK-AM62B-P1 runs the same image; its 3.5 mm jack plays at 0 dB, and its AVB stack starts when its PHY attaches late.
 - The SK-AM62B-P1 starts AVB after a power-on that held the PMIC's interrupt line. It has no identify key: IDENTIFY blinks LD11, and SW5 is the power button only.
 - Maintainability, no change to what the boards run: one make target per build step, each board's facts in one file, the documentation in one place.
