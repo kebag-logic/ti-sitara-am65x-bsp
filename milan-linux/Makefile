@@ -443,7 +443,10 @@ $(O)/identify_evdev.so: tests/identify_evdev.c
 	@mkdir -p $(O)
 	$(CC) -std=gnu11 -Wall -Wextra -Werror -shared -fPIC -o $@ $< -ldl
 
-# A refreshed firmware patch must not leave objects with the old core layout.
+# A refreshed firmware tree must not leave objects of the old one: the fetch
+# script writes the tree's .pin last (Buildroot's tree has none, its builds are
+# clean).
+$(FW_OBJS) $(LWSRP_OBJS) $(CTRLD_OBJS) $(MEDIAD_OBJS) $(DP_OBJS): $(wildcard $(MILAN_FPGA)/.pin)
 $(FW_OBJS) $(CTRLD_OBJS): $(CTRL)/aecp/aecp.h $(STACK)/include/adp.h $(STACK)/include/maap.h
 $(O)/fw/adp.o: $(STACK)/src/adp.c
 $(O)/fw/maap.o: $(STACK)/src/maap.c
