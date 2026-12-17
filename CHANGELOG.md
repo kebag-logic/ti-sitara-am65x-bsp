@@ -28,7 +28,7 @@ In detail:
 
   The class A shaper then delivered the PDUs after them late, outside a 125 us presentation time offset's window.
 
-  A catch-up whose slots leave the talker no time to sleep still holds them; that needs the NAPI thread's priority or CPU changed.
+  A catch-up whose slots leave the talker no time to sleep no longer holds them either: the next item puts the NAPI thread above the talker.
 
   At the pacing check, before the kernel's path, each gap is at least the spacing less 20 us. Ten slots span at least nine spacings less 1 us.
 
@@ -43,6 +43,21 @@ In detail:
   Jack In now judges its queue at the level its slot was due to see, as the talker does for the USB channels.
 
   After skipped slots, their frames go at once. A talker later than Jack In's queue leaves the level unjudged.
+- Class A's TX NAPI thread runs at SCHED_FIFO 71, above the talker's 70 on the talker's CPU (`AVB_NAPI_A_TX_PRIO` in `avb.env`).
+
+  A talker catching up after a late wake can no longer hold off the thread that hands its PDUs to the Ethernet controller.
+
+  The class A shaper still decides when each PDU goes on the wire.
+
+  The talker gives up about 9 us of each 125 us slot to it. Class A's RX NAPI thread stays at 68, below the listener.
+
+  The boot reads the priority back and starts no AVB stack when it is wrong. 70, the talker's own, is refused.
+
+  The talker's own priority (`AVB_MEDIAD_PRIO`) must be 0 to 99 in plain digits: the boot and `milan-mediad` refuse `+70` or `070`.
+
+  `avb-irq.sh check` fails when the running talker is on the other side of the thread than the settings put it.
+
+  An empty `AVB_NAPI_A_TX_PRIO` puts the thread back at `AVB_NAPI_PRIO`, 68, as before.
 - GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it.
 
   Boot beside a grandmaster that already announces counts 0, and so does a link flap while the board is grandmaster.

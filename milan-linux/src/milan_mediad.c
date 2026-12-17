@@ -363,6 +363,24 @@ static int runs(const char *arg, unsigned out[MILAN_MEDIA_MAX_AAF])
 	return n > 0 && sum <= opt.channels ? n : -1;
 }
 
+// -P: a SCHED_FIFO priority in plain decimal digits, 0 to 99, or -1. A sign, a
+// space, a suffix or a leading zero is refused, as avb-irq.sh refuses it in
+// AVB_MEDIAD_PRIO: what it compares with the NAPI thread's priority is then
+// what the talker runs at (tests/fifo-prio.txt, the spellings of both).
+static int fifo_prio(const char *s)
+{
+	if (s[0] < '0' || s[0] > '9') {
+		return -1;
+	}
+	if (s[1] == '\0') {
+		return s[0] - '0';
+	}
+	if (s[0] == '0' || s[1] < '0' || s[1] > '9' || s[2] != '\0') {
+		return -1;
+	}
+	return (s[0] - '0') * 10 + (s[1] - '0');
+}
+
 static int parse(int argc, char **argv)
 {
 	int c;
@@ -408,7 +426,13 @@ static int parse(int argc, char **argv)
 		case 'F': opt.fixed_delay_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
 		case 'L': opt.level_target = (unsigned)strtoul(optarg, NULL, 0); break;
 		case 'M': opt.level_max = (unsigned)strtoul(optarg, NULL, 0); break;
-		case 'P': opt.rt_priority = atoi(optarg); break;
+		case 'P':
+			opt.rt_priority = fifo_prio(optarg);
+			if (opt.rt_priority < 0) {
+				fprintf(stderr, "milan-mediad: -P '%s': a SCHED_FIFO priority from 1 to 99, or 0 for none, in plain digits\n", optarg);
+				return -1;
+			}
+			break;
 		case 'a': opt.cpu = atoi(optarg); break;
 		case 'b': opt.rx_cpu = atoi(optarg); break;
 		case 'A': opt.playout_cpu = atoi(optarg); break;

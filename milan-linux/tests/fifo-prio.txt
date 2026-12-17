@@ -1,0 +1,29 @@
+# The spellings of a SCHED_FIFO priority: ok|VALUE| is taken as that number,
+# no|VALUE| is refused, VALUE between the bars as it is. Read by
+# test_fifo_prio.c (milan-mediad -P) and by validation/pb2-tsn/test-irq-napi.sh
+# (avb-irq.sh, AVB_MEDIAD_PRIO): what one takes, the other takes as the same.
+ok|0|
+ok|1|
+ok|9|
+ok|10|
+ok|69|
+ok|70|
+ok|72|
+ok|99|
+no|+71|
+no|-1|
+no|-71|
+no|71x|
+no|x|
+no|71 |
+no| 71|
+no|7 1|
+no|071|
+no|00|
+no|0x47|
+no|7e1|
+no|71.0|
+no|100|
+no|171|
+no|4294967367|
+no|\067\061|

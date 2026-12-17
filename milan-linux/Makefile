@@ -698,6 +698,17 @@ check: check-playout-pitch
 check-playout-pitch:
 	python3 tests/test_playout_pitch.py
 
+# milan-mediad -P against the spellings avb-irq.sh takes for AVB_MEDIAD_PRIO
+# (validation/pb2-tsn/test-irq-napi.sh reads the same table).
+.PHONY: check-fifo-prio
+check: check-fifo-prio
+check-fifo-prio: $(O)/test_fifo_prio
+	$(O)/test_fifo_prio tests/fifo-prio.txt
+
+$(O)/test_fifo_prio: tests/test_fifo_prio.c src/milan_mediad.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< -lpthread
+
 # Loaded-failure regressions exercise the production receive and publication paths.
 .PHONY: check-load3967
 check: check-load3967

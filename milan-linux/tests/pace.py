@@ -21,8 +21,9 @@ on the wire by up to HOST_NS (90 us seen), which a PDU after it on time sees as 
 
 It also checks that the talker sleeps out its pace waits: over CPU_WINDOW_S of each catch-up its thread is on its
 CPU (/proc schedstat) at most CPU_SHARE_MAX of the time (the median of the stalls). A pace wait spun whole holds
-the CPU for all of a catch-up, and a NAPI thread that shares that CPU below the talker's priority (AF_XDP) then
-takes none of the PDUs the talker posts until the catch-up ends, and all of them at once.
+the CPU for all of a catch-up, and a NAPI thread that shares that CPU below the talker's priority (AF_XDP, a
+board with AVB_NAPI_A_TX_PRIO empty; the shipped one puts it above) then takes none of the PDUs the talker posts
+until the catch-up ends, and all of them at once.
 
 usage: pace.py DUT_IFACE PEER_IFACE MEDIAD_PID MEDIAD_LOG
 """
