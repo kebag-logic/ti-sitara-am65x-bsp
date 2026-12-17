@@ -26,6 +26,7 @@
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <syslog.h>
+#include <time.h>
 #include <unistd.h>
 
 // The uapi this needs from kernels newer than some toolchains' headers
@@ -598,13 +599,28 @@ static int ring_open(void)
 	if (d != NULL) {
 		closedir(d);
 	}
-	if (S.sqp_tid > 0 && !(p.flags & IORING_SETUP_SQ_AFF)) {
-		cpu_set_t to;
+	if (S.sqp_tid <= 0) {
+		return -ESRCH;
+	}
+	if (!(p.flags & IORING_SETUP_SQ_AFF)) {
+		// unpinned, the thread sets itself to every online CPU when it first runs: pin it after that
+		cpu_set_t to, now;
 		CPU_ZERO(&to);
 		CPU_SET(S.cfg.cpu, &to);
-		if (sched_setaffinity(S.sqp_tid, sizeof to, &to) != 0) {
-			return -errno;
+		bool pinned = false;
+		for (unsigned i = 0; i < 10u && !pinned; ++i) {
+			struct timespec ts = {0, 20000000};
+			nanosleep(&ts, NULL);
+			if (sched_setaffinity(S.sqp_tid, sizeof to, &to) != 0) {
+				return -errno;
+			}
+			nanosleep(&ts, NULL);
+			pinned = sched_getaffinity(S.sqp_tid, sizeof now, &now) == 0 && CPU_EQUAL(&now, &to);
 		}
+		if (!pinned) {
+			return -EAGAIN;
+		}
+		say(LOG_INFO, "the core is outside the SQ_AFF cpuset: thread %d pinned by affinity", (int)S.sqp_tid);
 	}
 	return 0;
 }
