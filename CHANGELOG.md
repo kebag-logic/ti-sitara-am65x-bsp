@@ -28,9 +28,11 @@ In detail:
 
   A catch-up whose slots leave the talker no time to sleep still holds them; that needs the NAPI thread's priority or CPU changed.
 
-  A pace wait that ends late shortens only the next slot's spacing, by its lateness. Any ten slots still leave at least nine spacings less 1 us apart.
+  A pace wait that ends late shortens only the next slot's spacing, by its lateness up to 20 us.
 
-  The catch-up keeps its schedule through late waits, so its lag closes at the pace.
+  Any ten slots still leave at least nine spacings less 1 us apart.
+
+  The catch-up keeps its schedule through waits up to 20 us late, so its lag closes at the pace.
 
   A skip keeps the schedule too: the first slot after the slots a late wake skips still leaves the pace after the PDUs before it.
 
@@ -38,7 +40,7 @@ In detail:
 
   Its rate servo then moved the pitch by up to 1000 ppm, and past twice its queue it dropped frames.
 
-  Jack In now judges its queue at the level the talker's wake saw, as the talker does for the USB channels.
+  Jack In now judges its queue at the level its slot was due to see, as the talker does for the USB channels.
 
   After skipped slots, their frames go at once. A talker later than Jack In's queue leaves the level unjudged.
 - GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it. Boot, or a link flap while the board is grandmaster, counts 0.
