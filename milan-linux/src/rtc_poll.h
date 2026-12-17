@@ -29,11 +29,11 @@
 //   The core's rcuc, ktimers and irq_work threads go to FIFO 3 (the NAPI timer
 //   expires in ktimers), and the polled NAPIs' threads leave the core, so that the
 //   fallback runs elsewhere.
-// - The core's fair server (the deadline server that runs fair tasks starved by
-//   real-time ones, 50 ms per 1 s by default) would take the core from the loop
-//   for 50 ms each second when a fair task is pinned there. It is narrowed to
-//   20 us per 1 ms on the loop's core (debugfs sched/fair_server, mounted for the
-//   write when it is not): the fair tasks keep 2% in slices the queues ride out.
+// - The core takes no pinned fair task. The fair server (the deadline server
+//   that runs fair tasks starved by real-time ones, 50 ms per 1 s) would run it
+//   and stop the loop for 50 ms each second. It cannot be narrowed below a tick
+//   either: its runtime is charged at the tick (1 ms), and 20 us per 1 ms gave
+//   1.2 ms holes every 50 ms. Short fair work (a kworker) only waits.
 // - The XSK sockets' kicks (sendto, recvfrom on NEED_WAKEUP) are left out while
 //   the loop polls their queues (xsk_set_polled): a kick would wake a NAPI thread.
 //
