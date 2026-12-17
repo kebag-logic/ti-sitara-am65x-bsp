@@ -28,13 +28,13 @@ In detail:
 
   A catch-up whose slots leave the talker no time to sleep still holds them; that needs the NAPI thread's priority or CPU changed.
 
-  A pace wait that ends late no longer shortens the next slot's spacing: two slots leave at least the pace's spacing less 1 us apart.
+  A pace wait that ends late shortens only the next slot's spacing, by its lateness. Any ten slots still leave at least nine spacings less 1 us apart.
 
-  Nor does a skip: the first slot after the slots a late wake skips still leaves the pace after the PDUs before it.
+  The catch-up keeps its schedule through late waits, so its lag closes at the pace.
 
-  A catch-up so paced closes its lag only as fast as its waits end on time: a wait that ends late keeps the talker that much later.
+  A skip keeps the schedule too: the first slot after the slots a late wake skips still leaves the pace after the PDUs before it.
 
-  The SK-AM62B-P1's microphone (Jack In) took the frames its codec captured during that lag for an excess.
+  The SK-AM62B-P1's microphone (Jack In) took the frames its codec captured while the talker was late for an excess.
 
   Its rate servo then moved the pitch by up to 1000 ppm, and past twice its queue it dropped frames.
 
