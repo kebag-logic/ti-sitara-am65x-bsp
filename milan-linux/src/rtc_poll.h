@@ -20,11 +20,13 @@
 //   sockets; only its NAPIs are polled from the core. Without the flag the TX
 //   channels' NAPIs are polled on their own.
 // - Interrupts: each polled NAPI gets defer_hard_irqs 2 and gro_flush_timeout
-//   50 us (NETDEV_CMD_NAPI_SET). A busy poll then leaves the interrupt masked and
+//   200 us (NETDEV_CMD_NAPI_SET). A busy poll then leaves the interrupt masked and
 //   arms the NAPI's timer, which each later pass pushes back: no interrupt and no
-//   NAPI thread wake while the loop runs. If the loop stops for 50 us (preempted,
-//   or stopped), the timer wakes the NAPI's thread, which polls on the timer and
-//   then goes back to interrupts: the fallback is the normal path.
+//   NAPI thread wake while the loop runs. If the loop stops for 200 us (stopped,
+//   or preempted that long), the timer wakes the NAPI's thread, which polls on the
+//   timer and then goes back to interrupts: the fallback is the normal path. The
+//   core's own short preemptions (rcuc, ktimers: about 10 per second) stay under
+//   it, so that they do not hand every queue to its thread on another core.
 // - The loop sits at SCHED_FIFO 2, below everything else real-time on the core.
 //   The core's rcuc, ktimers and irq_work threads go to FIFO 3 (the NAPI timer
 //   expires in ktimers), and the polled NAPIs' threads leave the core, so that the

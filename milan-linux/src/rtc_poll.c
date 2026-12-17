@@ -61,7 +61,7 @@ struct iou_napi {
 #define POLL_PRIO 2             // the loop: below every other real-time thread on its core
 #define HK_PRIO 3               // rcuc/N, ktimers/N, irq_work/N on the core: above the loop
 #define DEFER_IRQS 2u
-#define HOLDOFF_NS 50000u       // gro_flush_timeout: the loop's absence before the NAPI thread takes over
+#define HOLDOFF_NS 200000u      // gro_flush_timeout: the loop's absence before the NAPI thread takes over
 #define SQ_IDLE_MS (1u << 30)   // the SQPOLL thread's idle before it sleeps (12 days; the tick wakes it)
 #define FLAG_NAME "combined-napi"
 #define MAP_PARAM "/sys/module/ti_am65_cpsw_nuss/parameters/combined_napi_flows"
