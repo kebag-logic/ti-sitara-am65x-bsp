@@ -51,9 +51,10 @@ int64_t pace_slot(struct pace *p, int64_t spacing)
 		earliest = window > earliest ? window : earliest;
 	}
 	if (now < earliest) {
-		// the schedule moves on by the spacing, whatever held this slot later
+		// the schedule moves on by the spacing, whatever held this slot up to
+		// PACE_SHORT_NS later; past that, the schedule keeps the rest
 		now = pace_wait(earliest);
-		p->mark = scheduled;
+		p->mark = now - PACE_SHORT_NS > scheduled ? now - PACE_SHORT_NS : scheduled;
 	} else {
 		p->mark = now;
 	}

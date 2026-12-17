@@ -12,15 +12,19 @@
 //
 // The pace keeps a schedule: a slot's mark is the last mark plus the spacing
 // when it waited, or the time it found when it had nothing to wait for. A wait
-// that ends late, or one the window below held longer (a sleep
-// that overshot its spin, a thread preempted) leaves the schedule where it was,
-// so the catch-up still gains the pace every slot and its lag closes. A clock
-// read's overshoot does not add up either (a spin's on a VM was 1.2 us, all of
-// a pace of 10 Gb/s). Marking the late end instead kept every overshoot: with
-// waits ending later than the pace, a catch-up's lag no longer closed.
+// that ends up to PACE_SHORT_NS late, or one the window below held longer (a
+// sleep that overshot its spin), leaves the schedule where it was, so the
+// catch-up still gains the pace every slot and its lag closes. A clock read's
+// overshoot does not add up either (a spin's on a VM was 1.2 us, all of a pace
+// of 10 Gb/s). Marking every late end instead kept every overshoot: with waits
+// ending later than the pace, a catch-up's lag no longer closed. A wait that
+// ends later than PACE_SHORT_NS (a thread preempted for 100 us) moves the mark
+// to its end less PACE_SHORT_NS: that lag is kept, so the next gap is not cut.
 //
 // The next slot after a late end may then go sooner than the spacing after it,
-// by that lateness. The window bounds what that can add up to: a slot goes no
+// by that lateness up to PACE_SHORT_NS: no two slots' PDUs go closer than the
+// spacing less PACE_SHORT_NS. The window bounds what the shortened gaps can add
+// up to: a slot goes no
 // sooner than PACE_WINDOW spacings less PACE_LATE_NS after the PDUs
 // PACE_WINDOW slots before it actually could, so any ten slots span at least
 // nine spacings less PACE_LATE_NS (at 1 Gb/s 1.014 ms: at most nine PDUs of a
@@ -31,6 +35,7 @@
 #include <stdint.h>
 
 #define PACE_SPIN_NS 20000              // the last stretch of a wait, spun: about a sleep's own overshoot
+#define PACE_SHORT_NS 20000             // a wait's lateness the schedule forgives: the most a gap falls short
 #define PACE_LATE_NS 1000               // the window's allowance for a clock read's overshoot
 #define PACE_WINDOW 9u                  // slots the window spans: ten slots at least nine spacings apart
 

@@ -6,13 +6,13 @@
 //   - a sleep target crossing a second boundary splits into sound seconds and nanoseconds;
 //   - a signal interrupts the sleep, and the wait sleeps on to the same instant;
 //   - a slot entered already past its time does not wait and marks the time it found;
-//   - a sleep that ends late shortens only the next spacing, by its lateness, and never puts ten sends inside nine
-//     spacings less PACE_LATE_NS, 1.014 ms at 1 Gb/s (a first wake 120 us late, 40 us of work a slot, one timer
-//     40 us or 10 us late);
+//   - a sleep that ends late shortens only the next spacing, by its lateness but by PACE_SHORT_NS at most, and
+//     never puts ten sends inside nine spacings less PACE_LATE_NS, 1.014 ms at 1 Gb/s (a first wake 120 us late,
+//     40 us of work a slot, one timer 40, 10 or 120 us late);
 //   - a clock read's overshoot does not add up across thirty slots;
 //   - a catch-up's lag closes although its waits end late: a first wake 2 ms late, at 1 Gb/s with every sleep
-//     30 us late, and at 10 Gb/s with every tenth 40 us late. Marking a late wait's end kept every overshoot, and
-//     that lag did not close (the microphone input then took it for frames in excess).
+//     30 us late, and at 10 Gb/s with every tenth 40 us late. Marking every late wait's end kept every overshoot,
+//     and that lag did not close (the microphone input then took it for frames in excess).
 
 #include <errno.h>
 #include <stdint.h>
@@ -163,8 +163,9 @@ static void already_past(void)
 #define GAP (SLOT - PACE)
 #define WORK 40000
 
-// Case 5: a late sleep shortens only the next spacing, by its lateness, and ten sends never fit in nine spacings
-// less PACE_LATE_NS.
+// Case 5: a late sleep shortens only the next spacing, by its lateness but by PACE_SHORT_NS at most (a sleep 120 us
+// late, a thread preempted, would otherwise send the next slot 100 us short of the spacing), and ten sends never fit
+// in nine spacings less PACE_LATE_NS.
 static void late_sleep(int64_t latency)
 {
 	reset(1000000000 + 120000, 50);
@@ -192,7 +193,7 @@ static void late_sleep(int64_t latency)
 	int64_t over = latency > PACE_SPIN_NS ? latency - PACE_SPIN_NS : 0;
 	for (int i = 1; i < 40; i++) {
 		int64_t gap = sends[i] - sends[i - 1];
-		int64_t want = GAP - over - PACE_LATE_NS;
+		int64_t want = GAP - (over < PACE_SHORT_NS ? over : PACE_SHORT_NS) - PACE_LATE_NS;
 		CHECK(gap >= want, "latency %lld, slot %d: gap %lld, expected at least %lld", (long long)latency, i,
 		      (long long)gap, (long long)want);
 	}
@@ -255,6 +256,7 @@ int main(void)
 	already_past();
 	late_sleep(40000);
 	late_sleep(10000);
+	late_sleep(120000);
 	read_overshoot();
 	catch_up(12176, 1, 30000, 1000, 2 * WORK2);
 	catch_up(1217, 10, 40000, 4000, 2 * WORK2);
