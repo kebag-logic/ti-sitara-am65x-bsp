@@ -28,11 +28,9 @@ In detail:
 
   A catch-up whose slots leave the talker no time to sleep still holds them; that needs the NAPI thread's priority or CPU changed.
 
-  A pace wait that ends late shortens only the next slot's spacing, by its lateness up to 20 us.
+  At the pacing check, before the kernel's path, each gap is at least the spacing less 20 us. Ten slots span at least nine spacings less 1 us.
 
-  Any ten slots still leave at least nine spacings less 1 us apart.
-
-  The catch-up keeps its schedule through waits up to 20 us late, so its lag closes at the pace.
+  The schedule forgives a wait up to 20 us late. The window can delay later slots and slow recovery.
 
   A skip keeps the schedule too: the first slot after the slots a late wake skips still leaves the pace after the PDUs before it.
 
