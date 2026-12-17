@@ -209,10 +209,13 @@ the strict TX DMA layout and the DMA bus priority levels at probe.
     moves.
   * RX flow 5 takes interrupts, and flow 4 does with `--expect-avdecc`.
 * **NAPI threads.** Each RX flow's and TX channel's thread is at its tier's
-  SCHED_FIFO priority and CPU (`avb.env`'s `AVB_NAPI_*`): class A 68 (TX on
-  CPU 1, RX on CPU 2); on CPU 0 gPTP 66 (RX) and 64 (TX), MRP 58 and 57,
-  ATDECC 39, the shared TX channel 38, interactive 4, bulk 3, reserved 2,
-  spare 1. No two threads on one CPU share a priority.
+  priority and CPU (`avb.env`'s `AVB_NAPI_*`):
+  * class A: TX at SCHED_FIFO 71 on CPU 1, RX at 68 on CPU 2;
+  * on CPU 0, SCHED_FIFO: gPTP 66 (RX) and 64 (TX), MRP 58 and 57, ATDECC 39,
+    the shared TX channel 38, interactive 2;
+  * on CPU 0, time-shared at nice 19: bulk and the unused RX flows.
+
+  No two SCHED_FIFO NAPI threads on one CPU share a priority.
 
 `--files DIR` judges saved outputs. The TX channels' threads are listed by
 `avb-irq.sh status`.

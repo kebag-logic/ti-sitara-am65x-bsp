@@ -33,11 +33,17 @@ In detail:
   Nor does a skip: the first slot after the slots a late wake skips still leaves the pace after the PDUs before it.
 - Class A's TX NAPI thread runs at SCHED_FIFO 71, above the talker's 70 on the talker's CPU (`AVB_NAPI_A_TX_PRIO` in `avb.env`).
 
-  A talker catching up after a late wake can no longer hold off the thread that sends its PDUs: each PDU leaves as it is posted.
+  A talker catching up after a late wake can no longer hold off the thread that hands its PDUs to the Ethernet controller.
+
+  The class A shaper still decides when each PDU goes on the wire.
 
   The talker gives up about 9 us of each 125 us slot to it. Class A's RX NAPI thread stays at 68, below the listener.
 
   The boot reads the priority back and starts no AVB stack when it is wrong. 70, the talker's own, is refused.
+
+  The talker's own priority (`AVB_MEDIAD_PRIO`) must be 0 to 99 in plain digits: the boot and `milan-mediad` refuse `+70` or `070`.
+
+  `avb-irq.sh check` fails when the running talker is on the other side of the thread than the settings put it.
 
   An empty `AVB_NAPI_A_TX_PRIO` puts the thread back at `AVB_NAPI_PRIO`, 68, as before.
 - GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it. Boot, or a link flap while the board is grandmaster, counts 0.

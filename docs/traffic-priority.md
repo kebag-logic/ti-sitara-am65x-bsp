@@ -42,6 +42,8 @@ CPU service priorities:
 - Class A's TX thread (`AVB_NAPI_A_TX_PRIO`, 71) is above milan-talker (70) on CPU 1.
   - A talker catching up after a late wake cannot hold off the thread that takes its PDUs.
   - Class A's RX thread stays below milan-listener (69).
+  - Every priority is 0 to 99 in plain digits. `+70` or `070` in `AVB_MEDIAD_PRIO` starts no AVB stack, and `milan-mediad` refuses it too.
+  - `avb-irq.sh check` fails when the running talker is not on the side of the TX thread that `avb.env` puts it.
 - Best effort is SCHED_OTHER at nice 19 (`AVB_NAPI_BE_PRIO=0`, `AVB_NAPI_BE_NICE=19` in `avb.env`): RX flows 1, 3 and 0, bulk, reserved and spare.
 - TX channel 0 also carries ATDECC and MAAP, so its thread stays SCHED_FIFO 38.
 - So best effort shares CPU 0 with logins and the bulk cgroup instead of holding it.
