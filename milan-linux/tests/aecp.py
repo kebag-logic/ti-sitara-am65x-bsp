@@ -1278,7 +1278,9 @@ def check_gm_changes(g: peer.Grader, c: Controller, ptp: Flexptpd) -> None:
     time.sleep(1.1)
     t = time.monotonic()
     ptp.replace(live=True)          # flexptpd restarted: a new block, the same grandmaster
-    time.sleep(2.0)
+    # milan-ctrld maps the new block once the old one has been still for 2 s (GPTP_STALE_MS), then counts it a
+    # poll later. Wait past that, so the restart is read before the next step changes the new block
+    time.sleep(3.0)
     late = c.wire.wait(lambda f: is_aecp(f) and parse_aecp(f[14:])["unsolicited"]
                        and parse_aecp(f[14:])["cmd"] == GET_COUNTERS
                        and u16(parse_aecp(f[14:])["payload"], 0) == D_AVB_INTERFACE, 0.1, t)
