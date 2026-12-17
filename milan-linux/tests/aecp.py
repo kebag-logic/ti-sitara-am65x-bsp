@@ -424,7 +424,10 @@ class Flexptpd(peer.FakeFlexptpd):
         self.resume()
 
     def replace(self, live: bool) -> None:
-        """A new flexptpd's block under the same name (a new file), its update count from 1; updating if live."""
+        """A new flexptpd's block under the same name (a new file), its update count from 1; updating if live.
+
+        Like flexptpd, it first publishes its own clock (its port is not asCapable yet: count 1), then selects
+        the grandmaster again once updating (count 2)."""
         self.pause()
         self.map.close()
         self.f.close()
@@ -435,7 +438,9 @@ class Flexptpd(peer.FakeFlexptpd):
         self.map = mmap.mmap(self.f.fileno(), self.BLOCK_BYTES)
         self.seq = self.updates = self.gm_changes = 0
         self.selected = None
+        listening, self.listening = self.listening, True
         self._write()
+        self.listening = listening
         if live:
             self.resume()
 
@@ -1257,12 +1262,13 @@ def check_bound_counters(g: peer.Grader, c: Controller, a, media: FakeMedia) -> 
 def check_gm_changes(g: peer.Grader, c: Controller, ptp: Flexptpd) -> None:
     """GPTP_GM_CHANGED counts each change of grandmaster, and each is notified to a registered controller by an
     unsolicited GET_COUNTERS of the AVB_INTERFACE (Milan v1.2 5.4.5.2, Tables 5.13 and 5.22; IEEE 1722.1-2021
-    Table 7-155). flexptpd restarted with the same grandmaster changes none."""
+    Table 7-155). flexptpd restarted under the same grandmaster counts 2: it starts on its own clock, then selects
+    that grandmaster again."""
     def gm_changed() -> int:
         v, q = counters(c, D_AVB_INTERFACE, 0)
         return q[5] if v is not None and v & (1 << 5) else -1
 
-    def notified(want: int, since: float):
+    def notified(want: int, since: float, timeout: float = 3.0):
         def match(f: bytes) -> bool:
             if not is_aecp(f):
                 return False
@@ -1271,21 +1277,21 @@ def check_gm_changes(g: peer.Grader, c: Controller, ptp: Flexptpd) -> None:
             return (q["msg"] == AEM_RSP and q["unsolicited"] and q["cmd"] == GET_COUNTERS
                     and q["controller"] == CONTROLLER_B and len(p) >= 32
                     and (u16(p, 0), u16(p, 2)) == (D_AVB_INTERFACE, 0) and u32(p, 8 + 4 * 5) == want)
-        return c.wire.wait(match, 3.0, since)
+        return c.wire.wait(match, timeout, since)
 
     c.command(REGISTER_UNSOL, b"\0" * 4, controller=CONTROLLER_B)
     n = gm_changed()
     time.sleep(1.1)
     t = time.monotonic()
-    ptp.replace(live=True)          # flexptpd restarted: a new block, the same grandmaster
-    # milan-ctrld maps the new block once the old one has been still for 2 s (GPTP_STALE_MS), then counts it a
-    # poll later. Wait past that, so the restart is read before the next step changes the new block
-    time.sleep(3.0)
-    late = c.wire.wait(lambda f: is_aecp(f) and parse_aecp(f[14:])["unsolicited"]
-                       and parse_aecp(f[14:])["cmd"] == GET_COUNTERS
-                       and u16(parse_aecp(f[14:])["payload"], 0) == D_AVB_INTERFACE, 0.1, t)
-    g.check("flexptpd restarted with the same grandmaster: GPTP_GM_CHANGED unchanged, no unsolicited GET_COUNTERS "
-            "of the AVB_INTERFACE", n >= 0 and gm_changed() == n and late is None, f"{n} -> {gm_changed()}")
+    ptp.replace(live=True)          # flexptpd restarted: a new block, its own clock, then the same grandmaster
+    # milan-ctrld maps the new block once the old one has been still for 2 s (GPTP_STALE_MS), and counts it at the
+    # next poll that shows it updating: wait up to 5 s for that notification
+    restarted = notified(n + 2, t, 5.0)
+    g.check("flexptpd restarted under the same grandmaster: its own clock, then that grandmaster again: "
+            "GPTP_GM_CHANGED +2, notified", n >= 0 and restarted is not None and gm_changed() == n + 2,
+            f"{n} -> {gm_changed()}")
+    n += 2
+    time.sleep(1.1)
     # the port down or listening: flexptpd names this board its own grandmaster until a grandmaster is selected
     # again, as when the grandmaster's link is lost and back. After the first grandmaster since boot, that is a
     # change each way, as GET_AVB_INFO reports the grandmaster: two, each notified

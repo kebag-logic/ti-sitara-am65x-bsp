@@ -272,10 +272,24 @@ static bool went_back(uint32_t earlier, uint32_t later)
 // grandmaster once the port is MASTER (IEEE 802.1AS-2011 10.3.12). So boot
 // counts none, whichever clock is grandmaster.
 //
-// Limits, both from what one read can see: a restart of flexptpd together with
-// changes inside one 100 ms poll can count fewer; and the board MASTER for less
-// than a poll as the first grandmaster since boot, then a better one, looks
-// like an ordinary boot beside that one: 1 change too few.
+// Limits, from what one read every 100 ms can see. In each case the count is off
+// from then until milan-ctrld restarts or the board reboots; each later change
+// still counts 1.
+// - The board MASTER for less than a poll as the first grandmaster since boot,
+//   then a better one: it looks like an ordinary boot beside that one, 1 too few.
+// - A restart of flexptpd together with changes inside one poll: fewer.
+// - milan-ctrld started beside the block of a stopped flexptpd, read once before
+//   it expires, then flexptpd restarted in its place: the new start counts, 2 too
+//   many.
+// - A first read at a count of exactly 0 (wrapped, after 2^32 changes) is taken
+//   as a new flexptpd at its start: changes before the next read, 1 too few.
+// - A new block under the same name read only once its update count and change
+//   count have passed the old block's: the changes it made meanwhile, inside the
+//   old block's 2 s expiry, are not seen (own clock then the grandmaster: 2 too
+//   few).
+// - A flexptpd whose first selection is not its own clock (priority1 255 or
+//   slave-only; the board runs 248), restarted with 2 or more changes before the
+//   first read: 1 too many.
 static void count_gm_changes(struct softfab *sf, const struct gptp_status *st, bool new_publisher, bool live)
 {
 	uint64_t gm = gptp_status_grandmaster(st);

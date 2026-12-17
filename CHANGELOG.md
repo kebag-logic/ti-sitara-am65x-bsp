@@ -24,7 +24,11 @@ In detail:
 
   The first grandmaster after boot can be the board itself: another one taking over then counts 1.
 
-  Changes that come and go between two 100 ms polls are counted too, from flexptpd's own count, also across a restart of milan-ctrld or flexptpd.
+  Changes that come and go between two 100 ms polls are counted too, from flexptpd's own count.
+
+  An ordinary restart of milan-ctrld counts nothing. A restart of flexptpd under another grandmaster counts 2: it names the board's own clock first, then that grandmaster again.
+
+  Rare cases around a restart or a first read can still count wrong, until milan-ctrld restarts or the board reboots. `softfab.c` lists them.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
