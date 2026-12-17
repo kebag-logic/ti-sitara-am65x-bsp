@@ -14,6 +14,7 @@ The main changes, each detailed in the list below:
 - A new grandmaster a few ms off is followed at the clock's full rate: flexptpd's servo no longer winds up. Some grandmaster-change orderings still overshoot ([#83](https://github.com/kebag-logic/ti-sitara-am65x-bsp/issues/83)).
 - The USB loopback is a Talker source a controller can map. Updating to 4.0.3 resets the controller settings once: the entity model changes.
 - The SK-AM62B-P1 runs the same image; its 3.5 mm jack plays at 0 dB, and its AVB stack starts when its PHY attaches late.
+- The SK-AM62B-P1 starts AVB after a power-on that held the PMIC's interrupt line. It has no identify key: IDENTIFY blinks LD11, and SW5 is the power button only.
 - Maintainability, no change to what the boards run: one make target per build step, each board's facts in one file, the documentation in one place.
 - A release build in a pinned container with a build receipt, and continuous integration on every pull request.
 
@@ -109,6 +110,47 @@ In detail:
   The jack's playout now measures that latency after each placement and skips as many frames. Any later error past 1 ms still places it again.
 
   milan-mediad logs the latency it measured, once per placement, at most once every 10 s. The USB gadget's playout does not measure and is unchanged.
+- The SK-AM62B-P1 starts its AVB stack after a power-on that left the PMIC's interrupt line held low.
+
+  The board's supply was removed while its USB cable stayed connected. Every later boot, on either slot, stalled 28.7 s (`irq 25: nobody cared`).
+
+  The AVB PHY then read as powered down (BMCR `0x1940`), so `avb-link` refused it and the stack never started. Only removing the supply and the USB cable cleared it.
+
+  On the SK the PMIC's nINT, the SoC's EXTINTn and both DP83867 INT/PWDN_N pins are one net. After a reset that pin is the PHY's power-down input.
+
+  The PMIC driver now clears, once at probe, the interrupt flags already pending (kernel patch `0040`). It masks them in software only, so a pending flag held the line.
+
+  It logs what it found, once: `pending at probe: INT_SOURCE ...` with the raw flags, `MASK_CONFIG` and `POWER_UP_STATUS`. A boot with nothing latched prints nothing.
+
+  `POWER_UP_STATUS` is cumulative: nothing clears it, so it does not show how this power-up happened.
+
+  Failed I2C transfers are retried. If the line is not read back released, the PMIC's interrupt stays disabled until the next boot, and the line says so.
+
+  Which flag held the line on the board is still open. That log line names it on the next such power-on.
+
+  The driver does not use regmap's `init_ack_masked`. That acks every masked flag at each interrupt request, and could lose a power-button release.
+
+  The PocketBeagle 2 runs the same kernel and PMIC, so it gains the clear and the log line too.
+
+  The SK's AVB PHY makes INT/PWDN_N an interrupt output at every reset, `ti,int-pwdn-output` (kernel patches `0041`, `0042`). A held line can no longer power it down.
+
+  The driver writes that setting from known bits and reads it back. A missed MDIO read can no longer make the PHY drive the line.
+
+  If that setting fails at probe, the driver stays bound and the port's open retries it. A second failure refuses the open, never the generic PHY driver.
+
+  Every PHY interrupt source stays masked, so the PHY never drives the line. Wake-on-LAN is neither offered nor accepted for that PHY.
+
+  The PocketBeagle 2 Ethernet Cap wires the pin to a GPIO of its own and is unchanged. Its build fails if its tree sets `ti,int-pwdn-output`.
+
+  The `avb-link` check that refuses a powered-down PHY is unchanged.
+
+- The SK-AM62B-P1 has no identify key. A controller's IDENTIFY blinks LD11; SW5 is the power button only.
+
+  `milan-bridge.sh` starts `milan-ctrld -B none` on the SK's device tree, whatever `avb.env` or `/data`'s `local.env` set. The SK's `avb.env` no longer sets `AVB_IDENTIFY_BUTTON`.
+
+  A short SW5 press while running does nothing. Holding SW5 for 7.2 to 8.8 s is an unclean hard power-off, as before.
+
+  The PocketBeagle 2's USER button still toggles Identify, unchanged.
 - Continuous integration, no change to what the boards run. Each pull request runs `make check` and a privacy scan on GitHub Actions, with no secret and no board ([continuous integration](docs/developer/ci.md)).
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 
