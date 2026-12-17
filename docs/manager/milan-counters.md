@@ -20,7 +20,7 @@ Sources: [AECP status](../../milan-linux/AECP-STATUS.md), [milan-dp source](../.
 |---|---|---|---|---|
 | `LINK_UP` | times the Ethernet link came up | equal to `LINK_DOWN`, or one more | grows often: cable or switch port flapping | network administrator |
 | `LINK_DOWN` | times the link went down | stays still in service | grows: as above | network administrator |
-| `GPTP_GM_CHANGED` | times the network changed grandmaster; the first one after boot is not counted | small, still in service | grows: the clock master is unstable | network administrator |
+| `GPTP_GM_CHANGED` | times the network changed grandmaster; the first one after boot, this device or another, is not counted | small, still in service | grows: the clock master is unstable | network administrator |
 | `LOCKED` | times the media clock became locked | equal to `UNLOCKED`, or one more | | |
 | `UNLOCKED` | times the media clock lost lock | still in service | grows: clock problems | developer |
 

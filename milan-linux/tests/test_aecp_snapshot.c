@@ -127,9 +127,9 @@ static void clock_domain(void)
     // a grandmaster change is still an AVB_INTERFACE notification, not a CLOCK_DOMAIN one
     cd_fab.model.ctr_pending[0] = cd_fab.model.ctr_seen[0] = 0;
     cd_fab.gm_id = 0x8899aabbccddeeffull;
-    uint32_t gm_changes = cd.gm_changes;
+    cd_fab.gm_changes = 1;          // as softfab.c counts it
     cd_poll();
-    assert(cd.gm_changes == gm_changes + 1u && cd.gm_changes == 1u);
+    assert(cd.gm_changes == 1u);
     assert(((cd_fab.model.ctr_pending[0] | cd_fab.model.ctr_seen[0]) & AVB_IF_BIT) != 0u);
     cd_expect(1, 0, false, "INTERNAL, grandmaster change");
     cd_fab.model.ctr_pending[0] = cd_fab.model.ctr_seen[0] = 0;

@@ -87,7 +87,6 @@ struct aecp_far {
 	bool media_valid;
 	bool link_up, domain_locked, as_capable;
 	uint64_t gm_id;
-	uint64_t gm_counted;            // the last grandmaster GPTP_GM_CHANGED counted from, 0 for none
 	uint64_t path[GPTP_PATH_MAX];               // the AS path last notified (aecp_far.c as_path)
 	uint64_t avb_delay_flags, avb_class_a;      // GET_AVB_INFO's words 1 and 8 as last notified (avb_word)
 	unsigned path_n;

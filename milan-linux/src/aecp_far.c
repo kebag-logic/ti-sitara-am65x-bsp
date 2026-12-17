@@ -468,26 +468,11 @@ void aecp_far_poll(struct aecp_far *f)
 		raise_counters(f, AVB_INTERFACE, 0);
 		mbx_model_face_event(&sf->model, 0, MBX_MODEL_EV_AVB, 0, 0);
 	}
-	// GPTP_GM_CHANGED counts a change from one grandmaster to another (Milan
-	// v1.2 Table 5.1, "Number of gPTP GM changes, since boot"); the first one
-	// known since boot replaces none, and is not counted. Until then, this
-	// clock standing as its own grandmaster before the port has received any
-	// Announce since it last came up is no grandmaster yet either: no BMCA has
-	// compared it with any other time-aware system (IEEE 802.1AS-2011 10.3.9.2
-	// infoIs Disabled/Aged, 10.3.12.1.4 updtRolesTree), it is what a port that
-	// is down, not asCapable, or still listening reports. So boot counts none.
-	// Once a grandmaster is known, every change of the one GET_AVB_INFO
-	// reports counts: that grandmaster lost (link down, its gPTP stopped, its
-	// Syncs lost), this clock standing in, is one, and its return another.
-	uint64_t gm = sf->gm_known ? sf->gm_id : 0u;
-	uint64_t chosen = (f->gm_counted == 0u && sf->gm_own && !sf->gm_heard) ? 0u : gm;
-	if (chosen != 0u && chosen != f->gm_counted) {
-		if (f->gm_counted != 0u) {
-			f->gm_changes++;
-			raise_counters(f, AVB_INTERFACE, 0);
-		}
-		f->gm_counted = chosen;
+	if (sf->gm_changes != f->gm_changes) {
+		f->gm_changes = sf->gm_changes;
+		raise_counters(f, AVB_INTERFACE, 0);
 	}
+	uint64_t gm = sf->gm_known ? sf->gm_id : 0u;
 	if (gm != f->gm_id || sf->as_capable != f->as_capable) {
 		f->gm_id = gm;
 		f->as_capable = sf->as_capable;

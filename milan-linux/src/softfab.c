@@ -245,6 +245,92 @@ static void rx_netlink(struct softfab *sf)
 // the same name, so the mapping is dropped and made again at the next poll.
 #define GPTP_STALE_MS 2000u
 
+// `later` read after `earlier` from a counter that wraps at 2^32: it went back
+static bool went_back(uint32_t earlier, uint32_t later)
+{
+	return (int32_t)(later - earlier) < 0;
+}
+
+// GPTP_GM_CHANGED (Milan v1.2 Table 5.1, "Number of gPTP GM changes, since
+// boot"), from each read of flexptpd's status that names a grandmaster: the
+// first read of a block, and each read showing that it moved (`live`).
+//
+// flexptpd counts each change of grandmaster as it selects (gm_changes), so a
+// change that came and went between two polls counts too. The changes counted
+// since the last read are its count minus the last one read, wrapping at 2^32;
+// a count that does not move while the grandmaster does (a publisher that does
+// not count) is one. A new flexptpd (`new_publisher`: its block's updates, or
+// its count, went back) counts from its own start. Its first selection is a
+// change only from another grandmaster: the one it names, if it has made only
+// one, or else this clock's own vector, which flexptpd starts with (its port is
+// not asCapable yet). Changes read from a block not yet seen to move are owed, and
+// counted at the first read that shows it live: a gone flexptpd's block is not
+// evidence of anything.
+//
+// The first grandmaster since boot replaces none. Until then, this clock named
+// by a port that is down, not asCapable or listening only stands in: it is the
+// grandmaster once the port is MASTER (IEEE 802.1AS-2011 10.3.12). So boot
+// counts none, whichever clock is grandmaster.
+//
+// Limits, from what one read every 100 ms can see. In each case the count is off
+// from then until milan-ctrld restarts or the board reboots; each later change
+// still counts 1.
+// - The board MASTER for less than a poll as the first grandmaster since boot,
+//   then a better one: it looks like an ordinary boot beside that one, 1 too few.
+// - A restart of flexptpd together with changes inside one poll: fewer.
+// - milan-ctrld started beside the block of a stopped flexptpd, read once before
+//   it expires, then flexptpd restarted in its place: the new start counts, 2 too
+//   many.
+// - A first read at a count of exactly 0 (wrapped, after 2^32 changes) is taken
+//   as a new flexptpd at its start: changes before the next read, 1 too few.
+// - A new block under the same name read only once its update count and change
+//   count have passed the old block's: the changes it made meanwhile, inside the
+//   old block's 2 s expiry, are not seen (own clock then the grandmaster: 2 too
+//   few).
+// - A flexptpd whose first selection is not its own clock (priority1 255 or
+//   slave-only; the board runs 248), restarted with 2 or more changes before the
+//   first read: 1 too many.
+static void count_gm_changes(struct softfab *sf, const struct gptp_status *st, bool new_publisher, bool live)
+{
+	uint64_t gm = gptp_status_grandmaster(st);
+	if (gm == 0u) {
+		return;                 // none named, not even this clock: a new block not written yet
+	}
+	if (!sf->gm_read || new_publisher) {
+		// counting starts here: at this count, or a new flexptpd's from its start
+		sf->gm_read_changes = sf->gm_read ? 0u : st->gm_changes;
+		sf->gm_from_start = sf->gm_read_changes == 0u;
+		if (!sf->gm_read) {
+			sf->gm_read_id = gm;
+		}
+	}
+	uint32_t n = st->gm_changes - sf->gm_read_changes;
+	if (n > 0u && sf->gm_from_start) {
+		uint64_t first = n == 1u ? gm : st->own_identity;
+		n = n - 1u + (first != sf->gm_read_id ? 1u : 0u);
+		sf->gm_from_start = false;
+	} else if (n == 0u && gm != sf->gm_read_id) {
+		n = 1u;
+	}
+	sf->gm_read = true;
+	sf->gm_read_id = gm;
+	sf->gm_read_changes = st->gm_changes;
+
+	if (!sf->gm_elected) {
+		if (n > 0u) {
+			sf->gm_elected = true;  // the first change out of this clock standing in
+			n--;
+		} else {
+			sf->gm_elected = gm != st->own_identity || st->port_state == GPTP_PORT_MASTER;
+		}
+	}
+	sf->gm_owed += n;
+	if (live) {
+		sf->gm_changes += sf->gm_owed;
+		sf->gm_owed = 0u;
+	}
+}
+
 // Freshness. The status is live (gptp_seen) only while `updates` is seen to
 // move: the first read of a block, a block mapped again, or a block that
 // replaced the old one under its name, is not yet evidence of a live
@@ -274,12 +360,10 @@ static void poll_gptp(struct softfab *sf)
 	if (read) {
 		sf->stats.gptp_reads++;
 		moved = sf->gptp_counted && st.updates != sf->gptp_updates;
-		if (!sf->gptp_counted) {
-			// a (re)mapped block: its Announce count is a baseline, and nothing is heard yet
-			sf->gm_announce_rx = st.announce_rx;
-			sf->gm_heard = false;
-		}
 		if (!sf->gptp_counted || moved) {
+			bool new_publisher = went_back(sf->gptp_updates, st.updates) ||
+					     went_back(sf->gm_read_changes, st.gm_changes);
+			count_gm_changes(sf, &st, sf->gm_read && new_publisher, moved);
 			sf->gptp_counted = true;
 			sf->gptp_updates = st.updates;
 			sf->gptp_fresh_ms = now;
@@ -293,7 +377,7 @@ static void poll_gptp(struct softfab *sf)
 			sf->gptp_seen = false;
 			sf->as_capable = false;
 			// map it again at the next poll, in case a new flexptpd made a new block;
-			// the count read there is a baseline, not a change
+			// the changes read there are owed until it is seen live
 			gptp_shm_close(&sf->gptp);
 			sf->gptp_counted = false;
 			sf->gptp_fresh_ms = now;
@@ -309,23 +393,10 @@ static void poll_gptp(struct softfab *sf)
 
 	uint64_t gm = gptp_status_grandmaster(&st);
 
-	// flexptpd counts an Announce only while the port is up and asCapable, and
-	// runs the BMCA on it before it publishes the count (gptp_bmca.c), so the
-	// read that shows the count moved shows the grandmaster it chose too. A
-	// count gone back is a new flexptpd writing the same block: nothing heard
-	if (!st.link_up || !st.as_capable || st.announce_rx < sf->gm_announce_rx) {
-		sf->gm_heard = false;
-	} else if (st.announce_rx != sf->gm_announce_rx) {
-		sf->gm_heard = true;
-	}
-	sf->gm_announce_rx = st.announce_rx;
-	sf->gm_own = gm == st.own_identity;
-
 	if (!sf->gm_known || gm != sf->gm_id || st.domain != sf->gm_domain) {
 		sf->gm_known = true;
 		sf->gm_id = gm;
 		sf->gm_domain = st.domain;
-		sf->stats.gm_changes++;
 		mbx_model_gm_change(&sf->model, 0, gm, st.domain);
 	}
 }
