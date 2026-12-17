@@ -11,6 +11,7 @@ The main changes, each detailed in the list below:
 - After a 1 s Ethernet link loss, Talker streams return in about 11 to 12 s instead of about 30 s: MAAP probes its held range again.
 - The Ethernet driver drops what the talker queued while the port was down; after a clean grandmaster handover, PDUs carry tu for 0.25 s.
 - flexptpd stays locked through a CPU load step: its servo follows the clock's frequency as board power moves it.
+- A new grandmaster a few ms off is followed at the clock's full rate: flexptpd's servo no longer winds up. Some grandmaster-change orderings still overshoot ([#83](https://github.com/kebag-logic/ti-sitara-am65x-bsp/issues/83)).
 - The USB loopback is a Talker source a controller can map. Updating to 4.0.3 resets the controller settings once: the entity model changes.
 - The SK-AM62B-P1 runs the same image; its 3.5 mm jack plays at 0 dB, and its AVB stack starts when its PHY attaches late.
 - Maintainability, no change to what the boards run: one make target per build step, each board's facts in one file, the documentation in one place.
@@ -124,6 +125,35 @@ In detail:
   `ptp servo st`, `sg` or `stm` in flexptpd's configuration file no longer aborts flexptpd, and `stm default` restores the start value (flexPTP patch `0034`).
 
   Local CI applies the flexPTP patches to the pinned fork, runs the fork's unit tests, and replays the servo through recorded load onsets. It needs a fork clone: `FLEXPTP_TREE`.
+- flexptpd's servo no longer winds up past the clock's frequency limit (flexPTP patch `0035`, [finding 9](docs/findings/09-servo-windup.md)).
+
+  A new grandmaster a few ms off, under the 20 ms step threshold, is slewed.
+
+  On the SK-AM62B-P1 the commanded tuning reached 15.9 M ppb at 5 ms and 59 M ppb at 8.8 ms, against the clock's limit of 488281 ppb.
+
+  The clock stayed at its limit past zero: the time overshot by 3.7 ms, and the lock came after 57.5 s (8.8 ms: none in 60 s).
+
+  The tuning now stays within the limit the PHC reports, and the servo predicts with the tuning the clock took. Within the limit nothing changes.
+
+  On the host, 1, 5 and 8.8 ms lock in 16, 26 and 34 s, with an overshoot of 4 ns at most; 50 ms is stepped as before.
+
+  The step threshold stays at 20 ms: no new steps.
+
+  A grandmaster change while tracking carried the servo's state over: a step of 0.5 to 2.5 ms overshot by up to 174 us on the host.
+
+  The servo now starts afresh from the clock's frequency on the first Sync after the grandmaster change, if that Sync's time error moved more than 1 us.
+
+  Host cases, 8 Sync/s, new time with that Sync: +-2, 5 and 10 us, and +-0.5, 1, 2.5, 5, 8.8 and 19.9 ms.
+
+  Each overshoots 4 ns at most.
+
+  At the 1 us threshold, -1 us is carried over (324 ns overshoot) and +1 us restarts (4 ns). Both are within the 1 us bound the test holds.
+
+  If the new time arrives a Sync later, the same grandmaster steps, or a short gap rejects that Sync, 0.5 to 2.5 ms still overshoot as before ([#83](https://github.com/kebag-logic/ti-sitara-am65x-bsp/issues/83)).
+
+  That is up to 174 us, with 2 zero crossings. Lock times after a change are informational.
+
+  flexptpd's binary changes.
 - The release build in a pinned container, no change to what the boards run. A container build and a host build of one commit give the same images.
 
   `make release` runs the whole recipe and writes `images/receipt-VERSION.json`: the build's inputs, tools and image hashes ([building in a container](docs/build/container.md)).

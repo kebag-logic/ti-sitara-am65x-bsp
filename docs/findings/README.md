@@ -14,6 +14,7 @@ One page per lesson learned. Each page has the same sections.
 | 6 | [An inline tap can damage frames after renegotiation](06-inline-tap-integrity.md) | test method | not a product change |
 | 7 | [Harnesses that mix two clocks misjudge reply order](07-two-clocks-harness.md) | test method | not a product change |
 | 8 | [The grandmaster frequency-change field](08-gm-freq-change-field.md) | informational | refined in 3.96.7 |
+| 9 | [The gPTP servo wound up past the clock's frequency limit](09-servo-windup.md) | product defect | 4.0.3 |
 
 ## Page sections
 
