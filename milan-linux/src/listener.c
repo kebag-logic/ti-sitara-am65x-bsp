@@ -522,9 +522,9 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		rep->timestamp_uncertain++;
 		milan_obs_note(&in->obs, &rep->milan, MILAN_SI_TIMESTAMP_UNCERTAIN, at);
 	}
-	// a stamp already past here (now is when the receive drained it, up to a
-	// tick after its arrival) is LATE_TIMESTAMP only if its frames cannot be
-	// presented (below): played in time, it is not late
+	// now is when the receive drained the PDU, up to a tick after its arrival:
+	// a stamp a little past here is not LATE_TIMESTAMP by itself, its frames
+	// may still be played in time (below)
 	int64_t margin = t_pres - now;
 	bool early = pdu->tv && margin > (c->early_ns > 0 ? c->early_ns : 4 * (int64_t)c->pto_ns);
 	if (early) {
@@ -628,11 +628,13 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		// stream leaves off, as a PDU without a stamp to steer by is, and the
 		// board's timeline does not follow it; a second in a row is a jump.
 		// Played there, it is still late if its own presentation time is
-		// past at the playout: the frame its stamp names is one the playout
-		// already took or will no longer take (playout_write_record), as a
-		// tester's stamp shifted into the past is (Milan v1.2 Table 5.6;
-		// IEEE 1722-2016 E.2.10). One stamped off but still ahead is not
-		late = atomic_load_explicit(&c->out->running, memory_order_acquire) &&
+		// past (Milan v1.2 Table 5.6; IEEE 1722-2016 E.2.10): on the gPTP
+		// clock, and at the playout, which already took the frame its stamp
+		// names or will no longer take it (playout_write_record). The
+		// playout alone would be wrong for a tick after gPTP time steps
+		// back. An idle playout is judged below
+		late = margin < playout_lead_ns(&c->out->cfg) &&
+		       atomic_load_explicit(&c->out->running, memory_order_acquire) &&
 		       f < atomic_load_explicit(&c->out->next, memory_order_acquire) +
 				   (int64_t)playout_guard(&c->out->cfg);
 		f = in->next_f + missed * (int64_t)frames;
@@ -671,7 +673,13 @@ static void pdu_in(struct listener *ls, struct input *in, const struct aaf_pdu *
 		// the jack keeps its own counts (milan-mediad logs them): the input's are the USB host's
 		(void)playout_write_routed(c->jack, f, in->jack_routes, in->n_jack, ch, samples, (unsigned)frames);
 	}
-	if (w >= 0 && (size_t)w < frames) {
+	if (w < 0) {
+		// the playout is idle, between two placements (its back-off after the
+		// USB host stopped taking frames), and has no position to judge by.
+		// Running, it waits at most PLAYOUT_HOLD_MAX_NS for the receive's
+		// drain: a stamp further past is late whatever the USB host does
+		late |= timed && margin < -PLAYOUT_HOLD_MAX_NS;
+	} else if ((size_t)w < frames) {
 		// the playout had already taken them: the input lost those frames
 		rep->underruns += frames - (size_t)w;
 		// Stamped less far ahead than the playout's own lead (playout_lead_ns:
