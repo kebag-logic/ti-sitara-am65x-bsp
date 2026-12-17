@@ -330,6 +330,12 @@ static void test_own_first(void)
     expect_notified("a better grandmaster takes over from this board");
     publish(true, true, GPTP_PORT_MASTER, 0, 0);
     expect(2, "this board grandmaster again");
+
+    ctrld_start();
+    settle();
+    expect(0, "milan-ctrld restart, this board grandmaster");
+    publish(true, true, GPTP_PORT_SLAVE, FAR_GM, 1);
+    expect(1, "a better grandmaster takes over after that restart");
 }
 
 // Changes between two polls: the grandmaster read is the same, or one change
