@@ -132,11 +132,13 @@
 #   With the streams running, whether the layout napi set holds: the class A
 #   TX channel's NAPI thread on AVB_RT_CPU at SCHED_FIFO AVB_NAPI_A_TX_PRIO
 #   and the AVTP RX flow's on AVB_RX_CPU at AVB_NAPI_PRIO, the RX thread below
-#   milan-listener's priority and the TX thread below milan-talker's (above
-#   it when AVB_NAPI_A_TX_PRIO is set above AVB_NAPI_PRIO, never at it: a
-#   talker spinning through a late catch-up then cannot keep the thread that
-#   takes its PDUs off its CPU). The threads are the ones milan-napi names for
-#   the channel and the flow. Over the window (5 s), with class A traffic, the
+#   milan-listener's priority and the TX thread on the side of milan-talker's
+#   that the settings put it: above it when AVB_NAPI_A_TX_PRIO is above
+#   AVB_MEDIAD_PRIO (shipped: a talker spinning through a late catch-up cannot
+#   keep the thread that takes its PDUs off its CPU), below it otherwise,
+#   never at it. A talker running at another priority than AVB_MEDIAD_PRIO
+#   fails when that reverses the order. The threads are the ones milan-napi
+#   names for the channel and the flow. Over the window (5 s), with class A traffic, the
 #   TX threads ranked by wakes must pair with the TX channels ranked by
 #   interrupts: the class A channel's thread the busiest, a cross-check of the
 #   netdev family's naming by what the threads do. Without class A traffic the
@@ -361,17 +363,26 @@ roles() { # [relay]
 # daemon on CPU 0 (AVB_GPTP_PRIO), above every tier below gPTP's (MRP,
 # ATDECC, the relay, interactive). Class A's TX channel is never at
 # milan-talker's priority (AVB_MEDIAD_PRIO): the two share AVB_RT_CPU, and one
-# priority there would leave which runs first to the order they woke in. Each
-# record of roles must have its fields alone: a value holding a space or empty
-# (a quoted several-word value in avb.env) is refused, not read into the
-# fields after it. Nothing is read but sysfs's queue directories.
+# priority there would leave which runs first to the order they woke in. A
+# priority is plain decimal digits, 0 to 99, as milan-mediad's -P takes it
+# (milan-linux/tests/fifo-prio.txt, the spellings both are tested on): no sign,
+# space, suffix or leading zero, which a daemon or a tool could read as another
+# number than this check does. AVB_MEDIAD_PRIO in another spelling fails the
+# layout (0: a talker without SCHED_FIFO). Each record of roles must have its
+# fields alone: a value holding a space or empty (a quoted several-word value
+# in avb.env) is refused, not read into the fields after it. Nothing is read
+# but sysfs's queue directories.
 plan() { # [relay]
 	nrx=$(ls -d "$SYS/class/net/$IF"/queues/rx-* 2>/dev/null | wc -l)
 	ntx=$(ls -d "$SYS/class/net/$IF"/queues/tx-* 2>/dev/null | wc -l)
-	{ echo "N $nrx $ntx"; roles "${1:-}"; } | awk -v ifc="$IF" -v wrx="$WANT_RXQ" -v wtx="$WANT_TXQ" -v be="$BE_NAPI_PRIO" \
-		-v nice="$BE_NICE" -v gptpd="$GPTP_PRIO" -v talker="$MEDIAD_PRIO" '
+	# the priorities through the environment: awk -v would read "\067" as "7"
+	{ echo "N $nrx $ntx"; roles "${1:-}"; } | BE="$BE_NAPI_PRIO" GPTPD="$GPTP_PRIO" TALKER="$MEDIAD_PRIO" \
+		awk -v ifc="$IF" -v wrx="$WANT_RXQ" -v wtx="$WANT_TXQ" -v nice="$BE_NICE" '
+		BEGIN { be = ENVIRON["BE"]; gptpd = ENVIRON["GPTPD"]; talker = ENVIRON["TALKER"] }
 		function bad(m) { err[++ne] = m }
 		function num(v) { return v ~ /^[0-9]+$/ }
+		# the one spelling of a priority, 0 to 99 (milan-mediad.c fifo_prio)
+		function prio(v) { return v ~ /^(0|[1-9][0-9]?)$/ }
 		$1 == "N" { n["rx"] = $2; n["tx"] = $3; next }
 		# the tiers in the owner'"'"'s order, each with its lowest and highest
 		# priority over both directions
@@ -385,7 +396,7 @@ plan() { # [relay]
 				bad("relay: AVB_RELAY_PRIO or AVB_USB_NET_CPU holds a space or is empty (the record \"" $0 "\")"); next
 			}
 			if ($3 == "0") { bad("the relay time-shared (AVB_RELAY_PRIO=0), not between ATDECC and interactive (the owner'"'"'s order)"); next }
-			if (!num($3) || $3 + 0 < 1 || $3 + 0 > 99) { bad("relay: priority \"" $3 "\" is not SCHED_FIFO 1-99"); next }
+			if (!prio($3) || $3 + 0 < 1) { bad("relay: priority \"" $3 "\" is not SCHED_FIFO 1-99"); next }
 			relay = $3 + 0
 			next
 		}
@@ -401,14 +412,14 @@ plan() { # [relay]
 			d = $1; s = $2; p = $3; c = $4; req = $5; var = $6
 			name = $7; for (i = 8; i <= NF; i++) name = name " " $i
 			if (s == "-") { if (req) bad(d " " name ": no queue (" var "=-), a role every layout needs"); next }
-			if (!num(p) || p + 0 < 1 || p + 0 > 99) { bad(d " " name ": priority \"" p "\" is not SCHED_FIFO 1-99"); next }
+			if (!prio(p) || p + 0 < 1) { bad(d " " name ": priority \"" p "\" is not SCHED_FIFO 1-99"); next }
 			if (!num(s)) { bad(d " " name ": " var "=\"" s "\" is no queue number"); next }
 			r = ++nr[d]; rname[d, r] = (name == "class A" ? "class_A" : name); rprio[d, r] = p + 0
 			if (s + 0 >= n[d]) { bad(d " " name ": " var "=" s ", but " ifc " has " n[d] " " d " queues"); next }
 			k = d SUBSEP (s + 0)
 			if (k in at) { bad(d " " (s + 0) ": named by two roles, " at[k] " and " name " (" var ")"); next }
 			at[k] = name; pr[k] = p + 0; cpu[k] = c
-			if (d == "tx" && name == "class A" && num(talker) && p + 0 == talker + 0)
+			if (d == "tx" && name == "class A" && prio(talker) && p + 0 == talker + 0)
 				bad("tx class A: priority " p " (AVB_NAPI_A_TX_PRIO), milan-talker'"'"'s own (AVB_MEDIAD_PRIO) on its CPU: never at it")
 		}
 		END {
@@ -416,7 +427,10 @@ plan() { # [relay]
 			else if (n["rx"] != wrx || n["tx"] != wtx)
 				bad(ifc " has " n["rx"] " RX and " n["tx"] " TX queues in sysfs; the layout is for " wrx " and " wtx \
 				    " (AVB_NAPI_RX_QUEUES, AVB_NAPI_TX_QUEUES)")
-			if (!num(be) || be + 0 > 99) bad("AVB_NAPI_BE_PRIO=\"" be "\" is not 0-99")
+			# refused whatever the rest holds: unread, it would leave the rule
+			# above unchecked while milan-mediad still took a number from it
+			if (!prio(talker)) bad("AVB_MEDIAD_PRIO=\"" talker "\" is not 0-99 in plain digits (milan-mediad -P)")
+			if (!prio(be)) bad("AVB_NAPI_BE_PRIO=\"" be "\" is not 0-99")
 			if (nice !~ /^-?[0-9]+$/ || nice + 0 < -20 || nice + 0 > 19) bad("AVB_NAPI_BE_NICE=\"" nice "\" is not -20..19")
 			# each direction: every role strictly below the one before it, the
 			# relay (with "relay") after ATDECC; then the tiers over both
@@ -434,7 +448,7 @@ plan() { # [relay]
 						last = relay; lname = "relay"
 					}
 				}
-				if (num(be) && be + 0 >= last) bad(d ": the best effort at " be ", not below " lname "'"'"'s " last " (the owner'"'"'s order)")
+				if (prio(be) && be + 0 >= last) bad(d ": the best effort at " be ", not below " lname "'"'"'s " last " (the owner'"'"'s order)")
 				print "O " d " " o "best_effort=" be
 			}
 			# the tiers in the owner'"'"'s order, over both directions
@@ -450,7 +464,7 @@ plan() { # [relay]
 			}
 			# flexptpd (gPTP, on CPU 0) above every tier below gPTP'"'"'s, all
 			# on CPU 0 with it
-			if (!num(gptpd) || gptpd + 0 < 1 || gptpd + 0 > 99) bad("AVB_GPTP_PRIO=\"" gptpd "\" is not SCHED_FIFO 1-99 (flexptpd -P)")
+			if (!prio(gptpd) || gptpd + 0 < 1) bad("AVB_GPTP_PRIO=\"" gptpd "\" is not SCHED_FIFO 1-99 (flexptpd -P)")
 			else for (i = 3; i <= 6; i++) {
 				t = owner[i]
 				if ((t in thi) && gptpd + 0 <= thi[t])
@@ -703,6 +717,7 @@ napi_verify() {
 		vfails=$((vfails + $(echo "$plan_relay" | grep -c '^E ')))
 	else
 		echo "$plan_relay" | sed -n "s/^O \\([rt]x\\) /  ok    \\1 priorities in the owner's order: /p"
+		echo "  info  class A's TX thread wanted at $A_TX_PRIO, $([ "$A_TX_PRIO" -gt "$MEDIAD_PRIO" ] && echo above || echo below) milan-talker's $MEDIAD_PRIO (AVB_MEDIAD_PRIO)"
 		PLAN=$plan_relay
 		map=$(napi_map)
 		if echo "$map" | grep -q '^E '; then
@@ -795,7 +810,7 @@ check() { # [seconds]
 	after_sample=$(check_sample)
 	printf '%s\n' "$before_sample" "--" "$after_sample" | awk -v ifc="$IF" -v txc="$TX_CHANNEL" -v rxf="$RX_FLOW" -v rxpid="$rx" \
 		-v txpid="$tx" -v txset="$txset" -v txcpu="$TX_CPU" -v rxcpu="$RX_CPU" -v prio="$NAPI_PRIO" \
-		-v txprio="$A_TX_PRIO" -v s="$s" '
+		-v txprio="$A_TX_PRIO" -v talkprio="$MEDIAD_PRIO" -v s="$s" '
 		$1 == "--" { second = 1; next }
 		$1 == "T" {
 			k = $2
@@ -811,11 +826,12 @@ check() { # [seconds]
 			if ($2 == "tx") txs[$3] = 1
 			next
 		}
-		# the thread on its CPU at its priority, below the program it serves (or
-		# above it, when may_be_above), never at it
-		function place(what, k, cpu, want, above, aname, may_be_above,    ok, rel) {
-			ok = (cpus[k] == cpu && pol[k] == 1 && pr[k] == want && (above == "" || pr[k] < above || (may_be_above && pr[k] > above)))
-			rel = (above == "" ? "no " aname " seen" : (pr[k] > above ? "above " : pr[k] == above ? "at " : "below ") aname "'"'"'s " above)
+		# the thread on its CPU at its priority, and on the wanted side ("above"
+		# or "below") of the priority the program it serves runs at, when seen
+		function place(what, k, cpu, want, served, aname, side,    ok, is, rel) {
+			is = (pr[k] + 0 > served + 0 ? "above" : pr[k] + 0 == served + 0 ? "at" : "below")
+			ok = (cpus[k] == cpu && pol[k] == 1 && pr[k] == want && (served == "" || is == side))
+			rel = (served == "" ? "no " aname " seen" : is " " aname "'"'"'s " served (is == side ? "" : " (want it " side ")"))
 			printf "avb-irq: check: %s: pid %s on CPU %s, policy %s priority %s, %s%s: %s\n", what, k, cpus[k],
 				pol[k], pr[k], rel, ", want CPU " cpu " SCHED_FIFO " want, ok ? "PASS" : "FAIL"
 			return ok
@@ -851,14 +867,15 @@ check() { # [seconds]
 				printf "avb-irq: check: TX channel %s: thread pid %s not seen: FAIL\n", txc, k
 				exit 1
 			}
-			if (!place("TX channel " txc " (class A)", k, txcpu, txprio, talker, "milan-talker", txprio + 0 > prio + 0)) fail = 1
+			if (!place("TX channel " txc " (class A)", k, txcpu, txprio, talker, "milan-talker",
+				txprio + 0 > talkprio + 0 ? "above" : "below")) fail = 1
 			if (rxpid == "" || !(rxpid in comm)) {
 				printf "avb-irq: check: RX flow %s: no threaded NAPI named: FAIL\n", rxf
 				fail = 1
 			} else {
 				printf "avb-irq: check: RX flow %s: %d interrupts in %s s; pid %s: %d wakes\n", rxf, irq_delta["rx", rxf], s,
 					rxpid, wake_delta[rxpid]
-				if (!place("RX flow " rxf " (AVTP)", rxpid, rxcpu, prio, listener, "milan-listener", 0)) fail = 1
+				if (!place("RX flow " rxf " (AVTP)", rxpid, rxcpu, prio, listener, "milan-listener", "below")) fail = 1
 			}
 			exit fail
 		}'
