@@ -26,11 +26,20 @@ In detail:
 
   The class A shaper then delivered the PDUs after them late, outside a 125 us presentation time offset's window.
 
-  A catch-up whose slots leave the talker no time to sleep still holds them; that needs the NAPI thread's priority or CPU changed.
+  A catch-up whose slots leave the talker no time to sleep no longer holds them either: the next item puts the NAPI thread above the talker.
 
   A pace wait that ends late no longer shortens the next slot's spacing: two slots leave at least the pace's spacing less 1 us apart.
 
   Nor does a skip: the first slot after the slots a late wake skips still leaves the pace after the PDUs before it.
+- Class A's TX NAPI thread runs at SCHED_FIFO 71, above the talker's 70 on the talker's CPU (`AVB_NAPI_A_TX_PRIO` in `avb.env`).
+
+  A talker catching up after a late wake can no longer hold off the thread that sends its PDUs: each PDU leaves as it is posted.
+
+  The talker gives up about 9 us of each 125 us slot to it. Class A's RX NAPI thread stays at 68, below the listener.
+
+  The boot reads the priority back and starts no AVB stack when it is wrong. 70, the talker's own, is refused.
+
+  An empty `AVB_NAPI_A_TX_PRIO` puts the thread back at `AVB_NAPI_PRIO`, 68, as before.
 - GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it. Boot, or a link flap while the board is grandmaster, counts 0.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
