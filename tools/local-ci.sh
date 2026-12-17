@@ -35,6 +35,7 @@ python3 tools/test_runtime_cleanup.py
 python3 tools/test_install_kernel_modules.py
 python3 validation/pb2-tsn/test-board-findings.py
 python3 tools/test_boot_tree.py
+python3 tools/test_sk_rootfs_check.py
 python3 tools/test_makefile.py
 python3 tools/test_build_receipt.py
 python3 tools/test_check_privacy.py

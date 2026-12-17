@@ -202,7 +202,7 @@ rootfs() {
 	make -C "$BR_SRC" O="$BR_OUT" BR2_JLEVEL="$JOBS"
 	ab_tmp
 	mkdir -p "$AB_TMP/rootfs"
-	tar -C "$AB_TMP/rootfs" -xzf "$tar" ./etc ./usr/share/board ./usr/sbin/board-detect.sh ./usr/sbin/sk-jack-mixer.sh
+	tar -C "$AB_TMP/rootfs" -xzf "$tar" ./etc ./usr/share/board ./usr/sbin/board-detect.sh ./usr/sbin/sk-jack-mixer.sh ./usr/sbin/milan-bridge.sh
 	ab_check_board "$AB_TMP/rootfs"
 	echo "rootfs: $tar"
 }
@@ -437,7 +437,7 @@ ab_bundle_slot() {
 	}
 	"$BR_HOST/bin/unsquashfs" -q -n -d "$2/raucb" "$1" rootfs.tar.gz
 	tar -C "$2/slot" -xzf "$2/raucb/rootfs.tar.gz" ./etc ./boot ./usr/share/board \
-		./usr/sbin/board-detect.sh ./usr/sbin/sk-jack-mixer.sh
+		./usr/sbin/board-detect.sh ./usr/sbin/sk-jack-mixer.sh ./usr/sbin/milan-bridge.sh
 }
 
 # The factory card, as the PocketBeagle 2's release card is made
