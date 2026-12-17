@@ -47,6 +47,7 @@ FILES=
 # the strict layout's NAPI priorities and roles, as the shipped avb.env sets
 # them for avb-irq.sh (whose own defaults are Q8's)
 NAPI_PRIO=${AVB_NAPI_PRIO:-68}
+A_TX_PRIO=${AVB_NAPI_A_TX_PRIO:-$NAPI_PRIO}
 NETCTL_NAPI_PRIO=${AVB_NAPI_NETCTL_PRIO:-66}
 MRP_NAPI_PRIO=${AVB_NAPI_MRP_PRIO:-58}
 AVDECC_NAPI_PRIO=${AVB_NAPI_AVDECC_PRIO:-39}
@@ -351,7 +352,7 @@ judge() { # <dir>
 	awk -v a="$A_RX" -v hi="$NAPI_PRIO" -v netctl="$NETCTL_RX" -v gp="$NETCTL_NAPI_PRIO" -v mrpf="$MRP_RX" \
 	    -v mrp="$MRP_NAPI_PRIO" -v avdecc="$AVDECC_RX" -v mid="$AVDECC_NAPI_PRIO" -v inter="$INTERACTIVE_RX" \
 	    -v ip="$INTERACTIVE_PRIO" -v be="$BE_RX" -v lo="$BE_NAPI_PRIO" -v gptx="$NETCTL_TX_PRIO" \
-	    -v mrptx="$MRP_TX_PRIO" -v avtx="$AVDECC_TX_PRIO" -v benice="$BE_NICE" '
+	    -v mrptx="$MRP_TX_PRIO" -v avtx="$AVDECC_TX_PRIO" -v benice="$BE_NICE" -v atx="$A_TX_PRIO" '
 		$1 == "rx" { flow = $2
 			want = lo; role = "best effort, unused"; cpu = 0
 			if (flow == a) { want = hi; role = "class A"; cpu = 2 }
@@ -363,7 +364,7 @@ judge() { # <dir>
 		}
 		$1 == "tx" { flow = $2
 			want = -1; role = "unused"; cpu = 0
-			if (flow == 3) { want = hi; role = "class A"; cpu = 1 }
+			if (flow == 3) { want = atx; role = "class A"; cpu = 1 }
 			else if (flow == 2) { want = gptx; role = "gPTP" }
 			else if (flow == 1) { want = mrptx; role = "MRP" }
 			else if (flow == 0) { want = avtx; role = "ATDECC/MAAP and best effort" }
