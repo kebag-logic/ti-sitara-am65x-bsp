@@ -168,12 +168,12 @@ be = {('rx', 0), ('rx', 1), ('rx', 3)}
 assert sorted(c for c in calls('chrt') if c.startswith('-o')) == sorted(f'-o -p 0 {pid_of[x]}' for x in be), calls('chrt')
 assert sorted(calls('renice')) == sorted(f'19 -p {pid_of[x]}' for x in be), calls('renice')
 fifo = {c.split()[3]: int(c.split()[2]) for c in calls('chrt') if c.startswith('-f')}
-want_fifo = {('rx', 2): 68, ('tx', 3): 68, ('rx', 5): 66, ('tx', 2): 64, ('rx', 6): 58, ('tx', 1): 57,
+want_fifo = {('rx', 2): 68, ('tx', 3): 71, ('rx', 5): 66, ('tx', 2): 64, ('rx', 6): 58, ('tx', 1): 57,
              ('rx', 4): 39, ('tx', 0): 38, ('rx', 7): 2}
 assert fifo == {str(pid_of[k]): v for k, v in want_fifo.items()}, fifo
 assert (tmp/'cg/sessions/cpu.weight').read_text().strip() == '100'
 print('PASS setup on four TX channels with the shipped strict profile: best effort RX 0 1 3 at SCHED_OTHER nice 19, '
-      'class A TX3/RX2 68, gPTP RX5 66 TX2 64, MRP RX6 58 TX1 57, ATDECC RX4 39, shared TX0 38, interactive RX7 2')
+      'class A TX3 71 (AVB_NAPI_A_TX_PRIO), RX2 68, gPTP RX5 66 TX2 64, MRP RX6 58 TX1 57, ATDECC RX4 39, shared TX0 38, interactive RX7 2')
 tree(tx_rows=True)
 r = subprocess.run(['sh', str(script), 'setup'], env=env_strict, capture_output=True, text=True)
 assert r.returncode != 0, r
