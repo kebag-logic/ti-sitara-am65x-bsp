@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// The PAAD-AE's ENTITY_AVAILABLEs after a link-up, on the three ways the
-// daemon brings its interface up: a link return (adp_link_change), a start
-// that opened the port (adp_enable_after_link_up, milan-ctrld -A) and a start
-// on a link already up (adp_set_enable).
+// The PAAD-AE's ENTITY_AVAILABLEs after a link-up, on the two ways the daemon
+// brings its interface up: a link return (adp_link_change) and a start on a
+// link already up (adp_set_enable), whoever opened the port.
 //
 // - The first ENTITY_AVAILABLE follows the link-up after the LINK_UP draw,
 //   0 to 4 s (Milan v1.2 5.6.3.5.3, Table 5.50), or the startup draw, 0 to
@@ -149,9 +148,9 @@ static void check_cadence(const char *what, uint32_t s)
 	check_cadence_range(0, sends, what, s);
 }
 
-enum bring_up { LINK_RETURN, OPENED_PORT, STARTUP };
+enum bring_up { LINK_RETURN, STARTUP };
 
-static const char *const bring_up_name[] = { "link return", "start that opened the port", "startup" };
+static const char *const bring_up_name[] = { "link return", "startup" };
 
 // A machine whose interface comes up at `up_ms` by `how`, its log reset there.
 static void bring_up(struct adp *a, enum bring_up how, uint32_t s, uint64_t up_ms)
@@ -173,11 +172,6 @@ static void bring_up(struct adp *a, enum bring_up how, uint32_t s, uint64_t up_m
 		reset_log();
 		carrier = true;
 		adp_link_change(a, true);
-		break;
-	case OPENED_PORT:
-		carrier = true;
-		run_until(a, up_ms);
-		adp_enable_after_link_up(a);
 		break;
 	case STARTUP:
 		carrier = true;
@@ -206,7 +200,7 @@ static void schedule(enum bring_up how, uint32_t s)
 		assert(0);
 	}
 	assert(how != LINK_RETURN || a.last_draw == ADP_DRAW_DELAY);
-	if (how == STARTUP || how == OPENED_PORT) {
+	if (how == STARTUP) {
 		assert(sent_index[0] == 0u);
 	}
 	check_cadence(bring_up_name[how], s);
