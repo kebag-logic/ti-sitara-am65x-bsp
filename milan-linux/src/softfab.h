@@ -94,7 +94,7 @@ struct softfab {
 	bool as_capable;
 	// GPTP_GM_CHANGED (softfab.c count_gm_changes)
 	uint32_t gm_changes;            // changes since boot, the first grandmaster none
-	bool gm_elected;                // that first grandmaster is known
+	uint64_t gm_counted;            // the last grandmaster counted from, 0 before the first
 	uint32_t gptp_gm_changes;       // the block's gm_changes, as last read
 	struct gptp_shm gptp;
 	bool gptp_open;

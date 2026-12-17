@@ -257,7 +257,7 @@ static bool went_back(uint32_t earlier, uint32_t later)
 // polls counts too. Its count says nothing at the first read of a block (the
 // count read then is the baseline), after a restart (`restarted`, or the count
 // went back) or from 0, where it has selected none yet: then a grandmaster
-// other than the last one known is one change.
+// other than the last one counted is one change.
 //
 // The first grandmaster since boot replaces none. Until then, this clock named
 // by a port that is down, not asCapable or listening only stands in: it is the
@@ -265,17 +265,24 @@ static bool went_back(uint32_t earlier, uint32_t later)
 // counts none, whichever clock is grandmaster.
 static void count_gm_changes(struct softfab *sf, const struct gptp_status *st, uint64_t gm, bool restarted)
 {
-	uint32_t n = st->gm_changes - sf->gptp_gm_changes;
-	if (n == 0u || restarted || sf->gptp_gm_changes == 0u || went_back(sf->gptp_gm_changes, st->gm_changes)) {
-		n = sf->gm_known && gm != sf->gm_id ? 1u : 0u;
-	}
+	uint32_t before = sf->gptp_gm_changes;
+	uint32_t n = st->gm_changes - before;
 	sf->gptp_gm_changes = st->gm_changes;
-	if (!sf->gm_elected) {
-		sf->gm_elected = n > 0u || gm != st->own_identity || st->port_state == GPTP_PORT_MASTER;
+	if (gm == 0u) {
+		return;                 // none named, not even this clock: a new block not written yet
+	}
+	if (n == 0u || restarted || before == 0u || went_back(before, st->gm_changes)) {
+		n = sf->gm_counted != 0u && gm != sf->gm_counted ? 1u : 0u;
+	}
+	if (sf->gm_counted == 0u) {
+		if (n == 0u && gm == st->own_identity && st->port_state != GPTP_PORT_MASTER) {
+			return;         // this clock only stands in
+		}
 		if (n > 0u) {
-			n--;
+			n--;            // the first grandmaster
 		}
 	}
+	sf->gm_counted = gm;
 	sf->gm_changes += n;
 }
 
@@ -301,10 +308,9 @@ static void poll_gptp(struct softfab *sf)
 	}
 	sf->gptp_next_ms = now + sf->cfg.gptp_poll_ms;
 
-	// flexptpd not running yet, or its new block not written yet
-	// (own_identity 0), is not an error: the next poll looks again
+	// flexptpd not running yet is not an error: the next poll looks again
 	struct gptp_status st;
-	bool read = gptp_shm_read(&sf->gptp, &st) && st.own_identity != 0u;
+	bool read = gptp_shm_read(&sf->gptp, &st);
 	bool moved = false;
 	bool restarted = false;
 	if (read) {
