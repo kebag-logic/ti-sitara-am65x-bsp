@@ -431,6 +431,15 @@ static void test_first_reads(void)
     ctrl_poll();
     settle();
     expect(4, "a new flexptpd's block already on the far grandmaster when read");
+    for (int k = 0; k < 4; ++k) {
+        settle();
+    }
+    publisher_start();              // one selection only, the far grandmaster: the same as before
+    blk->status.gm_identity = FAR_GM;
+    usleep(STALE_WAIT_MS * 1000);
+    ctrl_poll();
+    settle();
+    expect(4, "a new flexptpd's block whose one selection is the same grandmaster: no change");
 
     // flexptpd's count wraps to exactly 0
     publisher_start();

@@ -260,9 +260,10 @@ static bool went_back(uint32_t earlier, uint32_t later)
 // since the last read are its count minus the last one read, wrapping at 2^32;
 // a count that does not move while the grandmaster does (a publisher that does
 // not count) is one. A new flexptpd (`new_publisher`: its block's updates, or
-// its count, went back) counts from its own start, where its first selection
-// is this clock's own vector: that one is a change only from another
-// grandmaster. Changes read from a block not yet seen to move are owed, and
+// its count, went back) counts from its own start. Its first selection is a
+// change only from another grandmaster: the one it names, if it has made only
+// one, or else this clock's own vector, which flexptpd starts with (its port is
+// not asCapable yet). Changes read from a block not yet seen to move are owed, and
 // counted at the first read that shows it live: a gone flexptpd's block is not
 // evidence of anything.
 //
@@ -291,7 +292,8 @@ static void count_gm_changes(struct softfab *sf, const struct gptp_status *st, b
 	}
 	uint32_t n = st->gm_changes - sf->gm_read_changes;
 	if (n > 0u && sf->gm_from_start) {
-		n = n - 1u + (sf->gm_read_id != st->own_identity ? 1u : 0u);
+		uint64_t first = n == 1u ? gm : st->own_identity;
+		n = n - 1u + (first != sf->gm_read_id ? 1u : 0u);
 		sf->gm_from_start = false;
 	} else if (n == 0u && gm != sf->gm_read_id) {
 		n = 1u;
