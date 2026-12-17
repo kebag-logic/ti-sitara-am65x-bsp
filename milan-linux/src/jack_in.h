@@ -19,6 +19,14 @@
 //            target frames wait
 //   RUNNING  6 frames a slot; past `max` waiting, the excess is dropped
 //
+// What waits is judged at the level the slot was due to see: the frames the
+// codec captured while the talker was late on its slot, up to this read
+// (talker_tap late), are
+// no excess and do not steer the pitch, and after skipped slots (talker_tap
+// skipped) their frames go at once, as the talker does for the USB channels.
+// A talker later than max frames leaves the level unjudged: its slots are
+// served, nothing dropped or steered.
+//
 // The codec's channel 0 is the microphone (the codec's left ADC; the board's
 // mixer set routes the jack's microphone there).
 

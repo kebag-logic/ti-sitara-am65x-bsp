@@ -20,6 +20,29 @@ The main changes, each detailed in the list below:
 
 In detail:
 
+- After a late wake, the talker sleeps out its pace waits and spins only their last 20 us.
+
+  It spun them whole. During a catch-up, the Ethernet driver's TX NAPI thread, on the talker's CPU below its priority, then got no CPU.
+
+  The PDUs posted meanwhile were held for up to about 1 ms, then sent at once.
+
+  The class A shaper then delivered the PDUs after them late, outside a 125 us presentation time offset's window.
+
+  A catch-up whose slots leave the talker no time to sleep still holds them; that needs the NAPI thread's priority or CPU changed.
+
+  At the pacing check, before the kernel's path, each gap is at least the spacing less 20 us. Ten slots span at least nine spacings less 1 us.
+
+  The schedule forgives a wait up to 20 us late. The window can delay later slots and slow recovery.
+
+  A skip keeps the schedule too: the first slot after the slots a late wake skips still leaves the pace after the PDUs before it.
+
+  The SK-AM62B-P1's microphone (Jack In) took the frames its codec captured while the talker was late for an excess.
+
+  Its rate servo then moved the pitch by up to 1000 ppm, and past twice its queue it dropped frames.
+
+  Jack In now judges its queue at the level its slot was due to see, as the talker does for the USB channels.
+
+  After skipped slots, their frames go at once. A talker later than Jack In's queue leaves the level unjudged.
 - GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it.
 
   Boot beside a grandmaster that already announces counts 0, and so does a link flap while the board is grandmaster.

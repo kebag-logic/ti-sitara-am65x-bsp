@@ -85,17 +85,38 @@ static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fr
 		start_over(j);
 		return;
 	}
-	if (!j->n.running && level < (long)j->target) {
+	// The frames the codec captured after the slot was due, because the talker
+	// was late, up to this read, are not an excess: judge, and steer, the level
+	// the slot was due to see. The frames of the slots skipped go with them, so what is sent next
+	// is what the codec captures now (as the talker does for the USB channels)
+	long late = t->late > 0 ? t->late : 0;
+	long seen = level > late ? level - late : 0;
+	if (!j->n.running && seen < (long)j->target) {
 		return;
 	}
 	if (!j->n.running) {
 		j->n.running = true;
 		publish(j);
 	}
-	if (level > (long)j->max) {
-		drop(j, level - (long)j->target);
-		j->n.overruns += (uint64_t)(level - (long)j->target);
-		level = j->target;
+	// Later than the tap holds (max), the converter's queue may be full and the
+	// rest still in the codec's buffer: its level says nothing. The slot's
+	// frames are taken, nothing dropped or steered; once the talker is back
+	// within max, what is still in excess goes as above
+	if (late > (long)j->max) {
+		if (level < (long)frames) {
+			j->n.underruns++;
+			start_over(j);
+			return;
+		}
+		take(j, buf, frames);
+		return;
+	}
+	if (seen > (long)j->max || (t->skipped && seen > (long)j->target)) {
+		long excess = seen - (long)j->target;
+		drop(j, excess);
+		j->n.overruns += (uint64_t)excess;
+		level -= excess;
+		seen = j->target;
 	}
 	if (level < (long)frames) {
 		j->n.underruns++;
@@ -103,7 +124,7 @@ static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fr
 		return;
 	}
 	take(j, buf, frames);
-	steer(j, level);
+	steer(j, seen);
 }
 
 // The talker starts its slots: what the codec captured while it did not run

@@ -86,14 +86,18 @@
 // that leaves more than late_ns after its slot time is late.
 //
 // A wake later than a slot owes the slots it missed, and they go out paced:
-// no slot's PDUs sooner than 125 us less the pace after the last slot's, so
-// each stream leaves as a credit-based shaper of its own would send it (IEEE
+// on a schedule of one slot per 125 us less the pace, so each stream leaves
+// about as a credit-based shaper of its own would send it (IEEE
 // 802.1Q-2018 34.6.1, one frame per class A interval, 35.2.2.8.4). That shaper
 // lets a frame go early by the credit it holds at most, hiCredit / idleSlope =
 // maxInterferenceSize / portTransmitRate (Annex L): the pace is that, a
-// 1522-octet frame's time on the link (talker_pace_ns), 12.176 us at 1 Gb/s,
-// so at most 9 PDUs of a stream in any 1 ms. The pace spaces the sends; what
-// the kernel and the driver add after a send begins is theirs. The class's own
+// 1522-octet frame's time on the link (talker_pace_ns), 12.176 us at 1 Gb/s.
+// The pace spaces the talker's sends at its pacing check, before the kernel's
+// path; what the kernel and the driver add after that is theirs. At the check,
+// each gap is at least the spacing less 20 us, and ten slots span at least
+// nine spacings less 1 us: at 1 Gb/s at most 9 PDUs of a stream in any 1 ms.
+// The schedule forgives a wait up to 20 us late; the window can delay later
+// slots and slow recovery (pace.h). The class's own
 // shaper (cbs_qdisc.h) does not do this: it shapes the class's aggregate, at
 // the sum of its reservations, and a burst of one stream fits under it.
 //
@@ -147,6 +151,12 @@ struct talker_tap {
 	void (*read)(struct talker_tap *t, int64_t f, int32_t *buf, unsigned frames);
 	// The talker starts its slots again (after none of its outputs streamed).
 	void (*restart)(struct talker_tap *t);
+	// Set by the talker before each read(): how many frames late its slot is
+	// at that read, and whether slots were skipped before this one. A tap with
+	// a source on its own clock (the microphone) holds more frames by that
+	// much: they are not an excess (talker.c, as for the USB channels).
+	long late;
+	bool skipped;
 };
 #define TALKER_MAX_TAPS 2u
 #define TALKER_MAX_TAP_CHANNELS 4u
