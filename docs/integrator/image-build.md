@@ -49,6 +49,8 @@ The numbers continue the series the fork took in when the pin moved to its gptp 
 | `0033-servo-skew-variance` | the Kalman servo's skew process variance is 1E-11, not 1E-12, so the servo follows the PHC's frequency as board power changes it. Four loaded cores moved it 135 to 195 ppb in 10 s; the time error peaked at 94 to 119 ns, past the 100 ns lock limit. Replayed, those five onsets peak at 51 to 66 ns and stay locked. [`test_flexptp.py`](../../tools/test_flexptp.py) checks it |
 | `0034-servo-variance-commands` | `ptp servo st`, `sg` and `stm` compare their argument with `default`; they appended to it, so any argument aborted flexptpd, also from its configuration file. `stm default` restores the start value. The fork's `tests/linux/test_servo_cli.c` checks it |
 
+The package's `embedded-bridge/` directory holds a stub for the [gPTP relay plan](../design/embedded-bridge-gptp.md). Buildroot takes no patch from a subdirectory, so no image contains it.
+
 ## Kernel patches
 
 | Set | Path | Notable patches |

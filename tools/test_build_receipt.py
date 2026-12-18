@@ -37,6 +37,9 @@ class ReceiptTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
+        env = mock.patch.dict(os.environ, {"KSRC": str(self.dir / "linux"), "EMBEDDED_BRIDGE": "0"})
+        env.start()
+        self.addCleanup(env.stop)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -64,6 +67,18 @@ class ReceiptTests(unittest.TestCase):
         (self.dir / "linux").mkdir()
         self.assertIsNone(receipt.checkout(self.dir / "linux"))
         self.assertIsNone(receipt.checkout(self.dir / "absent"))
+
+    def test_kernel_revision_and_tag_follow_the_variant(self):
+        with mock.patch.object(receipt, "ROOT", self.dir):
+            for name in ("linux-embedded-bridge", "linux"):
+                tree = self.dir / name
+                repository(tree)
+                subprocess.run([*GIT, "-C", tree, "commit", "-q", "--allow-empty", "-m", name], check=True)
+                subprocess.run([*GIT, "-C", tree, "tag", name], check=True)
+                with mock.patch.dict(os.environ, {"EMBEDDED_BRIDGE": "1"}):
+                    inputs = receipt.inputs(self.dir / "br", [])
+                self.assertEqual(inputs["kernel_tree"], receipt.checkout(self.dir / "linux-embedded-bridge"))
+                self.assertEqual(inputs["kernel_tag"], "linux-embedded-bridge")
 
     def test_a_failing_git_stops_the_receipt(self):
         subprocess.run(["git", "init", "-q", self.dir], check=True)

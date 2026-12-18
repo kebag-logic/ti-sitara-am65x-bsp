@@ -144,9 +144,11 @@ def parse_msrp(pdu: bytes) -> list[dict]:
                     v["da"] = int.from_bytes(first[8:14], "big") + k
                     v["vid"], v["max_frame"], v["interval"] = struct.unpack_from(">HHH", first, 14)
                     v["prio_rank"] = first[20]
+                    v["latency"] = struct.unpack_from(">I", first, 21)[0]
+                    v["failure"] = first[25:34]
                 if attr == DOMAIN:
                     v["class_id"], v["priority"], v["vid"] = first[0] + k, first[1] + k, \
-                        struct.unpack_from(">H", first, 2)[0] + k
+                        struct.unpack_from(">H", first, 2)[0]
                 out.append(v)
         p = end
     return out

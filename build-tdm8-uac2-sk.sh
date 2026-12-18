@@ -50,15 +50,17 @@ KVER="${KVER:-v7.1}"
 BOARD="${BOARD:-$SSH_HOST}"        # ssh alias of a live SK-AM62B-P1
 JOBS="${JOBS:-$(nproc)}"
 export KVER BOARD JOBS
-KSRC="$HERE/linux"
+. "$HERE/scripts/lib/embedded-bridge.sh"
+bridge_paths "$HERE"
+bridge_check_phase "${1:-all}"
 PB2="$HERE/build-tdm8-uac2-pb2.sh" # the one kernel, its trees and the bundle
-OUTDIR="$HERE/$DTB_DIR"            # build-tdm8-uac2-pb2.sh dtb puts them here
-STAGE="$HERE/$(sh "$HERE/tools/board-conf.sh" pb2 STAGE_DIR)"   # the one kernel's modules
-BOOTDIR="$HERE/$BOOT_DIR"
+OUTDIR="$BUILD_ROOT/$DTB_DIR"            # build-tdm8-uac2-pb2.sh dtb puts them here
+STAGE="$BUILD_ROOT/$(sh "$HERE/tools/board-conf.sh" pb2 STAGE_DIR)"   # the one kernel's modules
+BOOTDIR="$BUILD_ROOT/$BOOT_DIR"
 UBOUT_SK="${UBOUT_SK:-$HERE/$UBOOT_BUILD}"   # ./build.sh SK, from the PocketBeagle 2's tree
 UB_VARIANT=$UBOOT_VARIANT
 BR_SRC="${BR_SRC:-$HERE/../buildroot}"         # fetch.sh, at buildroot.pin
-BR_OUT="${BR_OUT:-$HERE/../buildroot-pb2}"     # the one root file system
+BR_OUT="${BR_OUT:-$ROOTFS_BUILD}"     # the one root file system
 # Which label the boot menu selects on its own. "tdm8" is the McASP1 8x8 tree;
 # set SK_DEFAULT_LABEL=tdm8-j3 on a board where the FPGA cable lands on the
 # 40-pin header instead, which is capture only, and SK_DEFAULT_LABEL=usb for
@@ -88,6 +90,7 @@ M() { make -C "$KSRC" ARCH=arm64 CROSS_COMPILE="$CROSS" LOCALVERSION= "$@"; }
 # kept as a fallback entry, and re-running replaces our own labels rather than
 # stacking duplicates.
 stage() {
+	local KSRC=$KERNEL_TREE
 	local rel append existing
 	rel=$(M -s kernelrelease)
 	stage_boot_files "$rel"
@@ -129,6 +132,7 @@ stage() {
 	echo "  Image-$rel.gz"
 	echo "  ti/$DTB_NAME.dtb  ti/$DTB_OSPI_NAME.dtb  ti/$DTB_SPLIT_NAME.dtb  ti/$DTB_J3_NAME.dtb  ti/$DTB_J3M1_NAME.dtb  ti/$DTB_USB_NAME.dtb  ti/$DTB_STOCK.dtb"
 	echo "  extlinux/extlinux.conf  (default=$SK_DEFAULT_LABEL; kept: $(echo "$existing" | grep -c '^label ') pre-existing label(s))"
+	bridge_enabled && return 0
 	echo "next: BOOTSRC=$BOOT_DIR UBOUT=$UBOOT_BUILD \\"
 	echo "      R5_NAME=$UBOOT_R5_IMAGE KIMG_NAME=Image-$rel.gz \\"
 	echo "      ROOTTAR=../buildroot-pb2/images/rootfs.tar.gz \\"
@@ -137,6 +141,7 @@ stage() {
 }
 
 deploy() {
+	local KSRC=$KERNEL_TREE
 	local rel; rel=$(M -s kernelrelease)
 	require_dtbs
 	upload_kernel "$rel"
@@ -414,7 +419,7 @@ bootdir() {
 # [out.raucb]
 bundle() {
 	local out
-	out="${1:-$HERE/res/rauc/bosphorus-$(python3 "$HERE/tools/version.py" version).raucb}"
+	out="${1:-$BUILD_ROOT/res/rauc/bosphorus-$(python3 "$HERE/tools/version.py" version).raucb}"
 	ROOTTAR="${ROOTTAR:-$BR_OUT/images/rootfs.tar.gz}" "$PB2" bundle "$out"
 	ab_tmp
 	ab_bundle_slot "$out" "$AB_TMP/bundle"
@@ -468,7 +473,7 @@ sdcard() {
 # <out dir> (default res/sdcard-sk). SK_LOADERS names a directory of loaders
 # that res/sdcard/sk-loaders.sha256 lists; by default ./build.sh SK's.
 card() {
-	local out="${1:-$HERE/res/sdcard-sk}" v
+	local out="${1:-$BUILD_ROOT/res/sdcard-sk}" v
 	ab_tmp
 	v=$(python3 "$HERE/tools/version.py" version)
 	rootfs

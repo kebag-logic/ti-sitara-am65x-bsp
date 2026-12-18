@@ -147,10 +147,13 @@ def checkout(folder):
     return checked("git", "rev-parse", "HEAD", cwd=folder)
 
 
-def inputs(br_src, loader_folders):
-    kernel = checkout(ROOT / "linux")
+def inputs(br_src, loader_folders, kernel_dir=None):
+    if kernel_dir is None:
+        source = Path(os.environ.get("KSRC") or ROOT / "linux")
+        kernel_dir = Path(str(source) + "-embedded-bridge") if os.environ.get("EMBEDDED_BRIDGE") == "1" else source
+    kernel = checkout(kernel_dir)
     # The kernel script clones the tag in KVER, not the gitlink, into an empty linux/.
-    tags = kernel and checked("git", "tag", "--points-at", "HEAD", cwd=ROOT / "linux").split()
+    tags = kernel and checked("git", "tag", "--points-at", "HEAD", cwd=kernel_dir).split()
     return {
         "buildroot_tree": checkout(br_src),
         "kernel_tree": kernel,
@@ -175,7 +178,7 @@ def host(stamp):
     }
 
 
-def receipt(version, images_dir, br_src, br_host, loader_folders):
+def receipt(version, images_dir, br_src, br_host, loader_folders, kernel_dir=None):
     stamp = epoch()
     hashes = images(images_dir, version)
     return {
@@ -188,7 +191,7 @@ def receipt(version, images_dir, br_src, br_host, loader_folders):
             "source_date_epoch": stamp,
         },
         "host": host(stamp),
-        "inputs": inputs(br_src, loader_folders),
+        "inputs": inputs(br_src, loader_folders, kernel_dir),
         "tools": tool_versions(br_host),
         "images": hashes,
         "raucb_payloads": {name: raucb_payload_sha256(Path(images_dir) / name)
@@ -200,6 +203,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--version", required=True)
     parser.add_argument("--images", required=True, type=Path)
+    parser.add_argument("--kernel", type=Path)
     parser.add_argument("--br-src", required=True)
     parser.add_argument("--br-host", required=True)
     parser.add_argument("--loaders", nargs="*", default=[])
@@ -208,7 +212,7 @@ def main(argv=None):
         parser.error("empty --version: tools/version.py version failed")
     if not args.images.is_dir():
         parser.error(f"no images folder {args.images}")
-    content = receipt(args.version, args.images, args.br_src, args.br_host, args.loaders)
+    content = receipt(args.version, args.images, args.br_src, args.br_host, args.loaders, args.kernel)
     target = args.images / f"receipt-{args.version}.json"
     target.write_text(json.dumps(content, indent=2, sort_keys=True) + "\n")
     print(target)

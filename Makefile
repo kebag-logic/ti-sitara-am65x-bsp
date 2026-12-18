@@ -17,9 +17,18 @@ SHELL := /bin/bash
 MAKEOVERRIDES :=
 
 BR_SRC ?= $(abspath ../buildroot)
+KERNEL_SRC := $(abspath $(or $(KSRC),linux))
+ifeq ($(EMBEDDED_BRIDGE),1)
+ifneq ($(filter bundle sd sd-sk release,$(MAKECMDGOALS)),)
+$(error release images require EMBEDDED_BRIDGE=0)
+endif
+PATCHED_KERNEL ?= $(KERNEL_SRC)-embedded-bridge
+BR_OUT ?= $(CURDIR)/.embedded-bridge/buildroot
+IMAGES ?= $(CURDIR)/.embedded-bridge/images
+endif
 BR_OUT ?= $(abspath ../buildroot-pb2)
 BR_HOST ?= $(BR_OUT)/host
-PATCHED_KERNEL ?= $(abspath linux)
+PATCHED_KERNEL ?= $(KERNEL_SRC)
 FLEXPTP_TREE ?= $(abspath ../flexptp)
 IMAGES ?= $(abspath images)
 BSP_VERSION := $(shell python3 tools/version.py version)
@@ -102,11 +111,11 @@ sd:
 
 sd-sk:
 	@test -n "$(LOADERS)" || { echo 'usage: make sd-sk LOADERS=DIR' >&2; exit 1; }
-	./build-tdm8-uac2-sk.sh sdcard $(RAUCB) $(LOADERS) $(IMAGES)/sk
+	BR_HOST=$(BR_HOST) ./build-tdm8-uac2-sk.sh sdcard $(RAUCB) $(LOADERS) $(IMAGES)/sk
 
 receipt:
 	python3 tools/build-receipt.py --version "$(BSP_VERSION)" --images $(IMAGES) \
-		--br-src $(BR_SRC) --br-host $(BR_HOST) --loaders $(LOADERS)
+		--kernel $(PATCHED_KERNEL) --br-src $(BR_SRC) --br-host $(BR_HOST) --loaders $(LOADERS)
 
 # One run, so the receipt records the host and tools that built the images.
 release:

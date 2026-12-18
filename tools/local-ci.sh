@@ -36,6 +36,7 @@ python3 tools/test_install_kernel_modules.py
 python3 validation/pb2-tsn/test-board-findings.py
 python3 tools/test_boot_tree.py
 python3 tools/test_makefile.py
+python3 tools/test_embedded_bridge_paths.py
 python3 tools/test_build_receipt.py
 python3 tools/test_check_privacy.py
 as_root python3 tools/test_growrootfs.py
@@ -45,6 +46,7 @@ python3 tools/check_doc_style.py
 python3 tools/check_doc_placeholders.py
 python3 validation/pb2-tsn/test-linkpol-dt.py "$CI_OUTPUT_DIR/linkpol-dt"
 python3 validation/pb2-tsn/test-built-dtb.py "$CI_OUTPUT_DIR/built-dtb"
+python3 tools/test_embedded_bridge.py "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/embedded-bridge"
 sh validation/pb2-tsn/selftest.sh
 python3 validation/pb2-tsn/test-cpsw-q8.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-q8-lifecycle.py "$PATCHED_KERNEL"
@@ -57,6 +59,7 @@ python3 validation/pb2-tsn/test-cpsw-strict.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-cpsw-lifecycle.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-management.py
 python3 tools/test_flexptp.py "$FLEXPTP_TREE" "$CI_OUTPUT_DIR/flexptp"
+python3 tools/test_embedded_bridge_gptp.py "$FLEXPTP_TREE" "$CI_OUTPUT_DIR/embedded-bridge-gptp"
 sh validation/usb-ncm/selftest.sh "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/usb-ncm"
 cc -std=c11 -O2 -Wall -Wextra -Werror -I"$PATCHED_KERNEL/drivers/usb/gadget/function" \
     validation/pb2-tsn/test-uac-diag.c -o "$CI_OUTPUT_DIR/test-uac-diag"

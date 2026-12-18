@@ -76,14 +76,21 @@ KVER="${KVER:-v7.1}"
 # bundle boots both boards (build-tdm8-uac2-sk.sh, docs/integrator/porting-sk-am62b.md).
 SK_DTBS=$(sh "$HERE/tools/board-conf.sh" sk KERNEL_DTBS)
 SK_DTB_USB_NAME=$(sh "$HERE/tools/board-conf.sh" sk DTB_USB_NAME)
-SK_OUTDIR="$HERE/$(sh "$HERE/tools/board-conf.sh" sk DTB_DIR)"
+# All writable paths follow the variant, including in separate phase invocations.
+. "$HERE/scripts/lib/embedded-bridge.sh"
+bridge_paths "$HERE"
+KSRC=$KERNEL_TREE
+bridge_check_phase "${1:-all}"
+if bridge_enabled; then
+	BR_HOST=${BR_HOST:-$ROOTFS_BUILD/host}
+fi
+SK_OUTDIR="$BUILD_ROOT/$(sh "$HERE/tools/board-conf.sh" sk DTB_DIR)"
 . "$HERE/boards/pb2.conf"
 BOARD="${BOARD:-$SSH_HOST}"        # ssh alias of a live PocketBeagle 2
 JOBS="${JOBS:-$(nproc)}"
-KSRC="${KSRC:-$HERE/linux}"
-OUTDIR="$HERE/$DTB_DIR"
-STAGE="$HERE/$STAGE_DIR"
-BOOTDIR="$HERE/$BOOT_DIR"
+OUTDIR="$BUILD_ROOT/$DTB_DIR"
+STAGE="$BUILD_ROOT/$STAGE_DIR"
+BOOTDIR="$BUILD_ROOT/$BOOT_DIR"
 # Where ./build.sh PB2 leaves the bootloaders, and the security variant this
 # board is expected to be.
 UBOUT_PB2="${UBOUT_PB2:-$HERE/$UBOOT_BUILD}"
@@ -174,6 +181,7 @@ shim() {
 dts() {
 	"$HERE/res/tdm8-pb2/apply-tdm8-pb2-dts.sh" "$KSRC"
 	"$HERE/res/tdm8-sk/apply-tdm8-sk-dts.sh" "$KSRC"
+	bridge_dts
 }
 
 # PB2_CMDLINE_SLOT: the slot's command line, forced into the kernel, or the
@@ -204,6 +212,7 @@ config() {
 		M defconfig
 	fi
 	config_merge "$HERE/res/kl-tdm8-uac2.config" "$HERE/res/kl-pb2-am62.config"
+	bridge_config_merge
 	cmdline_slot
 	config_sync
 	config_require '[ym]' 'did not survive olddefconfig' CONFIG_SND_SOC_KL_TDM8_DUMMY \
@@ -219,6 +228,7 @@ config() {
 	config_require y 'must be =y (Ethernet Cap)' CONFIG_TI_K3_AM65_CPSW_NUSS \
 		CONFIG_TI_DAVINCI_MDIO CONFIG_PHY_TI_GMII_SEL CONFIG_DP83867_PHY CONFIG_TI_K3_AM65_CPTS \
 		CONFIG_TI_AM65_CPSW_QOS
+	bridge_config_check
 }
 
 # Build both TDM8 trees, the Ethernet Cap tree, and the stock tree used by the
@@ -242,6 +252,7 @@ dtb() {
 		cp "$KSRC/arch/arm64/boot/dts/ti/$d.dtb" "$SK_OUTDIR/$d.dtb"
 	done
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$SK_OUTDIR/$SK_DTB_USB_NAME.dtb" 1
+	bridge_dtb
 	ls -l "$SK_OUTDIR"/*.dtb
 }
 
@@ -356,8 +367,8 @@ sdimage() {
 	# each other
 	local label
 	label=$(awk '$1 == "default" { print $2; exit }' "$BOOTDIR/extlinux/extlinux.conf" 2>/dev/null || true)
-	out="${1:-$HERE/res/spare-sd-pb2/pocketbeagle2-${label:-tdm8}.img}"
-	roottar="${ROOTTAR:-$HERE/../buildroot-pb2/images/rootfs.tar.gz}"
+	out="${1:-$BUILD_ROOT/res/spare-sd-pb2/pocketbeagle2-${label:-tdm8}.img}"
+	roottar="${ROOTTAR:-$ROOTFS_BUILD/images/rootfs.tar.gz}"
 	r5="$UBOUT_PB2/r5/tiboot3-am62x-$UB_VARIANT-evm.bin"
 
 	# Fail with the name of what is actually missing, rather than letting
@@ -673,8 +684,8 @@ ab_slot_tree() {
 
 abcard() {
 	local out roottar rel w
-	roottar="${ROOTTAR:-$HERE/../buildroot-pb2/images/rootfs.tar.gz}"
-	out="${1:-$HERE/res/spare-sd-pb2/pocketbeagle2-ethcap-ab.img}"
+	roottar="${ROOTTAR:-$ROOTFS_BUILD/images/rootfs.tar.gz}"
+	out="${1:-$BUILD_ROOT/res/spare-sd-pb2/pocketbeagle2-ethcap-ab.img}"
 
 	rel=$(ab_inputs "$roottar")
 
@@ -717,6 +728,7 @@ abcard() {
 	# stays empty: no partition may reach into it, so every start is given
 	# (sfdisk would fill the first free gap, which is that half).
 	rm -f "$out"
+	mkdir -p "$(dirname "$out")"
 	truncate -s "$((1 + AB_REGION_MB + 2 * AB_SLOT_MB + AB_DATA_MB + 1))M" "$out"
 	sfdisk -q "$out" <<SF
 label: dos
@@ -745,7 +757,7 @@ SF
 # A signed bundle of the boot partition alone, for RAUC's bootloader slot.
 bootbundle() {
 	local out w version
-	out="${1:-$HERE/res/rauc/pocketbeagle2-am62x-boot.raucb}"
+	out="${1:-$BUILD_ROOT/res/rauc/pocketbeagle2-am62x-boot.raucb}"
 	version="${VERSION:-boot-$(ab_bootver)}"
 
 	export PATH="$BR_HOST/bin:$PATH"
@@ -796,8 +808,8 @@ MF
 
 bundle() {
 	local out roottar rel w version
-	roottar="${ROOTTAR:-$HERE/../buildroot-pb2/images/rootfs.tar.gz}"
-	out="${1:-$HERE/res/rauc/bosphorus-$(python3 "$HERE/tools/version.py" version).raucb}"
+	roottar="${ROOTTAR:-$ROOTFS_BUILD/images/rootfs.tar.gz}"
+	out="${1:-$BUILD_ROOT/res/rauc/bosphorus-$(python3 "$HERE/tools/version.py" version).raucb}"
 	version=$(python3 "$HERE/tools/version.py" build-id)
 	python3 "$HERE/tools/version.py" check --artifact "$out" >/dev/null
 

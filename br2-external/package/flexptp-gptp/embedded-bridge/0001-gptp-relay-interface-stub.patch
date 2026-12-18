@@ -1,0 +1,318 @@
+Subject: [PATCH] gptp: the interface a second PTP Port needs, as a stub
+
+A proposal for the embedded bridge's two-port relay (IEEE 802.1AS-2020
+5.4.3 a)): a driver with a port argument, a received message with its port, a
+state per port, and the time-synchronization information a SlavePort hands to
+a MasterPort (10.2.2.3, 11.2.15.2.3). gptp_relay.c checks its arguments and
+answers PTP_RELAY_NOT_IMPLEMENTED. No library target lists it, so no daemon
+contains it. tests/linux/test_relay_stub.c holds the stub to its header.
+
+--- /dev/null
++++ b/src/flexptp/gptp_relay.c
+@@ -0,0 +1,58 @@
++/* (C) Kebag-Logic, 2026 */
++
++// The stub of gptp_relay.h: it keeps the port count and the driver, checks
++// every argument, and implements nothing. No library target lists this file.
++
++#include "gptp_relay.h"
++
++#include <stddef.h>
++
++static uint8_t sPorts;                 // ports set by ptp_relay_init(), 0 before it
++static const PtpRelayDriver *spDriver; // their driver
++
++static bool port_exists(uint8_t port) {
++    return port < sPorts;
++}
++
++PtpRelayResult ptp_relay_init(uint8_t nPorts, const PtpRelayDriver *pDriver) {
++    if (nPorts < 1 || nPorts > PTP_RELAY_MAX_PORTS) {
++        return PTP_RELAY_BAD_ARGUMENT;
++    }
++    if (pDriver == NULL || pDriver->get_address == NULL || pDriver->transmit == NULL) {
++        return PTP_RELAY_BAD_ARGUMENT;
++    }
++    sPorts = nPorts;
++    spDriver = pDriver;
++    return PTP_RELAY_OK;
++}
++
++uint8_t ptp_relay_port_count(void) {
++    return sPorts;
++}
++
++PtpRelayPortState ptp_relay_port_state(uint8_t port) {
++    (void)port;
++    (void)spDriver;
++    return PTP_RELAY_PORT_DISABLED; // no BMCA runs, so no port leaves this state
++}
++
++PtpRelayResult ptp_relay_link_changed(uint8_t port, bool up, uint32_t speed_mbps) {
++    (void)up;
++    (void)speed_mbps;
++    return port_exists(port) ? PTP_RELAY_NOT_IMPLEMENTED : PTP_RELAY_BAD_ARGUMENT;
++}
++
++PtpRelayResult ptp_relay_receive(uint8_t port, struct RawPtpMessage_ *pMsg) {
++    if (!port_exists(port) || pMsg == NULL) {
++        return PTP_RELAY_BAD_ARGUMENT;
++    }
++    return PTP_RELAY_NOT_IMPLEMENTED;
++}
++
++PtpRelayResult ptp_relay_follow_up_correction(const PtpRelaySync *pSync, uint64_t syncEventEgress_ns, int64_t *pCorrection) {
++    (void)syncEventEgress_ns;
++    if (pSync == NULL || pCorrection == NULL || !port_exists(pSync->port)) {
++        return PTP_RELAY_BAD_ARGUMENT;
++    }
++    return PTP_RELAY_NOT_IMPLEMENTED;
++}
+--- /dev/null
++++ b/src/flexptp/gptp_relay.h
+@@ -0,0 +1,137 @@
++/* (C) Kebag-Logic, 2026 */
++
++/**
++ * @file gptp_relay.h
++ * @brief A proposal, and a STUB: what the core needs before it can run a
++ * second PTP Port (IEEE 802.1AS-2020 5.4.3 a)).
++ *
++ * The core is a one-port end station: one state object, a Network Stack
++ * Driver without a port argument, messages that do not carry the port they
++ * arrived on. A PTP Relay Instance needs each of them per port, and one thing
++ * more: the time-synchronization information a SlavePort hands to a
++ * MasterPort.
++ *
++ * This header names those four things and nothing else. gptp_relay.c checks
++ * the arguments and answers PTP_RELAY_NOT_IMPLEMENTED; no library target lists
++ * it, so no daemon contains it.
++ *
++ * Ports are counted from 0 here; portNumber on the wire is the index plus 1
++ * (IEEE 802.1AS-2020 8.5.2.3).
++ */
++
++#ifndef FLEXPTP_GPTP_RELAY_H_
++#define FLEXPTP_GPTP_RELAY_H_
++
++#include <stdbool.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define PTP_RELAY_MAX_PORTS (2) ///< the PTP Ports of a two-port relay
++
++struct RawPtpMessage_; // ptp_types.h
++
++/**
++ * @brief What a call of this interface answers.
++ */
++typedef enum {
++    PTP_RELAY_OK = 0,
++    PTP_RELAY_BAD_ARGUMENT,    ///< a port or a count out of range, or a pointer missing
++    PTP_RELAY_NOT_IMPLEMENTED, ///< the arguments are valid; the stub does nothing with them
++} PtpRelayResult;
++
++/**
++ * @brief The state the BMCA assigns to a PTP Port (IEEE 802.1AS-2020 10.3.6.1).
++ */
++typedef enum {
++    PTP_RELAY_PORT_DISABLED = 0, ///< DisabledPort
++    PTP_RELAY_PORT_MASTER,       ///< MasterPort
++    PTP_RELAY_PORT_PASSIVE,      ///< PassivePort
++    PTP_RELAY_PORT_SLAVE,        ///< SlavePort
++} PtpRelayPortState;
++
++/**
++ * @brief The Network Stack Driver's calls, each with the port it is for.
++ */
++typedef struct {
++    void (*get_address)(uint8_t port, uint8_t *hwa);                           ///< ptp_nsd_get_interface_address() of one port
++    void (*transmit)(uint8_t port, struct RawPtpMessage_ *pMsg, uint32_t uid); ///< ptp_nsd_transmit_msg() on one port
++} PtpRelayDriver;
++
++/**
++ * @brief The time-synchronization information of one received Sync and its
++ * Follow_Up, as the port that received them passes it on: the members of the
++ * PortSyncSync structure a relay with one domain needs (IEEE 802.1AS-2020
++ * 10.2.2.3).
++ */
++typedef struct {
++    uint8_t port;                     ///< the port it was received on
++    int8_t logMessageInterval;        ///< 10.2.2.3.7
++    uint64_t preciseOriginSeconds;    ///< 10.2.2.3.8, the seconds
++    uint32_t preciseOriginNanoseconds; ///< 10.2.2.3.8, the nanoseconds
++    int64_t followUpCorrectionField;  ///< 10.2.2.3.5, in units of 2^-16 ns
++    uint64_t upstreamTxTime_ns;       ///< 10.2.2.3.9: the local time the upstream port sent the Sync at (11.2.14.2.1)
++    double rateRatio;                 ///< 10.2.2.3.10: the grandmaster's rate over the local clock's
++    uint16_t gmTimeBaseIndicator;     ///< 10.2.2.3.11
++    uint8_t lastGmPhaseChange[12];    ///< 10.2.2.3.12, as on the wire
++    double lastGmFreqChange;          ///< 10.2.2.3.13
++} PtpRelaySync;
++
++/**
++ * Set the number of ports and their driver. Every port starts as a
++ * DisabledPort.
++ *
++ * @param nPorts 1 to PTP_RELAY_MAX_PORTS
++ * @param pDriver the driver, both calls set; it must outlive the relay
++ * @return PTP_RELAY_OK, or PTP_RELAY_BAD_ARGUMENT, which leaves the relay as it was
++ */
++PtpRelayResult ptp_relay_init(uint8_t nPorts, const PtpRelayDriver *pDriver);
++
++/**
++ * @return the number of ports set by ptp_relay_init(), 0 before it
++ */
++uint8_t ptp_relay_port_count(void);
++
++/**
++ * @param port a port
++ * @return the port's state; PTP_RELAY_PORT_DISABLED for a port that does not exist
++ */
++PtpRelayPortState ptp_relay_port_state(uint8_t port);
++
++/**
++ * A port's link changed: ptp_nsd_link_changed() with the port.
++ *
++ * @param port the port
++ * @param up true if the link is up
++ * @param speed_mbps the link's speed in Mb/s when up, 0 if not known
++ */
++PtpRelayResult ptp_relay_link_changed(uint8_t port, bool up, uint32_t speed_mbps);
++
++/**
++ * A message arrived on a port: the core's receive entry with the port.
++ *
++ * @param port the port it arrived on
++ * @param pMsg the message with its ingress timestamp
++ */
++PtpRelayResult ptp_relay_receive(uint8_t port, struct RawPtpMessage_ *pMsg);
++
++/**
++ * The correctionField of the Follow_Up a MasterPort sends for a Sync that
++ * left it at syncEventEgress_ns: the received followUpCorrectionField plus
++ * rateRatio * (syncEventEgressTimestamp - upstreamTxTime), the residence time
++ * and the upstream link delay in the grandmaster's time base (IEEE
++ * 802.1AS-2020 11.2.15.2.3 a)).
++ *
++ * @param pSync what the SlavePort passed on
++ * @param syncEventEgress_ns the Sync's egress timestamp on the local clock, corrected for egressLatency
++ * @param pCorrection the result, in units of 2^-16 ns; left alone unless PTP_RELAY_OK
++ */
++PtpRelayResult ptp_relay_follow_up_correction(const PtpRelaySync *pSync, uint64_t syncEventEgress_ns, int64_t *pCorrection);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* FLEXPTP_GPTP_RELAY_H_ */
+--- /dev/null
++++ b/tests/linux/test_relay_stub.c
+@@ -0,0 +1,105 @@
++/* SPDX-License-Identifier: MIT */
++
++// The stub of gptp_relay.h: what it accepts, what it refuses, and that it does nothing else.
++
++#include <stdio.h>
++#include <string.h>
++
++#include "gptp_relay.h"
++
++static unsigned addressCalls, transmitCalls;
++
++// The fake driver only counts its calls.
++
++static void fake_get_address(uint8_t port, uint8_t *hwa) {
++    (void)port;
++    (void)hwa;
++    addressCalls++;
++}
++
++static void fake_transmit(uint8_t port, struct RawPtpMessage_ *pMsg, uint32_t uid) {
++    (void)port;
++    (void)pMsg;
++    (void)uid;
++    transmitCalls++;
++}
++
++static const PtpRelayDriver driver = {fake_get_address, fake_transmit};
++// Drivers with one of the two calls missing.
++static const PtpRelayDriver noAddress = {NULL, fake_transmit};
++static const PtpRelayDriver noTransmit = {fake_get_address, NULL};
++
++static int failures;
++
++static void check(const char *what, int ok) {
++    printf("%s %s\n", ok ? "[PASS]" : "[FAIL]", what);
++    if (!ok) {
++        failures++;
++    }
++}
++
++int main(void) {
++    static char storage[64];
++    struct RawPtpMessage_ *msg = (struct RawPtpMessage_ *)storage;
++    PtpRelaySync sync;
++    int64_t correction = 12345;
++    int ok;
++
++    check("no port before the relay is set",
++          ptp_relay_port_count() == 0 && ptp_relay_port_state(0) == PTP_RELAY_PORT_DISABLED);
++
++    check("a call on a port is refused before the relay is set",
++          ptp_relay_link_changed(0, true, 1000) == PTP_RELAY_BAD_ARGUMENT
++          && ptp_relay_receive(0, msg) == PTP_RELAY_BAD_ARGUMENT);
++
++    check("no ports, and more ports than the relay has, are refused",
++          ptp_relay_init(0, &driver) == PTP_RELAY_BAD_ARGUMENT
++          && ptp_relay_init(PTP_RELAY_MAX_PORTS + 1, &driver) == PTP_RELAY_BAD_ARGUMENT
++          && ptp_relay_port_count() == 0);
++
++    check("a missing driver, or a driver with a call missing, is refused",
++          ptp_relay_init(2, NULL) == PTP_RELAY_BAD_ARGUMENT
++          && ptp_relay_init(2, &noAddress) == PTP_RELAY_BAD_ARGUMENT
++          && ptp_relay_init(2, &noTransmit) == PTP_RELAY_BAD_ARGUMENT
++          && ptp_relay_port_count() == 0);
++
++    check("two ports are accepted",
++          ptp_relay_init(2, &driver) == PTP_RELAY_OK && ptp_relay_port_count() == 2);
++
++    check("every port starts as a DisabledPort",
++          ptp_relay_port_state(0) == PTP_RELAY_PORT_DISABLED
++          && ptp_relay_port_state(1) == PTP_RELAY_PORT_DISABLED
++          && ptp_relay_port_state(2) == PTP_RELAY_PORT_DISABLED);
++
++    check("a link change is checked, then not implemented",
++          ptp_relay_link_changed(2, true, 1000) == PTP_RELAY_BAD_ARGUMENT
++          && ptp_relay_link_changed(0, true, 1000) == PTP_RELAY_NOT_IMPLEMENTED
++          && ptp_relay_link_changed(1, true, 1000) == PTP_RELAY_NOT_IMPLEMENTED);
++
++    check("a received message is checked, then not implemented",
++          ptp_relay_receive(2, msg) == PTP_RELAY_BAD_ARGUMENT
++          && ptp_relay_receive(0, NULL) == PTP_RELAY_BAD_ARGUMENT
++          && ptp_relay_receive(1, msg) == PTP_RELAY_NOT_IMPLEMENTED);
++
++    memset(&sync, 0, sizeof sync);
++    ok = ptp_relay_follow_up_correction(NULL, 1000, &correction) == PTP_RELAY_BAD_ARGUMENT;
++    ok = ok && ptp_relay_follow_up_correction(&sync, 1000, NULL) == PTP_RELAY_BAD_ARGUMENT;
++    sync.port = 2;
++    ok = ok && ptp_relay_follow_up_correction(&sync, 1000, &correction) == PTP_RELAY_BAD_ARGUMENT;
++    sync.port = 1;
++    ok = ok && ptp_relay_follow_up_correction(&sync, 1000, &correction) == PTP_RELAY_NOT_IMPLEMENTED;
++    ok = ok && correction == 12345;
++    check("the Follow_Up correction is checked, then not implemented, and its result left alone", ok);
++
++    check("a refused setting leaves the relay as it was",
++          ptp_relay_init(3, &driver) == PTP_RELAY_BAD_ARGUMENT && ptp_relay_port_count() == 2);
++
++    check("one port is accepted, and the second is gone",
++          ptp_relay_init(1, &driver) == PTP_RELAY_OK && ptp_relay_port_count() == 1
++          && ptp_relay_link_changed(1, true, 1000) == PTP_RELAY_BAD_ARGUMENT);
++
++    check("the stub never calls the driver", addressCalls == 0 && transmitCalls == 0);
++
++    printf("%s\n", failures ? "FAIL" : "PASS");
++    return failures ? 1 : 0;
++}

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+VERSION reads 4.0.2-rc21 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc20.
 
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
@@ -57,6 +57,13 @@ VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB d
 
   A PocketBeagle 2 microphone tap never takes the loopback's offsets, with or without the loopback running. A frame the USB return never plays is silent on the mapped channel.
 
+- Groundwork for an embedded AVB bridge on the SK's two Ethernet ports. Nothing changes in what the boards run.
+
+  The [design](docs/design/embedded-bridge.md) and the [gPTP relay plan](docs/design/embedded-bridge-gptp.md) list what remains, with estimates and the board or spike each item needs.
+
+  `EMBEDDED_BRIDGE=1` builds the SK's two-port device tree and the driver's switch mode. Without it, the kernel configuration, the patched source and the device trees are unchanged.
+
+  An MSRP propagation skeleton on lwSRP and a stub of the two-port gPTP interface come with offline tests. No image installs either.
 - The SK-AM62B-P1's 3.5 mm jack plays: its playout no longer jumps forever on the codec's 1.1 ms fixed latency.
 
   The codec's path holds frames past its PCM buffer, so the first presentation error after a placement was 1.1 ms.

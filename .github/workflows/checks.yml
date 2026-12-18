@@ -23,7 +23,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends make gcc libc6-dev python3 \
             python3-markdown-it device-tree-compiler bc patch openssh-client fdisk udev \
-            e2fsprogs iproute2 nftables zlib1g-dev
+            e2fsprogs fakeroot iproute2 nftables zlib1g-dev
       - name: Unprivileged user namespaces, which the veth checks need
         # Ubuntu 24.04's AppArmor refuses them by default; the checks would skip.
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -35,4 +35,16 @@ jobs:
           git clone -q "$FLEXPTP_REPO" ../flexptp
           git -C ../flexptp checkout -q "$FLEXPTP_REV"
       - name: make check
-        run: make check
+        run: |
+          make check
+          make check EMBEDDED_BRIDGE=1 KSRC="$PWD/linux" PATCHED_KERNEL="$PWD/linux"
+      - name: Bridge propagation and variant isolation with pinned firmware
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          firmware="$RUNNER_TEMP/bridge-firmware"
+          milan-linux/tools/fetch-milan-fpga.sh "$firmware"
+          make -C milan-linux -j8 MILAN_FPGA="$firmware" check-bridge
+          python3 tools/check_embedded_bridge_off.py "$(git merge-base "$BASE_SHA" "$CANDIDATE_SHA")" "$firmware" "$RUNNER_TEMP/bridge-off" "$CANDIDATE_SHA"
+          python3 tools/test_embedded_bridge_off.py "$firmware"
