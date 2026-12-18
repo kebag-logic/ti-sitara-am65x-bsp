@@ -134,10 +134,11 @@
 #   and the AVTP RX flow's on AVB_RX_CPU at AVB_NAPI_PRIO, the RX thread below
 #   milan-listener's priority and the TX thread on the side of milan-talker's
 #   that the settings put it: above it when AVB_NAPI_A_TX_PRIO is above
-#   AVB_MEDIAD_PRIO (shipped: a talker spinning through a late catch-up cannot
-#   keep the thread that takes its PDUs off its CPU), below it otherwise,
-#   never at it. A talker running at another priority than AVB_MEDIAD_PRIO
-#   fails when that reverses the order. The threads are the ones milan-napi
+#   AVB_MEDIAD_PRIO (a talker spinning through a late catch-up cannot keep
+#   the thread that takes its PDUs off its CPU), below it otherwise (shipped:
+#   AVB_NAPI_A_TX_PRIO empty), never at it. A talker running at another
+#   priority than AVB_MEDIAD_PRIO fails when that reverses the order. The
+#   threads are the ones milan-napi
 #   names for the channel and the flow. Over the window (5 s), with class A traffic, the
 #   TX threads ranked by wakes must pair with the TX channels ranked by
 #   interrupts: the class A channel's thread the busiest, a cross-check of the
