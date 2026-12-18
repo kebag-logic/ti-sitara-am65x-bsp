@@ -51,7 +51,8 @@ Each run uses the same streams, load and host ramp as the check whose skips it e
 
 - Run 3 adds a real-time thread on CPU 1 (FIFO 95 by default; `PRIO` 70 gives the talker's level), so it runs on its own, never during run 1 or 2.
 - `trace-skip-capture.sh BOARD status` shows a run's progress; `teardown` stops it and puts tracing back as found.
-- Run 2 has no skips: the talker preempts the class A TX NAPI thread, and what is late is that thread's push. Analyse its saves anchored on that thread: `trace-skip-analyze.py --pid PID SAVE`, with the `pid` of the `tx 3` line of `milan-napi eth0` (`preflight` prints it).
+- Run 2 has no skips: the talker preempts the class A TX NAPI thread, and what is late is that thread's push.
+- Anchor run 2's analysis on that thread with `trace-skip-analyze.py --pid PID SAVE`. The thread's pid is on the `tx 3` line of `milan-napi eth0`, which `preflight` prints.
 
 ## Read a save
 
