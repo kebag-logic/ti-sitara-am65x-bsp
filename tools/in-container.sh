@@ -51,7 +51,7 @@ done
 [ -z "${RAUC_KEY:-}" ] || args+=(-v "$RAUC_KEY:$RAUC_KEY:ro")
 [ ! -e /etc/localtime ] || args+=(-v /etc/localtime:/etc/localtime:ro)
 # --env NAME passes NAME only when it is set.
-for var in BR_SRC BR_OUT RAUC_KEY BR2_DL_DIR SOURCE_DATE_EPOCH JOBS BR2_JLEVEL TZ PB2_KERNEL_TRACE; do
+for var in BR_SRC BR_OUT RAUC_KEY BR2_DL_DIR SOURCE_DATE_EPOCH JOBS BR2_JLEVEL TZ PB2_KERNEL_TRACE PB2_IDLE_POLL; do
 	args+=(--env "$var")
 done
 exec "$ENGINE" run "${args[@]}" "$IMAGE" "$@"

@@ -67,7 +67,7 @@
 #        bootbundle = build a signed RAUC bundle of the boot partition (no root needed)
 #        bootdir    = the factory card's boot files: boot.scr made here, hash-checked loaders
 # Env:   KVER BOARD JOBS CROSS_COMPILE PB2_DEFAULT_LABEL PB2_ETHCAP_APPEND UBOUT_PB2 UB_VARIANT
-#        PB2_CMDLINE_SLOT PB2_CMDLINE_BOOTVER PB2_KERNEL_TRACE ROOTTAR ROOT_OVERLAY BR_HOST VERSION
+#        PB2_CMDLINE_SLOT PB2_CMDLINE_BOOTVER PB2_KERNEL_TRACE PB2_IDLE_POLL ROOTTAR ROOT_OVERLAY BR_HOST VERSION
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 KVER="${KVER:-v7.1}"
@@ -159,6 +159,19 @@ case "$PB2_KERNEL_TRACE" in
 0|1) ;;
 *) echo "PB2_KERNEL_TRACE=$PB2_KERNEL_TRACE: not 0 or 1" >&2; exit 1 ;;
 esac
+# Developer builds only: PB2_IDLE_POLL=1 makes every core poll in idle instead
+# of entering WFI, so a wake-up finds it running (no exit latency). arm64 has
+# no idle=poll (x86 only, kernel-parameters.txt); its spelling is `nohlt`
+# (GENERIC_IDLE_POLL_SETUP, kernel/sched/idle.c), the same cpu_idle_force_poll.
+# It goes into the kernel's own command line (CONFIG_CMDLINE, cmdline_slot
+# below), so the slot's kernel carries it and no bootloader change is needed.
+# All four cores poll, at full power: the heat has to be watched. Unset or 0: idle as ever.
+PB2_IDLE_POLL="${PB2_IDLE_POLL:-0}"
+case "$PB2_IDLE_POLL" in
+0) IDLE_ARG= ;;
+1) IDLE_ARG=" nohlt" ;;
+*) echo "PB2_IDLE_POLL=$PB2_IDLE_POLL: not 0 or 1" >&2; exit 1 ;;
+esac
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 # The release is exactly 7.1.0-tdm8-pb2 on every rebuild, with the commit's
 # stamps. SOURCE_DATE_EPOCH also dates the bundle (its tar and squashfs) and
@@ -192,14 +205,15 @@ cmdline_slot() {
 	case "$PB2_CMDLINE_SLOT" in
 	"")
 		"$KSRC/scripts/config" --file "$KSRC/.config" --disable CMDLINE_FORCE --enable CMDLINE_EXTEND \
-			--set-str CMDLINE "ti_am65_cpsw_nuss.rx_flows=8 ti_am65_cpsw_nuss.zc_rx_flows=4 ti_am65_cpsw_nuss.q8_layout=1"
+			--set-str CMDLINE "ti_am65_cpsw_nuss.rx_flows=8 ti_am65_cpsw_nuss.zc_rx_flows=4 ti_am65_cpsw_nuss.q8_layout=1$IDLE_ARG"
+		[ -z "$IDLE_ARG" ] || echo "config: idle polling on every core (PB2_IDLE_POLL=1):$IDLE_ARG in CONFIG_CMDLINE"
 		return 0 ;;
 	A) part=2 ;;
 	B) part=3 ;;
 	*) echo "PB2_CMDLINE_SLOT=$PB2_CMDLINE_SLOT: not A or B" >&2; exit 1 ;;
 	esac
 	cl="$(echo "$DEFAULT_APPEND${PB2_ETHCAP_APPEND:+ $PB2_ETHCAP_APPEND}" | sed 's/ root=[^ ]*//; s/ ro / /') panic=5"
-	cl="$cl pb2.boot=$PB2_CMDLINE_BOOTVER root=/dev/mmcblk1p$part ro rauc.slot=$PB2_CMDLINE_SLOT"
+	cl="$cl pb2.boot=$PB2_CMDLINE_BOOTVER root=/dev/mmcblk1p$part ro rauc.slot=$PB2_CMDLINE_SLOT$IDLE_ARG"
 	"$KSRC/scripts/config" --file "$KSRC/.config" --disable CMDLINE_EXTEND --enable CMDLINE_FORCE --set-str CMDLINE "$cl"
 	echo "config: command line forced for slot $PB2_CMDLINE_SLOT: $cl"
 }
@@ -219,6 +233,13 @@ config() {
 	fi
 	cmdline_slot
 	config_sync
+	if [ "$PB2_IDLE_POLL" = 1 ]; then
+		grep -q '^CONFIG_CMDLINE=".* nohlt"' "$KSRC/.config" ||
+			{ echo "PB2_IDLE_POLL=1: nohlt is not in CONFIG_CMDLINE" >&2; exit 1; }
+	else
+		! grep -q '^CONFIG_CMDLINE=".*nohlt' "$KSRC/.config" ||
+			{ echo "nohlt in CONFIG_CMDLINE without PB2_IDLE_POLL=1" >&2; exit 1; }
+	fi
 	if [ "$PB2_KERNEL_TRACE" = 1 ]; then
 		config_require y 'must be =y (PB2_KERNEL_TRACE=1)' CONFIG_FTRACE CONFIG_FUNCTION_TRACER \
 			CONFIG_DYNAMIC_FTRACE CONFIG_TRACER_SNAPSHOT CONFIG_HIST_TRIGGERS CONFIG_OSNOISE_TRACER \
