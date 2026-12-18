@@ -22,6 +22,7 @@
 
 #include "aaf.h"
 #include "crf_rx.h"
+#include "loop.h"
 #include "thread_best_effort.h"
 #include "xsk.h"
 
@@ -822,6 +823,19 @@ static void interruptions(struct listener *ls, struct state *st, int64_t now)
 	}
 }
 
+// -Z: the CRF input's step, inline, while the main thread leaves it here (loop.h crf_inline, crf_busy)
+static void crf_inline_step(const struct listener_cfg *c)
+{
+	if (c->loop == NULL || c->crf == NULL) {
+		return;
+	}
+	atomic_store(&c->loop->crf_busy, true);
+	if (atomic_load(&c->loop->crf_inline)) {
+		crf_rx_step(c->crf);
+	}
+	atomic_store(&c->loop->crf_busy, false);
+}
+
 static void *listener_main(void *arg)
 {
 	struct listener *ls = arg;
@@ -874,6 +888,9 @@ static void *listener_main(void *arg)
 		}
 		live_update(ls, &st);
 	}
+	if (c->loop != NULL) {
+		loop_publish(c->loop, xs);
+	}
 	struct timespec tick;
 	media_tick_align(&tick, 0);
 
@@ -921,15 +938,28 @@ static void *listener_main(void *arg)
 				tick.tv_nsec -= 1000000000;
 				tick.tv_sec++;
 			}
-			clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &tick, NULL);
+			// milan-mediad -Z: the thread owns its core and spins to the tick instead (loop.h)
+			bool on = loop_follow(c->loop, xs);
+			if (on) {
+				int64_t due = ts_ns(&tick);
+				while (milan_mono_ns() < due) {
+				}
+			} else {
+				clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &tick, NULL);
+			}
 			struct timespec m;
 			clock_gettime(CLOCK_MONOTONIC, &m);
-			if (ts_ns(&m) - ts_ns(&tick) > 10 * (int64_t)TICK_NS) {
+			int64_t work0 = ts_ns(&m);
+			if (work0 - ts_ns(&tick) > 10 * (int64_t)TICK_NS) {
 				media_tick_align(&tick, 0);
 			}
 			// every PDU in the ring now is written below: the playout waits
 			// for them (playout_drained)
 			int64_t drain = gptp_now(c->clk);
+			if (on) {
+				// the poll: RX flow's NAPI, in this call, into the ring, and the fill ring refilled
+				xsk_rx_poll(xs);
+			}
 			// what the steering program passed (a PDU of an input's stream in
 			// another subtype), before the ring: it came before the ring's next
 			// PDUs of that stream, and the sequence is judged in that order
@@ -948,8 +978,12 @@ static void *listener_main(void *arg)
 				}
 				xsk_rx_release(xs, n);
 			} while (n == 64);
+			crf_inline_step(c);
 			drained(c, drain);
 			interruptions(ls, &st, now);
+			if (on) {
+				loop_work(c->loop, milan_mono_ns() - work0);
+			}
 			continue;
 		}
 
@@ -977,6 +1011,7 @@ static void *listener_main(void *arg)
 		for (int j = 0; j < got; ++j) {
 			dispatch(ls, &st, frame[j], msgs[j].msg_len, now, false);
 		}
+		crf_inline_step(c);
 		// a stream that stopped while others run is interrupted as on a timeout
 		interruptions(ls, &st, now);
 	}

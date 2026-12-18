@@ -5,6 +5,7 @@
 
 #define _GNU_SOURCE
 #include "talker.h"
+#include "loop.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -548,7 +549,14 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		// the slot's PDUs go lead_ns before its time, so a wake up to that late
 		// still sends them by it. A gPTP step rebases the next slot, retaining
 		// the licensed streams and counters.
-		int64_t ahead = gptp_sleep_until(c->clk, t - c->lead_ns);
+		// milan-mediad -Z: the thread owns its core and spins instead (loop.h)
+		bool on = loop_follow(c->loop, xs);
+		int64_t ahead = on ? gptp_spin_until(c->clk, t - c->lead_ns) : gptp_sleep_until(c->clk, t - c->lead_ns);
+		int64_t work0 = on ? milan_mono_ns() : 0;
+		if (on && c->src_ring_on != NULL) {
+			// the USB capture from the playout thread's ring from now on, no ALSA call here (audio_ring.h)
+			c->src_ring_on(src);
+		}
 		// the sleep never ends before its time, but when gPTP time went back
 		// past the whole wait: a step, as above
 		int64_t now_gptp = gptp_now(c->clk), now_mono = milan_mono_ns();
@@ -773,7 +781,11 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		// stretch spun). It is on the local clock, which no gPTP step moves:
 		// the spacing is the wire's.
 		int64_t pace = atomic_load_explicit(&tk->pace_ns, memory_order_relaxed);
-		pace_mark = pace > 0 && pace_mark != 0 ? pace_wait(pace_mark + SLOT_NS - pace) : milan_mono_ns();
+		if (pace > 0 && pace_mark != 0) {
+			pace_mark = on ? pace_spin(pace_mark + SLOT_NS - pace) : pace_wait(pace_mark + SLOT_NS - pace);
+		} else {
+			pace_mark = milan_mono_ns();
+		}
 		int ok = 0;
 		if (xs != NULL && np > 0) {
 			const uint8_t *ptrs[MAX_PDUS];
@@ -783,6 +795,9 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 				lens[j] = iov[j].iov_len;
 			}
 			ok = (int)xsk_tx_send(xs, ptrs, lens, np);
+		} else if (on) {
+			// a slot with no PDU polls all the same: completions, and the NAPI's hold-off kept from expiring
+			xsk_tx_poll(xs);
 		} else if (np > 0) {
 			memset(msgs, 0, sizeof(msgs[0]) * np);
 			for (unsigned j = 0; j < np; ++j) {
@@ -823,6 +838,10 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			} else {
 				rep->t[o - outs].frames_tx++;
 			}
+		}
+
+		if (on) {
+			loop_work(c->loop, milan_mono_ns() - work0);
 		}
 
 		// how long after the slot's time its PDUs went to the interface
@@ -1005,8 +1024,12 @@ static void *talker_main(void *arg)
 		}
 		live_update(tk, &rep);
 	}
+	if (c->loop != NULL) {
+		loop_publish(c->loop, xs);
+	}
 	int fd = -1;
 	while (!atomic_load(&tk->stop)) {
+		(void)loop_follow(c->loop, xs);
 		if (fd < 0) {
 			fd = open_socket(c);
 		}

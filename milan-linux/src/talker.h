@@ -159,6 +159,8 @@ struct talker_loopback {
 	void (*write)(struct talker_loopback *l, int64_t f, const int32_t *usb, unsigned frames, unsigned usb_channels);
 };
 
+struct loop;
+
 struct talker_cfg {
 	const char *ifname;             // where the PDUs go: the AVB interface, eth0
 	int priority;                   // SO_PRIORITY, the class A traffic class, and the PCP (3)
@@ -194,6 +196,11 @@ struct talker_cfg {
 	// placed after the run ever takes them
 	unsigned tap_end_reserved;
 	struct talker_loopback *loopback; // NULL for none
+	// milan-mediad -Z (loop.h): the thread follows this loop's mode; once on, it spins to each slot and the pace
+	// instead of sleeping, and its socket polls the class A NAPI in its own sendto, one per slot. NULL: never
+	struct loop *loop;
+	// -Z: src is an audio_ring, which this (audio_ring_on, audio_ring.h) turns on when the loop is; NULL for none
+	void (*src_ring_on)(struct audio_src *s);
 };
 
 // What the talker thread reports, under a sequence counter of its own.

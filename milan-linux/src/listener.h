@@ -59,6 +59,8 @@
 #include "shmblk.h"
 
 struct crf_rx_others;                   // crf_rx.h
+struct crf_rx;
+struct loop;                            // loop.h
 
 // Milan v1.2 4.4.2.1: a Listener buffers received audio for up to 2 ms (the
 // maximum presentation time offset) + 125 us + 1 us, its STREAM_INPUT
@@ -94,6 +96,11 @@ struct listener_cfg {
 	// where an AAF PDU of the CRF input's stream goes, which the AF_XDP steering
 	// brings here (crf_rx.h); NULL for none
 	struct crf_rx_others *crf_others;
+	// milan-mediad -Z (loop.h): the thread follows this loop's mode; once on, it spins to each tick instead of
+	// sleeping, and one recvfrom per tick polls the class A RX NAPI. NULL: never
+	struct loop *loop;
+	// -Z: the CRF input the thread steps inline (crf_rx.h cfg.loop) while loop->crf_inline holds; NULL for none
+	struct crf_rx *crf;
 };
 
 struct listener_live {
