@@ -2,6 +2,8 @@
 
 > **Partly validated on SK-AM62B-P1 hardware.** On 12-12 the owner booted the bridge tree on the board: the RGMII2 PHY, SW5, the `kl:identify` LED and the USB gadget work.
 >
+> SW5 was then read as an identify key. It is now the power button only.
+>
 > The one-stack A/B card below (the PocketBeagle 2's software, [boot flow](#boot-flow)) is built and checked offline only. It has not run on the board yet.
 
 Both boards carry the same AM6254 processor.
@@ -61,8 +63,9 @@ See the [SK build script](../../build-tdm8-uac2-sk.sh#L6).
 | Copy the strict CPSW properties | strict DMA order and fixed host priority | [ethcap tree](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts#L215) |
 | Disable `cpsw_port1` and PHY 0, keep `cpsw_port2` with PHY 1, give it the eFuse MAC | the gate needs one port; the same port as the cap, so the port 2 tooling applies unchanged | [`0037`](../../res/tdm8-pb2/ethcap-patches/0037-am65-cpsw-hold-strict-port-until-policy-admission.patch#L426), [ethcap comment](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts#L230) |
 | Add `eee-broken-100tx`, `eee-broken-1000t`, `kebag-logic,boot-training` and the DP83867 ID to PHY 1 | EEE off, copper training at probe (patch `0038`) | [ethcap tree](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts#L282), [Link policy](../link-policy.md) |
+| Add `ti,int-pwdn-output` to PHY 1 | its INT/PWDN_N pin shares EXTINTn with the PMIC's nINT; as a power-down input, a held line kept the PHY down (BMCR `0x1940`); patches `0041` and `0042` make it an interrupt output | [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts), [`0042`](../../res/tdm8-pb2/ethcap-patches/0042-dp83867-int-pwdn-output.patch) |
 | Set `dr_mode = "peripheral"` on `usb0` | the gadget needs the device role | [upstream PB2 tree](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62-pocketbeagle2.dts#L379) |
-| Add the TPS6521904 PMIC (0x30, `main_i2c0`, nINT on EXTINTn) with `ti,power-button` | SW5 is its push button: identify, as `tps65219-pwrbutton`, `KEY_POWER` (`milan-ctrld -b`); mainline's SK tree has no PMIC | [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts), [Identify](../../milan-linux/IDENTIFY.md) |
+| Add the TPS6521904 PMIC (0x30, `main_i2c0`, nINT on EXTINTn) with `ti,power-button` | SW5 is its push button, the power button only: `tps65219-pwrbutton` consumes its interrupts. The SK has no identify key; mainline's SK tree has no PMIC | [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts), [Identify](../../milan-linux/IDENTIFY.md) |
 | `/leds/led-3` `kl:identify` on LD11, TCA6424 line 23 | the identify LED; LD1 keeps the heartbeat | SPRUJ40F Table 2-26 |
 | Disable the TPS6598x USB-PD controller (`typec_pd0`, `main_i2c0` 0x3f) | its driver only drives `usb0`'s role switch, which a peripheral-only `usb0` never registers: it deferred forever on the board | [SK bridge tree](../../res/tdm8-sk/k3-am625-sk-usb.dts) |
 
@@ -101,7 +104,7 @@ Anything else is a PocketBeagle 2: nothing is mounted, so its `/etc` is exactly 
 
 | SK file | What it changes |
 |---|---|
-| `etc/avb/avb.env` | `AVB_IDENTIFY_BUTTON=tps65219-pwrbutton`, the jack's PCM and mixer step |
+| `etc/avb/avb.env` | no `AVB_IDENTIFY_BUTTON` (`milan-bridge.sh` gives the SK `-B none`: Identify on LD11 alone), the jack's PCM and mixer step |
 | `etc/avb/uac2-milan.env` | `TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2` |
 | `etc/tdm8/tdm8.env` | the SK's TDM8 settings |
 | `etc/inittab` | the getty on `ttyS2`; `init` reloads it |

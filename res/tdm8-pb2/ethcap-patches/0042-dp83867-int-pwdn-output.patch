@@ -1,0 +1,219 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] net: phy: dp83867: INT/PWDN as an interrupt output on a shared line
+
+After a reset the DP83867's INT/PWDN pin is a power-down input (CFG3
+INT_OE 0), and the driver makes it an interrupt output only for a PHY
+with an interrupt. On the SK-AM62B-P1 both PHYs' pins share the SoC's
+EXTINTn with the PMIC's nINT, and the PHYs are polled. While that line
+stayed low after a power-on (which device held it is not established),
+the AVB PHY stayed powered down on every boot:
+BMCR read 0x1940, its power-down bit set, the bit the datasheet ORs with
+the pin.
+
+With ti,int-pwdn-output, the reset makes the pin an interrupt output
+before anything else and clears the power-down the line latched in
+BMCR, and config_init keeps it so. CFG3 is written from known bits and
+read back, never modified from a read: on a missed MDIO turnaround a
+read returns 0xffff, and writing that back would set FORCE_INTERRUPT
+and drive the shared line. A BMCR read of 0xffff is read again rather
+than written back. A polled PHY keeps MICR 0 (written and read back),
+so the open-drain pin is never driven; Wake-on-LAN, which would drive
+it through MICR, is neither offered nor accepted for it. Each BMCR
+write that clears the power-down is read back, and one info line says
+when a held line's power-down was cleared.
+
+If the early training at probe (kebag-logic,boot-training) fails on such
+a PHY, probe still succeeds: an unbound PHY would be attached as the
+Generic PHY, which leaves the pin a power-down input. Training stays
+off, so the attach resets and verifies again, and a failure there fails
+phy_init_hw and the open.
+
+--- a/drivers/net/phy/dp83867.c
++++ b/drivers/net/phy/dp83867.c
+@@ -139,6 +139,8 @@
+ 
+ /* CFG3 bits */
+ #define DP83867_CFG3_INT_OE			BIT(7)
++#define DP83867_CFG3_FORCE_INTERRUPT		BIT(6)
++#define DP83867_CFG3_RW_MASK			(BIT(9) | BIT(8) | BIT(7) | BIT(6) | BIT(0))
+ #define DP83867_CFG3_ROBUST_AUTO_MDIX		BIT(9)
+ 
+ /* CFG4 bits */
+@@ -189,8 +191,79 @@
+ 	bool set_clk_output;
+ 	u32 clk_output_sel;
+ 	bool sgmii_ref_clk_en;
++	bool int_output;
+ };
+ 
++/* A polled PHY whose INT/PWDN pin shares a line (ti,int-pwdn-output) */
++static bool dp83867_int_output_polled(struct phy_device *phydev)
++{
++	struct dp83867_private *dp83867 = phydev->priv;
++
++	return dp83867->int_output && !phy_interrupt_is_valid(phydev);
++}
++
++/* ti,int-pwdn-output: CFG3 is written from known bits and read back, never
++ * modified from a read. A missed MDIO turnaround reads 0xffff, and writing
++ * that back sets FORCE_INTERRUPT, which drives the shared line. A polled
++ * PHY keeps MICR 0, so the pin is never driven.
++ */
++static int dp83867_int_output_set(struct phy_device *phydev, u16 cfg3)
++{
++	int tries, val, micr;
++
++	for (tries = 0; tries < 3; tries++) {
++		val = phy_write(phydev, DP83867_CFG3, cfg3);
++		if (val)
++			return val;
++		if (dp83867_int_output_polled(phydev)) {
++			val = phy_write(phydev, MII_DP83867_MICR, 0);
++			if (val)
++				return val;
++		}
++		val = phy_read(phydev, DP83867_CFG3);
++		micr = dp83867_int_output_polled(phydev) ?
++		       phy_read(phydev, MII_DP83867_MICR) : 0;
++		if (val < 0 || micr < 0)
++			return val < 0 ? val : micr;
++		if ((val & DP83867_CFG3_RW_MASK) == cfg3 && micr == 0)
++			return 0;
++	}
++	phydev_err(phydev, "INT/PWDN output not confirmed: CFG3 %#06x, MICR %#06x\n",
++		   val, micr);
++	return -EIO;
++}
++
++/* Clear the power-down a held INT/PWDN latched in BMCR, each write read
++ * back. 0xffff, a missed turnaround, is read again: written back it would
++ * set reset and loopback.
++ */
++static int dp83867_int_output_powerup(struct phy_device *phydev)
++{
++	int tries, err, bmcr = 0xffff;
++	bool wrote = false;
++
++	for (tries = 0; tries < 4; tries++) {
++		bmcr = phy_read(phydev, MII_BMCR);
++		if (bmcr < 0)
++			return bmcr;
++		if (bmcr == 0xffff)
++			continue;
++		if (!(bmcr & BMCR_PDOWN)) {
++			if (wrote)
++				phydev_info(phydev, "INT/PWDN held low at reset: power-down cleared\n");
++			return 0;
++		}
++		if (tries == 3)
++			break;
++		err = phy_write(phydev, MII_BMCR, bmcr & ~BMCR_PDOWN);
++		if (err)
++			return err;
++		wrote = true;
++	}
++	phydev_err(phydev, "power-down not cleared: BMCR %#06x\n", bmcr);
++	return -EIO;
++}
++
+ static int dp83867_ack_interrupt(struct phy_device *phydev)
+ {
+ 	int err = phy_read(phydev, MII_DP83867_ISR);
+@@ -208,6 +281,11 @@
+ 	u16 val_rxcfg, val_micr;
+ 	const u8 *mac;
+ 
++	/* A wake event would drive a shared line that has no PHY handler */
++	if (dp83867_int_output_polled(phydev))
++		return wol->wolopts ? -EOPNOTSUPP :
++		       phy_write(phydev, MII_DP83867_MICR, 0);
++
+ 	val_rxcfg = phy_read_mmd(phydev, DP83867_DEVADDR, DP83867_RXFCFG);
+ 	val_micr = phy_read(phydev, MII_DP83867_MICR);
+ 
+@@ -272,9 +350,13 @@
+ {
+ 	u16 value, sopass_val;
+ 
++	wol->supported = 0;
++	wol->wolopts = 0;
++	if (dp83867_int_output_polled(phydev))
++		return;
++
+ 	wol->supported = (WAKE_UCAST | WAKE_BCAST | WAKE_MAGIC |
+ 			WAKE_MAGICSECURE);
+-	wol->wolopts = 0;
+ 
+ 	value = phy_read_mmd(phydev, DP83867_DEVADDR, DP83867_RXFCFG);
+ 
+@@ -584,6 +666,8 @@
+ 	dp83867->sgmii_ref_clk_en = of_property_read_bool(of_node,
+ 							  "ti,sgmii-ref-clock-output-enable");
+ 
++	dp83867->int_output = of_property_read_bool(of_node, "ti,int-pwdn-output");
++
+ 	dp83867->rx_id_delay = DP83867_RGMIIDCTL_2_00_NS;
+ 	ret = of_property_read_u32(of_node, "ti,rx-internal-delay",
+ 				   &dp83867->rx_id_delay);
+@@ -749,6 +833,15 @@
+ 	ret = dp83867_of_init(phydev);
+ 	if (!ret && of_property_read_bool(phydev->mdio.dev.of_node, "kebag-logic,boot-training"))
+ 		ret = dp83867_boot_train(phydev);
++	/* ti,int-pwdn-output: a failed early training must not unbind this
++	 * driver, or the port's attach takes the Generic PHY, which leaves the
++	 * pin a power-down input. Training stays off (boot_training false), so
++	 * the attach resets and verifies again; a failure there fails the open.
++	 */
++	if (ret && dp83867->int_output) {
++		phydev_warn(phydev, "training at probe failed (%d): reset and verified at attach\n", ret);
++		ret = 0;
++	}
+ 	return ret;
+ }
+ 
+@@ -886,13 +979,20 @@
+ 					 BIT(8));
+ 	}
+ 
+-	val = phy_read(phydev, DP83867_CFG3);
+-	/* Enable Interrupt output INT_OE in CFG3 register */
+-	if (phy_interrupt_is_valid(phydev))
+-		val |= DP83867_CFG3_INT_OE;
++	if (dp83867->int_output) {
++		ret = dp83867_int_output_set(phydev, DP83867_CFG3_INT_OE |
++					     DP83867_CFG3_ROBUST_AUTO_MDIX);
++		if (ret)
++			return ret;
++	} else {
++		val = phy_read(phydev, DP83867_CFG3);
++		/* Enable Interrupt output INT_OE in CFG3 register */
++		if (phy_interrupt_is_valid(phydev))
++			val |= DP83867_CFG3_INT_OE;
+ 
+-	val |= DP83867_CFG3_ROBUST_AUTO_MDIX;
+-	phy_write(phydev, DP83867_CFG3, val);
++		val |= DP83867_CFG3_ROBUST_AUTO_MDIX;
++		phy_write(phydev, DP83867_CFG3, val);
++	}
+ 
+ 	if (dp83867->port_mirroring != DP83867_PORT_MIRROING_KEEP)
+ 		dp83867_config_port_mirroring(phydev);
+@@ -942,6 +1042,18 @@
+ 
+ 	usleep_range(10, 20);
+ 
++	/* The reset makes INT/PWDN a power-down input again (CFG3 INT_OE 0).
++	 * Where the pin shares a line that another device can hold low, make
++	 * it an output first, then clear the power-down the line latched.
++	 */
++	if (dp->int_output) {
++		err = dp83867_int_output_set(phydev, DP83867_CFG3_INT_OE);
++		if (!err)
++			err = dp83867_int_output_powerup(phydev);
++		if (err)
++			return err;
++	}
++
+ 	err = phy_modify(phydev, MII_DP83867_PHYCTRL,
+ 			 DP83867_PHYCR_FORCE_LINK_GOOD, 0);
+ 	if (err < 0)

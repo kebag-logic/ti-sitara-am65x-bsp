@@ -162,7 +162,7 @@ int main(void)
 	struct input_event dropped = {.type = EV_SYN, .code = SYN_DROPPED};
 	identify_button_event(&b, &dropped, 5000); event(&b, 0, 5001); event(&b, 1, 5100);
 	assert(!tick(&b, 5200));
-	// the board's key by its evdev name: PB2's USER gpio-key, the SK's PMIC push button (SW5)
+	// the board's key by its evdev name: PB2's USER gpio-key, a TPS65219 PMIC's push button
 	const struct identify_source *pb2 = identify_source_find("pb2-identify");
 	const struct identify_source *pmic = identify_source_find("tps65219-pwrbutton");
 	assert(pb2 != NULL && pb2->code == KEY_PROG1);

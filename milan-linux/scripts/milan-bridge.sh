@@ -67,6 +67,14 @@ SERIAL=${TDM8_SERIAL:-}
 # the identify key's evdev device (milan-ctrld -b): the board's device tree
 # decides which exists, pb2-identify or tps65219-pwrbutton (IDENTIFY.md)
 BUTTON=${AVB_IDENTIFY_BUTTON:-pb2-identify}
+INPUT=auto
+# The SK-AM62B-P1 has no identify key: SW5 is its PMIC's power button. Its
+# device tree (the test board-detect.sh makes) gives the LED alone, whatever
+# avb.env or /data's local.env say.
+if tr '\0' '\n' 2> /dev/null < "${AVB_DT_COMPAT:-/proc/device-tree/compatible}" | grep -qx 'ti,am625-sk'; then
+	INPUT=none
+	BUTTON=pb2-identify
+fi
 # Separate model journals preserve A/B rollback; milan-ctrld validates and
 # imports a known predecessor of the same entity before creating this one.
 # Derive from entity.conf, the identity source shared with AEM and USB.
@@ -220,7 +228,7 @@ start() {
 
 	daemon milan-ctrld \
 		-i "$IF" \
-		-B auto \
+		-B "$INPUT" \
 		-b "$BUTTON" \
 		-e "$ENTITY" \
 		-V "$VID" \

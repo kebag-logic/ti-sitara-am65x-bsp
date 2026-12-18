@@ -8,17 +8,19 @@
 #include <stdio.h>
 #include <string.h>
 #include <syslog.h>
-static unsigned led_errors;
+static unsigned led_errors, waiting, input_scans;
 static void fixture_syslog(int priority, const char *format, ...)
 {
     (void)priority;
     if (strstr(format, "LED3 unavailable") || strstr(format, "LED update failed")) ++led_errors;
+    if (strstr(format, "waiting for")) ++waiting;
 }
 static const char *root;
 static int fixture_glob(const char *pattern, int flags,
                         int (*err)(const char *, int), glob_t *g)
 {
     char path[PATH_MAX];
+    if (strncmp(pattern, "/sys/", 5) != 0) ++input_scans;
     assert(snprintf(path, sizeof path, "%s%s", root, pattern) < (int)sizeof path);
     return glob(path, flags, err, g);
 }
@@ -74,6 +76,26 @@ int main(int argc, char **argv)
     assert(attribute(l.path, key, value, sizeof value, false) == 0 && strcmp(value, expected) == 0);
     if (strcmp(argv[3], "timer") == 0)
         assert(attribute(l.path, "delay_off", value, sizeof value, false) == 0 && strcmp(value, "777") == 0);
+    if (strcmp(argv[3], "heartbeat") == 0) {
+        // -B none, a board without an identify key (SK-AM62B-P1): AVDECC IDENTIFY
+        // blinks the LED; no evdev device is looked for, no wait is logged
+        input_path = "none";
+        source = identify_source_find("pb2-identify");
+        assert(put(l.path, "trigger", "[heartbeat]") == 0); // as sysfs shows it
+        atomic_store(&stopping, false);
+        atomic_store(&desired, true);
+        pthread_t thread;
+        assert(pthread_create(&thread, NULL, run, NULL) == 0);
+        usleep(300000);
+        assert(attribute(l.path, "trigger", value, sizeof value, false) == 0 && strcmp(value, "timer") == 0);
+        atomic_store(&desired, false);
+        usleep(300000);
+        atomic_store(&stopping, true);
+        assert(pthread_join(thread, NULL) == 0);
+        assert(attribute(l.path, "trigger", value, sizeof value, false) == 0 && strcmp(value, "heartbeat") == 0);
+        assert(input_scans == 0 && waiting == 0 && "FAIL: -B none must not look for an evdev device");
+        puts("PASS: -B none: IDENTIFY blinks LED3 and gives its trigger back; no evdev device looked for");
+    }
     puts("PASS: LED3 resolution, timer 126/126 and exact original trigger/settings restoration");
     return 0;
 }
