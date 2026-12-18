@@ -24,6 +24,10 @@ Sources: [AECP status](../../milan-linux/AECP-STATUS.md), [milan-dp source](../.
 | `LOCKED` | times the media clock became locked | equal to `UNLOCKED`, or one more | | |
 | `UNLOCKED` | times the media clock lost lock | still in service | grows: clock problems | developer |
 
+A grandmaster lost and back adds 2 to `GPTP_GM_CHANGED`: the device is its own grandmaster meanwhile. That happens when the grandmaster's link is pulled, it reboots, or its gPTP stops.
+
+A link flap while the device itself is the grandmaster adds nothing.
+
 With the internal clock source the domain is always locked, the device making that clock itself: from the start `LOCKED` is `1` and `UNLOCKED` `0`.
 
 Switching to a stream's clock that is already locked adds nothing. Switching to one not yet locked adds one `UNLOCKED`, then one `LOCKED` when it locks.
