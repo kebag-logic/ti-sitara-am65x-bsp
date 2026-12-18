@@ -54,6 +54,10 @@ The bundle carries the same `VERSION` and USB `bcdDevice` as its base ([Versioni
 
 Measure it before reading a trace: a run with tracing off must give the release's skip and gap rates within run-to-run spread.
 
+## Use it
+
+[Tracing a talker skip](../../validation/pb2-tsn/trace-skip.md) freezes the trace when a talker skips a slot and names the work that held its CPU.
+
 ## References
 
 | Source |
@@ -62,3 +66,4 @@ Measure it before reading a trace: a run with tracing off must give the release'
 | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh) |
 | [Build-time environment](../build/config-map.md#build-time-environment) |
 | [Versioning](../versioning.md) |
+| [Tracing a talker skip](../../validation/pb2-tsn/trace-skip.md) |
