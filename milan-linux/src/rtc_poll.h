@@ -48,9 +48,12 @@
 #define MILAN_RTC_POLL_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define RTC_POLL_MAX_Q 16
+
+struct loop;                    // loop.h
 
 struct rtc_poll_cfg {
 	const char *ifname;
@@ -59,6 +62,17 @@ struct rtc_poll_cfg {
 	int xsk_tx, xsk_rx;     // the class A TX channel and RX flow (-x)
 	bool class_a_only;      // poll the class A queue pair only
 	void (*log)(int level, const char *fmt, ...);
+	// "socket" mode (milan-mediad -Z, loop.h): no poller thread and no io_uring. The talker and the listener loop
+	// poll their own AF_XDP sockets (busy mode, xsk.h): the talker's queue xsk_tx through RX flow xsk_tx's NAPI,
+	// which the combined-napi map has serve TX channel xsk_tx too (combined_napi_flows -1,-1,-1,3 for queue 3),
+	// the listener's through RX flow xsk_rx's. Both NAPIs get the hold-off below, their threads go to hk_cpu (the
+	// fallback, counted), and rcuc, ktimers and irq_work of both loop CPUs one above the loops. Start checks the
+	// sockets' NAPI ids against their RX queues', and that no other thread of the process may run on a loop CPU;
+	// any check failing undoes everything (the caller then runs without the loops). `cpu` is unused.
+	bool sockets;
+	int tx_cpu, rx_cpu;     // the talker's and the listener's loop CPUs
+	int loop_prio;          // the loops' highest SCHED_FIFO priority
+	struct loop *loops[2];  // the talker's and the listener's, published (loop.h)
 };
 
 // The interface's queues as the kernel names them (NETDEV_CMD_QUEUE_GET), by
@@ -77,7 +91,14 @@ struct rtc_poll_queues {
 unsigned rtc_poll_order(const struct rtc_poll_queues *q, const int *flow_of_tx, int xsk_tx, int xsk_rx,
 			bool class_a_only, uint32_t *ids, unsigned max);
 
+// The map combined_napi_flows of socket mode: TX channel xsk_tx served by RX flow xsk_tx's NAPI, the others by
+// their own, n entries ("-1,-1,-1,3,-1,-1,-1,-1" for queue 3 of 8), into buf; false if it does not fit.
+bool rtc_poll_socket_map(int xsk_tx, unsigned n, char *buf, size_t len);
+
 int rtc_poll_start(const struct rtc_poll_cfg *cfg);
+// Every 100 ms. Socket mode: every 10 s, each loop's work per slot (p50, p99.9, max) and passes, its involuntary
+// switches (preemptions) and its NAPI thread's voluntary ones (the fallback's runs); once when a loop stops
+// making passes, and once when its socket's NAPI id no longer is its queue's.
 void rtc_poll_tick(void);
 void rtc_poll_stop(void);
 

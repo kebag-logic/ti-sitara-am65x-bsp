@@ -5,6 +5,7 @@
 
 #define _GNU_SOURCE
 #include "rtc_poll.h"
+#include "loop.h"
 #include "xsk.h"
 
 #include <dirent.h>
@@ -66,6 +67,7 @@ struct iou_napi {
 #define FLAG_NAME "combined-napi"
 #define MAP_PARAM "/sys/module/ti_am65_cpsw_nuss/parameters/combined_napi_flows"
 #define MAX_IDS (2 * RTC_POLL_MAX_Q)
+#define MAX_HK 6                // rcuc, ktimers, irq_work of up to two CPUs
 
 struct order {
 	const struct rtc_poll_queues *q;
@@ -164,8 +166,19 @@ static struct {
 	unsigned n_napi;
 	struct moved moved[MAX_IDS];
 	unsigned n_moved;
-	struct hk hk[3];
+	struct hk hk[MAX_HK];
 	unsigned n_hk;
+	cpu_set_t away;         // the CPUs the NAPI threads leave: the polling core, or the loops'
+	int hk_prio;            // rcuc, ktimers, irq_work there go to this SCHED_FIFO priority
+	bool sockets;           // socket mode (rtc_poll.h)
+	bool napi_warned;
+	struct {
+		uint32_t napi;          // the NAPI id the loop's socket polls
+		pid_t napi_pid;         // its thread, the fallback (0: not threaded)
+		uint64_t passes, vol, invol;
+		bool ever, stalled;
+		struct loop_snap snap;
+	} sl[2];
 	int flag_bit;           // the combined-napi bit, -1 when the driver has none
 	bool flag_set;          // set by this, to clear at stop
 	char map_was[64];       // combined_napi_flows as found, "" when not changed
@@ -464,8 +477,12 @@ static int comm_of(pid_t pid, char *buf, size_t len)
 static void move_off(pid_t pid)
 {
 	cpu_set_t was, to;
-	if (pid <= 0 || S.n_moved >= MAX_IDS || sched_getaffinity(pid, sizeof was, &was) != 0 ||
-	    !CPU_ISSET(S.cfg.cpu, &was)) {
+	cpu_set_t on;
+	if (pid <= 0 || S.n_moved >= MAX_IDS || sched_getaffinity(pid, sizeof was, &was) != 0) {
+		return;
+	}
+	CPU_AND(&on, &was, &S.away);
+	if (CPU_COUNT(&on) == 0) {
 		return;
 	}
 	struct moved *m = &S.moved[S.n_moved];
@@ -475,7 +492,7 @@ static void move_off(pid_t pid)
 	CPU_ZERO(&to);
 	CPU_SET(S.cfg.hk_cpu, &to);
 	if (sched_setaffinity(pid, sizeof to, &to) != 0) {
-		say(LOG_WARNING, "thread %d (%s) stays on CPU %d: %s", (int)pid, m->comm, S.cfg.cpu, strerror(errno));
+		say(LOG_WARNING, "thread %d (%s) stays where it was: %s", (int)pid, m->comm, strerror(errno));
 		return;
 	}
 	m->pid = pid;
@@ -502,15 +519,20 @@ static void hk_raise(void)
 	if (d == NULL) {
 		return;
 	}
-	for (struct dirent *e; (e = readdir(d)) != NULL && S.n_hk < 3;) {
+	for (struct dirent *e; (e = readdir(d)) != NULL && S.n_hk < MAX_HK;) {
 		pid_t pid = (pid_t)atoi(e->d_name);
 		char comm[20];
 		if (pid <= 0 || comm_of(pid, comm, sizeof comm) != 0) {
 			continue;
 		}
-		for (unsigned k = 0; k < 3; ++k) {
+		for (unsigned k = 0; k < 3u * 2u; ++k) {
+			// the polling core's, or both loop CPUs'
+			int cpu = k < 3u ? (S.sockets ? S.cfg.tx_cpu : S.cfg.cpu) : S.cfg.rx_cpu;
+			if (k >= 3u && !S.sockets) {
+				break;
+			}
 			char want[20];
-			snprintf(want, sizeof want, "%s/%d", names[k], S.cfg.cpu);
+			snprintf(want, sizeof want, "%s/%d", names[k % 3u], cpu);
 			if (strcmp(comm, want) != 0) {
 				continue;
 			}
@@ -519,10 +541,10 @@ static void hk_raise(void)
 			if (pol < 0 || sched_getparam(pid, &sp) != 0) {
 				break;
 			}
-			if ((pol == SCHED_FIFO || pol == SCHED_RR) && sp.sched_priority >= HK_PRIO) {
+			if ((pol == SCHED_FIFO || pol == SCHED_RR) && sp.sched_priority >= S.hk_prio) {
 				break;
 			}
-			struct sched_param to = {.sched_priority = HK_PRIO};
+			struct sched_param to = {.sched_priority = S.hk_prio};
 			if (sched_setscheduler(pid, SCHED_FIFO, &to) != 0) {
 				say(LOG_WARNING, "%s stays below the loop: %s", comm, strerror(errno));
 				break;
@@ -752,11 +774,14 @@ void rtc_poll_stop(void)
 		close(S.nl);
 		S.nl = -1;
 	}
-	if (S.on) {
+	if (S.on && S.sockets) {
+		say(LOG_INFO, "socket mode stopped; the interface's interrupts as they were");
+	} else if (S.on) {
 		say(LOG_INFO, "stopped after %u rebuilds, %u wakeups; the interface's interrupts as they were",
 		    S.rebuilds, S.wakeups);
 	}
 	S.on = false;
+	S.sockets = false;
 }
 
 static int fail(const char *what, int rc)
@@ -766,15 +791,252 @@ static int fail(const char *what, int rc)
 	return rc;
 }
 
+// ---- socket mode (rtc_poll.h) ----
+
+bool rtc_poll_socket_map(int xsk_tx, unsigned n, char *buf, size_t len)
+{
+	size_t o = 0;
+	if (len == 0u || xsk_tx < 0 || (unsigned)xsk_tx >= n) {
+		return false;
+	}
+	buf[0] = '\0';
+	for (unsigned t = 0; t < n; ++t) {
+		int w = snprintf(buf + o, len - o, "%s%d", t ? "," : "", (int)t == xsk_tx ? xsk_tx : -1);
+		if (w < 0 || (size_t)w >= len - o) {
+			return false;
+		}
+		o += (size_t)w;
+	}
+	return true;
+}
+
+// a counter of /proc/<pid>/status ("voluntary_ctxt_switches"), UINT64_MAX when there is none
+static uint64_t status_count(pid_t pid, const char *key)
+{
+	char path[64], line[128];
+	snprintf(path, sizeof path, "/proc/%d/status", (int)pid);
+	FILE *f = pid > 0 ? fopen(path, "re") : NULL;
+	uint64_t v = UINT64_MAX;
+	size_t kl = strlen(key);
+	while (f != NULL && fgets(line, sizeof line, f) != NULL) {
+		if (strncmp(line, key, kl) == 0 && line[kl] == ':') {
+			v = strtoull(line + kl + 1, NULL, 10);
+			break;
+		}
+	}
+	if (f != NULL) {
+		fclose(f);
+	}
+	return v;
+}
+
+// the fair-server rule (TWO-LOOPS.md 1.4): no thread of the process but the two loops may run on a loop CPU
+static int lone_check(void)
+{
+	char dir[64];
+	snprintf(dir, sizeof dir, "/proc/%d/task", (int)getpid());
+	DIR *d = opendir(dir);
+	if (d == NULL) {
+		return -errno;
+	}
+	int rc = 0;
+	for (struct dirent *e; (e = readdir(d)) != NULL;) {
+		pid_t tid = (pid_t)atoi(e->d_name);
+		if (tid <= 0 || tid == (pid_t)atomic_load(&S.cfg.loops[0]->tid) ||
+		    tid == (pid_t)atomic_load(&S.cfg.loops[1]->tid)) {
+			continue;
+		}
+		cpu_set_t m, on;
+		if (sched_getaffinity(tid, sizeof m, &m) != 0) {
+			continue;
+		}
+		CPU_AND(&on, &m, &S.away);
+		if (CPU_COUNT(&on) != 0) {
+			char comm[20] = "?";
+			(void)comm_of(tid, comm, sizeof comm);
+			say(LOG_ERR, "thread %d (%s) may run on CPU %d or %d", (int)tid, comm, S.cfg.tx_cpu, S.cfg.rx_cpu);
+			rc = -EBUSY;
+		}
+	}
+	closedir(d);
+	return rc;
+}
+
+static int start_sockets(const struct rtc_poll_cfg *cfg)
+{
+	struct loop *const *L = cfg->loops;
+	if (L[0] == NULL || L[1] == NULL || !atomic_load(&L[0]->published) || !atomic_load(&L[1]->published)) {
+		return fail("the loop threads", -ESRCH);
+	}
+	if (cfg->xsk_tx < 0 || cfg->xsk_tx >= RTC_POLL_MAX_Q || cfg->xsk_rx < 0 || cfg->xsk_rx >= RTC_POLL_MAX_Q ||
+	    cfg->xsk_tx == cfg->xsk_rx) {
+		return fail("the class A queues", -EINVAL);
+	}
+	if (S.flag_bit < 0) {
+		return fail("the driver's " FLAG_NAME " flag", -EOPNOTSUPP);
+	}
+	// TX channel xsk_tx served by RX flow xsk_tx's NAPI, the one the talker's socket polls (net/xdp/xsk.c: the
+	// bind gives a socket the NAPI id of its queue's RX side)
+	char map[64] = "", want[64];
+	if (!rtc_poll_socket_map(cfg->xsk_tx, RTC_POLL_MAX_Q / 2, want, sizeof want)) {
+		return fail("the map", -EINVAL);
+	}
+	int rc = file_read(MAP_PARAM, map, sizeof map);
+	if (rc != 0) {
+		return fail(MAP_PARAM, rc);
+	}
+	if (strcmp(map, want) != 0) {
+		rc = file_write(MAP_PARAM, want);
+		if (rc != 0) {
+			return fail(MAP_PARAM, rc);
+		}
+		snprintf(S.map_was, sizeof S.map_was, "%s", map);
+	}
+	uint32_t v = 0;
+	rc = flags_get(&v);
+	if (rc == 0 && !(v & (1u << S.flag_bit))) {
+		rc = flag_put(true);
+		S.flag_set = rc == 0;
+	}
+	if (rc != 0) {
+		return fail(FLAG_NAME, rc);
+	}
+	// each socket polls its queue's NAPI, or the loop does not do the queue's I/O
+	struct rtc_poll_queues q;
+	rc = list_queues(&q);
+	if (rc != 0) {
+		return fail("the interface's queues", rc);
+	}
+	const int queue[2] = {cfg->xsk_tx, cfg->xsk_rx};
+	for (unsigned i = 0; i < 2u; ++i) {
+		uint32_t has = (unsigned)queue[i] < q.n_rx ? q.rx[queue[i]] : 0u;
+		unsigned got = atomic_load(&L[i]->napi_id);
+		say(LOG_INFO, "%s socket: NAPI %u, RX queue %d: NAPI %u", L[i]->name, got, queue[i], has);
+		if (has == 0u || got != has) {
+			return fail("the NAPI id check", -EXDEV);
+		}
+		S.sl[i].napi = has;
+	}
+	rc = lone_check();
+	if (rc != 0) {
+		return fail("a thread of the process may run on a loop CPU", rc);
+	}
+	// the interrupt held off while each loop polls, its NAPI thread (the fallback after HOLDOFF_NS) elsewhere
+	for (unsigned i = 0; i < 2u; ++i) {
+		struct napi_info inf;
+		rc = napi_get(S.sl[i].napi, &inf);
+		if (rc != 0) {
+			return fail("NAPI get", rc);
+		}
+		S.napi[S.n_napi++] = (struct napi_was){.id = S.sl[i].napi, .defer = inf.defer, .gro = inf.gro};
+		rc = napi_set(S.sl[i].napi, DEFER_IRQS, HOLDOFF_NS);
+		if (rc != 0) {
+			return fail("NAPI set", rc);
+		}
+		S.sl[i].napi_pid = (pid_t)inf.pid;
+		move_off((pid_t)inf.pid);
+	}
+	hk_raise();
+	for (unsigned i = 0; i < 2u; ++i) {
+		S.sl[i].passes = atomic_load(&L[i]->passes);
+		S.sl[i].vol = status_count(S.sl[i].napi_pid, "voluntary_ctxt_switches");
+		S.sl[i].invol = status_count((pid_t)atomic_load(&L[i]->tid), "nonvoluntary_ctxt_switches");
+		S.sl[i].ever = S.sl[i].stalled = false;
+		struct loop_stats st;
+		memset(&S.sl[i].snap, 0, sizeof S.sl[i].snap);
+		loop_stats(L[i], &S.sl[i].snap, &st);
+	}
+	S.on = true;
+	say(LOG_INFO,
+	    "socket mode on: %s loop tid %d CPU %d NAPI %u (thread %d), %s loop tid %d CPU %d NAPI %u (thread %d); "
+	    "map %s; %u NAPI threads moved to CPU %d; %u housekeeping threads raised to FIFO %d",
+	    L[0]->name, atomic_load(&L[0]->tid), cfg->tx_cpu, S.sl[0].napi, (int)S.sl[0].napi_pid, L[1]->name,
+	    atomic_load(&L[1]->tid), cfg->rx_cpu, S.sl[1].napi, (int)S.sl[1].napi_pid, want, S.n_moved, cfg->hk_cpu,
+	    S.n_hk, S.hk_prio);
+	return 0;
+}
+
+static uint64_t delta(uint64_t now, uint64_t *was)
+{
+	uint64_t d = now != UINT64_MAX && *was != UINT64_MAX ? now - *was : 0u;
+	*was = now;
+	return d;
+}
+
+static void tick_sockets(void)
+{
+	if (++S.tick % 10u != 0u) {
+		return;
+	}
+	// every second: passes, and each socket's NAPI still its queue's
+	for (unsigned i = 0; i < 2u; ++i) {
+		struct loop *l = S.cfg.loops[i];
+		uint64_t p = atomic_load_explicit(&l->passes, memory_order_relaxed);
+		bool moving = p != S.sl[i].passes;
+		S.sl[i].passes = p;
+		if (moving && S.sl[i].stalled) {
+			say(LOG_INFO, "%s loop: passes again", l->name);
+			S.sl[i].stalled = false;
+		} else if (!moving && S.sl[i].ever && !S.sl[i].stalled) {
+			say(LOG_WARNING, "%s loop: no pass for 1 s (no stream, or held off its core)", l->name);
+			S.sl[i].stalled = true;
+		}
+		S.sl[i].ever = S.sl[i].ever || moving;
+	}
+	struct rtc_poll_queues q;
+	const int queue[2] = {S.cfg.xsk_tx, S.cfg.xsk_rx};
+	if (!S.napi_warned && list_queues(&q) == 0) {
+		for (unsigned i = 0; i < 2u; ++i) {
+			uint32_t has = (unsigned)queue[i] < q.n_rx ? q.rx[queue[i]] : 0u;
+			if (has != S.sl[i].napi) {
+				say(LOG_ERR, "%s socket polls NAPI %u, RX queue %d now has %u: the loop no longer does its I/O",
+				    S.cfg.loops[i]->name, S.sl[i].napi, queue[i], has);
+				S.napi_warned = true;
+			}
+		}
+	}
+	if (S.tick % 100u != 0u) {
+		return;
+	}
+	// every 10 s: the readbacks (TWO-LOOPS.md section 5, bench)
+	for (unsigned i = 0; i < 2u; ++i) {
+		struct loop *l = S.cfg.loops[i];
+		struct loop_stats st;
+		loop_stats(l, &S.sl[i].snap, &st);
+		uint64_t vol = delta(status_count(S.sl[i].napi_pid, "voluntary_ctxt_switches"), &S.sl[i].vol);
+		uint64_t inv = delta(status_count((pid_t)atomic_load(&l->tid), "nonvoluntary_ctxt_switches"), &S.sl[i].invol);
+		say(LOG_INFO,
+		    "%s loop: %llu passes in 10 s, work per slot p50 %u us p99.9 %u us max %llu ns; "
+		    "%llu preemptions; NAPI %u thread %d ran %llu times (fallback)",
+		    l->name, (unsigned long long)st.passes, st.p50_us, st.p999_us, (unsigned long long)st.max_ns,
+		    (unsigned long long)inv, S.sl[i].napi, (int)S.sl[i].napi_pid, (unsigned long long)vol);
+	}
+}
+
 int rtc_poll_start(const struct rtc_poll_cfg *cfg)
 {
 	S.cfg = *cfg;
 	S.tick = S.rebuilds = S.wakeups = 0;
+	S.sockets = cfg->sockets;
+	S.napi_warned = false;
+	S.hk_prio = cfg->sockets ? cfg->loop_prio + 1 : HK_PRIO;
+	CPU_ZERO(&S.away);
+	if (cfg->sockets) {
+		if (cfg->tx_cpu < 0 || cfg->tx_cpu >= CPU_SETSIZE || cfg->rx_cpu < 0 || cfg->rx_cpu >= CPU_SETSIZE ||
+		    cfg->tx_cpu == cfg->rx_cpu || cfg->hk_cpu == cfg->tx_cpu || cfg->hk_cpu == cfg->rx_cpu ||
+		    cfg->loop_prio < 1 || cfg->loop_prio >= 99) {
+			return fail("the loop CPUs and priority", -EINVAL);
+		}
+		CPU_SET(cfg->tx_cpu, &S.away);
+		CPU_SET(cfg->rx_cpu, &S.away);
+	} else if (cfg->cpu >= 0 && cfg->cpu < CPU_SETSIZE) {
+		CPU_SET(cfg->cpu, &S.away);
+	}
 	S.ifindex = if_nametoindex(cfg->ifname);
 	if (S.ifindex == 0u) {
 		return fail(cfg->ifname, -errno);
 	}
-	if (cfg->cpu < 0 || cfg->cpu >= CPU_SETSIZE) {
+	if (!cfg->sockets && (cfg->cpu < 0 || cfg->cpu >= CPU_SETSIZE)) {
 		return fail("the polling CPU", -EINVAL);
 	}
 	S.nl = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_GENERIC);
@@ -791,6 +1053,9 @@ int rtc_poll_start(const struct rtc_poll_cfg *cfg)
 	}
 	// one poll per queue: the driver's flag, the class A pair only when asked
 	S.flag_bit = flag_bit();
+	if (cfg->sockets) {
+		return start_sockets(cfg);
+	}
 	if (S.flag_bit >= 0) {
 		if (cfg->class_a_only && cfg->xsk_tx >= 0 && cfg->xsk_rx >= 0) {
 			char map[64] = "", want[64] = "";
@@ -851,6 +1116,10 @@ int rtc_poll_start(const struct rtc_poll_cfg *cfg)
 void rtc_poll_tick(void)
 {
 	if (!S.on) {
+		return;
+	}
+	if (S.sockets) {
+		tick_sockets();
 		return;
 	}
 	if (S.sq_flags != NULL && (__atomic_load_n(S.sq_flags, __ATOMIC_ACQUIRE) & IORING_SQ_NEED_WAKEUP)) {
