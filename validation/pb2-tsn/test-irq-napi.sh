@@ -34,13 +34,25 @@
 #   busiest TX thread is not the one milan-napi names for channel 7, or the
 #   class A thread is misplaced; without class A traffic placement is still
 #   judged (exit 0) and the cross-check said skipped.
+# - AVB_NAPI_A_TX_PRIO: class A's TX thread alone at it (71, above
+#   milan-talker's 70), RX flow 2 kept at AVB_NAPI_PRIO, napi-verify and check
+#   PASS; empty: 68, napi and napi-verify PASS; a thread that does not take 71
+#   fails closed; the layout refuses it at the talker's priority
+#   (AVB_MEDIAD_PRIO) or as no number.
+# - AVB_MEDIAD_PRIO: each spelling of milan-linux/tests/fifo-prio.txt taken or
+#   refused as milan-mediad's -P does; a refused one fails napi closed, and
+#   napi-verify and readback. Every other priority in plain digits too.
+# - check: the TX thread on the side of the running talker that the settings
+#   put it: at 71 a talker at 70 PASS, 71 and 72 FAIL; at 68 one at 70 PASS,
+#   68 and 67 FAIL; below a talker configured above it PASS, above FAIL.
 # - the layout before any write: the shipped profile on four TX channels, a
 #   selector out of range or not a number, two roles on one queue, a required
 #   role without a queue, priorities out of the owner's order, a value
 #   holding spaces (a quoted several-word avb.env value), flexptpd
 #   (AVB_GPTP_PRIO) not above MRP's or a lower tier's priority on CPU 0: napi
 #   fails closed and napi-verify fails; STRICT-PRIO's four-TX layout by
-#   avb.env alone (TX3 68, TX2 64, TX1 57, TX0 38) is placed and verified, and
+#   settings of its own, AVB_NAPI_A_TX_PRIO unset (TX3 68, TX2 64, TX1 57,
+#   TX0 38), is placed and verified, and
 #   so is the shipped avb.env (flexptpd at 60).
 # - one NAPI ID for two queues fails closed; napi that turned threaded NAPI on
 #   and then cannot name the threads turns it off again, one that found it on
@@ -383,7 +395,8 @@ fail_closed "the relay time-shared at boot (arm C, AVB_RELAY_PRIO=0 in avb.env):
 	"the relay time-shared (AVB_RELAY_PRIO=0), not between ATDECC and interactive"
 envwith
 
-# STRICT-PRIO's layout, four TX channels, by avb.env alone: class A TX3 68,
+# STRICT-PRIO's layout, four TX channels, by this fixture's settings (not the
+# shipped avb.env, whose AVB_NAPI_A_TX_PRIO puts TX3 at 71): class A TX3 68,
 # gPTP TX2 64, MRP TX1 57, ATDECC/MAAP TX0 (shared with the best effort) 38,
 # no interactive TX channel; RX as arm B
 STRICT4="AVB_NAPI_TX_QUEUES=4 AVB_NAPI_TX_CHANNEL=3 AVB_NAPI_NETCTL_TX_CHANNEL=2 AVB_NAPI_NETCTL_TX_PRIO=64
@@ -599,6 +612,147 @@ if [ "$rc" = 1 ] && grep -q 'check: unresolved: tx 0' "$T/out"; then
 else
 	bad "check on 3.96.11's kernel: exit $rc, output: $(out)"
 fi
+
+# --- AVB_NAPI_A_TX_PRIO: class A's TX thread alone above milan-talker ---
+envwith AVB_NAPI_A_TX_PRIO=71
+tree 1
+run napi
+if [ "$(prio "$(txpid 7)")" = 1/71/0 ] && [ "$(prio 602)" = 1/68/0 ] && run napi-verify; then
+	ok "AVB_NAPI_A_TX_PRIO=71: class A's TX thread at 71, RX flow 2 at 68, napi-verify PASS"
+else
+	bad "AVB_NAPI_A_TX_PRIO=71, napi: tx7 $(prio "$(txpid 7)"), rx2 $(prio 602), output: $(out)"
+fi
+next $BOARD
+if run check && grep -q "TX channel 7 (class A): pid $(txpid 7) on CPU 1, policy 1 priority 71, above milan-talker.s 70, want CPU 1 SCHED_FIFO 71: PASS" "$T/out" &&
+	grep -q 'RX flow 2 (AVTP): pid 602 on CPU 2, policy 1 priority 68, below milan-listener.s 69, want CPU 2 SCHED_FIFO 68: PASS' "$T/out"; then
+	ok "check with AVB_NAPI_A_TX_PRIO=71: the TX thread above milan-talker PASS, the RX thread below milan-listener PASS"
+else
+	bad "check, AVB_NAPI_A_TX_PRIO=71: exit $?, output: $(out)"
+fi
+# the boot path (S95avb: napi places and reads back, napi-verify, both fail
+# closed): an empty setting is the RX flow's 68; a thread that does not take 71
+# is put back and fails; 70, milan-talker's own, or no number fails the layout
+envwith "AVB_NAPI_A_TX_PRIO="
+tree 1
+if run napi && [ "$(prio "$(txpid 7)")" = 1/68/0 ] && [ "$(prio 602)" = 1/68/0 ] && run napi-verify; then
+	ok "AVB_NAPI_A_TX_PRIO empty: class A's TX thread at AVB_NAPI_PRIO's 68, napi and napi-verify PASS"
+else
+	bad "AVB_NAPI_A_TX_PRIO empty: tx7 $(prio "$(txpid 7)"), output: $(out)"
+fi
+envwith AVB_NAPI_A_TX_PRIO=71
+tree 1
+before=$(state)
+txpid 7 > "$T/chrt-silent"
+if ! run napi && [ "$(state)" = "$before" ] && grep -q "(tx 7, NAPI [0-9]*, class A) did not take CPU 1, SCHED_FIFO 71" "$T/out" &&
+	grep -q "FAIL CLOSED" "$T/out"; then
+	ok "AVB_NAPI_A_TX_PRIO=71, class A's TX thread not taking it: read back, FAIL CLOSED, all back as they were"
+else
+	bad "AVB_NAPI_A_TX_PRIO=71, chrt-silent: state $(state) (before $before), output: $(out)"
+fi
+tree 0
+layout_fails "class A's TX channel at milan-talker's priority (AVB_NAPI_A_TX_PRIO=70)" \
+	"tx class A: priority 70 (AVB_NAPI_A_TX_PRIO), milan-talker's own (AVB_MEDIAD_PRIO) on its CPU: never at it" AVB_NAPI_A_TX_PRIO=70
+tree 0
+layout_fails "class A's TX channel at AVB_MEDIAD_PRIO=72's own" \
+	"tx class A: priority 72 (AVB_NAPI_A_TX_PRIO), milan-talker's own" AVB_MEDIAD_PRIO=72 AVB_NAPI_A_TX_PRIO=72
+tree 0
+layout_fails "AVB_NAPI_A_TX_PRIO no number" 'tx class A: priority "7x" is not SCHED_FIFO 1-99' AVB_NAPI_A_TX_PRIO=7x
+envwith
+tree 1
+run napi
+"$T/chrt" -f -p 71 "$(txpid 7)"
+next $BOARD
+run check
+rc=$?
+if [ "$rc" = 1 ] && grep -q "TX channel 7 (class A): pid $(txpid 7) on CPU 1, policy 1 priority 71, above milan-talker.s 70 (want it below), want CPU 1 SCHED_FIFO 68: FAIL" "$T/out"; then
+	ok "check without AVB_NAPI_A_TX_PRIO: the TX thread moved above milan-talker fails"
+else
+	bad "check, TX thread above the talker by hand: exit $rc, output: $(out)"
+fi
+
+# --- check: the running talker's side of class A's TX thread, as configured ---
+side() { # <running talker's priority> <PASS|FAIL> <TX thread's line> <VAR=value> ...: no class A traffic
+	talker=$1 verdict=$2 line=$3
+	shift 3
+	envwith "$@"
+	tree 1
+	run napi || bad "check's layout ($*): napi: $(out)"
+	"$T/chrt" -f -p "$talker" 11020
+	run check 0
+	rc=$?
+	want=0
+	[ "$verdict" = PASS ] || want=1
+	if [ "$rc" = "$want" ] && grep -q "TX channel 7 (class A): pid $(txpid 7) on CPU 1, policy 1 $line: $verdict" "$T/out" &&
+		grep -q "RX flow 2 (AVTP): .* below milan-listener.s 69, want CPU 2 SCHED_FIFO 68: PASS" "$T/out"; then
+		ok "check ${*:-without settings}, milan-talker running at $talker: $verdict"
+	else
+		bad "check ($*), milan-talker at $talker: exit $rc, want $want, output: $(out)"
+	fi
+	envwith
+}
+side 70 PASS "priority 71, above milan-talker.s 70, want CPU 1 SCHED_FIFO 71" AVB_NAPI_A_TX_PRIO=71
+side 71 FAIL "priority 71, at milan-talker.s 71 (want it above), want CPU 1 SCHED_FIFO 71" AVB_NAPI_A_TX_PRIO=71
+side 72 FAIL "priority 71, below milan-talker.s 72 (want it above), want CPU 1 SCHED_FIFO 71" AVB_NAPI_A_TX_PRIO=71
+side 70 PASS "priority 68, below milan-talker.s 70, want CPU 1 SCHED_FIFO 68" AVB_NAPI_A_TX_PRIO=
+side 68 FAIL "priority 68, at milan-talker.s 68 (want it below), want CPU 1 SCHED_FIFO 68" AVB_NAPI_A_TX_PRIO=
+side 67 FAIL "priority 68, above milan-talker.s 67 (want it below), want CPU 1 SCHED_FIFO 68" AVB_NAPI_A_TX_PRIO=
+side 72 PASS "priority 71, below milan-talker.s 72, want CPU 1 SCHED_FIFO 71" AVB_NAPI_A_TX_PRIO=71 AVB_MEDIAD_PRIO=72
+side 70 FAIL "priority 71, above milan-talker.s 70 (want it below), want CPU 1 SCHED_FIFO 71" AVB_NAPI_A_TX_PRIO=71 AVB_MEDIAD_PRIO=72
+side 0 PASS "priority 71, above milan-talker.s 0, want CPU 1 SCHED_FIFO 71" AVB_NAPI_A_TX_PRIO=71 AVB_MEDIAD_PRIO=0
+
+# --- AVB_MEDIAD_PRIO: the spellings milan-mediad's -P takes, and no other ---
+# a spelling only the daemon read as 71 would put the talker at class A's TX
+# thread's priority with the rule against it unchecked
+SPELLINGS=$HERE/../../milan-linux/tests/fifo-prio.txt
+taken=0 refused=0
+while IFS='|' read -r verdict value _; do
+	case "$verdict" in ok | no) ;; *) continue ;; esac
+	envwith AVB_NAPI_A_TX_PRIO=71 "AVB_MEDIAD_PRIO='$value'"
+	tree 0
+	before=$(state)
+	run napi
+	rc=$?
+	cp "$T/out" "$T/out.napi"
+	if [ "$verdict" = ok ]; then
+		if [ "$rc" = 0 ] && run napi-verify && grep -q "class A's TX thread wanted at 71, .* milan-talker's $value (AVB_MEDIAD_PRIO)" "$T/out"; then
+			taken=$((taken + 1))
+		else
+			bad "AVB_MEDIAD_PRIO='$value': napi exit $rc, $(tr '\n' ' ' < "$T/out.napi"), napi-verify: $(out)"
+		fi
+		continue
+	fi
+	if [ "$rc" != 0 ] && [ "$(state)" = "$before" ] && [ "$(cat "$T/sys/class/net/eth0/threaded")" = 0 ] &&
+		grep -q "FAIL CLOSED.*AVB_MEDIAD_PRIO=.* is not 0-99 in plain digits" "$T/out.napi" &&
+		! run napi-verify && grep -q "FAIL  layout: AVB_MEDIAD_PRIO=" "$T/out" &&
+		! run readback && grep -q "^unresolved: .*AVB_MEDIAD_PRIO=" "$T/out"; then
+		refused=$((refused + 1))
+	else
+		bad "AVB_MEDIAD_PRIO='$value' not refused: napi exit $rc, $(tr '\n' ' ' < "$T/out.napi"), last output: $(out)"
+	fi
+done < "$SPELLINGS"
+if [ "$taken" = "$(grep -c '^ok|' "$SPELLINGS")" ] && [ "$refused" = "$(grep -c '^no|' "$SPELLINGS")" ] && [ "$taken" -gt 0 ] && [ "$refused" -gt 0 ]; then
+	ok "AVB_MEDIAD_PRIO: $taken spellings taken as their number; $refused refused by napi (no thread changed, threaded NAPI left off), napi-verify and readback"
+else
+	bad "AVB_MEDIAD_PRIO: $taken taken, $refused refused of $SPELLINGS"
+fi
+envwith
+tree 0
+layout_fails "class A's TX channel at 71 with AVB_MEDIAD_PRIO=71" \
+	"tx class A: priority 71 (AVB_NAPI_A_TX_PRIO), milan-talker's own" AVB_MEDIAD_PRIO=71 AVB_NAPI_A_TX_PRIO=71
+envwith AVB_NAPI_A_TX_PRIO=71 AVB_MEDIAD_PRIO=
+tree 0
+if run napi && run napi-verify && grep -q "wanted at 71, above milan-talker's 70" "$T/out"; then
+	ok "AVB_MEDIAD_PRIO empty: 70, as milan-bridge.sh takes it"
+else
+	bad "AVB_MEDIAD_PRIO empty: $(out)"
+fi
+# the other priorities of the layout take the same spellings
+tree 0
+layout_fails "AVB_NAPI_A_TX_PRIO=071" 'tx class A: priority "071" is not SCHED_FIFO 1-99' AVB_NAPI_A_TX_PRIO=071
+tree 0
+layout_fails "AVB_GPTP_PRIO=+60" 'AVB_GPTP_PRIO="+60" is not SCHED_FIFO 1-99' AVB_GPTP_PRIO=+60
+tree 0
+layout_fails "AVB_NAPI_BE_PRIO=00" 'AVB_NAPI_BE_PRIO="00" is not 0-99' AVB_NAPI_BE_PRIO=00
 
 # --- readback ---
 tree 1

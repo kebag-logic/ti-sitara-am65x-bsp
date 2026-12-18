@@ -1,0 +1,166 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] mfd: tps65219: clear, once at probe, the interrupts pending before the IRQ chip registers
+
+The TPS65219's regmap-irq chip has no mask_base: its sources are masked
+in software only, and the IRQ thread acks only the sources a consumer
+requested. A flag latched before the chip registers (at power-on, or
+left by an earlier boot) with no consumer yet keeps nINT, a level
+interrupt, asserted: the thread returns IRQ_NONE until the spurious IRQ
+detector disables the line. On the SK-AM62B-P1, after a supply removal
+with the USB cable left connected, every boot, warm or cold, stalled
+28.7 s this way ("irq 25: nobody cared") until both supply and cable
+were removed.
+
+Read INT_SOURCE and the eight flag registers before the chip registers,
+write 1 to every pending defined flag (W1C), read INT_SOURCE again, and
+log one warning with what was pending, MASK_CONFIG and POWER_UP_STATUS.
+A transfer that fails is tried again, three tries in all. Unless
+INT_SOURCE then reads 0, nINT is not known released: the parent IRQ is
+requested with IRQ_NOAUTOEN and never enabled, so no storm starts, the
+regulator and button children still bind, and the line says why
+("interrupts left disabled"). Only a clear read back as 0 says
+"cleared". regmap-irq's init_ack_masked is not used: it also acks every
+still-masked source at each later IRQ request, which drops the release
+edge of a button pressed before its driver requests both edges, leaving
+the key reported as held.
+
+TPS65219 only: the TPS65214 and TPS65215 register layouts differ.
+
+--- a/drivers/mfd/tps65219.c
++++ b/drivers/mfd/tps65219.c
+@@ -6,6 +6,7 @@
+ // Copyright (C) 2024 Texas Instruments Incorporated - https://www.ti.com/
+ 
+ #include <linux/i2c.h>
++#include <linux/irq.h>
+ #include <linux/reboot.h>
+ #include <linux/regmap.h>
+ 
+@@ -473,6 +474,116 @@
+ 	},
+ };
+ 
++/* A transfer that fails is tried again, three tries in all */
++static int tps65219_read_retry(struct tps65219 *tps, unsigned int reg,
++			       unsigned int *val)
++{
++	int tries, ret;
++
++	for (tries = 0; tries < 3; tries++) {
++		ret = regmap_read(tps->regmap, reg, val);
++		if (!ret)
++			break;
++	}
++	return ret;
++}
++
++static int tps65219_write_retry(struct tps65219 *tps, unsigned int reg,
++				unsigned int val)
++{
++	int tries, ret;
++
++	for (tries = 0; tries < 3; tries++) {
++		ret = regmap_write(tps->regmap, reg, val);
++		if (!ret)
++			break;
++	}
++	return ret;
++}
++
++/*
++ * The TPS65219's IRQ chip has no mask_base: regmap-irq masks its sources in
++ * software only, and its thread acks only the sources a consumer requested.
++ * A flag latched before the chip registers (at power-on, or by an earlier
++ * boot) and not yet requested keeps nINT, a level interrupt, asserted: the
++ * thread returns IRQ_NONE until the spurious IRQ detector disables the line.
++ * Clear what is pending once, here, before the chip registers, and log it.
++ * Later IRQ requests ack nothing: a flag latched after this stays pending
++ * for its consumer. True when nINT is known released: INT_SOURCE read 0
++ * after the clear.
++ */
++static bool tps65219_clear_pending(struct tps65219 *tps,
++				   const struct regmap_irq_chip *chip)
++{
++	unsigned int source, after, mask_config, power_up, val;
++	u8 flags[8] = {}, defined[8] = {}, pending[8] = {};
++	unsigned int failed = 0;
++	char state[64];
++	bool any = false, released = false;
++	int i, ret, err = 0;
++
++	if (WARN_ON(chip->num_regs != ARRAY_SIZE(flags)))
++		return false;
++	for (i = 0; i < chip->num_irqs; i++)
++		defined[chip->irqs[i].reg_offset] |= chip->irqs[i].mask;
++
++	ret = tps65219_read_retry(tps, chip->main_status, &source);
++	if (ret) {
++		dev_warn(tps->dev, "pending at probe: INT_SOURCE unreadable (%d), nothing cleared: interrupts left disabled\n",
++			 ret);
++		return false;
++	}
++	for (i = 0; i < ARRAY_SIZE(flags); i++) {
++		ret = tps65219_read_retry(tps, chip->status_base + i, &val);
++		if (ret) {
++			dev_warn(tps->dev, "pending at probe: INT_SOURCE %#04x, flag register %#04x unreadable (%d), nothing cleared: interrupts left disabled\n",
++				 source, chip->status_base + i, ret);
++			return false;
++		}
++		flags[i] = val;
++		pending[i] = val & defined[i];
++		any |= pending[i];
++	}
++	if (!source && !any)
++		return true;
++
++	if (tps65219_read_retry(tps, TPS65219_REG_MASK_CONFIG, &mask_config))
++		mask_config = 0x100;
++	if (tps65219_read_retry(tps, TPS65219_REG_POWER_UP_STATUS, &power_up))
++		power_up = 0x100;
++
++	/* every bank is tried; the first failure is the one named */
++	for (i = 0; i < ARRAY_SIZE(flags); i++) {
++		if (!pending[i])
++			continue;
++		ret = tps65219_write_retry(tps, chip->status_base + i, pending[i]);
++		if (ret && !err) {
++			err = ret;
++			failed = chip->status_base + i;
++		}
++	}
++	if (err)
++		snprintf(state, sizeof(state), "clearing %#04x failed (%d)", failed, err);
++	else if (tps65219_read_retry(tps, chip->main_status, &after))
++		snprintf(state, sizeof(state), "%s, INT_SOURCE unreadable after",
++			 any ? "written" : "nothing written");
++	else if (after)
++		snprintf(state, sizeof(state), "%s, INT_SOURCE %#04x after",
++			 any ? "written" : "nothing written", after);
++	else
++		released = true;
++	if (released)
++		snprintf(state, sizeof(state), "%s",
++			 any ? "cleared" : "nothing written, INT_SOURCE 0x00 after");
++
++	/* 0x100: unreadable. Flags are raw: INT_PB bit 2 is the live button level */
++	dev_warn(tps->dev, "pending at probe: INT_SOURCE %#04x, flags %#04x-%#04x %8ph (pending %8ph), MASK_CONFIG %#04x, POWER_UP_STATUS %#04x: %s%s\n",
++		 source, chip->status_base, chip->status_base + 7, flags, pending,
++		 mask_config, power_up, state,
++		 released ? "" : ": interrupts left disabled");
++	return released;
++}
++
+ static int tps65219_probe(struct i2c_client *client)
+ {
+ 	struct tps65219 *tps;
+@@ -507,6 +618,10 @@
+ 		}
+ 	}
+ 
++	/* nINT may still be asserted: the parent is requested, never enabled */
++	if (chip_id == TPS65219 && !tps65219_clear_pending(tps, pmic->irq_chip))
++		irq_set_status_flags(client->irq, IRQ_NOAUTOEN);
++
+ 	ret = devm_regmap_add_irq_chip(tps->dev, tps->regmap, client->irq,
+ 				       IRQF_ONESHOT, 0, pmic->irq_chip,
+ 				       &tps->irq_data);

@@ -13,6 +13,7 @@
 #include <sched.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <syslog.h>
 #include <time.h>
@@ -21,6 +22,7 @@
 #include "aaf.h"
 #include "cbs_qdisc.h"
 #include "crf.h"
+#include "pace.h"
 #include "servo.h"
 #include "talker_fifo.h"
 #include "xsk.h"
@@ -305,12 +307,18 @@ static void route_samples(int32_t *samples, const int32_t *usb, const int32_t *t
 	}
 }
 
-// Every tap's frames of the slot from frame f, side by side in one frame of tap_width.
-static void read_taps(const struct talker_cfg *c, int64_t f, int32_t *tap, unsigned frames, unsigned tap_width)
+// Every tap's frames of the slot from frame f, side by side in one frame of tap_width. Each tap is told how
+// late the slot is as it reads, not as it woke: a talker held between its wake and the tap's read finds the
+// frames of that hold in the tap's source too, and they are no excess either.
+static void read_taps(const struct talker_cfg *c, int64_t f, int64_t due, bool skipped, int32_t *tap, unsigned frames,
+		      unsigned tap_width)
 {
 	int32_t one[MAX_FRAMES * TALKER_MAX_TAP_CHANNELS];
 	for (unsigned i = 0, at = 0; i < c->n_taps; at += c->taps[i]->channels, ++i) {
 		const unsigned ch = c->taps[i]->channels;
+		int64_t late = gptp_now(c->clk) - due;
+		c->taps[i]->late = late > 0 ? (long)(late * 48 / 1000000) : 0;
+		c->taps[i]->skipped = skipped;
 		c->taps[i]->read(c->taps[i], f, one, frames);
 		for (unsigned k = 0; k < frames; ++k) {
 			memcpy(&tap[k * tap_width + at], &one[k * ch], sizeof(int32_t) * ch);
@@ -523,7 +531,8 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 	uint64_t late_last = 0;
 	uint64_t overruns = 0, late = 0;
 	long pitch = 1000000;
-	int64_t pace_mark = 0;          // when the last slot's PDUs could go, on the monotonic clock
+	struct pace pk = {0};           // the pace's schedule and window (pace.h). A skip or a rebase keeps it: a slot after
+	                                // either still leaves the pace after the PDUs before
 	uint64_t skipped = 0;           // slots not sent, owed after a wake too late for them
 	int64_t prev_gptp = 0, prev_mono = 0; // the last wake, on gPTP time and on the monotonic clock
 
@@ -580,7 +589,6 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			f = media_clock_frame_at(mc, gptp_now(c->clk) + c->lead_ns + 2 * SLOT_NS);
 			f += (MEDIA_CLOCK_SLOT_FRAMES - (f - mc->origin) % MEDIA_CLOCK_SLOT_FRAMES) % MEDIA_CLOCK_SLOT_FRAMES;
 			f -= MEDIA_CLOCK_SLOT_FRAMES; // the loop advances to the rebased slot
-			pace_mark = 0;
 			continue;
 		}
 		// A late wake (the process was stopped, or not scheduled) owes the
@@ -633,7 +641,6 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			skipped += k_skip;
 			t = media_clock_time_of(mc, f);
 			woke = gptp_now(c->clk) - (t - c->lead_ns);
-			pace_mark = 0;
 		}
 		// the time the slot's PDUs are sent for, never before it, and their
 		// presentation time less each output's PTO: the fixed delay after it (talker.h)
@@ -711,7 +718,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		if (c->loopback != NULL) {
 			c->loopback->write(c->loopback, f, have ? usb : NULL, fpp, c->usb_channels);
 		}
-		read_taps(c, f, tap, fpp, tap_width);
+		read_taps(c, f, t - c->lead_ns, skip, tap, fpp, tap_width);
 
 		if (phc_stepped(tk)) {
 			tu = true;
@@ -768,22 +775,11 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		// stream leaves as its own credit-based shaper would send it, no
 		// sooner than SLOT_NS less the pace after its last PDU (talker.h).
 		// The class's shaper paces the class, not a stream. The wait is
-		// under a slot and only after a late wake: a sleep that short
-		// overshoots, so it spins. It is on the local clock, which no gPTP
-		// step moves: the spacing is the wire's. The next slot's mark is
-		// when this one could go, not when the spin saw it: what a spin
-		// overshoots its time by does not add up and eat the pace (a
-		// spin's overshoot on a VM was 1.2 us, all of a pace of 10 Gb/s)
+		// under a slot and only after a late wake (pace.h: slept, its last
+		// stretch spun). It is on the local clock, which no gPTP step moves:
+		// the spacing is the wire's.
 		int64_t pace = atomic_load_explicit(&tk->pace_ns, memory_order_relaxed);
-		now_mono = milan_mono_ns();
-		if (pace > 0 && pace_mark != 0 && now_mono < pace_mark + SLOT_NS - pace) {
-			int64_t earliest = pace_mark + SLOT_NS - pace;
-			while (milan_mono_ns() < earliest) {
-			}
-			pace_mark = earliest;
-		} else {
-			pace_mark = now_mono;
-		}
+		(void)pace_slot(&pk, pace > 0 ? SLOT_NS - pace : 0);
 		int ok = 0;
 		if (xs != NULL && np > 0) {
 			const uint8_t *ptrs[MAX_PDUS];
@@ -994,6 +990,9 @@ static void *talker_main(void *arg)
 	rep.crf_pto_ns = c->pto_ns;
 	live_update(tk, &rep);
 	(void)pthread_setname_np(pthread_self(), "milan-talker");
+	// its sleeps end on time, the pace waits' (pace_wait) within their spin: a thread with no real-time policy
+	// otherwise wakes up to its timer slack late, 50 us by default (a real-time one has none)
+	(void)prctl(PR_SET_TIMERSLACK, 1UL, 0UL, 0UL, 0UL);
 
 	// AF_XDP on the class A queue when the kernel has it, else the packet socket
 	struct xsk *xs = NULL;

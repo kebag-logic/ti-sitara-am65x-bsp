@@ -12,8 +12,8 @@
 static const struct identify_source sources[] = {
 	// PocketBeagle 2 USER button, gpio-keys in the Ethernet Cap tree
 	{"pb2-identify", KEY_PROG1},
-	// TPS65219 PMIC push button (drivers/input/misc/tps65219-pwrbutton.c):
-	// SW5 on the SK-AM62B-P1, res/tdm8-sk/k3-am625-sk-usb.dts
+	// TPS65219 PMIC push button (drivers/input/misc/tps65219-pwrbutton.c).
+	// Not the SK-AM62B-P1's SW5: that board has no identify key (-B none)
 	{"tps65219-pwrbutton", KEY_POWER},
 };
 

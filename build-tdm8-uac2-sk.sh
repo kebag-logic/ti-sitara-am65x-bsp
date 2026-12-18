@@ -17,7 +17,7 @@
 # steps for the SK, and makes what is the SK's own:
 #
 #   k3-am625-sk-usb.dtb      the USB-to-Milan bridge: DP83867 on CPSW3G port 2
-#                            (RGMII2) -> eth0; identify on SW5 and LD11. The
+#                            (RGMII2) -> eth0; Identify on LD11 (no key). The
 #                            tree the SK's A/B card boots
 #   k3-am625-sk-tdm8*.dtb    the TDM8 link on McASP1 / McASP0 (five trees)
 #   k3-am625-sk.dtb          the untouched mainline tree
@@ -202,7 +202,7 @@ rootfs() {
 	make -C "$BR_SRC" O="$BR_OUT" BR2_JLEVEL="$JOBS"
 	ab_tmp
 	mkdir -p "$AB_TMP/rootfs"
-	tar -C "$AB_TMP/rootfs" -xzf "$tar" ./etc ./usr/share/board ./usr/sbin/board-detect.sh ./usr/sbin/sk-jack-mixer.sh
+	tar -C "$AB_TMP/rootfs" -xzf "$tar" ./etc ./usr/share/board ./usr/sbin/board-detect.sh ./usr/sbin/sk-jack-mixer.sh ./usr/sbin/milan-bridge.sh
 	ab_check_board "$AB_TMP/rootfs"
 	echo "rootfs: $tar"
 }
@@ -302,8 +302,12 @@ ab_check_board() {
 	[ -x "$r/usr/sbin/board-detect.sh" ] || { echo "$r: no /usr/sbin/board-detect.sh" >&2; bad=1; }
 	grep -q '^if ! /usr/sbin/board-detect.sh; then$' "$r/etc/init.d/rcS" ||
 		{ echo "$r/etc/init.d/rcS: does not run board-detect.sh" >&2; bad=1; }
-	grep -qx 'AVB_IDENTIFY_BUTTON=tps65219-pwrbutton' "$b/etc/avb/avb.env" 2>/dev/null ||
-		{ echo "$b: no SK identify button" >&2; bad=1; }
+	# no identify key: SW5 is the PMIC's power button, never Identify. The SK's
+	# board data names none, and the launcher gives the SK the LED alone
+	[ -f "$b/etc/avb/avb.env" ] && ! grep -q '^AVB_IDENTIFY_BUTTON=' "$b/etc/avb/avb.env" ||
+		{ echo "$b: the SK's avb.env must not set AVB_IDENTIFY_BUTTON" >&2; bad=1; }
+	grep -qF "grep -qx 'ti,am625-sk'; then" "$r/usr/sbin/milan-bridge.sh" 2>/dev/null ||
+		{ echo "$r/usr/sbin/milan-bridge.sh: does not force -B none on the SK" >&2; bad=1; }
 	grep -qx 'AVB_JACK_PCM=hw:CARD=AM62xSKEVM,DEV=0' "$b/etc/avb/avb.env" 2>/dev/null ||
 		{ echo "$b: no SK jack PCM" >&2; bad=1; }
 	grep -qx 'entity_model_id=0x024B4C534B000103' "$b/etc/milan/entity.conf" 2>/dev/null ||
@@ -437,7 +441,7 @@ ab_bundle_slot() {
 	}
 	"$BR_HOST/bin/unsquashfs" -q -n -d "$2/raucb" "$1" rootfs.tar.gz
 	tar -C "$2/slot" -xzf "$2/raucb/rootfs.tar.gz" ./etc ./boot ./usr/share/board \
-		./usr/sbin/board-detect.sh ./usr/sbin/sk-jack-mixer.sh
+		./usr/sbin/board-detect.sh ./usr/sbin/sk-jack-mixer.sh ./usr/sbin/milan-bridge.sh
 }
 
 # The factory card, as the PocketBeagle 2's release card is made

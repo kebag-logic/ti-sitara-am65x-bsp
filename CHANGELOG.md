@@ -1,9 +1,94 @@
 # Changelog
 
-## Unreleased
+## 4.0.3
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+The first release since 4.0.1. 4.0.2 was not released: its release candidates, 4.0.2-rc0 to rc20, were for testing.
 
+Hosts see USB device revision 40.03 (`0x4003`).
+
+The main changes, each detailed in the list below:
+
+- After a 1 s Ethernet link loss, Talker streams return in about 11 to 12 s instead of about 30 s: MAAP probes its held range again.
+- The Ethernet driver drops what the talker queued while the port was down; after a clean grandmaster handover, PDUs carry tu for 0.25 s.
+- flexptpd stays locked through a CPU load step: its servo follows the clock's frequency as board power moves it.
+- A new grandmaster a few ms off is followed at the clock's full rate: flexptpd's servo no longer winds up. Some grandmaster-change orderings still overshoot ([#83](https://github.com/kebag-logic/ti-sitara-am65x-bsp/issues/83)).
+- The USB loopback is a Talker source a controller can map. Updating to 4.0.3 resets the controller settings once: the entity model changes.
+- A talker catching up after a late wake no longer holds back its PDUs: its pace waits sleep, and class A's TX NAPI thread runs above it.
+- ADP announces once after a link-up draw, not 13 times. LATE_TIMESTAMP again counts a single PDU stamped in the past.
+- GPTP_GM_CHANGED counts a grandmaster lost and back. A late talker no longer moves the SK-AM62B-P1 microphone's pitch or drops its frames.
+- The SK-AM62B-P1 runs the same image; its 3.5 mm jack plays at 0 dB, and its AVB stack starts when its PHY attaches late.
+- The SK-AM62B-P1 starts AVB after a power-on that held the PMIC's interrupt line. It has no identify key: IDENTIFY blinks LD11, and SW5 is the power button only.
+- Maintainability, no change to what the boards run: one make target per build step, each board's facts in one file, the documentation in one place.
+- A release build in a pinned container with a build receipt, and continuous integration on every pull request.
+
+In detail:
+
+- After a late wake, the talker sleeps out its pace waits and spins only their last 20 us.
+
+  It spun them whole. During a catch-up, the Ethernet driver's TX NAPI thread, on the talker's CPU below its priority, then got no CPU.
+
+  The PDUs posted meanwhile were held for up to about 1 ms, then sent at once.
+
+  The class A shaper then delivered the PDUs after them late, outside a 125 us presentation time offset's window.
+
+  A catch-up whose slots leave the talker no time to sleep no longer holds them either: the next item puts the NAPI thread above the talker.
+
+  At the pacing check, before the kernel's path, each gap is at least the spacing less 20 us. Ten slots span at least nine spacings less 1 us.
+
+  The schedule forgives a wait up to 20 us late. The window can delay later slots and slow recovery.
+
+  A skip keeps the schedule too: the first slot after the slots a late wake skips still leaves the pace after the PDUs before it.
+
+  The SK-AM62B-P1's microphone (Jack In) took the frames its codec captured while the talker was late for an excess.
+
+  Its rate servo then moved the pitch by up to 1000 ppm, and past twice its queue it dropped frames.
+
+  Jack In now judges its queue at the level its slot was due to see, as the talker does for the USB channels.
+
+  After skipped slots, their frames go at once. A talker later than Jack In's queue leaves the level unjudged.
+- Class A's TX NAPI thread runs at SCHED_FIFO 71, above the talker's 70 on the talker's CPU (`AVB_NAPI_A_TX_PRIO` in `avb.env`).
+
+  A talker catching up after a late wake can no longer hold off the thread that hands its PDUs to the Ethernet controller.
+
+  The class A shaper still decides when each PDU goes on the wire.
+
+  The talker gives up about 9 us of each 125 us slot to it. Class A's RX NAPI thread stays at 68, below the listener.
+
+  The boot reads the priority back and starts no AVB stack when it is wrong. 70, the talker's own, is refused.
+
+  The talker's own priority (`AVB_MEDIAD_PRIO`) must be 0 to 99 in plain digits: the boot and `milan-mediad` refuse `+70` or `070`.
+
+  `avb-irq.sh check` fails when the running talker is on the other side of the thread than the settings put it.
+
+  An empty `AVB_NAPI_A_TX_PRIO` puts the thread back at `AVB_NAPI_PRIO`, 68, as before.
+- GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it.
+
+  Boot beside a grandmaster that already announces counts 0, and so does a link flap while the board is grandmaster.
+
+  The first grandmaster after boot can be the board itself: another one taking over then counts 1.
+
+  Changes that come and go between two 100 ms polls are counted too, from flexptpd's own count.
+
+  An ordinary restart of milan-ctrld counts nothing. A restart of flexptpd under another grandmaster counts 2: it names the board's own clock first, then that grandmaster again.
+
+  Rare cases around a restart or a first read can still count wrong, until milan-ctrld restarts or the board reboots. `softfab.c` lists them.
+- LATE_TIMESTAMP again counts a single PDU stamped in the past on a locked input, once per PDU.
+
+  Since 4.0.2-rc3 such a PDU was played where the stream left off, and not counted.
+
+  A stamp a few frames off the stream but not yet past is not counted, also just after a step of gPTP time back.
+
+  While the USB host takes no audio, a PDU stamped more than 250 us in the past is counted too.
+- After a link-up the entity announces itself after a random 0 to 4 s delay, then every 5 to 9 s (Milan v1.2 5.6.3.5.3).
+
+  It no longer repeats that 13 times, 500 ms apart.
+
+  One ENTITY_DISCOVER soon after a link-up got 11 to 13 ENTITY_AVAILABLEs in 6 s; now it gets 1 or 2.
+
+  At a start with the link already up, a service restart too, the delay is 0 to 2 s (5.6.3.5.2).
+- `milan-linux/tools/fetch-milan-fpga.sh` fetches its tree again when a patch was added, edited or dropped, and `make` rebuilds from it.
+
+  A reused tree kept a dropped patch, so a host build could still hold the repeats.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
@@ -66,6 +151,49 @@ VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB d
   The jack's playout now measures that latency after each placement and skips as many frames. Any later error past 1 ms still places it again.
 
   milan-mediad logs the latency it measured, once per placement, at most once every 10 s. The USB gadget's playout does not measure and is unchanged.
+- The SK-AM62B-P1 starts its AVB stack after a power-on that left the PMIC's interrupt line held low.
+
+  The board's supply was removed while its USB cable stayed connected. Every later boot, on either slot, stalled 28.7 s (`irq 25: nobody cared`).
+
+  The AVB PHY then read as powered down (BMCR `0x1940`), so `avb-link` refused it and the stack never started. Only removing the supply and the USB cable cleared it.
+
+  On the SK the PMIC's nINT, the SoC's EXTINTn and both DP83867 INT/PWDN_N pins are one net. After a reset that pin is the PHY's power-down input.
+
+  The PMIC driver now clears, once at probe, the interrupt flags already pending (kernel patch `0040`). It masks them in software only, so a pending flag held the line.
+
+  It logs what it found, once: `pending at probe: INT_SOURCE ...` with the raw flags, `MASK_CONFIG` and `POWER_UP_STATUS`. A boot with nothing latched prints nothing.
+
+  `POWER_UP_STATUS` is cumulative: nothing clears it, so it does not show how this power-up happened.
+
+  Failed I2C transfers are retried. If the line is not read back released, the PMIC's interrupt stays disabled until the next boot, and the line says so.
+
+  Which flag held the line on the board is still open. That log line names it on the next such power-on.
+
+  The driver does not use regmap's `init_ack_masked`. That acks every masked flag at each interrupt request, and could lose a power-button release.
+
+  The PocketBeagle 2 runs the same kernel and PMIC, so it gains the clear and the log line too.
+
+  The SK's AVB PHY makes INT/PWDN_N an interrupt output at every reset, `ti,int-pwdn-output` (kernel patches `0041`, `0042`). A held line can no longer power it down.
+
+  The driver writes that setting from known bits and reads it back. A missed MDIO read can no longer make the PHY drive the line.
+
+  If that setting fails at probe, the driver stays bound and the port's open retries it. A second failure refuses the open, never the generic PHY driver.
+
+  Every PHY interrupt source stays masked, so the PHY never drives the line. Wake-on-LAN is neither offered nor accepted for that PHY.
+
+  The PocketBeagle 2 Ethernet Cap wires the pin to a GPIO of its own and is unchanged. Its build fails if its tree sets `ti,int-pwdn-output`.
+
+  The `avb-link` check that refuses a powered-down PHY is unchanged.
+
+- The SK-AM62B-P1 has no identify key. A controller's IDENTIFY blinks LD11; SW5 is the power button only.
+
+  `milan-bridge.sh` starts `milan-ctrld -B none` on the SK's device tree, whatever `avb.env` or `/data`'s `local.env` set. The SK's `avb.env` no longer sets `AVB_IDENTIFY_BUTTON`.
+
+  A short SW5 press while running does nothing. Holding SW5 for 7.2 to 8.8 s is an unclean hard power-off, as before.
+
+  The PocketBeagle 2's USER button still toggles Identify, unchanged.
+
+  The SK card build checks `-B none` in the image's `milan-bridge.sh`, and now extracts that file first. A local CI test checks that the card checks read only extracted files.
 - Continuous integration, no change to what the boards run. Each pull request runs `make check` and a privacy scan on GitHub Actions, with no secret and no board ([continuous integration](docs/developer/ci.md)).
 - flexptpd stays locked through a load step on all four cores: its servo follows the PHC's frequency as board power moves it (flexPTP patch `0033`).
 
@@ -82,6 +210,35 @@ VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB d
   `ptp servo st`, `sg` or `stm` in flexptpd's configuration file no longer aborts flexptpd, and `stm default` restores the start value (flexPTP patch `0034`).
 
   Local CI applies the flexPTP patches to the pinned fork, runs the fork's unit tests, and replays the servo through recorded load onsets. It needs a fork clone: `FLEXPTP_TREE`.
+- flexptpd's servo no longer winds up past the clock's frequency limit (flexPTP patch `0035`, [finding 9](docs/findings/09-servo-windup.md)).
+
+  A new grandmaster a few ms off, under the 20 ms step threshold, is slewed.
+
+  On the SK-AM62B-P1 the commanded tuning reached 15.9 M ppb at 5 ms and 59 M ppb at 8.8 ms, against the clock's limit of 488281 ppb.
+
+  The clock stayed at its limit past zero: the time overshot by 3.7 ms, and the lock came after 57.5 s (8.8 ms: none in 60 s).
+
+  The tuning now stays within the limit the PHC reports, and the servo predicts with the tuning the clock took. Within the limit nothing changes.
+
+  On the host, 1, 5 and 8.8 ms lock in 16, 26 and 34 s, with an overshoot of 4 ns at most; 50 ms is stepped as before.
+
+  The step threshold stays at 20 ms: no new steps.
+
+  A grandmaster change while tracking carried the servo's state over: a step of 0.5 to 2.5 ms overshot by up to 174 us on the host.
+
+  The servo now starts afresh from the clock's frequency on the first Sync after the grandmaster change, if that Sync's time error moved more than 1 us.
+
+  Host cases, 8 Sync/s, new time with that Sync: +-2, 5 and 10 us, and +-0.5, 1, 2.5, 5, 8.8 and 19.9 ms.
+
+  Each overshoots 4 ns at most.
+
+  At the 1 us threshold, -1 us is carried over (324 ns overshoot) and +1 us restarts (4 ns). Both are within the 1 us bound the test holds.
+
+  If the new time arrives a Sync later, the same grandmaster steps, or a short gap rejects that Sync, 0.5 to 2.5 ms still overshoot as before ([#83](https://github.com/kebag-logic/ti-sitara-am65x-bsp/issues/83)).
+
+  That is up to 174 us, with 2 zero crossings. Lock times after a change are informational.
+
+  flexptpd's binary changes.
 - The release build in a pinned container, no change to what the boards run. A container build and a host build of one commit give the same images.
 
   `make release` runs the whole recipe and writes `images/receipt-VERSION.json`: the build's inputs, tools and image hashes ([building in a container](docs/build/container.md)).

@@ -57,11 +57,11 @@ class Diagram:
         self._vertex(ident, label, x, y, w, h, style)
         return ident
 
-    def arrow(self, src, dst, label="", both=False, dashed=False, color="#333333"):
+    def arrow(self, src, dst, label="", both=False, dashed=False, color="#333333", extra=""):
         ident = f"e{len(self.cells)}"
         style = (f"edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;fontFamily=Helvetica;strokeColor={color};strokeWidth=2;"
                  f"fontSize=12;fontColor=#000000;verticalAlign=bottom;endArrow=block;endSize=8;startSize=8;"
-                 f"{'startArrow=block;' if both else ''}{'dashed=1;' if dashed else ''}")
+                 f"{'startArrow=block;' if both else ''}{'dashed=1;' if dashed else ''}{extra}")
         self.cells.append(
             f'<mxCell id="{ident}" value="{_v(label)}" style="{style}" edge="1" '
             f'parent="1" source="{src}" target="{dst}"><mxGeometry relative="1" as="geometry"/></mxCell>')

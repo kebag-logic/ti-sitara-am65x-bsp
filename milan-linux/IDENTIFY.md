@@ -103,7 +103,7 @@ LED1/GPIO0_6 keeps heartbeat, LED2/GPIO0_5 keeps mmc1, and LED4/GPIO0_3 keeps it
 
 No link/USB/stream/clock LED status scheme is added.
 
-Kernel sources above were checked at BSP Linux commit `ab05a5e6d5f1391c5a6ba6a6a0546a693100d922`.
+Kernel sources above were checked at the BSP Linux commit, v7.1 (`8cd9520d35a6c38db6567e97dd93b1f11f185dc6`).
 
 `drivers/leds/trigger/ledtrig-heartbeat.c` computes the idle period as `300 + 6720/7 = 1260 ms`.
 
@@ -123,26 +123,28 @@ Restoration errors are logged and retried while running.
 
 SIGKILL/power loss cannot execute cleanup; power-cycle boot restores the device-tree defaults.
 
-## SK-AM62B-P1: SW5 and LD11
+## The identify key per board, and the SK-AM62B-P1's LD11
 
 `milan-ctrld -b NAME` picks the identify key by its evdev device name; the key code follows from the name.
 
 | `-b` | Key | Board |
 |---|---|---|
 | `pb2-identify` (default) | `KEY_PROG1` | PocketBeagle 2 USER button, gpio-keys in the Ethernet Cap tree |
-| `tps65219-pwrbutton` | `KEY_POWER` | the TPS65219 PMIC's push button: SW5 on the SK-AM62B-P1 |
-
-`milan-bridge.sh` passes `AVB_IDENTIFY_BUTTON` from `/etc/avb/avb.env`; the SK image's post-build sets it to `tps65219-pwrbutton`.
+| `tps65219-pwrbutton` | `KEY_POWER` | a TPS65219 PMIC's push button; no shipped board uses it |
 
 Any other name is refused at start.
 
-On the SK-AM62B-P1 (design files SPRM860, PROC142B), SW5 reaches only the TPS6521904's EN/PB/VSENSE pin (U14 pin 25, net `PMIC_PBN`, configured as push button).
+`milan-ctrld -B none` reads no key: the LED alone shows Identify, which a controller sets.
 
-Linux sees it through the PMIC's PB_FALLING/PB_RISING_EDGE_DETECT interrupts on nINT, which the board ties to the SoC's EXTINTn (`res/tdm8-sk/k3-am625-sk-usb.dts`).
+`milan-bridge.sh` passes `AVB_IDENTIFY_BUTTON` from `/etc/avb/avb.env` as `-b`, with `-B auto`.
 
-The PMIC deglitches each edge for 59 to 137 ms (`tPB_INT_DEGL`, TPS65219 datasheet SLVSGA0D), before the reader's own 50 ms.
+The SK-AM62B-P1 has no identify key. Its `avb.env` sets no `AVB_IDENTIFY_BUTTON`.
 
-**Holding SW5 for 7.2 to 8.8 s powers the board off** (`tPB_OFF`, not configurable). A short press is all Identify needs.
+On a device tree compatible with `ti,am625-sk`, `milan-bridge.sh` always starts `milan-ctrld -B none -b pb2-identify`. A value in `avb.env` or in `/data/etc/avb/local.env` does not change that.
+
+SW5, the TPS6521904's push button, is the power button only. A short press while the bridge runs does nothing: Linux reports `KEY_POWER`, and nothing in the image acts on it.
+
+**Holding SW5 for 7.2 to 8.8 s cuts the board's power at once** (`tPB_OFF`, SLVSGA0D, not configurable). It is an unclean hard power-off: Linux does not shut down first.
 
 The LED is LD11, "User Test LED 2", TCA6424 line 23 (`IO_EXP_TEST_LED`, SPRUJ40F Table 2-26), labelled `kl:identify` at `/leds/led-3` as on the PocketBeagle 2.
 

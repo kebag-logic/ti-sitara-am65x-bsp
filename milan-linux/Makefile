@@ -78,7 +78,7 @@ CTRLD_SRCS := src/identify.c src/identify_button.c src/milan_ctrld.c src/usb_con
 	src/nvm_file.c src/aecp_far.c src/media.c src/cbs_qdisc.c src/binding_log.c src/crc32.c src/model_update.c src/maap_store.c \
 	src/cluster_names.c
 CTRLD_OBJS := $(addprefix $(O)/,$(notdir $(CTRLD_SRCS:.c=.o)))
-MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/servo.c src/talker_fifo.c src/cushion.c \
+MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/pace.c src/servo.c src/talker_fifo.c src/cushion.c \
 	src/gptp_time.c src/alsa_port.c src/audio_alsa.c src/audio_sim.c src/asrc.c src/jack_in.c src/loopback.c src/datapath.c src/media.c \
 	src/shmblk.c src/media_clock.c
 MEDIAD_OBJS := $(addprefix $(O)/,$(notdir $(MEDIAD_SRCS:.c=.o)))
@@ -169,7 +169,7 @@ check-milan-roundtrip: all
 # Scope diagnostic evidence to the lifetime of the qualification processes.
 check check-journal check-process-exit check-wallclock: export AVB_DIAGNOSTICS = 1
 
-check: all check-playout-sampling check-backpressure check-phyreg check-journal check-config check-identify check-identify2 check-identify-integration $(O)/test_media $(O)/test_gptp $(O)/test_clock $(O)/test_xsk $(O)/test_talker_fifo $(O)/test_cushion $(O)/test_binding_log \
+check: all check-playout-sampling check-backpressure check-phyreg check-journal check-config check-identify check-identify2 check-identify-integration $(O)/test_media $(O)/test_gptp $(O)/test_clock $(O)/test_xsk $(O)/test_pace $(O)/test_talker_fifo $(O)/test_cushion $(O)/test_binding_log \
 		$(O)/test_audio_sim $(O)/test_audio_alsa $(O)/test_listener_lock $(O)/rxfail.so $(O)/slowsync.so \
 		$(O)/exitcheck.so $(O)/test_softfab_order $(O)/test_loop_order $(O)/test_loop_order_plant
 	$(O)/test_loop_order
@@ -180,6 +180,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 	$(O)/test_clock
 	$(O)/test_listener_lock
 	$(O)/test_xsk
+	$(O)/test_pace
 	$(O)/test_talker_fifo
 	$(O)/test_cushion
 	$(O)/test_binding_log
@@ -236,6 +237,10 @@ $(O)/test_xsk: tests/test_xsk.c src/xsk.c src/xsk.h
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_xsk.c
 
+$(O)/test_pace: tests/test_pace.c src/pace.c src/pace.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_pace.c
+
 $(O)/test_talker_fifo: tests/test_talker_fifo.c src/talker_fifo.c src/talker_fifo.h
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_talker_fifo.c src/talker_fifo.c
@@ -268,14 +273,22 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 # milan-ctrld the model-change tests start after this one, as a fallback to
 # the other slot would: this directory at PREVIOUS_REV, from this clone's
 # history, built with the same milan-fpga tree, which its pin and patches
-# must match (checked).
+# must match (checked). PREVIOUS_DROPPED names the patches dropped since,
+# each gone from this directory and used by none of PREVIOUS_REV's sources:
+# 0019, the ADP link-up repeats, changed only tsn-c-stack's ADP timing.
 PREVIOUS_REV ?= fc9bb492e5b2a56194aa34537bb360451f008d5f
+PREVIOUS_DROPPED := 0019-adp-announce-at-link-up.patch
 PREVIOUS := $(O)/previous-$(PREVIOUS_REV)
 $(PREVIOUS)/config/entity.conf:
 	@git cat-file -e $(PREVIOUS_REV)^{commit} || \
 		{ echo "PREVIOUS_REV $(PREVIOUS_REV) is not in this clone's history: fetch it" >&2; exit 1; }
-	@git diff --quiet $(PREVIOUS_REV) -- milan-fpga.pin patches/milan-fpga || \
+	@git diff --quiet $(PREVIOUS_REV) -- milan-fpga.pin patches/milan-fpga \
+		$(addprefix ':!patches/milan-fpga/',$(PREVIOUS_DROPPED)) || \
 		{ echo "the milan-fpga pin or patches differ from PREVIOUS_REV's" >&2; exit 1; }
+	@for p in $(PREVIOUS_DROPPED); do \
+		test ! -e patches/milan-fpga/$$p && git cat-file -e $(PREVIOUS_REV):milan-linux/patches/milan-fpga/$$p || \
+		{ echo "PREVIOUS_DROPPED: $$p is not a patch dropped since PREVIOUS_REV" >&2; exit 1; }; \
+	done
 	mkdir -p $(PREVIOUS)
 	git -C "$$(git rev-parse --show-toplevel)" archive $(PREVIOUS_REV):milan-linux | tar -x -C $(PREVIOUS)
 	test -f $@
@@ -435,7 +448,10 @@ $(O)/identify_evdev.so: tests/identify_evdev.c
 	@mkdir -p $(O)
 	$(CC) -std=gnu11 -Wall -Wextra -Werror -shared -fPIC -o $@ $< -ldl
 
-# A refreshed firmware patch must not leave objects with the old core layout.
+# A refreshed firmware tree must not leave objects of the old one: the fetch
+# script writes the tree's .pin last (Buildroot's tree has none, its builds are
+# clean).
+$(FW_OBJS) $(LWSRP_OBJS) $(CTRLD_OBJS) $(MEDIAD_OBJS) $(DP_OBJS): $(wildcard $(MILAN_FPGA)/.pin)
 $(FW_OBJS) $(CTRLD_OBJS): $(CTRL)/aecp/aecp.h $(STACK)/include/adp.h $(STACK)/include/maap.h
 $(O)/fw/adp.o: $(STACK)/src/adp.c
 $(O)/fw/maap.o: $(STACK)/src/maap.c
@@ -489,7 +505,7 @@ check-binding-burst: $(O)/test_binding_burst
 
 check: check-binding-burst
 
-$(O)/test_talker_recovery: tests/test_talker_recovery.c src/talker.c src/talker.h $(addprefix src/,aaf.c crf.c servo.c talker_fifo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c gptp_shm.c xsk.c)
+$(O)/test_talker_recovery: tests/test_talker_recovery.c src/talker.c src/talker.h $(addprefix src/,aaf.c crf.c pace.c servo.c talker_fifo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c gptp_shm.c xsk.c)
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(filter-out src/talker.c src/talker.h,$^) -lpthread -lm -lrt
 
@@ -497,7 +513,7 @@ check-talker-recovery: $(O)/test_talker_recovery
 	$(O)/test_talker_recovery
 
 # which cluster each tap takes on both models, with and without the loopback (talker.c cluster_source)
-$(O)/test_talker_taps: tests/test_talker_taps.c src/talker.c src/talker.h $(addprefix src/,aaf.c crf.c servo.c talker_fifo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c gptp_shm.c xsk.c)
+$(O)/test_talker_taps: tests/test_talker_taps.c src/talker.c src/talker.h $(addprefix src/,aaf.c crf.c pace.c servo.c talker_fifo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c gptp_shm.c xsk.c)
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $(filter-out src/talker.c src/talker.h,$^) -lpthread -lm -lrt
 
@@ -682,6 +698,17 @@ check: check-playout-pitch
 check-playout-pitch:
 	python3 tests/test_playout_pitch.py
 
+# milan-mediad -P against the spellings avb-irq.sh takes for AVB_MEDIAD_PRIO
+# (validation/pb2-tsn/test-irq-napi.sh reads the same table).
+.PHONY: check-fifo-prio
+check: check-fifo-prio
+check-fifo-prio: $(O)/test_fifo_prio
+	$(O)/test_fifo_prio tests/fifo-prio.txt
+
+$(O)/test_fifo_prio: tests/test_fifo_prio.c src/milan_mediad.c src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< -lpthread
+
 # Loaded-failure regressions exercise the production receive and publication paths.
 .PHONY: check-load3967
 check: check-load3967
@@ -743,7 +770,7 @@ $(O)/test_ethernet_adp: tests/test_ethernet_adp.c src/milan_ctrld.c $(O)/fw/adp.
 	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(O)/fw/adp.o
 
 # the ENTITY_AVAILABLEs a far side sees when it passes frames seconds after
-# the local carrier returns (patches/milan-fpga/0019)
+# the local carrier returns, and after one ENTITY_DISCOVER (Milan v1.2 5.6.3.5.3, 5.6.3.5.4)
 .PHONY: check-adp-link-return
 check: check-adp-link-return
 check-adp-link-return: $(O)/test_adp_link_return

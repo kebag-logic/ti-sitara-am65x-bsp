@@ -19,6 +19,12 @@ no two PDUs of a stream are closer than 125 us less the pace, less HOST_NS. The 
 host, with no real-time priority, the kernel's softirqs then run inside a send or a receive and move a PDU's time
 on the wire by up to HOST_NS (90 us seen), which a PDU after it on time sees as a shorter gap.
 
+It also checks that the talker sleeps out its pace waits: over CPU_WINDOW_S of each catch-up its thread is on its
+CPU (/proc schedstat) at most CPU_SHARE_MAX of the time (the median of the stalls). A pace wait spun whole holds
+the CPU for all of a catch-up, and a NAPI thread that shares that CPU below the talker's priority (AF_XDP, a
+board with AVB_NAPI_A_TX_PRIO empty; the shipped one puts it above) then takes none of the PDUs the talker posts
+until the catch-up ends, and all of them at once.
+
 usage: pace.py DUT_IFACE PEER_IFACE MEDIAD_PID MEDIAD_LOG
 """
 
@@ -43,6 +49,8 @@ CATCH_UP = 20                   # the gaps after a stall whose median is the pac
 TOLERANCE_NS = 5_000
 WINDOW_NS = 1_000_000
 MOST = {0x02: 9, 0x04: 2}       # PDUs of a stream in any 1 ms: AAF, CRF (the kit's)
+CPU_WINDOW_S = 0.005            # 40 slots of a catch-up (one of 24 slots owed lasts some 30 ms at 1 Gb/s)
+CPU_SHARE_MAX = 0.6             # its waits slept: well under a wait spun whole (all of the window)
 SIOCETHTOOL, ETHTOOL_GSET = 0x8946, 1
 ETH_P_ALL, ETH_P_TSN, SO_TIMESTAMPNS = 3, 0x22F0, 35
 
@@ -89,6 +97,27 @@ def record(ifname: str, src: bytes, seconds: float, out: dict) -> None:
     s.close()
 
 
+def talker_tid(pid: int):
+    """milan-mediad's talker thread (its name), or None."""
+    for tid in os.listdir(f"/proc/{pid}/task"):
+        try:
+            with open(f"/proc/{pid}/task/{tid}/comm") as f:
+                if f.read().strip() == "milan-talker":
+                    return int(tid)
+        except OSError:
+            continue
+    return None
+
+
+def oncpu_ns(pid: int, tid: int):
+    """The thread's time on a CPU so far (/proc/<pid>/task/<tid>/schedstat, its first field), or None."""
+    try:
+        with open(f"/proc/{pid}/task/{tid}/schedstat") as f:
+            return int(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def most_in_window(t: list) -> int:
     most, lo = 0, 0
     for hi in range(len(t)):
@@ -113,11 +142,19 @@ def main() -> int:
     rec = threading.Thread(target=record, args=(peer, src, seconds, pdus))
     rec.start()
     time.sleep(0.3)
+    tid = talker_tid(pid)
+    shares = []
     for _ in range(STALLS):
         os.kill(pid, signal.SIGSTOP)
         time.sleep(STALL_S)
         os.kill(pid, signal.SIGCONT)
-        time.sleep(STALL_EVERY_S - STALL_S)
+        if tid is not None:
+            c0, w0 = oncpu_ns(pid, tid), time.monotonic_ns()
+            time.sleep(CPU_WINDOW_S)
+            c1, w1 = oncpu_ns(pid, tid), time.monotonic_ns()
+            if c0 is not None and c1 is not None:
+                shares.append((c1 - c0) / (w1 - w0))
+        time.sleep(STALL_EVERY_S - STALL_S - CPU_WINDOW_S)
     rec.join()
 
     failed = 0
@@ -132,6 +169,13 @@ def main() -> int:
           "(IEEE 802.1Q-2018 Annex L hiCredit / idleSlope)", said[-1:] == [str(pace)],
           f"milan-mediad says {said[-1] if said else 'nothing'}")
     check("PDUs recorded", bool(pdus), f"{sum(len(t) for _, t in pdus.values())} PDUs of {len(pdus)} streams")
+    share = sorted(shares)[len(shares) // 2] if shares else None
+    check(f"the talker sleeps out its pace waits: on its CPU at most {CPU_SHARE_MAX:.0%} of the first "
+          f"{CPU_WINDOW_S * 1000:.0f} ms of a catch-up (the median of the {STALLS} stalls)",
+          len(shares) == STALLS and share <= CPU_SHARE_MAX,
+          "no milan-talker thread" if tid is None else
+          f"{STALLS - len(shares)} stalls without its /proc schedstat" if len(shares) < STALLS else
+          f"shares {[round(x, 2) for x in shares]}")
     for sid, (subtype, t) in sorted(pdus.items()):
         gaps = [b - a for a, b in zip(t, t[1:])]
         if not gaps:

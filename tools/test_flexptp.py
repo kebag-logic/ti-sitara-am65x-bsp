@@ -8,7 +8,10 @@ FLEXPTP_TREE is a clone of the fork that holds the pinned revision
 (docs/developer/offline-tests.md). NEWDIR must not exist; the test keeps the
 two source trees, the binaries and the replay traces there.
 
-1. The fork's unit tests run on the patched source.
+1. The fork's unit tests run on the patched source. Among them,
+   test_servo_windup (patch 0035): a new grandmaster 1 to 50 ms off, on a
+   PHC limited to +-488281 ppb, and a tuning held past that limit; it runs
+   first, and every line but its PASS lines is printed, a failing one too.
 2. The servo is replayed against the oscillator of a PocketBeagle 2 through
    five load onsets (servo-replay/load-onsets.txt): with the patches, flexptpd
    stays locked through every onset, with a peak time error below 80 ns.
@@ -158,6 +161,17 @@ def main():
     export(tree, revision, pinned)
     export(tree, revision, patched)
     apply_series(patched)
+
+    # The windup test first, on its own: every line but its PASS lines is printed, a FAIL line included, before
+    # its result is asserted (the unit run below keeps its output to itself).
+    windup = work / 'unit/test_servo_windup'
+    subprocess.run(['make', '--no-print-directory', '-C', str(patched / 'tests/linux'), str(windup),
+                    f'O={work / "unit"}'], check=True, stdout=subprocess.DEVNULL)
+    result = subprocess.run([str(windup)], capture_output=True, text=True)
+    for line in result.stdout.splitlines():
+        if not line.startswith('PASS '):
+            print('windup:', line.strip())
+    assert result.returncode == 0, f'test_servo_windup failed (rc {result.returncode}), lines above'
 
     subprocess.run(['make', '--no-print-directory', '-C', str(patched / 'tests/linux'), 'unit',
                     f'O={work / "unit"}'], check=True, stdout=subprocess.DEVNULL)
