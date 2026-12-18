@@ -6,6 +6,9 @@
 //     no more than the room, frames in order across the wrap, one negative avail() per PCM overrun, the pitch and
 //     the close passed on; a writer thread and a reader thread, a million frames in order;
 //   - rtc_poll_socket_map: the map that has TX channel 3 served by RX flow 3's NAPI, and none that does not fit;
+//     rtc_poll_prepare_step: what goes in before the sockets bind. The order itself (map and flag, the listener's
+//     bind, the talker's bind, the NAPI id check) needs the am65-cpsw driver: a NAPI renumbered by napi_disable/
+//     napi_enable and by an RX restart on a zero-copy bind, which no host interface (veth) has; the board checks it;
 //   - loop_work / loop_stats: p50, p99.9 and max of the work per slot, per interval;
 //   - loop_follow: no loop, or a loop not on, leaves the thread as it is; on without a socket fails, with errno;
 //   - gptp_spin_until: returns at its time, and at once for a time past.
@@ -209,6 +212,14 @@ static void socket_map(void)
 	CHECK(!rtc_poll_socket_map(8, 8, buf, sizeof buf), "a queue past the channels");
 	CHECK(!rtc_poll_socket_map(-1, 8, buf, sizeof buf), "no queue");
 	CHECK(!rtc_poll_socket_map(3, 8, buf, 10), "a map that does not fit");
+
+	// before the binds: the map then the flag; the flag alone; nothing; never a map under a flag already on (the
+	// driver would keep the old one)
+	const char *want = "-1,-1,-1,3,-1,-1,-1,-1";
+	CHECK(rtc_poll_prepare_step("4,6,5,2,-1,-1,-1,-1", false, want) == RTC_POLL_PREP_MAP_FLAG, "the default map");
+	CHECK(rtc_poll_prepare_step(want, false, want) == RTC_POLL_PREP_FLAG, "the map in place, the flag off");
+	CHECK(rtc_poll_prepare_step(want, true, want) == RTC_POLL_PREP_NONE, "both in place");
+	CHECK(rtc_poll_prepare_step("4,6,5,2,-1,-1,-1,-1", true, want) == RTC_POLL_PREP_REFUSE, "the flag on, another map");
 }
 
 static void stats(void)

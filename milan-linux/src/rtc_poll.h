@@ -66,9 +66,10 @@ struct rtc_poll_cfg {
 	// poll their own AF_XDP sockets (busy mode, xsk.h): the talker's queue xsk_tx through RX flow xsk_tx's NAPI,
 	// which the combined-napi map has serve TX channel xsk_tx too (combined_napi_flows -1,-1,-1,3 for queue 3),
 	// the listener's through RX flow xsk_rx's. Both NAPIs get the hold-off below, their threads go to hk_cpu (the
-	// fallback, counted), and rcuc, ktimers and irq_work of both loop CPUs one above the loops. Start checks the
-	// sockets' NAPI ids against their RX queues', and that no other thread of the process may run on a loop CPU;
-	// any check failing undoes everything (the caller then runs without the loops). `cpu` is unused.
+	// fallback, counted), and rcuc, ktimers and irq_work of both loop CPUs one above the loops. The map and the flag
+	// go in before the sockets bind (rtc_poll_socket_prepare); start reads them back, checks the sockets' NAPI ids
+	// against their RX queues', and that no other thread of the process may run on a loop CPU; any check failing
+	// undoes everything, the map and the flag too (the caller then runs without the loops). `cpu` is unused.
 	bool sockets;
 	int tx_cpu, rx_cpu;     // the talker's and the listener's loop CPUs
 	int loop_prio;          // the loops' highest SCHED_FIFO priority
@@ -94,6 +95,18 @@ unsigned rtc_poll_order(const struct rtc_poll_queues *q, const int *flow_of_tx, 
 // The map combined_napi_flows of socket mode: TX channel xsk_tx served by RX flow xsk_tx's NAPI, the others by
 // their own, n entries ("-1,-1,-1,3,-1,-1,-1,-1" for queue 3 of 8), into buf; false if it does not fit.
 bool rtc_poll_socket_map(int xsk_tx, unsigned n, char *buf, size_t len);
+
+// Socket mode, before the sockets bind. The driver gives a NAPI a new id each time it switches it off and on
+// (netif_napi_add keeps no id across napi_disable/napi_enable, net/core/dev.c), and an AF_XDP socket keeps the id
+// its queue's RX NAPI had when it bound (net/xdp/xsk.c, xsk_bind). Setting the combined-napi flag switches the
+// paired NAPIs off and on, so the map and the flag go in first; the binds follow (the listener's zero-copy bind
+// restarts the RX channel and renumbers every RX flow, so the talker binds after it, milan_mediad.c). What is
+// changed is put back by rtc_poll_stop. 0, or a negative errno (logged, everything put back).
+int rtc_poll_socket_prepare(const char *ifname, int xsk_tx, void (*log)(int level, const char *fmt, ...));
+// The step for the map now and the flag's state: the driver reads the map only when the flag is set or the port
+// opens, so a flag already on with another map would leave that map in force (refused).
+enum rtc_poll_prep { RTC_POLL_PREP_NONE, RTC_POLL_PREP_FLAG, RTC_POLL_PREP_MAP_FLAG, RTC_POLL_PREP_REFUSE };
+enum rtc_poll_prep rtc_poll_prepare_step(const char *map_now, bool flag_on, const char *want);
 
 int rtc_poll_start(const struct rtc_poll_cfg *cfg);
 // Every 100 ms. Socket mode: every 10 s, each loop's work per slot (p50, p99.9, max) and passes, its involuntary

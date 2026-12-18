@@ -749,15 +749,30 @@ static void usb_loop_report(const struct loopback *l, bool every)
 	}
 }
 
-// -Z, the start (TWO-LOOPS.md section 5, fallback level 2): the loop threads have bound their sockets and published
-// their NAPI ids; rtc_poll's socket mode checks and sets up the interface; then each thread puts its socket in busy
-// mode and spins. Any step failing undoes them all, gives the CRF input its thread back, and runs as without -Z.
-static void loops_wait(struct loop *lp, bool (*done)(struct loop *l))
+// -Z, the start (TWO-LOOPS.md section 5, fallback level 2): the combined-napi map and flag were set before the loop
+// threads bound their sockets (rtc_poll_socket_prepare), the listener's first; they have published their NAPI ids;
+// rtc_poll's socket mode checks and sets up the interface; then each thread puts its socket in busy mode and spins.
+// Any step failing undoes them all, gives the CRF input its thread back, and runs as without -Z.
+static bool loops_done(struct loop *lp, unsigned n, bool (*done)(struct loop *l))
 {
-	for (unsigned i = 0; i < 100u && !(done(&lp[0]) && done(&lp[1])) && !stop_requested; ++i) {
+	for (unsigned i = 0; i < n; ++i) {
+		if (!done(&lp[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+// n loops from lp: at most 2 s
+static void loops_wait_n(struct loop *lp, unsigned n, bool (*done)(struct loop *l))
+{
+	for (unsigned i = 0; i < 100u && !loops_done(lp, n, done) && !stop_requested; ++i) {
 		struct timespec ts = {0, 20000000};
 		nanosleep(&ts, NULL);
 	}
+}
+static void loops_wait(struct loop *lp, bool (*done)(struct loop *l))
+{
+	loops_wait_n(lp, 2u, done);
 }
 static bool loop_published(struct loop *l)
 {
@@ -772,15 +787,14 @@ static bool loop_left(struct loop *l)
 	return atomic_load(&l->busy) != LOOP_BUSY_YES;
 }
 
-static bool loops_fall_back(struct loop *lp, struct crf_rx *crf, bool polled, const char *why)
+static bool loops_fall_back(struct loop *lp, struct crf_rx *crf, const char *why)
 {
 	say(LOG_ERR, "-Z: %s; running without the loops (as without -Z)", why);
 	atomic_store(&lp[0].mode, LOOP_OFF);
 	atomic_store(&lp[1].mode, LOOP_OFF);
 	loops_wait(lp, loop_left);
-	if (polled) {
-		rtc_poll_stop();
-	}
+	// everything socket mode changed, the map and the flag set before the binds (rtc_poll_socket_prepare) too
+	rtc_poll_stop();
 	if (crf != NULL) {
 		// the listener lets go of the CRF input before its thread starts: never both at once
 		atomic_store(&lp[1].crf_inline, false);
@@ -800,13 +814,13 @@ static bool loops_start(struct loop *lp, struct crf_rx *crf)
 {
 	loops_wait(lp, loop_published);
 	if (!loop_published(&lp[0]) || !loop_published(&lp[1])) {
-		return loops_fall_back(lp, crf, false, "a loop thread did not bind its socket within 2 s");
+		return loops_fall_back(lp, crf, "a loop thread did not bind its socket within 2 s");
 	}
 	struct rtc_poll_cfg rc_cfg = {.ifname = opt.ifname, .cpu = -1, .hk_cpu = 0, .xsk_tx = opt.xsk_tx,
 				      .xsk_rx = opt.xsk_rx, .log = say, .sockets = true, .tx_cpu = opt.cpu,
 				      .rx_cpu = opt.rx_cpu, .loop_prio = opt.rt_priority, .loops = {&lp[0], &lp[1]}};
 	if (rtc_poll_start(&rc_cfg) != 0) {
-		return loops_fall_back(lp, crf, false, "the socket mode's checks (above)");
+		return loops_fall_back(lp, crf, "the socket mode's checks (above)");
 	}
 	atomic_store(&lp[0].mode, LOOP_ON);
 	atomic_store(&lp[1].mode, LOOP_ON);
@@ -817,7 +831,7 @@ static bool loops_start(struct loop *lp, struct crf_rx *crf)
 			char why[128];
 			snprintf(why, sizeof why, "the %s loop's busy mode: %s", lp[i].name,
 				 b == LOOP_BUSY_FAILED ? strerror(atomic_load(&lp[i].err)) : "no answer within 2 s");
-			return loops_fall_back(lp, crf, true, why);
+			return loops_fall_back(lp, crf, why);
 		}
 	}
 	say(LOG_INFO, "-Z: loops on: the talker on CPU %d, the listener on CPU %d%s, busy polling their sockets",
@@ -977,6 +991,13 @@ int main(int argc, char **argv)
 	bool loops = opt.loops && need_src && opt.listener;
 	if (opt.loops && !loops) {
 		say(LOG_ERR, "-Z: needs the talker and the listener; running without the loops (as without -Z)");
+	}
+	if (loops) {
+		// the combined-napi map and flag before any socket binds: setting them renumbers the NAPIs, and a socket
+		// keeps the NAPI id it bound with (rtc_poll.h). A failure is logged and taken up by the start's checks;
+		// whatever was changed is put back by the fallback, by the stop, or at exit
+		(void)rtc_poll_socket_prepare(opt.ifname, opt.xsk_tx, say);
+		(void)atexit(rtc_poll_stop);
 	}
 	// the USB capture through the ring the playout thread fills (audio_ring.h), the ring owning the PCM's handle
 	bool src_ring = false;
@@ -1223,6 +1244,11 @@ int main(int argc, char **argv)
 		}
 	}
 	if (need_src) {
+		if (loops) {
+			// the talker's socket binds after the listener's: the listener's zero-copy bind restarts the RX
+			// channel, which renumbers every RX flow's NAPI, the talker's queue's too (am65-cpsw)
+			loops_wait_n(&lp[1], 1u, loop_published);
+		}
 		rc = talker_start(&tk, &tcfg);
 		if (rc != 0) {
 			say(LOG_ERR, "talker thread: %s", strerror(rc));

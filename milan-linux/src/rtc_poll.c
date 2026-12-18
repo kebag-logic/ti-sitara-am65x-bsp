@@ -810,6 +810,60 @@ bool rtc_poll_socket_map(int xsk_tx, unsigned n, char *buf, size_t len)
 	return true;
 }
 
+enum rtc_poll_prep rtc_poll_prepare_step(const char *map_now, bool flag_on, const char *want)
+{
+	if (strcmp(map_now, want) == 0) {
+		return flag_on ? RTC_POLL_PREP_NONE : RTC_POLL_PREP_FLAG;
+	}
+	return flag_on ? RTC_POLL_PREP_REFUSE : RTC_POLL_PREP_MAP_FLAG;
+}
+
+int rtc_poll_socket_prepare(const char *ifname, int xsk_tx, void (*log)(int level, const char *fmt, ...))
+{
+	S.cfg.ifname = ifname;
+	S.cfg.log = log;
+	S.flag_bit = flag_bit();
+	if (S.flag_bit < 0) {
+		return fail("the driver's " FLAG_NAME " flag", -EOPNOTSUPP);
+	}
+	char map[64] = "", want[64];
+	if (!rtc_poll_socket_map(xsk_tx, RTC_POLL_MAX_Q / 2, want, sizeof want)) {
+		return fail("the map", -EINVAL);
+	}
+	uint32_t v = 0;
+	int rc = file_read(MAP_PARAM, map, sizeof map);
+	if (rc == 0) {
+		rc = flags_get(&v);
+	}
+	if (rc != 0) {
+		return fail("the map and the flag", rc);
+	}
+	bool on = v & (1u << S.flag_bit);
+	enum rtc_poll_prep step = rtc_poll_prepare_step(map, on, want);
+	if (step == RTC_POLL_PREP_REFUSE) {
+		say(LOG_ERR, "%s is on already, with the map %s", FLAG_NAME, map);
+		return fail("the map", -EBUSY);
+	}
+	if (step == RTC_POLL_PREP_MAP_FLAG) {
+		rc = file_write(MAP_PARAM, want);
+		if (rc != 0) {
+			return fail(MAP_PARAM, rc);
+		}
+		snprintf(S.map_was, sizeof S.map_was, "%s", map);
+	}
+	if (step != RTC_POLL_PREP_NONE) {
+		// setting the flag reads the map
+		rc = flag_put(true);
+		if (rc != 0) {
+			return fail(FLAG_NAME, rc);
+		}
+		S.flag_set = true;
+	}
+	say(LOG_INFO, "socket mode: map %s and %s on before the sockets bind (found %s, %s)", want, FLAG_NAME, map,
+	    on ? "on" : "off");
+	return 0;
+}
+
 // a counter of /proc/<pid>/status ("voluntary_ctxt_switches"), UINT64_MAX when there is none
 static uint64_t status_count(pid_t pid, const char *key)
 {
@@ -876,30 +930,24 @@ static int start_sockets(const struct rtc_poll_cfg *cfg)
 		return fail("the driver's " FLAG_NAME " flag", -EOPNOTSUPP);
 	}
 	// TX channel xsk_tx served by RX flow xsk_tx's NAPI, the one the talker's socket polls (net/xdp/xsk.c: the
-	// bind gives a socket the NAPI id of its queue's RX side)
+	// bind gives a socket the NAPI id of its queue's RX side). Set before the binds (rtc_poll_socket_prepare):
+	// setting it now would give the NAPIs new ids, the sockets keep the ones they bound with
 	char map[64] = "", want[64];
 	if (!rtc_poll_socket_map(cfg->xsk_tx, RTC_POLL_MAX_Q / 2, want, sizeof want)) {
 		return fail("the map", -EINVAL);
 	}
-	int rc = file_read(MAP_PARAM, map, sizeof map);
-	if (rc != 0) {
-		return fail(MAP_PARAM, rc);
-	}
-	if (strcmp(map, want) != 0) {
-		rc = file_write(MAP_PARAM, want);
-		if (rc != 0) {
-			return fail(MAP_PARAM, rc);
-		}
-		snprintf(S.map_was, sizeof S.map_was, "%s", map);
-	}
 	uint32_t v = 0;
-	rc = flags_get(&v);
-	if (rc == 0 && !(v & (1u << S.flag_bit))) {
-		rc = flag_put(true);
-		S.flag_set = rc == 0;
+	int rc = file_read(MAP_PARAM, map, sizeof map);
+	if (rc == 0) {
+		rc = flags_get(&v);
 	}
 	if (rc != 0) {
-		return fail(FLAG_NAME, rc);
+		return fail("the map and the flag", rc);
+	}
+	if (strcmp(map, want) != 0 || !(v & (1u << S.flag_bit))) {
+		say(LOG_ERR, "map %s, %s %s: not as set before the sockets bound", map, FLAG_NAME,
+		    v & (1u << S.flag_bit) ? "on" : "off");
+		return fail("the map", -ESTALE);
 	}
 	// each socket polls its queue's NAPI, or the loop does not do the queue's I/O
 	struct rtc_poll_queues q;
