@@ -1,0 +1,42 @@
+#!/bin/sh
+
+# SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
+# SPDX-License-Identifier: Apache-2.0
+
+# Usage: S03cpufreq [start|restart|stop]; no argument means start.
+# Requires root and cpufreq (cpufreq-dt + ti-cpufreq). Prints each policy's
+# governor and limits; stop is a no-op.
+
+# Constant CPU performance: the performance governor with scaling_min_freq =
+# scaling_max_freq = cpuinfo_max_freq on every policy, so the cores never leave
+# the top OPP the eFuse and the device tree allow (PocketBeagle 2 and SK:
+# 1.4 GHz, speed grade T at VDD_CORE 0.85 V). The passive thermal trip can
+# still lower the maximum, as last-resort protection only: the kernel resolves
+# a minimum above the maximum to the maximum (cpufreq_set_policy).
+#
+# Undo at run time: echo <freq> > /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq.
+
+case "$1" in
+start|restart|"")
+	n=0
+	for p in /sys/devices/system/cpu/cpufreq/policy*; do
+		[ -f "$p/cpuinfo_max_freq" ] || continue
+		top=$(cat "$p/cpuinfo_max_freq")
+		echo performance > "$p/scaling_governor" || exit 1
+		echo "$top" > "$p/scaling_max_freq" || exit 1
+		echo "$top" > "$p/scaling_min_freq" || exit 1
+		echo "cpufreq: ${p##*/} $(cat "$p/scaling_governor")" \
+			"min $(cat "$p/scaling_min_freq") max $(cat "$p/scaling_max_freq") kHz"
+		n=$((n + 1))
+	done
+	[ "$n" -gt 0 ] && exit 0
+	echo "S03cpufreq: no cpufreq policy" >&2
+	exit 1
+	;;
+stop)
+	;;
+*)
+	echo "usage: $0 {start|stop}"
+	exit 1
+	;;
+esac
