@@ -175,10 +175,22 @@ def host(stamp):
     }
 
 
-def receipt(version, images_dir, br_src, br_host, loader_folders):
+def release(output):
+    """make release's own output folder, and the checkouts as its check found them before the build."""
+    checkouts = Path(output) / "kl-release-checkouts.json"
+    try:
+        state = json.loads(checkouts.read_text())
+    except (OSError, ValueError) as e:
+        sys.exit(f"build-receipt: {checkouts}: {e}")
+    return {"output_dir": str(Path(output).resolve()), "checkouts": state}
+
+
+def receipt(version, images_dir, br_src, br_host, loader_folders, release_output=None):
     stamp = epoch()
     hashes = images(images_dir, version)
+    extra = {"release": release(release_output)} if release_output else {}
     return {
+        **extra,
         "bsp": {
             "version": version,
             "commit": checked("git", "rev-parse", "HEAD"),
@@ -203,12 +215,13 @@ def main(argv=None):
     parser.add_argument("--br-src", required=True)
     parser.add_argument("--br-host", required=True)
     parser.add_argument("--loaders", nargs="*", default=[])
+    parser.add_argument("--release-output", help="make release's output folder (tools/release.sh)")
     args = parser.parse_args(argv)
     if not args.version:
         parser.error("empty --version: tools/version.py version failed")
     if not args.images.is_dir():
         parser.error(f"no images folder {args.images}")
-    content = receipt(args.version, args.images, args.br_src, args.br_host, args.loaders)
+    content = receipt(args.version, args.images, args.br_src, args.br_host, args.loaders, args.release_output)
     target = args.images / f"receipt-{args.version}.json"
     target.write_text(json.dumps(content, indent=2, sort_keys=True) + "\n")
     print(target)

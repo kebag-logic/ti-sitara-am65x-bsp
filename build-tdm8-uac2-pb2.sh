@@ -372,7 +372,7 @@ sdimage() {
 		echo >&2
 		echo "  kernel + DTBs + extlinux : $0 image" >&2
 		echo "  bootloaders              : ./build.sh PB2  (then $0 bootloader)" >&2
-		echo "  rootfs                   : make -C ../buildroot O=\$PWD/../buildroot-pb2 BR2_JLEVEL=32" >&2
+		echo "  rootfs                   : make rootfs" >&2
 		echo "  or point ROOTTAR= at another rootfs.tar.gz" >&2
 		exit 1
 	fi
@@ -512,8 +512,8 @@ AB_DATA_MB="${AB_DATA_MB:-256}"
 RAUC_COMPATIBLE="pocketbeagle2-am62x"
 RAUC_CERT="${RAUC_CERT:-$HERE/res/rauc/rauc-dev.cert.pem}"
 RAUC_KEY="${RAUC_KEY:-$HERE/res/rauc/rauc-dev.key.pem}"
-# host-rauc and mksquashfs, from a Buildroot output that built them
-BR_HOST="${BR_HOST:-$HERE/../buildroot/output/host}"
+# host-rauc and mksquashfs: BR_OUT/host of the make rootfs that built them (make passes it)
+BR_HOST="${BR_HOST:-$HERE/../buildroot-pb2/host}"
 
 # The boot region: p1 and an unused half as large, from 1 MiB. It must match
 # the bootloader slot's region-size in the image's /etc/rauc/system.conf.
@@ -749,7 +749,7 @@ bootbundle() {
 	version="${VERSION:-boot-$(ab_bootver)}"
 
 	export PATH="$BR_HOST/bin:$PATH"
-	command -v rauc >/dev/null || { echo "no rauc: make -C ../buildroot host-rauc (or BR_HOST=)" >&2; exit 1; }
+	command -v rauc >/dev/null || { echo "no rauc in $BR_HOST/bin: make rootfs builds it (or set BR_HOST=)" >&2; exit 1; }
 	command -v mksquashfs >/dev/null || { echo "no mksquashfs in $BR_HOST/bin" >&2; exit 1; }
 
 	for f in "$RAUC_CERT" "$RAUC_KEY"; do
@@ -804,7 +804,7 @@ bundle() {
 	rel=$(ab_inputs "$roottar")
 
 	export PATH="$BR_HOST/bin:$PATH"
-	command -v rauc >/dev/null || { echo "no rauc: make -C ../buildroot host-rauc (or BR_HOST=)" >&2; exit 1; }
+	command -v rauc >/dev/null || { echo "no rauc in $BR_HOST/bin: make rootfs builds it (or set BR_HOST=)" >&2; exit 1; }
 	command -v mksquashfs >/dev/null || { echo "no mksquashfs in $BR_HOST/bin" >&2; exit 1; }
 
 	for f in "$RAUC_CERT" "$RAUC_KEY"; do

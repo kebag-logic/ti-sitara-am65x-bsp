@@ -2,7 +2,37 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+VERSION reads 4.0.4-rc13 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
+
+- The root file system builds with Buildroot's per-package directories, as many packages at once as the build has CPUs ([parallel build](docs/build/buildroot.md#per-package-directories-and-parallel-build)).
+
+  Each package now sees only the packages it declares. PipeWire now declares the five libraries it found by build order: udev, readline, OpenSSL, GLib and libusb.
+
+  stress-ng gets its four from `external.mk`: libxcrypt, kmod, zlib and libcap. Without them it would lose its crypt, module and zlib stressors.
+
+  The image keeps util-linux's libblkid, libfdisk, libmount and libsmartcols, not util-linux-libs' copies, which the merge of per-package folders would pick.
+
+  `BR_JOBS` packages build at once, `CPUS` by default and at most 32; their make and ninja jobs share those slots. `BR2_JLEVEL` is 1, for the few tools with their own.
+
+  `BR_PER_PACKAGE=0` builds the old way. `tools/in-container.sh` now runs the build on the caller's CPUs, not on every CPU of the host.
+
+  `KL_DEVELOPER=1` adds ccache, for developer builds.
+
+  `make release` runs `tools/release.sh` under `env -i`, with its documented inputs only. It refuses any other variable on the command line.
+
+  It builds in a new output folder it makes under `KL_RELEASE_ROOT`, and packages with that run's host tools only.
+
+  It refuses a BSP, Buildroot or kernel checkout that is not clean or not at its pin (`buildroot.pin`, the new `linux.pin`).
+
+  It also refuses one that hides a tracked file from `git status`: a sparse checkout, a skip-worktree or assume-unchanged entry.
+
+  Every download of the root file system is checked against its hash. PipeWire's archive had none, so a stale cached copy was used.
+
+  The receipt records the folder and each checkout ([what make release guarantees](docs/build/reproducible-build.md#what-make-release-guarantees)).
+
+  The defconfig names the bundle's and the cards' host tools, so `make rootfs` builds them in its one Buildroot run.
+
+  On 8 CPUs the root file system step went from about 50 to 35-38 minutes. Both cards and the bundle's payload are byte-identical to the old serial build's.
 
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
