@@ -18,14 +18,17 @@ file), and a controller talks AECP to it:
      given, it boots on them and has its own name back.
 
 Cases: the previous model's journal by model name; a provisioned board's
-fixed journal-soc-<id>.bin; the previous model's journal beside a 24-channel
-one that the previous model carried long ago and left in place (not carried
-again: it is older).
+journal-soc-<id>-<previous model>.bin, as the previous image names it; a
+provisioned board's fixed journal-soc-<id>.bin, which the image before that
+one wrote; the previous model's journal beside a 24-channel one that an
+earlier model carried long ago and left in place (not carried again: it is
+older).
 
-A board this model's image boots first (no journal of the previous model's):
-the previous image's own journal is created erased, so a fallback to that
-image starts on it, as a blank state, instead of finding this model's journal
-in its scan (and refusing to start); this model's settings stay.
+A board this model's image boots first (no journal of an earlier model's):
+the two images before this one each get their own journal, created erased, so
+a fallback to either starts on it, as a blank state, instead of finding this
+model's journal in its scan (the older of them would refuse to start); this
+model's settings stay.
 
 Whatever is on disk, milan-ctrld starts: beside a torn journal of the previous
 model, a damaged 24-channel journal, a fixed name that is a symbolic link, and
@@ -55,9 +58,10 @@ def model_of(path):
 
 
 MODEL = model_of(CONFIG)
-PREVIOUS = 0x024B4C4250420202 if MODEL >> 16 == 0x024B4C425042 else 0x024B4C534B000102
+PREVIOUS = 0x024B4C4250420203 if MODEL >> 16 == 0x024B4C425042 else 0x024B4C534B000103
 if OLD_CONFIG:
     PREVIOUS = model_of(OLD_CONFIG)
+OLDER = PREVIOUS - 1                    # the model before it, whose image keeps a provisioned board's fixed name
 CH24 = 0x024B4C4250420101
 failed = 0
 
@@ -132,18 +136,19 @@ def files(paths):
     return {p.name: p.read_bytes() for p in paths if p.exists()}
 
 
-def run(case, d, old, new, ch24):
+def run(case, d, old, new, ch24, written_by=PREVIOUS):
     print(f"--- {case}")
     log = d / "ctrld.log"
     before = None
-    if OLD_CTRLD:
+    real = OLD_CTRLD and written_by == PREVIOUS
+    if real:
         # the previous image, as it ran before the update: its own journal, its own name in it
         c = Ctrld(OLD_CTRLD, OLD_CONFIG, old, log)
         check(c.set_name("Before update"), f"{case}: the previous image saves its name")
         time.sleep(1.0)
         c.stop()
     else:
-        old.write_bytes(journal_of(PREVIOUS))
+        old.write_bytes(journal_of(written_by))
         (d / f"{old.name}.bindings").write_bytes(bytes(range(256)) * 5)
         (d / f"{old.name}.maap").write_bytes(bytes(range(128)) * 10)
     if ch24:
@@ -174,7 +179,7 @@ def run(case, d, old, new, ch24):
 
     check(files(previous) == before, f"{case}: the previous model's files byte for byte as they were",
           ", ".join(sorted(before)))
-    if OLD_CTRLD:
+    if real:
         mark = log.stat().st_size
         c = Ctrld(OLD_CTRLD, OLD_CONFIG, old, log)
         check(c.name() == "Before update", f"{case}: a fallback to the previous image: its own name back")
@@ -183,7 +188,7 @@ def run(case, d, old, new, ch24):
         print(log.read_text()[-3000:])
 
 
-def fresh(case, d, new, previous):
+def fresh(case, d, new, previous, older):
     print(f"--- {case}")
     log = d / "ctrld.log"
     c = Ctrld(CTRLD, CONFIG, new, log)
@@ -193,6 +198,8 @@ def fresh(case, d, new, previous):
     c.stop()
     blank = previous.exists() and previous.read_bytes() == b"\xff" * 2 * SLOT
     check(blank, f"{case}: an erased journal for the previous image, {previous.name}")
+    blank = older.exists() and older.read_bytes() == b"\xff" * 2 * SLOT
+    check(blank, f"{case}: and one for the image before it, {older.name}")
     if OLD_CTRLD:
         mark = log.stat().st_size
         c = Ctrld(OLD_CTRLD, OLD_CONFIG, previous, log)
@@ -255,20 +262,25 @@ def scratch(run_case, *args):
         shutil.rmtree(d, ignore_errors=True)
 
 
-def case(name, old_name, new_name, ch24=False):
+def case(name, old_name, new_name, ch24=False, written_by=PREVIOUS):
     d = Path(tempfile.mkdtemp(prefix="model-change-"))
     try:
-        run(name, d, d / old_name, d / new_name, ch24)
+        run(name, d, d / old_name, d / new_name, ch24, written_by)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
 
 case("by model name", f"journal-{PREVIOUS:X}.bin", f"journal-{MODEL:X}.bin")
-case("provisioned", "journal-soc-0a1b2c3d4e5f.bin", f"journal-soc-0a1b2c3d4e5f-{MODEL:X}.bin")
+case("provisioned", f"journal-soc-0a1b2c3d4e5f-{PREVIOUS:X}.bin", f"journal-soc-0a1b2c3d4e5f-{MODEL:X}.bin")
+case("provisioned, the fixed name of the image before", "journal-soc-0a1b2c3d4e5f.bin",
+     f"journal-soc-0a1b2c3d4e5f-{MODEL:X}.bin", written_by=OLDER)
+case("the journal of the model before the previous one", f"journal-{OLDER:X}.bin", f"journal-{MODEL:X}.bin",
+     written_by=OLDER)
 case("beside an older 24-channel journal", f"journal-{PREVIOUS:X}.bin", f"journal-{MODEL:X}.bin", ch24=True)
-scratch(lambda d: fresh("fresh board", d, d / f"journal-{MODEL:X}.bin", d / f"journal-{PREVIOUS:X}.bin"))
+scratch(lambda d: fresh("fresh board", d, d / f"journal-{MODEL:X}.bin", d / f"journal-{PREVIOUS:X}.bin",
+                        d / f"journal-{OLDER:X}.bin"))
 scratch(lambda d: fresh("fresh provisioned board", d, d / f"journal-soc-0a1b2c3d4e5f-{MODEL:X}.bin",
-                        d / "journal-soc-0a1b2c3d4e5f.bin"))
+                        d / f"journal-soc-0a1b2c3d4e5f-{PREVIOUS:X}.bin", d / "journal-soc-0a1b2c3d4e5f.bin"))
 scratch(lambda d: starts("a torn previous journal beside a 24-channel one", d, d / f"journal-{MODEL:X}.bin",
                          torn(d), "does not carry"))
 scratch(lambda d: starts("a damaged 24-channel journal alone", d, d / f"journal-{MODEL:X}.bin", damaged_24(d),

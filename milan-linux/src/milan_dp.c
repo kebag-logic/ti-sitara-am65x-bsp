@@ -125,6 +125,7 @@ int main(int argc, char **argv)
 	for (unsigned k = 0; k < s.n_ports && k < MILAN_DP_MAX_PORTS; ++k) {
 		const struct milan_dp_map *m = &s.input_maps[k];
 		print_map("input_map", k, m->count, m->rows, MILAN_DP_MAP_ROWS);
+		printf("input_clusters%u=%u\n", k, m->clusters);
 	}
 	for (unsigned k = 0; k < s.n_output_ports && k < MILAN_DP_MAX_PORTS; ++k) {
 		const struct milan_dp_out_map *m = &s.output_maps[k];

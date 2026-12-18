@@ -18,6 +18,11 @@ struct model_update_target {
 	const struct aecp_name_run *names;
 	size_t name_runs;
 	void (*log)(const char *message);
+	// The AUDIO_CLUSTER index of each stream port's first cluster: `ports`
+	// STREAM_PORT_INPUTs' then as many STREAM_PORT_OUTPUTs'. A predecessor's
+	// cluster name goes to the same cluster of the same port.
+	const uint16_t *port_base;
+	unsigned ports;
 };
 
 // Before nvm_file_open, import a known predecessor of this entity if journal

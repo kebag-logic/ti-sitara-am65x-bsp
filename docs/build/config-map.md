@@ -131,7 +131,7 @@ Each file explains its settings. A change takes effect at the next boot. `check-
 
 `S99usb_gadgets` and `tdm8-uac2.sh` source it at boot. Each board has its own copy: the PocketBeagle 2's and MYIR's in their root file system overlays, the SK's in `board-data/`.
 
-[`check-tdm8-env.sh`](../../tools/check-tdm8-env.sh) runs in `tools/local-ci.sh`. It fails on a name neither reader uses, on a value `tdm8-uac2.sh` refuses on its own, and on loopback channels the other settings do not allow.
+[`check-tdm8-env.sh`](../../tools/check-tdm8-env.sh) runs in `tools/local-ci.sh`. It fails on a name neither reader uses and on a value `tdm8-uac2.sh` refuses on its own.
 
 Other checks between settings, such as how many channels `TDM8_OUT_CHMASK` locates, are made at boot only.
 

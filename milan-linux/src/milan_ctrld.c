@@ -746,18 +746,88 @@ static uint16_t copy_rows(const struct aecp_map *m, struct milan_dp_mapping *row
 	return (uint16_t)n;
 }
 
-// A STREAM_PORT_OUTPUT's number_of_clusters in the current configuration
-// (IEEE 1722.1-2021 7.2.13), 0 for none: where the talker's taps sit
-static uint16_t output_port_clusters(unsigned index)
+// A STREAM_PORT_INPUT's or STREAM_PORT_OUTPUT's number_of_clusters in the
+// current configuration (IEEE 1722.1-2021 7.2.13), 0 for none: where the
+// clusters past its stream's run sit (the jack's, the talker's taps, and the
+// loopback's two, each port's last)
+static uint16_t port_clusters(uint16_t type, unsigned index)
 {
 	for (size_t k = 0; k < AECP_ENTITY_DESCRIPTORS; ++k) {
 		const struct aecp_descriptor *d = &descriptors[k];
-		if (d->configuration == aecp.core.configuration && d->type == STREAM_PORT_OUTPUT && d->index == index &&
+		if (d->configuration == aecp.core.configuration && d->type == type && d->index == index &&
 		    d->length >= 14u) {
 			return (uint16_t)(d->value[12] << 8 | d->value[13]);
 		}
 	}
 	return 0;
+}
+
+// Its base_cluster, the AUDIO_CLUSTER index of its first cluster
+static uint16_t port_base_cluster(uint16_t type, unsigned index)
+{
+	for (size_t k = 0; k < AECP_ENTITY_DESCRIPTORS; ++k) {
+		const struct aecp_descriptor *d = &descriptors[k];
+		if (d->configuration == aecp.core.configuration && d->type == type && d->index == index &&
+		    d->length >= 16u) {
+			return (uint16_t)(d->value[14] << 8 | d->value[15]);
+		}
+	}
+	return 0;
+}
+
+// Which of the loopback's channels cluster offset `cluster` of an input
+// port's map is, "Loopback In 01" 0 and "Loopback In 02" 1: the port's last
+// two clusters, past its stream's run (the map's reset set); -1 for another
+static int loop_in(const struct aecp_map *m, unsigned cluster)
+{
+	const unsigned n = port_clusters(STREAM_PORT_INPUT, m->index);
+	if (n < m->default_count + MILAN_DP_LOOPBACK_CLUSTERS || cluster >= n || cluster < n - MILAN_DP_LOOPBACK_CLUSTERS) {
+		return -1;
+	}
+	return (int)(cluster - (n - MILAN_DP_LOOPBACK_CLUSTERS));
+}
+
+// The loopback's channel has one source (loopback.h): every STREAM_PORT_INPUT
+// has a "Loopback In 01" and a "Loopback In 02", and all of them feed the one
+// pair. A mapping onto one whose channel another input port's map already
+// feeds is refused, as the core refuses a second source for a cluster channel
+// of one port (aecp_maps.c: BAD_ARGUMENTS, no map changed; Milan v1.2
+// 5.4.2.27). The other port's row is removed first, or that port's cluster
+// used. Asked for each mapping of an ADD_AUDIO_MAPPINGS as it is validated
+// (aecp_far.h add_allowed), and only then: the saved maps are restored by the
+// core (aecp_map_restore) without it. This milan-ctrld never saves two ports
+// on one Loopback In; should a journal hold them anyway, the listener takes
+// the first in port order (listener.c routes) and the other plays nothing.
+static bool loop_in_free(uint16_t type, uint16_t index, const struct milan_dp_mapping *row)
+{
+	if (type != STREAM_PORT_INPUT) {
+		return true;
+	}
+	int k = -1;
+	for (unsigned n = 0; n < AECP_ENTITY_MAPS; ++n) {
+		const struct aecp_map *m = &maps[n];
+		if (m->type == type && m->index == index && m->configuration == aecp.core.configuration) {
+			k = loop_in(m, row->cluster);
+		}
+	}
+	if (k < 0) {
+		return true;
+	}
+	for (unsigned n = 0; n < AECP_ENTITY_MAPS; ++n) {
+		const struct aecp_map *m = &maps[n];
+		if (m->type != type || m->index == index || m->configuration != aecp.core.configuration) {
+			continue;
+		}
+		for (size_t r = 0; r < m->count; ++r) {
+			if (loop_in(m, m->rows[r].cluster) == k) {
+				say(LOG_INFO, "STREAM_PORT_INPUT %u: a mapping onto Loopback In %02d refused, STREAM_PORT_INPUT %u "
+				    "feeds it (stream %u channel %u)", index, k + 1, m->index, m->rows[r].stream,
+				    m->rows[r].channel);
+				return false;
+			}
+		}
+	}
+	return true;
 }
 
 // AECP's dynamic maps (the core's own rows) into the datapath block, each
@@ -776,12 +846,13 @@ static void copy_maps(void)
 			struct milan_dp_map *out = &dp->input_maps[m->index];
 			memset(out, 0, sizeof *out);
 			out->count = copy_rows(m, out->rows, MILAN_DP_MAP_ROWS);
+			out->clusters = port_clusters(STREAM_PORT_INPUT, m->index);
 			dp->n_ports = m->index + 1u > dp->n_ports ? m->index + 1u : dp->n_ports;
 		} else if (m->type == STREAM_PORT_OUTPUT) {
 			struct milan_dp_out_map *out = &dp->output_maps[m->index];
 			memset(out, 0, sizeof *out);
 			out->count = copy_rows(m, out->rows, MILAN_DP_OUT_MAP_ROWS);
-			out->clusters = output_port_clusters(m->index);
+			out->clusters = port_clusters(STREAM_PORT_OUTPUT, m->index);
 			dp->n_output_ports = m->index + 1u > dp->n_output_ports ? m->index + 1u : dp->n_output_ports;
 		}
 	}
@@ -1120,6 +1191,7 @@ static bool compose(void)
 	struct aecp_far_config fc = {.media_name = opt.media_name, .vlan = opt.vlan, .class_a_priority = CLASS_A_PCP};
 	far_formats(&fc);
 	aecp_far_init(&far, &fab, dp, &fc);
+	far.add_allowed = loop_in_free;
 	// the model's formats until the face's first commit (publish_settings)
 	milan_dp_begin(dp);
 	for (unsigned k = 0; k < dp->n_sinks && k < MILAN_DP_MAX_SINKS && k < AECP_FAR_STREAMS; ++k) {
@@ -1319,7 +1391,14 @@ static bool boot(void)
 	}
 	aecp_nvm_init(&state, &aecp.core, names, AECP_ENTITY_NAME_RUNS, map_scratch, AECP_ENTITY_MAP_MAX);
 	acmp_nvm_init(&binding, &app.acmp.acmp, NVM_G_BIND, &state.port);
-	const struct model_update_target target = {&binding.port, names, AECP_ENTITY_NAME_RUNS, migration_log};
+	// where a 24-channel model's cluster names go: its four ports each way, in this model
+	uint16_t port_base[2u * 4u];
+	for (unsigned p = 0; p < 4u; ++p) {
+		port_base[p] = port_base_cluster(STREAM_PORT_INPUT, p);
+		port_base[4u + p] = port_base_cluster(STREAM_PORT_OUTPUT, p);
+	}
+	const struct model_update_target target = {&binding.port, names, AECP_ENTITY_NAME_RUNS, migration_log,
+						   port_base, 4u};
 	int rc = model_update_import(opt.journal, e->entity_model_id, &target);
 	if (rc < 0) {
 		// Never a reason not to start: the entity comes up on this model's

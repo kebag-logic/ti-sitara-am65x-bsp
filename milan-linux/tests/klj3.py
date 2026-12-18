@@ -49,9 +49,17 @@ def predecessor(src: str, dst: str) -> int:
         raise ValueError("no sealed current slot")
     at, length = max(sealed, key=lambda slot: struct.unpack_from("<I", image, slot[0]+8)[0])
     records = fixture.decode(image[at:at+length])
-    # PTO 1, input map 1, output map 0 and entity name have identical
-    # payloads in both models. All other predecessor records are erased.
-    saved = {record: records[record] for record in (126, 159, 190, 222)}
+    # PTO 1, input map 1, output map 0 and entity name have the same payload
+    # in both models, but for the room after an input map's rows: this model's
+    # ports have more clusters, so more rows, erased here. All other
+    # predecessor records are erased.
+    sizes = dict(fixture.RECORDS)
+    saved = {}
+    for record in (126, 159, 190, 222):
+        value, size = records[record], sizes[record]
+        if value[size:].strip(b"\xff"):
+            raise ValueError(f"record {record}: more than the predecessor's {size} octets in use")
+        saved[record] = value[:size]
     Path(dst).write_bytes(fixture.container(saved=saved) + b"\xff" * fixture.SLOT)
     return 0
 

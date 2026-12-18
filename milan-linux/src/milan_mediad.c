@@ -79,7 +79,7 @@ static struct {
 	int64_t guard_ns;
 	int64_t interrupt_ns;
 	unsigned channels;
-	unsigned loopback;               // -u: host playback channels looped back to its capture (loopback.h)
+	bool run_always;                // -U: the talker's slots run on while no output streams (talker.h)
 	uint32_t pto_ns;
 	int64_t early_ns;               // -e: the listeners' window, 0 for the defaults below
 	uint32_t fixed_delay_ns;        // -F: added to every PDU's presentation time with its PTO
@@ -289,8 +289,8 @@ static void usage(FILE *to)
 		"  -w NS       each slot's PDUs are sent this long before its time, so a wake up to\n"
 		"              that late still sends them on time (125000: one class A interval)\n"
 		"  -c N        the gadget's channels each way (8)\n"
-		"  -u N        USB loopback: the gadget's playback has N more channels, which carry its\n"
-		"              capture channels 1..N back to the host a constant -o later (0: none)\n"
+		"  -U          the talker's slots run on while no output streams, as on the board: it reads\n"
+		"              every change of the grandmaster, and the host's rate stays steered\n"
 		"  -o NS       presentation time offset (2000000)\n"
 		"  -e NS       listeners: the farthest ahead a PDU may be stamped and still play (0: the AAF\n"
 		"              inputs 2126000, Milan v1.2 4.4.2.1; the CRF input max(4 x -o, 8000000))\n"
@@ -366,7 +366,7 @@ static int runs(const char *arg, unsigned out[MILAN_MEDIA_MAX_AAF])
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:J:T:S:W:j:p:q:Kk:G:B:w:c:u:o:e:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
+	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:J:T:S:W:j:p:q:Kk:G:B:w:c:Uo:e:F:L:M:P:a:b:A:x:Xd:m:g:sh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'I': opt.vlan_ifname = optarg; break;
@@ -402,7 +402,7 @@ static int parse(int argc, char **argv)
 			break;
 		case 'w': opt.lead_ns = strtoll(optarg, NULL, 0); break;
 		case 'c': opt.channels = (unsigned)strtoul(optarg, NULL, 0); break;
-		case 'u': opt.loopback = (unsigned)strtoul(optarg, NULL, 0); break;
+		case 'U': opt.run_always = true; break;
 		case 'o': opt.pto_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
 		case 'e': opt.early_ns = strtoll(optarg, NULL, 0); break;
 		case 'F': opt.fixed_delay_ns = (uint32_t)strtoul(optarg, NULL, 0); break;
@@ -682,21 +682,27 @@ static void jack_latency_report(struct playout *jack, unsigned tick)
 	last_tick = tick;
 }
 
-// The USB loopback, when the host starts or stops sending and every 10 s while
-// it sends: the media block has no room for it
-static void usb_loop_report(const struct loopback *l, bool every)
+// The stream-port loopback, every 10 s while a Loopback In takes frames, and
+// at once when one of its channels gains or loses its source or a frame came
+// late: the media block has no room for it
+static void loop_line_report(const struct loopback *l, bool every)
 {
 	static struct loopback_counts last;
 	struct loopback_counts n;
 	loopback_report(l, &n);
-	if (!every && n.active == last.active && n.late == last.late) {
+	bool moved = false, fed = false;
+	for (unsigned k = 0; k < LOOPBACK_CLUSTERS; ++k) {
+		moved = moved || n.cuts[k] != last.cuts[k] || n.late[k] != last.late[k];
+		fed = fed || n.frames[k] != last.frames[k];
+	}
+	if (!moved && !(every && fed)) {
 		return;
 	}
 	last = n;
-	if (!every || n.active) {
-		say(LOG_INFO, "usb loopback %s | frames %llu late %llu", n.active ? "active" : "idle",
-		    (unsigned long long)n.frames, (unsigned long long)n.late);
-	}
+	say(LOG_INFO, "loopback | in 01 frames %llu late %llu cuts %llu sent %llu | in 02 frames %llu late %llu cuts %llu "
+	    "sent %llu", (unsigned long long)n.frames[0], (unsigned long long)n.late[0], (unsigned long long)n.cuts[0],
+	    (unsigned long long)n.sent[0], (unsigned long long)n.frames[1], (unsigned long long)n.late[1],
+	    (unsigned long long)n.cuts[1], (unsigned long long)n.sent[1]);
 }
 
 int main(int argc, char **argv)
@@ -742,13 +748,6 @@ int main(int argc, char **argv)
 			return 2;
 		}
 	}
-	if (opt.loopback > 0 && (!opt.talker || !opt.listener || opt.loopback > opt.channels ||
-				 opt.channels + opt.loopback > PLAYOUT_MAX_CHANNELS || opt.sim_loop)) {
-		say(LOG_ERR, "-u: up to -c channels looped back, %u in all, with -r talker,listener and without -K",
-		    PLAYOUT_MAX_CHANNELS);
-		return 2;
-	}
-	const unsigned play_channels = opt.channels + opt.loopback;
 	struct gptp_time clk;
 	int rc = gptp_time_open(&clk, opt.ifname);
 	if (rc != 0) {
@@ -807,8 +806,8 @@ int main(int argc, char **argv)
 					      : audio_alsa_open(opt.pcm, opt.ctl, opt.channels, 48000);
 		}
 		if (opt.listener && snk == NULL) {
-			snk = opt.sim != NULL ? audio_sim_sink_open(play_channels, 48000, strtod(opt.sim, NULL), opt.sim_wav)
-					      : audio_alsa_sink_open(opt.playback, opt.ctl, play_channels, 48000);
+			snk = opt.sim != NULL ? audio_sim_sink_open(opt.channels, 48000, strtod(opt.sim, NULL), opt.sim_wav)
+					      : audio_alsa_sink_open(opt.playback, opt.ctl, opt.channels, 48000);
 		}
 		if ((need_src && src == NULL) || (opt.listener && snk == NULL)) {
 			if (i == 0) {
@@ -885,6 +884,7 @@ int main(int argc, char **argv)
 		.priority = 3,
 		.n_streams = opt.talker ? (unsigned)nt : 0u,
 		.usb_channels = opt.channels,
+		.run_always = opt.run_always,
 		.crf = opt.crf_out,
 		.frames_per_pdu = 6,
 		.pto_ns = opt.pto_ns,
@@ -905,13 +905,13 @@ int main(int argc, char **argv)
 		.mc = &mclock,
 	};
 	memcpy(tcfg.channels, tch, sizeof tch);
-	// The clusters past the last output's run, as the model numbers them
-	// (talker.h talker_tap): the microphone's on the SK-AM62B-P1 (-j), right
-	// after the run, and the loopback's two (-u, added with the loopback
-	// below), the port's last two on every model
+	// The clusters past the outputs' runs, as the model numbers them (talker.h
+	// talker_tap): the microphone's on the SK-AM62B-P1 (-j), right after the
+	// last output's run, and the loopback's two (added with the loopback
+	// below), every port's last two on every model
 	tcfg.tap_port = tcfg.n_streams > 0 ? tcfg.n_streams - 1u : 0u;
-	// the loopback's two are the model's, run or not: without -u (a profile
-	// with no loopback) they stay its own, silent, never the microphone's
+	// the loopback's two are the model's, run or not: in a run without the
+	// loopback (one role alone) they stay its own, silent, never the microphone's
 	tcfg.tap_end_reserved = LOOPBACK_CLUSTERS;
 	if (mic != NULL && tcfg.n_streams > 0) {
 		tcfg.taps[tcfg.n_taps++] = &mic->tap;
@@ -930,7 +930,7 @@ int main(int argc, char **argv)
 			   : 4 * (int64_t)opt.pto_ns > 8000000 ? 4 * (int64_t)opt.pto_ns : 8000000;
 	static struct playout po;
 	struct playout_cfg pcfg = {
-		.channels = play_channels,
+		.channels = opt.channels,
 		.in_flight_ns = opt.sim != NULL ? 0 : opt.in_flight_ns,
 		.queue_ns = opt.queue_ns,
 		// whole frames, rounded up: no input writes closer to the writer than asked
@@ -977,6 +977,27 @@ int main(int argc, char **argv)
 		.crf_others = opt.crf ? &crf_others : NULL,
 	};
 	memcpy(lcfg.channels, lch, sizeof lch);
+	// The stream-port loopback (loopback.h): what the inputs' maps put on a
+	// "Loopback In" goes, LOOPBACK_DELAY_FRAMES later, to the "Loopback Out" of
+	// every output port, as their maps send it. One line between the listener
+	// and the talker of this process, so it needs both.
+	static struct loopback loop;
+	bool looped = false;
+	if (opt.listener && opt.talker && nt > 0) {
+		rc = loopback_init(&loop, (unsigned)((early * 48 + 999999) / 1000000));
+		if (rc != 0) {
+			say(LOG_ERR, "the loopback's line: %s", strerror(rc));
+			return 1;
+		}
+		loopback_inputs(&loop, lcfg.n_streams, lcfg.channels);
+		looped = true;
+		lcfg.loop = &loop;
+		tcfg.taps[tcfg.n_taps++] = &loop.tap;
+		say(LOG_INFO, "loopback: the last %u clusters of every STREAM_PORT_INPUT (Loopback In) to the last %u of "
+		    "every STREAM_PORT_OUTPUT (Loopback Out), as mapped, %d frames after their presentation time and the "
+		    "stream's PTO; silent while unmapped or the input is not locked", LOOPBACK_CLUSTERS, LOOPBACK_CLUSTERS,
+		    LOOPBACK_DELAY_FRAMES);
+	}
 	if (opt.listener && jack_snk != NULL) {
 		rc = playout_start(&jack, &jcfg);
 		if (rc != 0) {
@@ -1036,29 +1057,6 @@ int main(int argc, char **argv)
 		// (counted LATE_TIMESTAMP): its talker's PTO must cover it plus the path
 		say(LOG_INFO, "listener: plays PDUs that arrive %lld ns or more before their presentation time, "
 		    "and up to %lld ns before it (-e)", (long long)playout_lead_ns(&pcfg), (long long)early);
-	}
-	// the host's first channels back to it, presented as a Milan listener would
-	// present them: -o after the talker takes them (loopback.h)
-	static struct loopback loop;
-	if (opt.loopback > 0) {
-		int64_t delay = ((int64_t)opt.pto_ns * 48 + 999999) / 1000000;
-		rc = loopback_init(&loop, &po, opt.loopback, opt.channels, delay);
-		if (rc != 0) {
-			say(LOG_ERR, "-u: a loopback of %u channels %lld frames ahead: %s", opt.loopback, (long long)delay,
-			    rc == ENOMEM ? strerror(rc) : "does not fit the playout");
-			return 1;
-		}
-		tcfg.loopback = &loop.hook;
-		say(LOG_INFO, "USB loopback: host channels 1..%u back on its capture channels %u..%u, %lld frames after "
-		    "the talker takes them and a constant %lld ns more", opt.loopback, opt.channels + 1, play_channels,
-		    (long long)delay, (long long)(pcfg.in_flight_ns + pcfg.queue_ns));
-		if (tcfg.n_streams > 0) {
-			// the same frames, "Loopback 01" and "Loopback 02", into the streams as mapped
-			tcfg.taps[tcfg.n_taps++] = &loop.tap;
-			say(LOG_INFO, "USB loopback: host channels 1..%u, %lld frames late, are the last %u clusters of "
-			    "STREAM_PORT_OUTPUT %u, as mapped", loop.tap.channels, (long long)delay, LOOPBACK_CLUSTERS,
-			    tcfg.tap_port);
-		}
 	}
 	if (need_src) {
 		rc = talker_start(&tk, &tcfg);
@@ -1193,8 +1191,8 @@ int main(int argc, char **argv)
 		if (mic != NULL) {
 			mic_report(mic, tick % 100u == 99u);
 		}
-		if (tcfg.loopback != NULL) {
-			usb_loop_report(&loop, tick % 100u == 99u);
+		if (looped) {
+			loop_line_report(&loop, tick % 100u == 99u);
 		}
 	}
 	loop_report();
@@ -1206,15 +1204,16 @@ int main(int argc, char **argv)
 		talker_stop(&tk);
 		talker_report(&tk, &m);
 	}
-	if (tcfg.loopback != NULL) {
-		loopback_close(&loop);
-		usb_loop_report(&loop, true);
-	}
 	if (opt.listener) {
 		listener_stop(&ls);
 		listener_report(&ls, m.listener);
 		playout_stop(&po);
 		playout_report(&po, &m.playout);
+	}
+	if (looped) {
+		// both of its threads have stopped
+		loop_line_report(&loop, true);
+		loopback_close(&loop);
 	}
 	if (lcfg.jack != NULL) {
 		playout_stop(&jack);
