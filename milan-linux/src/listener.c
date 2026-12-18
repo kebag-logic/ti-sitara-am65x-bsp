@@ -975,6 +975,9 @@ static void *listener_main(void *arg)
 			if (on) {
 				int64_t due = ts_ns(&tick);
 				struct loop_prof *pq = &c->loop->prof;
+				if (prof_rearm_due(pq)) {
+					prof_rearm(pq, due - milan_mono_ns());  // before the prefetch, whose lines it may evict
+				}
 				if (prof_pf_due(pq, due - milan_mono_ns())) {
 					// in the spin, once: what the tick's pass will touch (loop_prefetch.h)
 					struct prof_pf pm;

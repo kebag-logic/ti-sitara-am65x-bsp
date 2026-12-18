@@ -180,20 +180,21 @@ static struct {
 		struct loop_snap snap;
 		struct {                // the loop's per-pass record (loop_prof.h) at the last 10 s line
 			bool said;      // its PMU line logged
-			uint64_t passes, over[PROF_OVER], cycles, ticks, drops, pf_done, pf_skipped;
+			uint64_t passes, over[PROF_OVER], cycles, ticks, drops, pf_done, pf_skipped, rearms;
 		} pr;
 	} sl[2];
+	struct prof_file slow;  // the loops' slow passes
 	int flag_bit;           // the combined-napi bit, -1 when the driver has none
 	bool flag_set;          // set by this, to clear at stop
 	char map_was[64];       // combined_napi_flows as found, "" when not changed
 	unsigned tick;
 	unsigned rebuilds, wakeups;
-} S = {.nl = -1, .ring = -1, .flag_bit = -1};
+} S = {.nl = -1, .ring = -1, .flag_bit = -1, .slow = {.path = PROF_FILE, .max = PROF_FILE_MAX, .fd = -1}};
 
 static void say(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void say(int level, const char *fmt, ...)
 {
-	char buf[PROF_LINE + 64u];
+	char buf[512];
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(buf, sizeof buf, fmt, ap);
@@ -796,8 +797,16 @@ static int build(const uint32_t *ids, unsigned n)
 	return 0;
 }
 
+static void prof_log(unsigned i);
+
 void rtc_poll_stop(void)
 {
+	if (S.on && S.sockets) {
+		// the slow passes since the last 10 s line
+		prof_log(0);
+		prof_log(1);
+	}
+	prof_file_close(&S.slow);
 	xsk_set_polled(false);
 	ring_close();
 	S.n_ids = 0;
@@ -1058,9 +1067,7 @@ static uint64_t delta(uint64_t now, uint64_t *was)
 	return d;
 }
 
-// every 10 s, a loop's passes over the slow threshold, 100 and 150 us, the cycles per us its counters saw (spins and
-// passes), and the slow passes since the last time, the first PROF_LOG of them (loop_prof.h)
-#define PROF_LOG 16u
+// every 10 s, a loop's record (loop_prof.h): each slow pass since the last time to PROF_FILE, and one short line here
 static void prof_log(unsigned i)
 {
 	struct loop *l = S.cfg.loops[i];
@@ -1068,43 +1075,32 @@ static void prof_log(unsigned i)
 	if (!atomic_load_explicit(&p->ready, memory_order_acquire)) {
 		return;
 	}
-	uint64_t passes = delta(atomic_load_explicit(&p->passes, memory_order_relaxed), &S.sl[i].pr.passes);
-	uint64_t over[PROF_OVER];
+	struct prof_sum s = {
+		.passes = delta(atomic_load_explicit(&p->passes, memory_order_relaxed), &S.sl[i].pr.passes),
+		.cycles = delta(atomic_load_explicit(&p->cycles, memory_order_relaxed), &S.sl[i].pr.cycles),
+		.cycle_ticks = delta(atomic_load_explicit(&p->cycle_ticks, memory_order_relaxed), &S.sl[i].pr.ticks),
+		.pf_done = delta(atomic_load_explicit(&p->pf_done, memory_order_relaxed), &S.sl[i].pr.pf_done),
+		.pf_skipped = delta(atomic_load_explicit(&p->pf_skipped, memory_order_relaxed), &S.sl[i].pr.pf_skipped),
+		.rearms = delta(atomic_load_explicit(&p->rearms, memory_order_relaxed), &S.sl[i].pr.rearms),
+		.lost = delta(atomic_load_explicit(&p->drops, memory_order_relaxed), &S.sl[i].pr.drops),
+	};
 	for (unsigned k = 0; k < PROF_OVER; ++k) {
-		over[k] = delta(atomic_load_explicit(&p->over[k], memory_order_relaxed), &S.sl[i].pr.over[k]);
+		s.over[k] = delta(atomic_load_explicit(&p->over[k], memory_order_relaxed), &S.sl[i].pr.over[k]);
 	}
-	uint64_t cyc = delta(atomic_load_explicit(&p->cycles, memory_order_relaxed), &S.sl[i].pr.cycles);
-	uint64_t ticks = delta(atomic_load_explicit(&p->cycle_ticks, memory_order_relaxed), &S.sl[i].pr.ticks);
-	uint64_t drops = delta(atomic_load_explicit(&p->drops, memory_order_relaxed), &S.sl[i].pr.drops);
-	uint64_t pf_done = delta(atomic_load_explicit(&p->pf_done, memory_order_relaxed), &S.sl[i].pr.pf_done);
-	uint64_t pf_skipped = delta(atomic_load_explicit(&p->pf_skipped, memory_order_relaxed), &S.sl[i].pr.pf_skipped);
-	char core[48] = "no counters";
-	if (ticks > 0u) {
-		snprintf(core, sizeof core, "%.0f cycles/us", (double)cyc * 1000.0 / (double)prof_ns(p, ticks));
-	}
-	char pf[96] = "prefetch off";
-	if (p->pf_on) {
-		snprintf(pf, sizeof pf, "prefetch %llu, skipped %llu (under %u us left)", (unsigned long long)pf_done,
-			 (unsigned long long)pf_skipped, p->pf_min_us);
-	}
-	say(LOG_INFO, "%s loop: %llu passes in 10 s, over %u us %llu, over 100 us %llu, over 150 us %llu; core %s; %s",
-	    l->name, (unsigned long long)passes, p->slow_us, (unsigned long long)over[0], (unsigned long long)over[1],
-	    (unsigned long long)over[2], core, pf);
 	struct prof_rec r;
-	unsigned n = 0, more = 0;
+	char b[PROF_LINE];
 	while (prof_take(p, &r)) {
-		if (n++ < PROF_LOG) {
-			char b[PROF_LINE];
-			prof_format(p, l->name, &r, b, sizeof b);
-			say(LOG_WARNING, "%s", b);
+		prof_format(p, l->name, &r, b, sizeof b);
+		if (prof_file_line(&S.slow, b)) {
+			s.written++;
 		} else {
-			more++;
+			s.lost++;
+			s.file_err = S.slow.err;
 		}
 	}
-	if (more > 0u || drops > 0u) {
-		say(LOG_WARNING, "%s loop: %u more slow passes not logged, %llu not recorded (the ring was full)", l->name,
-		    more, (unsigned long long)drops);
-	}
+	char line[PROF_SAY];
+	prof_summary(p, l->name, &s, line, sizeof line);
+	say(LOG_INFO, "%s", line);
 }
 
 static void tick_sockets(void)
@@ -1128,9 +1124,14 @@ static void tick_sockets(void)
 		S.sl[i].ever = S.sl[i].ever || moving;
 		// once the loop thread has opened its counters: how (loop_prof.h)
 		if (!S.sl[i].pr.said && atomic_load_explicit(&l->prof.ready, memory_order_acquire)) {
-			char b[PROF_LINE];
+			// to the file too: its lines from here on are this run's
+			char b[PROF_SAY];
 			prof_describe(&l->prof, l->name, b, sizeof b);
 			say(LOG_INFO, "%s", b);
+			(void)prof_file_line(&S.slow, b);
+			prof_settings(&l->prof, l->name, b, sizeof b);
+			say(LOG_INFO, "%s", b);
+			(void)prof_file_line(&S.slow, b);
 			S.sl[i].pr.said = true;
 		}
 	}

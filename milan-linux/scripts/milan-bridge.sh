@@ -23,12 +23,13 @@
 # polling of the interface on that CPU (a prototype, src/rtc_poll.h).
 # AVB_LOOPS (empty: off; 1: on) runs it with -Z: the talker and the listener as
 # run-to-completion loops on AVB_RT_CPU and AVB_RX_CPU (src/loop.h). Each
-# loop logs every pass longer than AVB_LOOP_SLOW_US (empty: 60) with its
-# phases and PMU counts (src/loop_prof.h); sysctl kernel.perf_user_access=1
-# lets it read all its counters in user space. While a loop spins for its
-# slot it prefetches what the slot's pass will touch (src/loop_prefetch.h),
-# when AVB_LOOP_PREFETCH_MIN_US (empty: 20) or more of the spin is left;
-# AVB_LOOP_PREFETCH=0 turns that off (empty: on).
+# loop writes every pass longer than AVB_LOOP_SLOW_US (empty: 60) with its
+# phases and PMU counts to /run/avb/loop-slow.log (src/loop_prof.h); sysctl
+# kernel.perf_user_access=1 lets it read all its counters in user space, and
+# AVB_LOOP_PROF=0 opens none: the passes are timed only (empty: on). While a
+# loop spins for its slot it prefetches what the slot's pass will touch
+# (src/loop_prefetch.h), when AVB_LOOP_PREFETCH_MIN_US (empty: 20) or more of
+# the spin is left; AVB_LOOP_PREFETCH=0 turns that off (empty: on).
 #
 # AVB_SRP_DOMAIN=none runs milan-ctrld with -n, for a direct link to a peer
 # without SRP: a settled listener does not wait for a talker registration that
@@ -269,6 +270,9 @@ start() {
 			# avb.env's settings of the loops, which milan-mediad reads from its environment
 			if [ -n "${AVB_LOOP_SLOW_US:-}" ]; then
 				export AVB_LOOP_SLOW_US
+			fi
+			if [ -n "${AVB_LOOP_PROF:-}" ]; then
+				export AVB_LOOP_PROF
 			fi
 			if [ -n "${AVB_LOOP_PREFETCH:-}" ]; then
 				export AVB_LOOP_PREFETCH

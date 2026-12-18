@@ -132,9 +132,9 @@ int rtc_poll_start(const struct rtc_poll_cfg *cfg);
 // Every 100 ms. Socket mode: every 10 s, each loop's work per slot (p50, p99.9, max) and passes, its involuntary
 // switches (preemptions) and its NAPI thread's voluntary ones (the fallback's runs), its passes over
 // AVB_LOOP_SLOW_US, 100 and 150 us with its core's cycles per us, its spin's prefetches made and skipped
-// (loop_prefetch.h), and each slow pass recorded since (loop_prof.h); once when a loop stops making passes, and
-// once when its socket's NAPI id no longer is its queue's; once how each loop's PMU counters were opened, and
-// whether it prefetches.
+// (loop_prefetch.h) and its counters' re-arms, and each slow pass recorded since as a line of PROF_FILE
+// (loop_prof.h); once when a loop stops making passes, and once when its socket's NAPI id no longer is its
+// queue's; once how each loop's PMU counters were opened, and whether it prefetches.
 void rtc_poll_tick(void);
 void rtc_poll_stop(void);
 

@@ -6,15 +6,19 @@
 //   - prof_account: a pass under the slow threshold counted only; a slow one (counted from when its spin was due)
 //     with its phases, its counter deltas and the spin's before it; the counts over the threshold, 100 and 150 us;
 //     the core's cycles over its ticks; phases not marked; a pass without counts;
-//   - the ring: 64 held, the rest dropped and counted, taken in order; a loop thread and a main thread at once,
+//   - the ring: PROF_RING held, the rest dropped and counted, taken in order; a loop thread and a main thread at once,
 //     every record in order and none lost but those counted;
-//   - prof_format: the log line, exactly, and the longest a real one is within PROF_LINE; prof_describe for
-//     each mode;
+//   - prof_format: the file's line, exactly, and the longest a real one is within PROF_LINE; the syslog lines for
+//     each mode, whole under busybox syslogd's 256 bytes;
+//   - the counters' re-arms: 30 minutes of slots with every event counting as fast as an A53 can, under spins long,
+//     short and stalled, and none of the five reaches 2^31, where it would interrupt the core;
+//   - the file: lines appended, a second run after the first's, the turn-over at its size, an error told and
+//     recovered from;
 //   - the prefetch's part (loop_prefetch.h): made only with pf_min_us of the spin left, a skip counted and
 //     recorded, its cost in the next pass's record and line, and gone from the one after;
-//   - prof_open on this host: AVB_LOOP_SLOW_US, AVB_LOOP_PREFETCH and AVB_LOOP_PREFETCH_MIN_US, and either counters
-//     that count (cycles and instructions, read()) or none with the reason. The Cortex-A53's events and the
-//     user-space read need the board.
+//   - prof_open on this host: AVB_LOOP_SLOW_US, AVB_LOOP_PREFETCH, AVB_LOOP_PREFETCH_MIN_US and AVB_LOOP_PROF, and
+//     either counters that count (cycles and instructions, read()) or none with the reason. The Cortex-A53's
+//     events, the user-space read and the re-arm's system call need an arm64 kernel.
 
 #define _GNU_SOURCE
 #include <errno.h>
@@ -23,6 +27,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "../src/loop_prof.h"
 
@@ -52,6 +58,7 @@ static void setup(struct loop_prof *p)
 	p->over_ns[1] = 100000;
 	p->over_ns[2] = 150000;
 	p->n_ev = PROF_EV;
+	p->pmu_on = true;
 	atomic_store(&p->mode, PROF_RDPMC);
 	atomic_store(&p->ready, true);
 }
@@ -232,8 +239,7 @@ static void longest(void)
 	      strncmp(cut, "listener slow pass 18446744073709551615 at", 42) == 0, "%zu: %s", n, cut);
 	char b[PROF_LINE];
 	// the longest a real one is: a 10 ms pass (each phase and the spin 10 ms) at 1.4 GHz, every count 8 digits;
-	// and its prefetch 10 us, 256 lines, 8 digits of cycles: it fits whole in rtc_poll's PROF_LINE, and behind
-	// "rtc-poll: " in say()'s PROF_LINE + 64
+	// and its prefetch 10 us, 256 lines, 8 digits of cycles, and a re-arm: it fits whole in rtc_poll's PROF_LINE
 	r.pass = 999999999;
 	r.gptp_ns = 1797614557590123456;
 	r.late_ns = 9999999;
@@ -247,9 +253,10 @@ static void longest(void)
 	r.pf_ticks = 2000;
 	r.pf_lines = 256;
 	r.pf_cycles = 99999999ull;
+	r.rearm_ticks = 2000;
 	n = prof_format(&p, "listener", &r, b, sizeof b);
-	CHECK(n == strlen(b) && n + sizeof "rtc-poll: " < PROF_LINE + 64u && n < sizeof b - 1u &&
-	      strcmp(b + n - 17, ", 99999999 cycles") == 0, "%zu: %s", n, b);
+	const char *end = ", 99999999 cycles; a counter re-armed in it, 10.00 us";
+	CHECK(n == strlen(b) && n < sizeof b - 1u && strcmp(b + n - strlen(end), end) == 0, "%zu: %s", n, b);
 }
 
 // the prefetch's part: due only with pf_min_us of the spin left, a skip counted; the next pass's record holds it
@@ -306,38 +313,184 @@ static void prefetch(void)
 	      atomic_load(&p.pf_done) == 2u, "off");
 }
 
+// 30 minutes of 125 us slots, every event as fast as an A53 at 1.4 GHz retires (two a cycle); left(k) is slot k's
+// spin at the re-arm. Each event's count since its last re-arm stays under 2^31.
+static int64_t left_long(unsigned k) { (void)k; return 80000; }
+static int64_t left_short(unsigned k) { (void)k; return 5000; }
+static int64_t left_mixed(unsigned k) { return k % 7u == 0u ? 40000 : 10000; }
+static void rearm_run(const char *name, int64_t (*left)(unsigned), unsigned stall_every, uint64_t *rearms)
+{
+	static struct loop_prof p;
+	setup(&p);
+	const uint64_t slot = p.hz / 8000u;
+	uint64_t armed[PROF_EV] = {0}, most = 0;
+	for (unsigned i = 1; i < PROF_EV; ++i) {
+		p.rearm_at[i] = p.hz / 1000u * 80u * i; // as user_open spreads them
+	}
+	p.rearm_ev = 1;
+	p.t_end = 1;
+	for (unsigned k = 0; k < 30u * 60u * 8000u; ++k) {
+		if (stall_every != 0u && k % stall_every == 0u) {
+			p.t_end += p.hz / 100u;         // 10 ms on the core in one pass
+		}
+		unsigned i = prof_rearm_pick(&p, left(k));
+		if (i != 0u) {
+			armed[i] = p.t_end;
+			prof_rearm_done(&p, p.t_end, 700);      // 3.5 us
+		}
+		p.t_end += slot;
+		for (unsigned e = 1; e < PROF_EV; ++e) {
+			uint64_t n = (uint64_t)prof_ns(&p, p.t_end - armed[e]) * 14u / 10u * 2u;
+			most = n > most ? n : most;
+		}
+	}
+	printf("test_loop_prof: re-arm, %s: %" PRIu64 " in 30 min, at most %" PRIu64 " events since one (2^31 = 2147483648)\n",
+	       name, (uint64_t)atomic_load(&p.rearms), most);
+	CHECK(most < (uint64_t)PROF_PERIOD, "%s: %" PRIu64 " events: an overflow interrupt", name, most);
+	*rearms = atomic_load(&p.rearms);
+}
+
+static void rearm(void)
+{
+	uint64_t n;
+	rearm_run("80 us left", left_long, 0, &n);
+	CHECK(n >= 5u * 4400u && n <= 5u * 4501u, "each of the five every 400 ms: %" PRIu64, n);
+	rearm_run("5 us left", left_short, 0, &n);
+	CHECK(n >= 5u * 4000u && n <= 5u * 4501u, "each of the five every 440 ms: %" PRIu64, n);
+	rearm_run("10 or 40 us left", left_mixed, 0, &n);
+	rearm_run("a 10 ms pass every 100 ms", left_mixed, 800, &n);
+
+	static struct loop_prof p;
+	setup(&p);
+	CHECK(!prof_rearm_due(NULL) && !prof_rearm_due(&p), "no loop, or none to re-arm: never due");
+	p.rearm_ev = 1;
+	p.rearm_at[1] = 1000;
+	p.rearm_at[2] = 5000;
+	p.t_end = 999;
+	CHECK(!prof_rearm_due(&p) && prof_rearm_pick(&p, 100000) == 0u, "not yet due");
+	p.t_end = 1000;
+	CHECK(prof_rearm_due(&p) && prof_rearm_pick(&p, 29999) == 0u, "due, the spin too short: put off");
+	CHECK(prof_rearm_pick(&p, 30000) == 1u, "30 us left: now");
+	p.t_end = 1000 + 8000000;       // 40 ms at 5 ns
+	CHECK(prof_rearm_pick(&p, 0) == 1u, "put off 40 ms: now, whatever is left");
+	prof_rearm_done(&p, p.t_end, 700);
+	CHECK(p.rearm_ev == 2u && p.rearm_at[1] == p.t_end + 80000000u && prof_rearm_due(&p), "the next one");
+	// its cost goes to the next pass's record, and to no other
+	const uint32_t ph[PROF_PHASES] = {200, 2000, 2000, 2000, 2000, 6000};
+	struct prof_rec r;
+	char b[PROF_LINE];
+	pass(&p, 10000000, 5, 0, ph, 5, NULL, NULL);
+	CHECK(prof_take(&p, &r) && r.rearm_ticks == 700u, "recorded");
+	prof_format(&p, "talker", &r, b, sizeof b);
+	CHECK(strstr(b, "; a counter re-armed in it, 3.50 us") != NULL, "%s", b);
+	pass(&p, 10100000, 5, 0, ph, 5, NULL, NULL);
+	CHECK(prof_take(&p, &r) && r.rearm_ticks == 0u, "once");
+	// an idle wait: the clock moves on, so a re-arm comes due there too, and the next pass has no spin before it
+	p.rearm_at[2] = UINT64_MAX;
+	p.c_end_ok = true;
+	uint64_t t = prof_ticks();
+	prof_idle(&p);
+	CHECK(p.t_end >= t && !p.c_end_ok && p.rearm_ev == 2u, "idle");
+	for (unsigned i = 2; i < PROF_EV; ++i) {
+		CHECK(p.rearm_ev == i, "in turn");
+		prof_rearm_done(&p, 1, 1);
+	}
+	CHECK(p.rearm_ev == 1u, "round, past the cycles (event 0)");
+}
+
+// each syslog line whole: in PROF_SAY, which with the header busybox syslogd puts on stays under its 256 bytes
 static void describe(void)
 {
 	static struct loop_prof p;
 	setup(&p);
 	p.read_ns = 250;
-	char b[480];
+	char b[PROF_SAY];
 	prof_describe(&p, "talker", b, sizeof b);
-	CHECK(strcmp(b, "talker loop PMU: 6 counters (cycles inst L1D-refill L2D-refill bus ld-stall), read in user "
-			"space (perf_user_access 1), 0.25 us a read; arch counter 200000000 Hz; a slow pass: over 60 us; prefetch off "
-			"(AVB_LOOP_PREFETCH=0)") == 0,
-	      "%s", b);
+	CHECK(strcmp(b, "talker loop PMU: cycles inst L1D-refill L2D-refill bus ld-stall, read in user space "
+			"(perf_user_access 1), 0.25 us a read; no overflow interrupt") == 0, "%s", b);
+	prof_settings(&p, "talker", b, sizeof b);
+	CHECK(strcmp(b, "talker loop: passes over 60 us go to /run/avb/loop-slow.log; prefetch off (AVB_LOOP_PREFETCH=0)")
+	      == 0, "%s", b);
 	p.pf_on = true;
-	p.pf_min_us = 20;
-	prof_describe(&p, "talker", b, sizeof b);
-	CHECK(strstr(b, "over 60 us; prefetch on (AVB_LOOP_PREFETCH=1), with 20 us or more of the spin left") != NULL,
-	      "%s", b);
-	atomic_store(&p.mode, PROF_READ);
-	p.read_ns = 1200;
-	prof_describe(&p, "talker", b, sizeof b);
-	CHECK(strstr(b, "one read() of the group (no user-space read: perf_user_access 0), 1.20 us a read, 2.40 us a pass")
-	      != NULL, "%s", b);
+	p.pf_min_us = 1000;
+	p.slow_us = 100000;
+	size_t n = prof_settings(&p, "listener", b, sizeof b);
+	CHECK(n < sizeof b - 1u && strstr(b, "; prefetch on (AVB_LOOP_PREFETCH=1), with 1000 us or more of the spin left")
+	      != NULL, "%zu: %s", n, b);
 	atomic_store(&p.mode, PROF_READ_CI);
 	p.n_ev = 2;
-	p.read_ns_all = 2100;
-	p.read_ns = 1500;
-	prof_describe(&p, "listener", b, sizeof b);
-	CHECK(strstr(b, "the 6 counters' read() took 4.20 us a pass (over 3.0 us): cycles inst only, 1.50 us a read; "
-			"perf_user_access 1 reads all 6 in user space") != NULL, "%s", b);
+	p.read_ns = 99380;
+	n = prof_describe(&p, "listener", b, sizeof b);
+	CHECK(n < sizeof b - 1u && strcmp(b, "listener loop PMU: cycles inst only, by read(), 198.76 us a pass (all 6 need "
+					     "perf_user_access 1); no overflow interrupt") == 0, "%zu: %s", n, b);
 	atomic_store(&p.mode, PROF_NONE);
 	p.err = EACCES;
 	prof_describe(&p, "listener", b, sizeof b);
 	CHECK(strstr(b, "no counters (Permission denied): the passes are timed only") != NULL, "%s", b);
+	p.err = 0;
+	p.pmu_on = false;
+	prof_describe(&p, "listener", b, sizeof b);
+	CHECK(strstr(b, "no counters (AVB_LOOP_PROF=0): the passes are timed only") != NULL, "%s", b);
+
+	setup(&p);
+	p.pf_on = true;
+	struct prof_sum s = {.passes = 80000, .over = {111, 3, 1}, .cycles = 14000000, .cycle_ticks = 2000000,
+			     .pf_done = 79990, .pf_skipped = 10, .rearms = 125, .written = 111};
+	atomic_store(&p.rearm_max, 680);
+	prof_summary(&p, "talker", &s, b, sizeof b);
+	CHECK(strcmp(b, "talker prof: 80000 passes, over 60 us 111, 100 us 3, 150 us 1; 1400 cycles/us; prefetch 79990 skip "
+			"10; re-arm 125 max 3.4 us; file +111 lost 0") == 0, "%s", b);
+	// the longest real one: every pass of 10 s slow, and none written
+	s = (struct prof_sum){.passes = 80000, .over = {80000, 80000, 80000}, .cycles = 14000000, .cycle_ticks = 2000000,
+			      .pf_done = 40000, .pf_skipped = 40000, .rearms = 125, .lost = 80000,
+			      .file_err = ENOSPC};
+	atomic_store(&p.rearm_max, 200000);
+	n = prof_summary(&p, "listener", &s, b, sizeof b);
+	CHECK(n == strlen(b) && n < sizeof b - 1u && strstr(b, "lost 80000 (No space left on device)") != NULL, "%zu: %s", n, b);
+	// no counters, no prefetch: neither is mentioned
+	p.pf_on = false;
+	s = (struct prof_sum){.passes = 5};
+	prof_summary(&p, "talker", &s, b, sizeof b);
+	CHECK(strcmp(b, "talker prof: 5 passes, over 60 us 0, 100 us 0, 150 us 0; file +0 lost 0") == 0, "%s", b);
+}
+
+static size_t slurp(const char *path, char *b, size_t len)
+{
+	FILE *f = fopen(path, "r");
+	size_t n = f != NULL ? fread(b, 1, len - 1u, f) : 0u;
+	b[n] = '\0';
+	if (f != NULL) {
+		fclose(f);
+	}
+	return n;
+}
+
+static void file(void)
+{
+	char dir[] = "/tmp/test_loop_prof.XXXXXX", path[64], old[72], b[256];
+	CHECK(mkdtemp(dir) != NULL, "mkdtemp");
+	snprintf(path, sizeof path, "%s/run/slow.log", dir);
+	snprintf(old, sizeof old, "%s.1", path);
+	struct prof_file f = {.path = path, .max = 32, .fd = -1};
+	CHECK(!prof_file_line(&f, "lost") && f.err == ENOENT && f.fd == -1, "no folder: told (%d)", f.err);
+	char run[64];
+	snprintf(run, sizeof run, "%s/run", dir);
+	CHECK(mkdir(run, 0755) == 0, "mkdir");
+	CHECK(prof_file_line(&f, "first") && f.err == 0, "then written (%d)", f.err);
+	CHECK(prof_file_line(&f, "second"), "appended");
+	prof_file_close(&f);
+	CHECK(prof_file_line(&f, "next run") && slurp(path, b, sizeof b) == 22u && strcmp(b, "first\nsecond\nnext run\n") == 0,
+	      "a second run appends: %s", b);
+	CHECK(prof_file_line(&f, "123456789") && f.size == 32u, "to its size exactly: %" PRIu64, f.size);
+	CHECK(prof_file_line(&f, "over") && slurp(path, b, sizeof b) == 5u && strcmp(b, "over\n") == 0, "a new file: %s", b);
+	CHECK(slurp(old, b, sizeof b) == 32u && strncmp(b, "first\n", 6) == 0, "the old one kept whole: %s", b);
+	CHECK(prof_file_line(&f, "a line of thirty characters...") && slurp(old, b, sizeof b) == 5u, "and again: %s", b);
+	prof_file_close(&f);
+	prof_file_close(&f);
+	unlink(path);
+	unlink(old);
+	rmdir(run);
+	CHECK(rmdir(dir) == 0, "nothing else left");
 }
 
 static void open_here(void)
@@ -349,14 +502,14 @@ static void open_here(void)
 	prof_open(&p);
 	CHECK(p.slow_us == 75 && p.over_ns[0] == 75000 && p.over_ns[2] == 150000, "AVB_LOOP_SLOW_US 75: %u", p.slow_us);
 	CHECK(atomic_load(&p.ready), "ready");
-	char b[480];
+	char b[PROF_SAY];
 	prof_describe(&p, "host", b, sizeof b);
 	printf("test_loop_prof: %s\n", b);
 	int mode = atomic_load(&p.mode);
 	if (mode == PROF_NONE) {
 		CHECK(p.err != 0 && p.n_ev == 0, "no counters: a reason (%d)", p.err);
 	} else {
-		CHECK(mode == PROF_READ && p.n_ev == 2u && p.read_ns < UINT32_MAX, "a host: cycles and instructions, read()");
+		CHECK(mode == PROF_READ_CI && p.n_ev == 2u && p.read_ns < UINT32_MAX, "a host: cycles and instructions, read()");
 		// three passes of about 20 us: each counted, the core's cycles seen
 		for (unsigned i = 0; i < 3u; ++i) {
 			prof_begin(&p);
@@ -411,6 +564,34 @@ static void open_here(void)
 	}
 	unsetenv("AVB_LOOP_PREFETCH");
 	unsetenv("AVB_LOOP_PREFETCH_MIN_US");
+	// AVB_LOOP_PROF=0: no counter opened, the passes timed and the slow ones recorded all the same; on otherwise
+	static struct loop_prof t;
+	setenv("AVB_LOOP_PROF", "0", 1);
+	setenv("AVB_LOOP_SLOW_US", "1", 1);
+	prof_open(&t);
+	CHECK(!t.pmu_on && atomic_load(&t.mode) == PROF_NONE && t.err == 0 && t.n_ev == 0u && t.fd[0] == -1 &&
+	      !prof_rearm_due(&t), "AVB_LOOP_PROF=0: no PMU");
+	prof_begin(&t);
+	for (uint64_t until = prof_ticks() + 5000u; prof_ticks() < until;) {
+	}
+	prof_end(&t);
+	struct prof_rec r;
+	CHECK(atomic_load(&t.passes) == 1u && prof_take(&t, &r) && r.have == 0u && r.phase[1] >= 5000u, "timed");
+	prof_close(&t);
+	unsetenv("AVB_LOOP_SLOW_US");
+	const char *const on[] = {"1", "", NULL};
+	for (unsigned i = 0; i < 3u; ++i) {
+		static struct loop_prof q;
+		memset(&q, 0, sizeof q);
+		if (on[i] != NULL) {
+			setenv("AVB_LOOP_PROF", on[i], 1);
+		} else {
+			unsetenv("AVB_LOOP_PROF");
+		}
+		prof_open(&q);
+		CHECK(q.pmu_on, "AVB_LOOP_PROF %s: on", on[i] ? on[i] : "unset");
+		prof_close(&q);
+	}
 	// not in busy mode: a no-op
 	prof_begin(NULL);
 	prof_when(NULL, 1, 2);
@@ -426,7 +607,9 @@ int main(void)
 	ring_threads();
 	longest();
 	prefetch();
+	rearm();
 	describe();
+	file();
 	open_here();
 	if (failures != 0) {
 		printf("test_loop_prof: %d FAILED\n", failures);

@@ -53,7 +53,7 @@ struct loop {
 	// for `crf_busy` 0 before it gives the input its thread back (crf_rx_spawn). Sequentially consistent, both.
 	atomic_bool crf_inline;
 	atomic_bool crf_busy;
-	// each pass's phases and PMU counters, slow passes to the log (loop_prof.h): opened with busy mode
+	// each pass's phases and PMU counters, slow passes to a file (loop_prof.h): opened with busy mode
 	struct loop_prof prof;
 };
 

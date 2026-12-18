@@ -7,12 +7,15 @@
 #include "loop_prefetch.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <linux/perf_event.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -31,8 +34,10 @@ static const struct {
 	{PERF_TYPE_RAW, 0x19},
 	{PERF_TYPE_RAW, 0xe7},
 };
-#define READ_BUDGET_NS 3000u    // per pass, two reads: above it, cycles and instructions only
 #define CALIBRATE_READS 64u
+// arm_pmuv3.c's format bits of attr.config1; other PMUs use that field for other things
+#define CFG1_LONG 1u            // 64 bits wide: the cycle counter, or two event counters chained
+#define CFG1_RDPMC 2u           // read in user space
 
 #if defined(__aarch64__)
 static uint64_t counter_hz(void)
@@ -110,7 +115,7 @@ static bool counters_read(struct loop_prof *p, uint64_t *out)
 		}
 		return true;
 	}
-	if (mode == PROF_READ || mode == PROF_READ_CI) {
+	if (mode == PROF_READ_CI) {
 		uint64_t buf[1 + PROF_EV];
 		size_t want = sizeof buf[0] * (1u + p->n_ev);
 		if (read(p->fd[0], buf, want) != (ssize_t)want || buf[0] != p->n_ev) {
@@ -139,8 +144,8 @@ static void events_close(struct loop_prof *p)
 }
 
 // n events as one pinned group on this thread, any CPU, user, kernel and EL2 (exclude_hv 0: a non-VHE kernel
-// counts EL2 then, arm_pmuv3.c armv8pmu_set_event_filter), with their mmap pages when asked for a user read.
-// 0 or a negative errno.
+// counts EL2 then, arm_pmuv3.c armv8pmu_set_event_filter), with their mmap pages when asked for a user read. None
+// may interrupt (loop_prof.h): 64 bits wide, or of a period that prof_rearm renews. 0 or a negative errno.
 static int events_open(struct loop_prof *p, unsigned n, bool user)
 {
 	long pg = sysconf(_SC_PAGESIZE);
@@ -150,7 +155,12 @@ static int events_open(struct loop_prof *p, unsigned n, bool user)
 		a.size = sizeof a;
 		a.type = EV[i].type;
 		a.config = EV[i].config;
-		a.config1 = user ? 2u : 0u;     // "rdpmc" (arm_pmuv3.c ATTR_CFG_FLD_rdpmc)
+		if (USER_READ) {
+			a.config1 = (user ? CFG1_RDPMC : 0u) | (!user || i == 0u ? CFG1_LONG : 0u);
+		}
+		if (user && i > 0u) {
+			a.sample_period = PROF_PERIOD;  // no ring is mapped: nothing is sampled
+		}
 		a.read_format = PERF_FORMAT_GROUP;
 		a.pinned = i == 0u;
 		int fd = (int)syscall(__NR_perf_event_open, &a, 0, -1, i == 0u ? -1 : p->fd[0], PERF_FLAG_FD_CLOEXEC);
@@ -201,6 +211,44 @@ static bool counting(struct loop_prof *p)
 	return counters_read(p, b) && b[0] > a[0];
 }
 
+// event i's counter gets its whole period again (perf_event_open(2); kernel/events/core.c __perf_event_period: the
+// count so far is kept, the counter restarts PROF_PERIOD before its overflow)
+static int rearm(struct loop_prof *p, unsigned i)
+{
+	uint64_t period = PROF_PERIOD;
+	return ioctl(p->fd[i], PERF_EVENT_IOC_PERIOD, &period) == 0 ? 0 : -errno;
+}
+
+static uint64_t ticks_of(const struct loop_prof *p, uint64_t ns)
+{
+	return (uint64_t)((unsigned __int128)ns * p->hz / 1000000000u);
+}
+
+// all six counters, read in user space and re-armed once; 0 or a negative errno, then none is open
+static int user_open(struct loop_prof *p)
+{
+	int rc = events_open(p, PROF_EV, true);
+	uint64_t v;
+	for (unsigned i = 0; i < p->n_ev && rc == 0; ++i) {
+		if (!user_read(p->page[i], &v)) {
+			rc = -EACCES;
+		} else if (i > 0u) {
+			rc = rearm(p, i);
+		}
+	}
+	if (rc != 0) {
+		events_close(p);
+		return rc;
+	}
+	// their re-arms spread over the interval
+	uint64_t now = prof_ticks();
+	for (unsigned i = 1; i < PROF_EV; ++i) {
+		p->rearm_at[i] = now + ticks_of(p, (uint64_t)PROF_REARM_EVERY_NS / (PROF_EV - 1u) * i);
+	}
+	p->rearm_ev = 1;
+	return 0;
+}
+
 void prof_open(struct loop_prof *p)
 {
 	for (unsigned i = 0; i < PROF_EV; ++i) {
@@ -231,32 +279,23 @@ void prof_open(struct loop_prof *p)
 	p->t_end = 0;
 	p->c0_ok = p->c_end_ok = false;
 	p->err = 0;
-	p->read_ns = p->read_ns_all = 0;
+	p->read_ns = 0;
+	p->rearm_ev = 0;
+	p->rearm_ticks = 0;
+	e = getenv("AVB_LOOP_PROF");
+	p->pmu_on = e == NULL || strcmp(e, "0") != 0;
 
-	// a host's PMU has other raw events: only the generic two there
-	unsigned n = USER_READ ? PROF_EV : 2u;
-	int rc = events_open(p, n, USER_READ);
-	int mode = PROF_NONE;
-	if (rc == 0) {
-		mode = PROF_READ;
-		bool user = USER_READ;
-		uint64_t v;
-		for (unsigned i = 0; i < p->n_ev && user; ++i) {
-			user = user_read(p->page[i], &v);
-		}
-		if (user) {
-			mode = PROF_RDPMC;
+	int mode = PROF_NONE, rc = 0;
+	if (p->pmu_on) {
+		// a host's PMU has other raw events and no user read here: only the generic two there
+		mode = PROF_RDPMC;
+		if (!USER_READ || user_open(p) != 0) {
+			mode = PROF_READ_CI;
+			rc = events_open(p, 2u, false);
 		}
 		atomic_store_explicit(&p->mode, mode, memory_order_relaxed);
-		p->read_ns = calibrate(p);
-		if (mode == PROF_READ && p->read_ns != UINT32_MAX && 2u * (uint64_t)p->read_ns > READ_BUDGET_NS && n > 2u) {
-			// the whole group over budget: cycles and instructions alone
-			p->read_ns_all = p->read_ns;
-			events_close(p);
-			rc = events_open(p, 2u, false);
-			mode = rc == 0 ? PROF_READ_CI : PROF_NONE;
-			atomic_store_explicit(&p->mode, mode, memory_order_relaxed);
-			p->read_ns = rc == 0 ? calibrate(p) : 0u;
+		if (rc == 0) {
+			p->read_ns = calibrate(p);
 		}
 		if (rc == 0 && (p->read_ns == UINT32_MAX || !counting(p))) {
 			rc = p->read_ns == UINT32_MAX ? -EIO : -ENODATA;
@@ -264,6 +303,7 @@ void prof_open(struct loop_prof *p)
 	}
 	if (rc != 0) {
 		p->err = -rc;
+		p->rearm_ev = 0;
 		events_close(p);
 		mode = PROF_NONE;
 	}
@@ -273,6 +313,7 @@ void prof_open(struct loop_prof *p)
 
 void prof_close(struct loop_prof *p)
 {
+	p->rearm_ev = 0;
 	events_close(p);
 }
 
@@ -288,8 +329,15 @@ void prof_begin(struct loop_prof *p)
 	p->gptp_ns = p->late_ns = 0;
 }
 
-static void bump(_Atomic uint64_t *v, uint64_t by);
-static uint32_t ticks32(uint64_t t);
+static void bump(_Atomic uint64_t *v, uint64_t by)
+{
+	atomic_store_explicit(v, atomic_load_explicit(v, memory_order_relaxed) + by, memory_order_relaxed);
+}
+
+static uint32_t ticks32(uint64_t t)
+{
+	return t > UINT32_MAX ? UINT32_MAX : (uint32_t)t;
+}
 
 bool prof_pf_due(struct loop_prof *p, int64_t left_ns)
 {
@@ -327,6 +375,53 @@ void prof_pf_end(struct loop_prof *p, const struct prof_pf *m, unsigned lines)
 	bump(&p->pf_done, 1u);
 }
 
+unsigned prof_rearm_pick(const struct loop_prof *p, int64_t left_ns)
+{
+	if (!prof_rearm_due(p)) {
+		return 0;
+	}
+	// a short spin puts it off to a later slot, not past PROF_REARM_LATE_NS: the call then makes one slot late at worst
+	bool late = p->t_end - p->rearm_at[p->rearm_ev] >= ticks_of(p, PROF_REARM_LATE_NS);
+	return left_ns >= PROF_REARM_LEFT_NS || late ? p->rearm_ev : 0u;
+}
+
+void prof_rearm_done(struct loop_prof *p, uint64_t t, uint64_t ticks)
+{
+	p->rearm_at[p->rearm_ev] = t + ticks_of(p, PROF_REARM_EVERY_NS);
+	p->rearm_ev = p->rearm_ev + 1u < PROF_EV ? p->rearm_ev + 1u : 1u;
+	p->rearm_ticks = ticks32(ticks);
+	bump(&p->rearms, 1u);
+	if (ticks > atomic_load_explicit(&p->rearm_max, memory_order_relaxed)) {
+		atomic_store_explicit(&p->rearm_max, ticks, memory_order_relaxed);
+	}
+}
+
+void prof_rearm(struct loop_prof *p, int64_t left_ns)
+{
+	unsigned i = prof_rearm_pick(p, left_ns);
+	if (i == 0u) {
+		return;
+	}
+	uint64_t t = prof_ticks();
+	int rc = rearm(p, i);
+	if (rc != 0) {
+		// a counter that cannot be put back would interrupt: none, then
+		p->err = -rc;
+		atomic_store_explicit(&p->mode, PROF_NONE, memory_order_relaxed);
+		prof_close(p);
+		return;
+	}
+	prof_rearm_done(p, t, prof_ticks() - t);
+}
+
+void prof_idle(struct loop_prof *p)
+{
+	p->t_end = prof_ticks();
+	p->c_end_ok = false;
+	prof_rearm(p, INT64_MAX);
+	p->rearm_ticks = 0;
+}
+
 void prof_end(struct loop_prof *p)
 {
 	if (p == NULL) {
@@ -336,16 +431,6 @@ void prof_end(struct loop_prof *p)
 	uint64_t c[PROF_EV];
 	bool ok = counters_read(p, c);
 	prof_account(p, t, c, ok);
-}
-
-static void bump(_Atomic uint64_t *v, uint64_t by)
-{
-	atomic_store_explicit(v, atomic_load_explicit(v, memory_order_relaxed) + by, memory_order_relaxed);
-}
-
-static uint32_t ticks32(uint64_t t)
-{
-	return t > UINT32_MAX ? UINT32_MAX : (uint32_t)t;
 }
 
 void prof_account(struct loop_prof *p, uint64_t t_end, const uint64_t *c, bool c_ok)
@@ -388,6 +473,7 @@ void prof_account(struct loop_prof *p, uint64_t t_end, const uint64_t *c, bool c
 			r->pf_lines = p->pf == PROF_PF_DONE ? p->pf_lines : 0u;
 			r->pf_ticks = p->pf == PROF_PF_DONE ? p->pf_ticks : 0u;
 			r->pf_cycles = (r->have & 4u) ? p->pf_cycles : 0u;
+			r->rearm_ticks = p->rearm_ticks;
 			for (unsigned i = 0; i < PROF_EV; ++i) {
 				r->work[i] = i < p->n_ev && (r->have & 1u) ? c[i] - p->c0[i] : 0u;
 				r->spin[i] = i < p->n_ev && (r->have & 2u) ? p->c0[i] - p->c_end[i] : 0u;
@@ -396,6 +482,7 @@ void prof_account(struct loop_prof *p, uint64_t t_end, const uint64_t *c, bool c
 		}
 	}
 	p->pf = PROF_PF_OFF;
+	p->rearm_ticks = 0;
 	p->t_end = t_end;
 	p->c_end_ok = c_ok;
 	if (c_ok) {
@@ -477,7 +564,15 @@ size_t prof_format(const struct loop_prof *p, const char *loop, const struct pro
 	} else if (o < len && r->pf == PROF_PF_SKIPPED) {
 		o += (size_t)snprintf(buf + o, len - o, "; prefetch skipped (under %u us left)", p->pf_min_us);
 	}
+	if (o < len && r->rearm_ticks != 0u) {
+		o += (size_t)snprintf(buf + o, len - o, "; a counter re-armed in it, %.2f us", us_of(p, r->rearm_ticks));
+	}
 	return o < len ? o : len - 1u;
+}
+
+static size_t cut(int n, size_t len)
+{
+	return n < 0 ? 0u : (size_t)n < len ? (size_t)n : len - 1u;
 }
 
 size_t prof_describe(const struct loop_prof *p, const char *loop, char *buf, size_t len)
@@ -485,43 +580,91 @@ size_t prof_describe(const struct loop_prof *p, const char *loop, char *buf, siz
 	if (len == 0u) {
 		return 0;
 	}
-	char names[96] = "";
-	size_t o = 0;
-	for (unsigned i = 0; i < p->n_ev && o < sizeof names; ++i) {
-		o += (size_t)snprintf(names + o, sizeof names - o, "%s%s", i ? " " : "", prof_ev_name[i]);
-	}
-	int n;
+	double us = (double)p->read_ns / 1000.0;
 	switch (atomic_load_explicit(&p->mode, memory_order_relaxed)) {
 	case PROF_RDPMC:
-		n = snprintf(buf, len, "%s loop PMU: %u counters (%s), read in user space (perf_user_access 1), "
-			     "%.2f us a read", loop, p->n_ev, names, (double)p->read_ns / 1000.0);
-		break;
-	case PROF_READ:
-		n = snprintf(buf, len, "%s loop PMU: %u counters (%s), one read() of the group (no user-space read: "
-			     "perf_user_access 0), %.2f us a read, %.2f us a pass", loop, p->n_ev, names,
-			     (double)p->read_ns / 1000.0, 2.0 * (double)p->read_ns / 1000.0);
-		break;
+		return cut(snprintf(buf, len, "%s loop PMU: %s %s %s %s %s %s, read in user space (perf_user_access 1), %.2f us "
+				    "a read; no overflow interrupt", loop, prof_ev_name[0], prof_ev_name[1], prof_ev_name[2],
+				    prof_ev_name[3], prof_ev_name[4], prof_ev_name[5], us), len);
 	case PROF_READ_CI:
-		n = snprintf(buf, len, "%s loop PMU: the %u counters' read() took %.2f us a pass (over %.1f us): %s only, "
-			     "%.2f us a read; perf_user_access 1 reads all %u in user space", loop, PROF_EV,
-			     2.0 * (double)p->read_ns_all / 1000.0, READ_BUDGET_NS / 1000.0, names,
-			     (double)p->read_ns / 1000.0, PROF_EV);
-		break;
+		return cut(snprintf(buf, len, "%s loop PMU: %s %s only, by read(), %.2f us a pass (all %u need perf_user_access "
+				    "1); no overflow interrupt", loop, prof_ev_name[0], prof_ev_name[1], 2.0 * us, PROF_EV),
+			   len);
 	default:
-		n = snprintf(buf, len, "%s loop PMU: no counters (%s): the passes are timed only", loop,
-			     p->err != 0 ? strerror(p->err) : "not opened");
-		break;
+		return cut(snprintf(buf, len, "%s loop PMU: no counters (%s): the passes are timed only", loop,
+				    !p->pmu_on ? "AVB_LOOP_PROF=0" : p->err != 0 ? strerror(p->err) : "not opened"), len);
 	}
-	size_t m = n < 0 ? 0u : (size_t)n;
-	if (m < len) {
-		n = snprintf(buf + m, len - m, "; arch counter %" PRIu64 " Hz; a slow pass: over %u us", p->hz, p->slow_us);
-		m += n < 0 ? 0u : (size_t)n;
+}
+
+size_t prof_settings(const struct loop_prof *p, const char *loop, char *buf, size_t len)
+{
+	if (len == 0u) {
+		return 0;
 	}
-	if (m < len) {
-		n = p->pf_on ? snprintf(buf + m, len - m, "; prefetch on (AVB_LOOP_PREFETCH=1), with %u us or more of "
-					"the spin left", p->pf_min_us)
-			     : snprintf(buf + m, len - m, "; prefetch off (AVB_LOOP_PREFETCH=0)");
-		m += n < 0 ? 0u : (size_t)n;
+	size_t o = cut(snprintf(buf, len, "%s loop: passes over %u us go to " PROF_FILE, loop, p->slow_us), len);
+	return o + (p->pf_on ? cut(snprintf(buf + o, len - o, "; prefetch on (AVB_LOOP_PREFETCH=1), with %u us or more of the "
+					    "spin left", p->pf_min_us), len - o)
+			     : cut(snprintf(buf + o, len - o, "; prefetch off (AVB_LOOP_PREFETCH=0)"), len - o));
+}
+
+size_t prof_summary(const struct loop_prof *p, const char *loop, const struct prof_sum *s, char *buf, size_t len)
+{
+	if (len == 0u) {
+		return 0;
 	}
-	return m < len ? m : len - 1u;
+	size_t o = cut(snprintf(buf, len, "%s prof: %" PRIu64 " passes, over %u us %" PRIu64 ", 100 us %" PRIu64 ", 150 us %" PRIu64,
+				loop, s->passes, p->slow_us, s->over[0], s->over[1], s->over[2]), len);
+	if (s->cycle_ticks > 0u) {
+		o += cut(snprintf(buf + o, len - o, "; %.0f cycles/us", (double)s->cycles / us_of(p, s->cycle_ticks)), len - o);
+	}
+	if (p->pf_on) {
+		o += cut(snprintf(buf + o, len - o, "; prefetch %" PRIu64 " skip %" PRIu64, s->pf_done, s->pf_skipped), len - o);
+	}
+	if (s->rearms > 0u) {
+		o += cut(snprintf(buf + o, len - o, "; re-arm %" PRIu64 " max %.1f us", s->rearms,
+				  us_of(p, atomic_load_explicit(&p->rearm_max, memory_order_relaxed))), len - o);
+	}
+	o += cut(snprintf(buf + o, len - o, "; file +%" PRIu64 " lost %" PRIu64, s->written, s->lost), len - o);
+	if (s->file_err != 0) {
+		o += cut(snprintf(buf + o, len - o, " (%s)", strerror(s->file_err)), len - o);
+	}
+	return o;
+}
+
+void prof_file_close(struct prof_file *f)
+{
+	if (f->fd >= 0) {
+		close(f->fd);
+		f->fd = -1;
+	}
+}
+
+bool prof_file_line(struct prof_file *f, const char *line)
+{
+	char b[PROF_LINE + 1u];
+	size_t n = strnlen(line, PROF_LINE);
+	memcpy(b, line, n);
+	b[n++] = '\n';
+	if (f->fd >= 0 && f->size + n > f->max) {
+		char old[256];
+		prof_file_close(f);
+		if ((size_t)snprintf(old, sizeof old, "%s.1", f->path) >= sizeof old || rename(f->path, old) != 0) {
+			f->err = errno != 0 ? errno : ENAMETOOLONG;
+			return false;
+		}
+	}
+	if (f->fd < 0) {
+		struct stat st;
+		f->fd = open(f->path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+		if (f->fd < 0 || fstat(f->fd, &st) != 0) {
+			f->err = errno;
+			prof_file_close(f);
+			return false;
+		}
+		f->size = (uint64_t)st.st_size;
+	}
+	ssize_t w = write(f->fd, b, n);
+	f->size += w > 0 ? (uint64_t)w : 0u;
+	f->err = w == (ssize_t)n ? 0 : w < 0 ? errno : ENOSPC;
+	return f->err == 0;
 }

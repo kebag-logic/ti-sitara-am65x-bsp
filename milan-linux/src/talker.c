@@ -560,6 +560,9 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		bool on = loop_follow(c->loop, xs);
 		// the pass's phases and counters in busy mode (loop_prof.h), TALKER_PHASES: NULL otherwise, a no-op
 		struct loop_prof *pf = on ? &c->loop->prof : NULL;
+		if (prof_rearm_due(pf)) {
+			prof_rearm(pf, t - c->lead_ns - gptp_now(c->clk));      // before the prefetch, whose lines it may evict
+		}
 		if (pf != NULL && prof_pf_due(pf, t - c->lead_ns - gptp_now(c->clk))) {
 			// in the spin, once: what this slot's pass will touch (loop_prefetch.h), the last slot's PDUs its guide
 			struct prof_pf pm;
@@ -1074,7 +1077,7 @@ static void *talker_main(void *arg)
 	}
 	int fd = -1;
 	while (!atomic_load(&tk->stop)) {
-		(void)loop_follow(c->loop, xs);
+		bool on = loop_follow(c->loop, xs);
 		if (fd < 0) {
 			fd = open_socket(c);
 		}
@@ -1082,6 +1085,9 @@ static void *talker_main(void *arg)
 			// nothing to send: what the host sends goes, so a start primes afresh
 			long a = c->src->avail(c->src);
 			discard(c->src, a > 0 ? a : 0);
+			if (on) {
+				prof_idle(&c->loop->prof);
+			}
 			struct timespec ts = {0, 10000000};
 			nanosleep(&ts, NULL);
 			continue;
