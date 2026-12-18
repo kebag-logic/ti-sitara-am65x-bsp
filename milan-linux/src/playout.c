@@ -316,6 +316,9 @@ static void *playout_main(void *arg)
 			// held off its core: do not catch up tick by tick
 			media_tick_align(&tick, PLAYOUT_TICK_PHASE_NS);
 		}
+		if (c->capture_fill != NULL) {
+			c->capture_fill(c->capture);
+		}
 
 		int64_t now = gptp_now(c->clk);
 		if (atomic_load(&p->want) <= 0) {

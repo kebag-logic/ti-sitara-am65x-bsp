@@ -78,7 +78,7 @@ CTRLD_SRCS := src/identify.c src/identify_button.c src/milan_ctrld.c src/usb_con
 	src/nvm_file.c src/aecp_far.c src/media.c src/cbs_qdisc.c src/binding_log.c src/crc32.c src/model_update.c src/maap_store.c \
 	src/cluster_names.c
 CTRLD_OBJS := $(addprefix $(O)/,$(notdir $(CTRLD_SRCS:.c=.o)))
-MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/pace.c src/servo.c src/talker_fifo.c src/cushion.c \
+MEDIAD_SRCS := src/milan_mediad.c src/talker.c src/listener.c src/playout.c src/audio_ring.c src/xsk.c src/crf_rx.c src/rxsock.c src/aaf.c src/crf.c src/pace.c src/servo.c src/talker_fifo.c src/cushion.c \
 	src/gptp_time.c src/alsa_port.c src/audio_alsa.c src/audio_sim.c src/asrc.c src/jack_in.c src/loopback.c src/datapath.c src/media.c \
 	src/shmblk.c src/media_clock.c src/rtc_poll.c
 MEDIAD_OBJS := $(addprefix $(O)/,$(notdir $(MEDIAD_SRCS:.c=.o)))

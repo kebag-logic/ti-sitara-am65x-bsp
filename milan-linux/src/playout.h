@@ -68,6 +68,10 @@ struct playout_cfg {
 	struct audio_sink *snk;         // NULL: nothing is written anywhere (the ring still runs)
 	struct gptp_time *clk;
 	const struct media_clock *mc;   // the board's media clock; NULL for INTERNAL's
+	// milan-mediad -Z: the USB capture ring this thread fills on each tick for the talker loop, whether or not an
+	// input plays: capture_fill(capture), audio_ring_fill (audio_ring.h); NULL for none
+	struct audio_src *capture;
+	void (*capture_fill)(struct audio_src *s);
 };
 
 static inline unsigned playout_guard(const struct playout_cfg *c)
