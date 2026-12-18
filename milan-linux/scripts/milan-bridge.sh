@@ -21,6 +21,8 @@
 #
 # AVB_RTC_POLL_CPU (empty: off) runs milan-mediad with -Y: run-to-completion
 # polling of the interface on that CPU (a prototype, src/rtc_poll.h).
+# AVB_LOOPS (empty: off; 1: on) runs it with -Z: the talker and the listener as
+# run-to-completion loops on AVB_RT_CPU and AVB_RX_CPU (src/loop.h).
 #
 # AVB_SRP_DOMAIN=none runs milan-ctrld with -n, for a direct link to a peer
 # without SRP: a settled listener does not wait for a talker registration that
@@ -59,6 +61,7 @@ QUEUE=${AVB_PLAYOUT_QUEUE_NS:-500000}
 GUARD=${AVB_PLAYOUT_GUARD_NS:-20833}
 XSK=${AVB_XSK-3,2}
 RTCPOLL=${AVB_RTC_POLL_CPU:-}
+LOOPS=${AVB_LOOPS:-}
 ENTITY=${AVB_ENTITY_CONF:-/etc/milan/entity.conf}
 PTO=${AVB_PTO_NS:-2000000}
 LEVEL=${AVB_TALKER_LEVEL:-48}
@@ -251,6 +254,13 @@ start() {
 	rtc=
 	if [ -n "$RTCPOLL" ]; then
 		rtc="-Y $RTCPOLL"
+	fi
+	if [ -n "$LOOPS" ]; then
+		if [ -n "$RTCPOLL" ]; then
+			echo "milan-bridge: AVB_LOOPS and AVB_RTC_POLL_CPU exclude each other: the loops are off" >&2
+		else
+			rtc="-Z"
+		fi
 	fi
 	jack=
 	if [ -n "$JACK_PCM" ]; then

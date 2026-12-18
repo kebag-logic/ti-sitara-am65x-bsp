@@ -208,6 +208,13 @@ RUN=${AVB_RUN_DIR:-/run/avb}
 S95=${AVB_S95:-/etc/init.d/S95avb}
 TX_CPU=${AVB_RT_CPU:-1}
 RX_CPU=${AVB_RX_CPU:-2}
+# AVB_LOOPS (milan-mediad -Z): the talker and listener loops poll the class A
+# queues themselves on those CPUs; the two NAPI threads, their fallback when a
+# loop is away 200 us, stay on CPU 0, where they cannot wait behind the loop
+if [ -n "${AVB_LOOPS:-}" ]; then
+	TX_CPU=0
+	RX_CPU=0
+fi
 USB_NET=${AVB_USB_NET:-usb0}
 USB_NET_CPU=${AVB_USB_NET_CPU:-0}
 USB_PRIO=${AVB_USB_IRQ_PRIO:-62}
