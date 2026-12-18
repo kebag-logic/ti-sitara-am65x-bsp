@@ -80,7 +80,7 @@ A softirq is charged to the thread that served it: on `PREEMPT_RT` a thread that
 | The trace adds events on every CPU 1 wakeup | run 0 bounds the change; a run with a different skip rate says so |
 | The anchor is a scheduler wait, not the talker's own clock | `late_last_ns` in the marker (the talkers' clock) is printed for comparison |
 | One save per freeze; the next arms after the save | skips while a save is written are counted but not traced |
-| Text saves are about 5 to 10 MiB each, compressed | check the room in `OUT_DIR` (default `/data/trace-skip`) before a long run |
+| A full 48 MiB buffer is over a million events: up to about 20 MiB per save, compressed, and a minute or more to write | check the room in `OUT_DIR` (default `/data/trace-skip`) before a long run |
 
 ## References
 
