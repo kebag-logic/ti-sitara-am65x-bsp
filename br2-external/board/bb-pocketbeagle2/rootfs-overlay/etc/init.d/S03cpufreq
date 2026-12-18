@@ -5,28 +5,51 @@
 
 # Usage: S03cpufreq [start|restart|stop]; no argument means start.
 # Requires root and cpufreq (cpufreq-dt + ti-cpufreq). Prints each policy's
-# governor and limits; stop is a no-op.
+# governor and limits, as read back; stop is a no-op.
 
 # Constant CPU performance: the performance governor with scaling_min_freq =
-# scaling_max_freq = cpuinfo_max_freq on every policy, so the cores never leave
-# the top OPP the eFuse and the device tree allow (PocketBeagle 2 and SK:
-# 1.4 GHz, speed grade T at VDD_CORE 0.85 V). The passive thermal trip can
-# still lower the maximum, as last-resort protection only: the kernel resolves
-# a minimum above the maximum to the maximum (cpufreq_set_policy).
+# scaling_max_freq on every policy, so the cores never leave one OPP.
+#
+# PB2_CPU_KHZ picks that OPP, in kHz: 1400000 by default (PocketBeagle 2 and
+# SK: speed grade T at VDD_CORE 0.85 V). Only an OPP the device tree and the
+# eFuse give the part is taken (scaling_available_frequencies: 1400000,
+# 1250000, 1000000, ...). Any other value, or 1400000 on a part without that
+# OPP, takes cpuinfo_max_freq, and says so. Set it in /data/etc/avb/local.env
+# (PB2_CPU_KHZ=1250000, the heat fallback) or in the environment.
+# The passive thermal trip can still lower the maximum, as last-resort
+# protection only: the kernel resolves a minimum above the maximum to the
+# maximum (cpufreq_set_policy).
 #
 # Undo at run time: echo <freq> > /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq.
 
+LOCAL_ENV=${CPUFREQ_ENV:-/data/etc/avb/local.env}
+
 case "$1" in
 start|restart|"")
+	from=default
+	if [ -z "${PB2_CPU_KHZ:-}" ] && [ -r "$LOCAL_ENV" ]; then
+		want=$(sed -n 's/^PB2_CPU_KHZ=\([0-9]*\)[[:space:]]*$/\1/p' "$LOCAL_ENV" | tail -n 1)
+		[ -z "$want" ] || { PB2_CPU_KHZ=$want; from=$LOCAL_ENV; }
+	elif [ -n "${PB2_CPU_KHZ:-}" ]; then
+		from=environment
+	fi
+	want=${PB2_CPU_KHZ:-1400000}
 	n=0
 	for p in /sys/devices/system/cpu/cpufreq/policy*; do
 		[ -f "$p/cpuinfo_max_freq" ] || continue
-		top=$(cat "$p/cpuinfo_max_freq")
+		f=$(cat "$p/cpuinfo_max_freq")
+		case " $(cat "$p/scaling_available_frequencies" 2>/dev/null) " in
+		*" $want "*) f=$want ;;
+		*) echo "S03cpufreq: PB2_CPU_KHZ=$want ($from) is not an OPP of ${p##*/}" \
+			"($(cat "$p/scaling_available_frequencies" 2>/dev/null)): cpuinfo_max_freq $f" >&2 ;;
+		esac
 		echo performance > "$p/scaling_governor" || exit 1
-		echo "$top" > "$p/scaling_max_freq" || exit 1
-		echo "$top" > "$p/scaling_min_freq" || exit 1
+		# the maximum first: a minimum above it would be lowered to it
+		echo "$f" > "$p/scaling_max_freq" || exit 1
+		echo "$f" > "$p/scaling_min_freq" || exit 1
 		echo "cpufreq: ${p##*/} $(cat "$p/scaling_governor")" \
-			"min $(cat "$p/scaling_min_freq") max $(cat "$p/scaling_max_freq") kHz"
+			"min $(cat "$p/scaling_min_freq") max $(cat "$p/scaling_max_freq") kHz" \
+			"cur $(cat "$p/scaling_cur_freq" 2>/dev/null) kHz (PB2_CPU_KHZ=$want, $from)"
 		n=$((n + 1))
 	done
 	[ "$n" -gt 0 ] && exit 0
