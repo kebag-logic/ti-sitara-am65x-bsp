@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run actual avb-irq napi + readback against an eight-channel proc/sys fixture,
 avb-irq.sh's own defaults, then against the strict layout's (eight RX flows,
-four TX channels) with the shipped avb.env. Each NAPI thread is named by
+four TX channels) with the shipped avb.env, and with it and
+AVB_NAPI_A_TX_PRIO=71. Each NAPI thread is named by
 milan-napi's queue rows (TX NAPI IDs from the TX NAPI ID patch); the TX
 threads' pids run against their channel order. The best effort is SCHED_OTHER
 nice 19; in the strict layout TX channel 0, shared by ATDECC/MAAP and the best
@@ -32,8 +33,9 @@ else:
 """
 
 
-def run(ntx,env_file,rx,tx,be):
- """napi then readback on 8 RX flows and ntx TX channels; rx, tx: (policy, priority, cpu) by queue"""
+def run(ntx,env_file,rx,tx,be,extra=''):
+ """napi then readback on 8 RX flows and ntx TX channels; rx, tx: (policy, priority, cpu) by queue;
+ extra: avb.env lines after the profile's"""
  d=Path(tempfile.mkdtemp(prefix="q8-napi-"))
  nq={"rx":8,"tx":ntx}
  last=200+ntx-1
@@ -63,7 +65,7 @@ def run(ntx,env_file,rx,tx,be):
  (d/'napi').chmod(0o755)
  # the profile, then no control relay: eth0 alone, no gadget in this fixture,
  # so no relay to read back (a profile setting would override the environment)
- (d/'avb.env').write_text(Path(env_file).read_text()+'\nAVB_CONTROL_RELAY=no\n')
+ (d/'avb.env').write_text(Path(env_file).read_text()+'\nAVB_CONTROL_RELAY=no\n'+extra)
  env=dict(os.environ,AVB_ENV=str(d/'avb.env'),AVB_PROC=str(d/'proc'),AVB_SYSFS=str(d/'sys'),
   AVB_CHRT=str(d/'chrt'),AVB_TASKSET=str(d/'taskset'),AVB_RENICE=str(d/'renice'),AVB_LOGGER='/bin/true',
   AVB_NAPI_LIST=str(d/'napi'),AVB_SLEEP='/bin/true')
@@ -92,8 +94,14 @@ d=run(8,'/dev/null',
 print('PASS Q8: actual napi assignment/readback by milan-napi queue rows, all 16 NAPI threads and 16 effective/requested IRQ affinities; retained fixture',d)
 d=run(4,shipped,
  [(0,0,0),(0,0,0),(1,68,2),(0,0,0),(1,39,0),(1,66,0),(1,58,0),(1,2,0)],
- [(1,38,0),(1,57,0),(1,64,0),(1,71,1)],
+ [(1,38,0),(1,57,0),(1,64,0),(1,68,1)],
  [('rx','0'),('rx','1'),('rx','3')])
-print('PASS strict layout (shipped avb.env): class A TX3 71 on CPU 1 (AVB_NAPI_A_TX_PRIO), RX2 68 on CPU 2, gPTP RX5 66 TX2 64, MRP RX6 58 TX1 57,'
+print('PASS strict layout (shipped avb.env): class A TX3 68 on CPU 1 (AVB_NAPI_A_TX_PRIO empty), RX2 68 on CPU 2, gPTP RX5 66 TX2 64, MRP RX6 58 TX1 57,'
       ' ATDECC RX4 39, shared TX0 38, interactive RX7 2, best effort RX 0 1 3 SCHED_OTHER nice 19,'
+      ' all 12 threads and IRQ affinities read back; retained fixture',d)
+d=run(4,shipped,
+ [(0,0,0),(0,0,0),(1,68,2),(0,0,0),(1,39,0),(1,66,0),(1,58,0),(1,2,0)],
+ [(1,38,0),(1,57,0),(1,64,0),(1,71,1)],
+ [('rx','0'),('rx','1'),('rx','3')],'AVB_NAPI_A_TX_PRIO=71\n')
+print('PASS strict layout (shipped avb.env, AVB_NAPI_A_TX_PRIO=71): class A TX3 71 on CPU 1, every other thread as shipped,'
       ' all 12 threads and IRQ affinities read back; retained fixture',d)
