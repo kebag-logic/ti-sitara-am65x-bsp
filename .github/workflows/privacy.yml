@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The privacy scan of a pull request's commits, title, body and branch, again
 # after each edit of the title or body (docs/developer/ci.md). A workflow of its own,
-# so an edit does not mark the host checks skipped.
+# so an edit does not mark the host checks skipped. Review and merge need a
+# signed act replay at the head; a hosted run is informational.
 name: privacy
 on:
   pull_request:
