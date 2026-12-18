@@ -5,6 +5,7 @@
 
 #include "jack_in.h"
 
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -74,12 +75,54 @@ static void steer(struct jack_in *j, long level)
 	publish(j);
 }
 
+// The capture lost its device (audio_src gone): the talker thread lets it go,
+// handing it back to the housekeeping thread, which closes it
+// (jack_in_reclaim) and opens the codec again. Released first, then the
+// handover cleared: whoever sees no capture handed over sees it released.
+// Silence until a capture is handed over again.
+static void let_go(struct jack_in *j)
+{
+	struct audio_src *src = j->src;
+	j->src = NULL;
+	j->skipping = false;
+	start_over(j);
+	atomic_store_explicit(&j->released, src, memory_order_release);
+	atomic_store_explicit(&j->attach, NULL, memory_order_release);
+}
+
+static void jack_restart(struct talker_tap *t);
+
 static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned frames)
 {
 	(void)f;
 	struct jack_in *j = (struct jack_in *)t;
 	memset(buf, 0, sizeof(int32_t) * frames);
+	if (j->src == NULL) {
+		// No codec yet: silence. A capture handed over (jack_in_attach,
+		// which skipped what it held then) is taken up here, at the start
+		// of a slot; what the codec captured since is skipped below
+		j->src = atomic_load_explicit(&j->attach, memory_order_acquire);
+		if (j->src == NULL) {
+			return;
+		}
+		j->skipping = true;
+		start_over(j);
+	}
+	if (j->skipping) {
+		// silence while a backlog goes: at most JACK_IN_SKIP_FRAMES of the
+		// codec's frames a slot, dropped unconverted, so that the other
+		// outputs' slots keep their time; then it primes as after a restart
+		j->skipping = audio_asrc_src_skip(j->src, JACK_IN_SKIP_FRAMES) > (long)frames;
+		if (j->src->gone) {
+			let_go(j);
+		}
+		return;
+	}
 	long level = j->src->avail(j->src);
+	if (j->src->gone) {
+		let_go(j);
+		return;
+	}
 	if (level < 0) {
 		j->n.lost++;
 		start_over(j);
@@ -103,40 +146,51 @@ static void jack_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fr
 		return;
 	}
 	take(j, buf, frames);
+	if (j->src->gone) {
+		memset(buf, 0, sizeof(int32_t) * frames);
+		let_go(j);
+		return;
+	}
 	steer(j, level);
 }
 
-// The talker starts its slots: what the codec captured while it did not run
-// goes, all of it (the converter's queue refills from the codec's buffer as it
-// drains), and none of it counts as an overrun.
-#define RESTART_DRAINS 64u              // queues of up to 2048 frames: seconds of backlog
+// The talker starts its slots (before the first, no output sends yet): what
+// the codec captured while it did not run goes, all of it, unconverted, and
+// none of it counts as an overrun.
+#define SKIP_ROUNDS 64u                 // of 4096 frames: seconds of backlog
+
+// Skip src's backlog to the codec's current position, from a thread that sends
+// no slot: the talker's restart, or jack_in_attach before the handover
+static void skip_all(struct audio_src *src)
+{
+	for (unsigned k = 0; k < SKIP_ROUNDS && audio_asrc_src_skip(src, 4096u) > 0; ++k) {
+	}
+}
 
 static void jack_restart(struct talker_tap *t)
 {
 	struct jack_in *j = (struct jack_in *)t;
-	for (unsigned k = 0; k < RESTART_DRAINS; ++k) {
-		long level = j->src->avail(j->src);
-		if (level == 0) {
-			break;
-		}
-		drop(j, level);
+	if (j->src == NULL) {
+		return;
+	}
+	skip_all(j->src);
+	j->skipping = false;
+	if (j->src->gone) {
+		let_go(j);
+		return;
 	}
 	start_over(j);
 }
 
-struct jack_in *jack_in_open(struct audio_src *raw, unsigned target, unsigned max)
+struct jack_in *jack_in_detached(unsigned target, unsigned max)
 {
-	struct audio_src *src = audio_asrc_src_open(raw, JACK_IN_RANGE_PPM);
 	struct jack_in *j = NULL;
-	if (src == NULL || target < 2u * 6u || max <= target || max > src->buffer_frames ||
-	    (j = calloc(1, sizeof *j)) == NULL) {
-		if (src != NULL) {
-			src->close(src);
-		}
+	if (target < 2u * 6u || max <= target || (j = calloc(1, sizeof *j)) == NULL) {
 		return NULL;
 	}
 	j->tap = (struct talker_tap){.channels = 1, .read = jack_read, .restart = jack_restart};
-	j->src = src;
+	atomic_init(&j->attach, NULL);
+	atomic_init(&j->released, NULL);
 	j->target = target;
 	j->max = max;
 	j->n.pitch = NOMINAL;
@@ -145,10 +199,83 @@ struct jack_in *jack_in_open(struct audio_src *raw, unsigned target, unsigned ma
 	return j;
 }
 
+// raw behind the converter, if `max` frames fit it; NULL with raw closed
+static struct audio_src *converter(struct audio_src *raw, unsigned max)
+{
+	struct audio_src *src = audio_asrc_src_open(raw, JACK_IN_RANGE_PPM);
+	if (src != NULL && max > src->buffer_frames) {
+		src->close(src);
+		src = NULL;
+	}
+	return src;
+}
+
+int jack_in_attach(struct jack_in *j, struct audio_src *raw)
+{
+	if (atomic_load_explicit(&j->released, memory_order_acquire) != NULL) {
+		raw->close(raw);
+		return -1;
+	}
+	struct audio_src *src = converter(raw, j->max);
+	struct audio_src *none = NULL;
+	if (src == NULL) {
+		return -1;
+	}
+	// what the codec captured since its PCM opened goes here, not in the
+	// talker's slots: the tap takes up the capture at the codec's position
+	skip_all(src);
+	if (src->gone) {
+		// lost between its open and here: never handed over
+		src->close(src);
+		return -ENODEV;
+	}
+	if (!atomic_compare_exchange_strong_explicit(&j->attach, &none, src, memory_order_release,
+						     memory_order_relaxed)) {
+		src->close(src);
+		return -1;
+	}
+	return 0;
+}
+
+bool jack_in_attached(struct jack_in *j)
+{
+	return atomic_load_explicit(&j->attach, memory_order_acquire) != NULL;
+}
+
+bool jack_in_reclaim(struct jack_in *j)
+{
+	struct audio_src *src = atomic_exchange_explicit(&j->released, NULL, memory_order_acquire);
+	if (src == NULL) {
+		return false;
+	}
+	src->close(src);
+	return true;
+}
+
+struct jack_in *jack_in_open(struct audio_src *raw, unsigned target, unsigned max)
+{
+	struct jack_in *j = jack_in_detached(target, max);
+	struct audio_src *src = j != NULL ? converter(raw, max) : NULL;
+	if (src == NULL) {
+		if (j == NULL) {
+			raw->close(raw);
+		}
+		free(j);
+		return NULL;
+	}
+	j->src = src;
+	atomic_store_explicit(&j->attach, src, memory_order_relaxed);
+	return j;
+}
+
 void jack_in_close(struct jack_in *j)
 {
 	if (j != NULL) {
-		j->src->close(j->src);
+		struct audio_src *src = atomic_load(&j->attach);
+		if (src != NULL) {
+			src->close(src);
+		}
+		(void)jack_in_reclaim(j);
 		free(j);
 	}
 }

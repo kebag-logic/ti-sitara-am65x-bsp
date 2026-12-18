@@ -22,6 +22,9 @@
 # A good boot logs the failed-boot entries present on /data, if any, and
 # leaves them there to be read.
 #
+# A good boot also brings the stored U-Boot environment up to the board's
+# factory values where it still holds a former one (env_migrate below).
+#
 # Healthy means:
 #
 #   - every CPU core came up: the bridge's talker runs on the isolated CPU 1,
@@ -80,6 +83,59 @@ failed_boot_note() {
 
 running() {
 	pidof "$1" >/dev/null 2>&1
+}
+
+# The board data's UBOOT_ENV_MIGRATE (avb.env): "NAME:FROM:TO ...". A stored
+# U-Boot variable NAME that still holds FROM, a former factory value, is set to
+# TO, once the slot is marked good. Any value but FROM stays; a FROM set by hand
+# cannot be told from the factory's and is changed too (for a countdown that
+# stays on the SK, set 3: a 3 s wait). An entry is three fields, none empty,
+# no more. A read that fails, or says anything on stderr (libubootenv's "using
+# default" when the stored environment does not read), is logged and nothing
+# is written; an empty value (libubootenv's answer for a variable not stored)
+# is logged as not set. A write counts as done only once NAME reads back TO,
+# else it is logged unconfirmed; either is tried again at the next good boot.
+# The SK-AM62B-P1's is
+# bootdelay:2:0: its cards before 4.0.4 were made
+# with a 2 s autoboot wait (res/sdcard/sk-factory-env.txt), and RAUC updates
+# the root file system only, never the environment's other variables. With 0,
+# U-Boot boots at once and still stops for a key already waiting on its
+# console, as on the PocketBeagle 2, whose file has no such key: nothing is
+# written there. The bootchooser's own variables (BOOT_*) are never named
+# here: fw_setenv rewrites one variable and keeps the others, and writes the
+# redundant copy, as RAUC's mark-good just did.
+env_migrate() {
+	for m in ${UBOOT_ENV_MIGRATE:-}; do
+		name=${m%%:*}
+		rest=${m#*:}
+		from=${rest%%:*}
+		to=${rest#*:}
+		case "$name" in
+		BOOT_*|""|*[!A-Za-z0-9_]*)
+			log "U-Boot environment: $m refused (not a variable this may change)"
+			continue
+			;;
+		esac
+		[ "$m" != "$name" ] && [ "$rest" != "$from" ] && [ -n "$from" ] && [ -n "$to" ] &&
+			[ "${to#*:}" = "$to" ] || { log "U-Boot environment: $m is not NAME:FROM:TO"; continue; }
+		now=$(fw_printenv -n "$name" 2>/dev/null)
+		rc=$?
+		err=$(fw_printenv -n "$name" 2>&1 >/dev/null | head -n 1)
+		if [ "$rc" != 0 ] || [ -n "$err" ]; then
+			log "U-Boot environment: $name not read (fw_printenv exit $rc: $err); not changed"
+			continue
+		fi
+		[ -n "$now" ] || { log "U-Boot environment: $name not set; not changed"; continue; }
+		[ "$now" = "$from" ] || continue
+		fw_setenv "$name" "$to" 2>/dev/null
+		rc=$?
+		back=$(fw_printenv -n "$name" 2>/dev/null) || back="(not read)"
+		if [ "$rc" = 0 ] && [ "$back" = "$to" ]; then
+			log "U-Boot environment: $name $from -> $to (the board's factory value)"
+		else
+			log "U-Boot environment: $name $from -> $to unconfirmed (fw_setenv exit $rc, reads back $back)"
+		fi
+	done
 }
 
 # the booted device tree is the Ethernet Cap's, or the AVB port exists
@@ -149,6 +205,7 @@ commit() {
 		log "slot $slot healthy: marked good"
 		verdict good
 		failed_boot_note
+		env_migrate
 		return 0
 	fi
 
@@ -157,6 +214,7 @@ commit() {
 		log "slot $slot healthy: rauc unavailable, BOOT_${slot}_LEFT=3 set directly"
 		verdict good
 		failed_boot_note
+		env_migrate
 		return 0
 	fi
 

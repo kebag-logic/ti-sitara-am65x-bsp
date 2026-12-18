@@ -24,7 +24,7 @@ int main(void)
 	for (unsigned i = 0; i < 6; ++i)
 		assert(p.ring[(12 + i) * 2] == samples[i]);
 	struct milan_media_playout rep = {0};
-	assert(take(&p, 12, 18, &rep));
+	assert(take(&p, p.cfg.snk, 12, 18, &rep));
 	assert(media_diag_read(0, MEDIA_RX_RING_UNDER).count == 0);
 	assert(media_diag_read(1, MEDIA_RX_RING_UNDER).count == 3);
 	assert(media_diag_read(2, MEDIA_RX_RING_UNDER).count == 0); // never primed
@@ -35,7 +35,7 @@ int main(void)
 	// Stop/rebind suppresses expected silence, never resets lifetime counts.
 	playout_diag_bind(&p, 1);
 	uint64_t count = media_diag_read(1, MEDIA_RX_RING_UNDER).count;
-	assert(take(&p, 50, 56, &rep));
+	assert(take(&p, p.cfg.snk, 50, 56, &rep));
 	assert(media_diag_read(1, MEDIA_RX_RING_UNDER).count == count);
 	assert(media_diag_read(1, MEDIA_RX_RING_OVER).last_ns > 0);
 	free(p.diag_tags);

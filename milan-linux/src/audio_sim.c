@@ -15,6 +15,7 @@
 // the ramp going on from its last frame.
 
 #define _GNU_SOURCE
+#include <errno.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -131,6 +132,8 @@ struct sim {
 	const char *pause;              // AUDIO_SIM_HOST_PAUSE, NULL for none
 	int64_t pause_seen;             // when it was last looked at
 	bool paused;
+	bool goes;                      // audio_sim_src_gone_after: its device goes
+	unsigned long gone_in;          // after this many more calls of avail
 };
 
 static int64_t tai_now(void)
@@ -159,6 +162,12 @@ static double sent_by(const struct sim *s, int64_t t)
 static long sim_avail(struct audio_src *src)
 {
 	struct sim *s = (struct sim *)src;
+	if (s->goes && s->gone_in-- == 0) {
+		src->gone = true;
+	}
+	if (src->gone) {
+		return 0;
+	}
 	int64_t now = tai_now();
 	double sent = floor(sent_by(s, now));
 	if (s->pause != NULL && now - s->pause_seen >= PAUSE_POLL_NS) {
@@ -176,6 +185,9 @@ static long sim_avail(struct audio_src *src)
 static long sim_read(struct audio_src *src, int32_t *buf, unsigned frames)
 {
 	struct sim *s = (struct sim *)src;
+	if (src->gone) {
+		return -ENODEV;
+	}
 	if (loop.on && loop.channels == src->channels) {
 		loop_get(buf, frames);
 		s->consumed += frames;
@@ -247,6 +259,13 @@ struct audio_src *audio_sim_codec_open(unsigned channels, unsigned rate, double 
 		src->pitch_min = src->pitch_max = 1000000;
 	}
 	return src;
+}
+
+void audio_sim_src_gone_after(struct audio_src *src, unsigned long calls)
+{
+	struct sim *s = (struct sim *)src;
+	s->goes = true;
+	s->gone_in = calls;
 }
 
 // ---- the sink: a host taking the gadget's IN packets -------------------------
