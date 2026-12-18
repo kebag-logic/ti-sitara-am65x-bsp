@@ -5,10 +5,12 @@
 // flexptpd status block this test publishes, and aecp_far_poll counts.
 //
 // flexptpd reports this clock as grandmaster while its port is down, not
-// asCapable, or listening before any Announce arrived. That is no grandmaster
-// change: boot, a link flap and a flexptpd restart, with the same foreign
-// grandmaster each time, leave the counter at 0. A grandmaster lost while
-// Announces were being received, and a different grandmaster, still count.
+// asCapable, or listening before any Announce arrived. Before the first
+// grandmaster since boot, that is no grandmaster yet: boot leaves the counter
+// at 0. Once one is known, every change of the grandmaster GET_AVB_INFO
+// reports counts: the grandmaster lost (link down, its gPTP stopped, Syncs
+// lost) and back is two, each notified; this board as grandmaster across a
+// link flap is none.
 #include <assert.h>
 #include <fcntl.h>
 #include <stdbool.h>
@@ -91,6 +93,7 @@ static void publish(bool up, bool as_capable, uint8_t state, uint64_t gm, unsign
     s->announce_rx += announces;
     s->updates++;
     blk->seq++;
+    fab.link_up = up;               // the carrier, as rtnetlink gives it (softfab.c set_link)
     ctrl_poll();
     ctrl_poll();
 }
@@ -99,6 +102,28 @@ static void expect(uint32_t changes, const char *what)
 {
     bool ok = far_side.gm_changes == changes;
     printf("%s %-62s GPTP_GM_CHANGED %u (want %u)\n", ok ? "ok  " : "FAIL", what, far_side.gm_changes, changes);
+    failures += !ok;
+}
+
+static void expect_links(uint32_t ups, uint32_t downs, const char *what)
+{
+    bool ok = far_side.link_ups == ups && far_side.link_downs == downs;
+    printf("%s %-62s LINK_UP %u LINK_DOWN %u (want %u %u)\n", ok ? "ok  " : "FAIL", what, far_side.link_ups,
+           far_side.link_downs, ups, downs);
+    failures += !ok;
+}
+
+// the AVB_INTERFACE's COUNTERS_CHANGED, which makes AECP send its unsolicited
+// GET_COUNTERS (Milan v1.2 5.4.5.2): raised since the last clear_notified
+static void clear_notified(void)
+{
+    fab.model.ctr_pending[0] = fab.model.ctr_seen[0] = 0;
+}
+
+static void expect_notified(const char *what)
+{
+    bool ok = ((fab.model.ctr_pending[0] | fab.model.ctr_seen[0]) & (1ull << MBX_CTRCHG_AVB_INTERFACE_FIRST)) != 0u;
+    printf("%s %-62s AVB_INTERFACE COUNTERS_CHANGED %s\n", ok ? "ok  " : "FAIL", what, ok ? "raised" : "not raised");
     failures += !ok;
 }
 
@@ -157,28 +182,61 @@ int main(void)
     settle();
     boot_to(FAR_GM);
     expect(0, "boot: own clock while listening, then the far grandmaster");
+    expect_links(1, 0, "boot: the link up once");
+
+    // (a), (c): the link to the grandmaster lost and back (its cable pulled, it
+    // rebooted, eth0 down and up): this clock is grandmaster while the port is
+    // down or listening, as GET_AVB_INFO reports, then the far one again
+    flap_to(FAR_GM);
+    expect(2, "link lost and back: own clock, then the far grandmaster again");
+    expect_links(2, 1, "link lost and back");
 
     flap_to(FAR_GM);
-    expect(0, "link flap: own clock while down/listening, the far grandmaster again");
-
     flap_to(FAR_GM);
-    flap_to(FAR_GM);
-    expect(0, "two more link flaps, the far grandmaster again");
+    expect(6, "two more link flaps, the far grandmaster again");
+    expect_links(4, 3, "two more link flaps");
 
-    // asCapable lost alone (pdelay responses lost), the link staying up
+    // (a): the grandmaster's gPTP stopped and started again, the link staying
+    // up: its Syncs stop first (sync receipt timeout, this clock takes over),
+    // then asCapable is lost with its Pdelay responses; it comes back as before
+    clear_notified();
+    publish(true, true, GPTP_PORT_MASTER, 0, 0);
+    expect(7, "the grandmaster's gPTP stopped: own clock");
+    expect_notified("the grandmaster's gPTP stopped");
+    publish(true, false, GPTP_PORT_DISABLED, 0, 0);
+    publish(true, true, GPTP_PORT_LISTENING, 0, 0);
+    expect(7, "... asCapable lost, then listening: still own clock");
+    clear_notified();
+    publish(true, true, GPTP_PORT_SLAVE, FAR_GM, 1);
+    expect(8, "the grandmaster's gPTP back");
+    expect_notified("the grandmaster's gPTP back");
+    expect_links(4, 3, "the grandmaster's gPTP stopped and back, the link up");
+
+    // asCapable lost alone (Pdelay responses lost), the link staying up
     publish(true, false, GPTP_PORT_DISABLED, 0, 0);
     publish(true, true, GPTP_PORT_LISTENING, 0, 0);
     publish(true, true, GPTP_PORT_SLAVE, FAR_GM, 1);
-    expect(0, "asCapable lost and back, the far grandmaster again");
+    expect(10, "asCapable lost and back, the far grandmaster again");
 
-    // flexptpd restarted: its old block is left as it was, a new one replaces it
+    // (b): Syncs lost while Announces still come, the same grandmaster again:
+    // the sync receipt timeout leaves this clock grandmaster until the next Announce
+    publish(true, true, GPTP_PORT_MASTER, 0, 0);
+    publish(true, true, GPTP_PORT_MASTER, 0, 0);
+    expect(11, "Syncs lost while Announces were received: own clock");
+    publish(true, true, GPTP_PORT_SLAVE, FAR_GM, 1);
+    expect(12, "the far grandmaster back");
+
+    // this board's flexptpd restarted: its old block is left as it was, a new
+    // one replaces it. The stale block changes nothing; the new one's port
+    // listens as its own grandmaster, then finds the far one again
     publisher_start();
     usleep(STALE_WAIT_MS * 1000);
     ctrl_poll();                    // the old mapping expires
     assert(fab.stats.gptp_expiries == 1u);
+    expect(12, "flexptpd's block gone stale: no change");
     settle();
     boot_to(FAR_GM);
-    expect(0, "flexptpd restart: own clock while listening, then the far grandmaster");
+    expect(14, "flexptpd restart: own clock while listening, then the far grandmaster");
 
     // flexptpd restarted on the same block, written in place: its counts from
     // 0 again, and (the worst case) the port up and asCapable at its first write
@@ -188,33 +246,33 @@ int main(void)
     publish(true, true, GPTP_PORT_LISTENING, 0, 0);
     publish(true, true, GPTP_PORT_SLAVE, FAR_GM, 1);
     publish(true, true, GPTP_PORT_SLAVE, FAR_GM, 1);
-    expect(0, "flexptpd restart on the same block: own clock, then the far grandmaster");
-
-    // the far grandmaster stops announcing while the link and asCapable stay: the
-    // announce receipt timeout leaves this clock grandmaster. A real loss.
-    publish(true, true, GPTP_PORT_MASTER, 0, 0);
-    publish(true, true, GPTP_PORT_MASTER, 0, 0);
-    expect(1, "the far grandmaster lost while Announces were received: own clock");
-    publish(true, true, GPTP_PORT_SLAVE, FAR_GM, 1);
-    expect(2, "the far grandmaster back");
+    expect(16, "flexptpd restart on the same block: own clock, then the far grandmaster");
 
     // a better grandmaster takes over while up
     publish(true, true, GPTP_PORT_SLAVE, OTHER, 1);
-    expect(3, "another grandmaster while up");
+    expect(17, "another grandmaster while up");
 
     // a different grandmaster after a flap
     flap_to(FAR_GM);
-    expect(4, "link flap, then the far grandmaster instead of the other one");
+    expect(19, "link flap, then the far grandmaster instead of the other one");
 
-    // this clock wins the BMCA against what it hears: its own grandmaster
-    // after Announces is a grandmaster, and the far grandmaster after it a change
-    flap_to(FAR_GM);
-    expect(4, "link flap, the far grandmaster again");
+    // this clock wins the BMCA against what it hears after a flap
     publish(false, false, GPTP_PORT_DISABLED, 0, 0);
     publish(true, true, GPTP_PORT_LISTENING, 0, 0);
     publish(true, true, GPTP_PORT_MASTER, 0, 1);    // an Announce heard, ours is better
     publish(true, true, GPTP_PORT_MASTER, 0, 1);
-    expect(5, "link flap, then own clock chosen over Announces heard");
+    expect(20, "link flap, then own clock chosen over Announces heard");
+
+    // this board the grandmaster, its peer's link lost and back: this clock
+    // throughout, no change; LINK_DOWN and LINK_UP one each
+    uint32_t ups = far_side.link_ups, downs = far_side.link_downs;
+    publish(false, false, GPTP_PORT_DISABLED, 0, 0);
+    publish(false, false, GPTP_PORT_DISABLED, 0, 0);
+    publish(true, false, GPTP_PORT_DISABLED, 0, 0);
+    publish(true, true, GPTP_PORT_LISTENING, 0, 0);
+    publish(true, true, GPTP_PORT_MASTER, 0, 0);
+    expect(20, "this board grandmaster across a link flap: no change");
+    expect_links(ups + 1u, downs + 1u, "this board grandmaster across a link flap");
 
     munmap(blk, sizeof *blk);
     shm_unlink(shm_name);

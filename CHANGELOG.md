@@ -1,9 +1,47 @@
 # Changelog
 
-## Unreleased
+## 4.0.3
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+The first release since 4.0.1. 4.0.2 was not released: its release candidates, 4.0.2-rc0 to rc20, were for testing.
 
+Hosts see USB device revision 40.03 (`0x4003`).
+
+The main changes, each detailed in the list below:
+
+- After a 1 s Ethernet link loss, Talker streams return in about 11 to 12 s instead of about 30 s: MAAP probes its held range again.
+- The Ethernet driver drops what the talker queued while the port was down; after a clean grandmaster handover, PDUs carry tu for 0.25 s.
+- flexptpd stays locked through a CPU load step: its servo follows the clock's frequency as board power moves it.
+- The USB loopback is a Talker source a controller can map. Updating to 4.0.3 resets the controller settings once: the entity model changes.
+- The SK-AM62B-P1 runs the same image; its 3.5 mm jack plays at 0 dB, and its AVB stack starts when its PHY attaches late.
+- Maintainability, no change to what the boards run: one make target per build step, each board's facts in one file, the documentation in one place.
+- A release build in a pinned container with a build receipt, and continuous integration on every pull request.
+
+In detail:
+
+- After a late wake, the talker sleeps out its pace waits and spins only their last 20 us.
+
+  It spun them whole. During a catch-up, the Ethernet driver's TX NAPI thread, on the talker's CPU below its priority, then got no CPU.
+
+  The PDUs posted meanwhile were held for up to about 1 ms, then sent at once.
+
+  The class A shaper then delivered the PDUs after them late, outside a 125 us presentation time offset's window.
+
+  A catch-up whose slots leave the talker no time to sleep still holds them; that needs the NAPI thread's priority or CPU changed.
+
+  At the pacing check, before the kernel's path, each gap is at least the spacing less 20 us. Ten slots span at least nine spacings less 1 us.
+
+  The schedule forgives a wait up to 20 us late. The window can delay later slots and slow recovery.
+
+  A skip keeps the schedule too: the first slot after the slots a late wake skips still leaves the pace after the PDUs before it.
+
+  The SK-AM62B-P1's microphone (Jack In) took the frames its codec captured while the talker was late for an excess.
+
+  Its rate servo then moved the pitch by up to 1000 ppm, and past twice its queue it dropped frames.
+
+  Jack In now judges its queue at the level its slot was due to see, as the talker does for the USB channels.
+
+  After skipped slots, their frames go at once. A talker later than Jack In's queue leaves the level unjudged.
+- GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it. Boot, or a link flap while the board is grandmaster, counts 0.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
