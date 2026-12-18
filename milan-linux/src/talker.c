@@ -21,12 +21,18 @@
 #include <unistd.h>
 
 #include "aaf.h"
+#include "audio_ring.h"
 #include "cbs_qdisc.h"
 #include "crf.h"
+#include "loop_prefetch.h"
 #include "pace.h"
 #include "servo.h"
 #include "talker_fifo.h"
 #include "xsk.h"
+
+// a pass's phases in milan-mediad -Z (loop_prof.h): the counter read, the source's frames and the taps, the PDUs,
+// the pace, the send (to the sendto's return), the counting
+static const char *const TALKER_PHASES[PROF_PHASES] = {"pmu", "ring", "build", "pace", "send", "count"};
 
 #define SLOT_NS 125000                  // one PDU every 125 us: 6 frames at 48 kHz
 #define SERVO_SLOTS 400u                // a servo update every 50 ms
@@ -530,6 +536,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 	                                // a rebase keeps it: a slot after either still leaves the pace after the PDUs before
 	uint64_t skipped = 0;           // slots not sent, owed after a wake too late for them
 	int64_t prev_gptp = 0, prev_mono = 0; // the last wake, on gPTP time and on the monotonic clock
+	unsigned np_last = 0;           // the last slot's PDUs, in frames[] and iov[]: the next prefetch's guide
 
 	for (uint64_t k = 0; !atomic_load(&tk->stop); ++k, f += MEDIA_CLOCK_SLOT_FRAMES) {
 		// the slot's time on the media clock; a new epoch of it is a media clock
@@ -551,8 +558,38 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		// the licensed streams and counters.
 		// milan-mediad -Z: the thread owns its core and spins instead (loop.h)
 		bool on = loop_follow(c->loop, xs);
+		// the pass's phases and counters in busy mode (loop_prof.h), TALKER_PHASES: NULL otherwise, a no-op
+		struct loop_prof *pf = on ? &c->loop->prof : NULL;
+		if (pf != NULL && prof_pf_due(pf, t - c->lead_ns - gptp_now(c->clk))) {
+			// in the spin, once: what this slot's pass will touch (loop_prefetch.h), the last slot's PDUs its guide
+			struct prof_pf pm;
+			prof_pf_begin(pf, &pm);
+			struct pf_set ps;
+			pf_reset(&ps);
+			size_t lens[MAX_PDUS];
+			for (unsigned j = 0; j < np_last; ++j) {
+				lens[j] = iov[j].iov_len;
+				pf_add(&ps, frames[j], iov[j].iov_len, true);
+			}
+			xsk_tx_lines(xs, lens, np_last, &ps);
+			if (c->src_ring_on != NULL) {
+				audio_ring_lines(src, fpp, &ps);
+			}
+			pf_add(&ps, usb, sizeof(int32_t) * fpp * c->usb_channels, true);
+			for (unsigned i = 0; i < n; ++i) {
+				if (outs[i].active) {
+					pf_add(&ps, &outs[i], sizeof outs[i], true);
+				}
+			}
+			if (crf.active) {
+				pf_add(&ps, &crf, sizeof crf, true);
+			}
+			pf_touch(&ps);
+			prof_pf_end(pf, &pm, ps.lines);
+		}
 		int64_t ahead = on ? gptp_spin_until(c->clk, t - c->lead_ns) : gptp_sleep_until(c->clk, t - c->lead_ns);
 		int64_t work0 = on ? milan_mono_ns() : 0;
+		prof_begin(pf);
 		if (on && c->src_ring_on != NULL) {
 			// the USB capture from the playout thread's ring from now on, no ALSA call here (audio_ring.h)
 			c->src_ring_on(src);
@@ -561,6 +598,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		// past the whole wait: a step, as above
 		int64_t now_gptp = gptp_now(c->clk), now_mono = milan_mono_ns();
 		int64_t woke = now_gptp - (t - c->lead_ns);
+		prof_when(pf, now_gptp, woke);
 		// A late wake is the talker's (stopped or not scheduled: both clocks
 		// moved, the skip below) or a forward step of gPTP time (it moved
 		// further than the monotonic clock, beyond any rate difference). A
@@ -721,6 +759,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			c->loopback->write(c->loopback, f, have ? usb : NULL, fpp, c->usb_channels);
 		}
 		read_taps(c, f, tap, fpp, tap_width);
+		prof_mark(pf);  // "ring": the source's frames and the taps
 
 		if (phc_stepped(tk)) {
 			tu = true;
@@ -773,6 +812,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			sent[np] = &crf;
 			np++;
 		}
+		prof_mark(pf);  // "build": the PDUs
 		// a late wake must not send the slots it owes back to back: each
 		// stream leaves as its own credit-based shaper would send it, no
 		// sooner than SLOT_NS less the pace after its last PDU (talker.h).
@@ -786,6 +826,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		} else {
 			pace_mark = milan_mono_ns();
 		}
+		prof_mark(pf);  // "pace"
 		int ok = 0;
 		if (xs != NULL && np > 0) {
 			const uint8_t *ptrs[MAX_PDUS];
@@ -809,6 +850,8 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 				ok = 0;
 			}
 		}
+		prof_mark(pf);  // "send": to the sendto's return
+		np_last = np;
 		for (unsigned j = 0; j < np; ++j) {
 			struct out *o = sent[j];
 			bool is_crf = o == &crf;
@@ -843,6 +886,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		if (on) {
 			loop_work(c->loop, milan_mono_ns() - work0);
 		}
+		prof_end(pf);   // "count"
 
 		// how long after the slot's time its PDUs went to the interface
 		if (media_diagnostics) {
@@ -1025,6 +1069,7 @@ static void *talker_main(void *arg)
 		live_update(tk, &rep);
 	}
 	if (c->loop != NULL) {
+		c->loop->prof.names = TALKER_PHASES;
 		loop_publish(c->loop, xs);
 	}
 	int fd = -1;

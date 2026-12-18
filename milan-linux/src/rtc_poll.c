@@ -178,6 +178,10 @@ static struct {
 		uint64_t passes, vol, invol;
 		bool ever, stalled;
 		struct loop_snap snap;
+		struct {                // the loop's per-pass record (loop_prof.h) at the last 10 s line
+			bool said;      // its PMU line logged
+			uint64_t passes, over[PROF_OVER], cycles, ticks, drops, pf_done, pf_skipped;
+		} pr;
 	} sl[2];
 	int flag_bit;           // the combined-napi bit, -1 when the driver has none
 	bool flag_set;          // set by this, to clear at stop
@@ -189,7 +193,7 @@ static struct {
 static void say(int level, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void say(int level, const char *fmt, ...)
 {
-	char buf[512];
+	char buf[PROF_LINE + 64u];
 	va_list ap;
 	va_start(ap, fmt);
 	vsnprintf(buf, sizeof buf, fmt, ap);
@@ -1032,6 +1036,7 @@ static int start_sockets(const struct rtc_poll_cfg *cfg)
 		S.sl[i].vol = status_count(S.sl[i].napi_pid, "voluntary_ctxt_switches");
 		S.sl[i].invol = status_count((pid_t)atomic_load(&L[i]->tid), "nonvoluntary_ctxt_switches");
 		S.sl[i].ever = S.sl[i].stalled = false;
+		memset(&S.sl[i].pr, 0, sizeof S.sl[i].pr);
 		struct loop_stats st;
 		memset(&S.sl[i].snap, 0, sizeof S.sl[i].snap);
 		loop_stats(L[i], &S.sl[i].snap, &st);
@@ -1053,6 +1058,55 @@ static uint64_t delta(uint64_t now, uint64_t *was)
 	return d;
 }
 
+// every 10 s, a loop's passes over the slow threshold, 100 and 150 us, the cycles per us its counters saw (spins and
+// passes), and the slow passes since the last time, the first PROF_LOG of them (loop_prof.h)
+#define PROF_LOG 16u
+static void prof_log(unsigned i)
+{
+	struct loop *l = S.cfg.loops[i];
+	struct loop_prof *p = &l->prof;
+	if (!atomic_load_explicit(&p->ready, memory_order_acquire)) {
+		return;
+	}
+	uint64_t passes = delta(atomic_load_explicit(&p->passes, memory_order_relaxed), &S.sl[i].pr.passes);
+	uint64_t over[PROF_OVER];
+	for (unsigned k = 0; k < PROF_OVER; ++k) {
+		over[k] = delta(atomic_load_explicit(&p->over[k], memory_order_relaxed), &S.sl[i].pr.over[k]);
+	}
+	uint64_t cyc = delta(atomic_load_explicit(&p->cycles, memory_order_relaxed), &S.sl[i].pr.cycles);
+	uint64_t ticks = delta(atomic_load_explicit(&p->cycle_ticks, memory_order_relaxed), &S.sl[i].pr.ticks);
+	uint64_t drops = delta(atomic_load_explicit(&p->drops, memory_order_relaxed), &S.sl[i].pr.drops);
+	uint64_t pf_done = delta(atomic_load_explicit(&p->pf_done, memory_order_relaxed), &S.sl[i].pr.pf_done);
+	uint64_t pf_skipped = delta(atomic_load_explicit(&p->pf_skipped, memory_order_relaxed), &S.sl[i].pr.pf_skipped);
+	char core[48] = "no counters";
+	if (ticks > 0u) {
+		snprintf(core, sizeof core, "%.0f cycles/us", (double)cyc * 1000.0 / (double)prof_ns(p, ticks));
+	}
+	char pf[96] = "prefetch off";
+	if (p->pf_on) {
+		snprintf(pf, sizeof pf, "prefetch %llu, skipped %llu (under %u us left)", (unsigned long long)pf_done,
+			 (unsigned long long)pf_skipped, p->pf_min_us);
+	}
+	say(LOG_INFO, "%s loop: %llu passes in 10 s, over %u us %llu, over 100 us %llu, over 150 us %llu; core %s; %s",
+	    l->name, (unsigned long long)passes, p->slow_us, (unsigned long long)over[0], (unsigned long long)over[1],
+	    (unsigned long long)over[2], core, pf);
+	struct prof_rec r;
+	unsigned n = 0, more = 0;
+	while (prof_take(p, &r)) {
+		if (n++ < PROF_LOG) {
+			char b[PROF_LINE];
+			prof_format(p, l->name, &r, b, sizeof b);
+			say(LOG_WARNING, "%s", b);
+		} else {
+			more++;
+		}
+	}
+	if (more > 0u || drops > 0u) {
+		say(LOG_WARNING, "%s loop: %u more slow passes not logged, %llu not recorded (the ring was full)", l->name,
+		    more, (unsigned long long)drops);
+	}
+}
+
 static void tick_sockets(void)
 {
 	if (++S.tick % 10u != 0u) {
@@ -1072,6 +1126,13 @@ static void tick_sockets(void)
 			S.sl[i].stalled = true;
 		}
 		S.sl[i].ever = S.sl[i].ever || moving;
+		// once the loop thread has opened its counters: how (loop_prof.h)
+		if (!S.sl[i].pr.said && atomic_load_explicit(&l->prof.ready, memory_order_acquire)) {
+			char b[PROF_LINE];
+			prof_describe(&l->prof, l->name, b, sizeof b);
+			say(LOG_INFO, "%s", b);
+			S.sl[i].pr.said = true;
+		}
 	}
 	struct rtc_poll_queues q;
 	const int queue[2] = {S.cfg.xsk_tx, S.cfg.xsk_rx};
@@ -1100,6 +1161,7 @@ static void tick_sockets(void)
 		    "%llu preemptions; NAPI %u thread %d ran %llu times (fallback)",
 		    l->name, (unsigned long long)st.passes, st.p50_us, st.p999_us, (unsigned long long)st.max_ns,
 		    (unsigned long long)inv, S.sl[i].napi, (int)S.sl[i].napi_pid, (unsigned long long)vol);
+		prof_log(i);
 	}
 }
 

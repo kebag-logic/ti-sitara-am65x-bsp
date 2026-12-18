@@ -5,6 +5,7 @@
 
 #define _GNU_SOURCE
 #include "xsk.h"
+#include "loop_prefetch.h"
 
 #include <errno.h>
 #include <linux/bpf.h>
@@ -276,6 +277,63 @@ unsigned xsk_tx_send(struct xsk *x, const uint8_t *const *frames, const size_t *
 		(void)sendto(x->fd, NULL, 0, MSG_DONTWAIT, NULL, 0);
 	}
 	return j;
+}
+
+void xsk_tx_lines(const struct xsk *x, const size_t *lens, unsigned n, struct pf_set *s)
+{
+	if (x == NULL || x->rx || n == 0u) {
+		return;
+	}
+	uint32_t prod = *x->ring.producer;
+	pf_add(s, x->ring.producer, sizeof(uint32_t), true);
+	pf_add(s, x->ring.consumer, sizeof(uint32_t), false);
+	pf_ring(s, x->ring.descs, sizeof(struct xdp_desc), x->ring.mask, prod, n, true);
+	// reap() pushes the completions onto the free stack, oldest first; the send pops the top: the last one first
+	uint32_t ccons = *x->comp.consumer;
+	uint32_t cprod = __atomic_load_n(x->comp.producer, __ATOMIC_ACQUIRE);
+	uint32_t done = cprod - ccons;
+	if (done > x->chunks - x->n_free) {
+		done = x->chunks - x->n_free;
+	}
+	pf_add(s, x->comp.producer, sizeof(uint32_t), false);
+	pf_add(s, x->comp.consumer, sizeof(uint32_t), true);
+	pf_ring(s, x->comp.descs, sizeof(uint64_t), x->comp.mask, ccons, done, false);
+	const uint64_t *c = x->comp.descs;
+	unsigned all = x->n_free + done;
+	unsigned m = n < all ? n : all;
+	if (m > done) {
+		pf_add(s, &x->free_chunks[x->n_free - (m - done)], sizeof(uint64_t) * (m - done), false);
+	}
+	for (unsigned j = 0; j < m; ++j) {
+		unsigned idx = all - 1u - j;
+		uint64_t a = idx >= x->n_free ? c[(ccons + (idx - x->n_free)) & x->comp.mask] & ~(uint64_t)(XSK_CHUNK - 1u)
+					       : x->free_chunks[idx];
+		if (a + XSK_CHUNK <= x->umem_len) {
+			pf_add(s, x->umem + a, lens[j] < XSK_CHUNK ? lens[j] : XSK_CHUNK, true);
+		}
+	}
+}
+
+void xsk_rx_lines(const struct xsk *x, unsigned n, size_t head, struct pf_set *s)
+{
+	if (x == NULL || !x->rx || n == 0u) {
+		return;
+	}
+	uint32_t cons = *x->ring.consumer;
+	pf_add(s, x->ring.consumer, sizeof(uint32_t), true);
+	pf_add(s, x->ring.producer, sizeof(uint32_t), false);
+	pf_ring(s, x->ring.descs, sizeof(struct xdp_desc), x->ring.mask, cons, n, false);
+	pf_add(s, x->fill.producer, sizeof(uint32_t), true);
+	pf_ring(s, x->fill.descs, sizeof(uint64_t), x->fill.mask, *x->fill.producer, n, true);
+	// the frames the kernel handed over: past its producer's store (release), synced for the CPU before it
+	uint32_t prod = __atomic_load_n(x->ring.producer, __ATOMIC_ACQUIRE);
+	const struct xdp_desc *d = x->ring.descs;
+	for (uint32_t k = cons; k != prod && k - cons < n; ++k) {
+		const struct xdp_desc *e = &d[k & x->ring.mask];
+		if (e->addr + e->len <= x->umem_len) {
+			pf_add(s, x->umem + e->addr, head < e->len ? head : e->len, false);
+		}
+	}
 }
 
 void xsk_tx_poll(struct xsk *x)

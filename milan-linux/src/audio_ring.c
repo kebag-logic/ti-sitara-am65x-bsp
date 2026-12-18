@@ -4,6 +4,7 @@
 // audio_ring.c - see audio_ring.h.
 
 #include "audio_ring.h"
+#include "loop_prefetch.h"
 
 #include <errno.h>
 #include <stdatomic.h>
@@ -84,6 +85,18 @@ void audio_ring_on(struct audio_src *s)
 	// the reader is the writer until it lets go: what the PCM holds, so the first slots do not run dry
 	fill(r);
 	atomic_store_explicit(&r->on, true, memory_order_release);
+}
+
+void audio_ring_lines(const struct audio_src *s, unsigned frames, struct pf_set *set)
+{
+	const struct ring *r = (const struct ring *)s;
+	if (!atomic_load_explicit(&r->on, memory_order_relaxed)) {
+		return;
+	}
+	uint64_t tail = atomic_load_explicit(&r->tail, memory_order_relaxed);
+	pf_add(set, &r->tail, sizeof r->tail, true);
+	pf_add(set, &r->head, sizeof r->head, false);
+	pf_ring(set, r->cells, sizeof(int32_t) * r->ch, r->size - 1u, (uint32_t)tail, frames, false);
 }
 
 static long ring_avail(struct audio_src *s)

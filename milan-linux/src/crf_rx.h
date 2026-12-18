@@ -120,6 +120,9 @@ int crf_rx_start(struct crf_rx *x, const struct crf_rx_cfg *cfg);
 // loop, the input's only caller then. The same state machine as the thread's, minus its poll() and eventfd.
 #define CRF_RX_STEP_MAX 16u
 void crf_rx_step(struct crf_rx *x);
+struct pf_set;
+// The loop's prefetch (loop_prefetch.h): the receive path's state crf_rx_step() works on, not its frame buffer.
+void crf_rx_lines(const struct crf_rx *x, struct pf_set *s);
 // cfg.loop whose loop did not start (milan-mediad -Z, a start-up check failed): the input's own thread, as without
 // -Z. The listener must have stopped stepping it first. 0, or an errno.
 int crf_rx_spawn(struct crf_rx *x);

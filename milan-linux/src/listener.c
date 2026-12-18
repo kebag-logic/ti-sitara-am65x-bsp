@@ -23,8 +23,13 @@
 #include "aaf.h"
 #include "crf_rx.h"
 #include "loop.h"
+#include "loop_prefetch.h"
 #include "thread_best_effort.h"
 #include "xsk.h"
+
+// a pass's phases in milan-mediad -Z (loop_prof.h): the counter read, the RX flow's NAPI poll, the packet socket,
+// the AF_XDP ring's PDUs, the CRF input, the drain and interruption checks
+static const char *const LISTENER_PHASES[PROF_PHASES] = {"pmu", "poll", "recv", "ring", "crf", "drain"};
 
 #define CHECK_NS 10000000               // the datapath block is read every 10 ms
 #define REPORT_NS 50000000              // the report, every 50 ms
@@ -836,6 +841,32 @@ static void crf_inline_step(const struct listener_cfg *c)
 	atomic_store(&c->loop->crf_busy, false);
 }
 
+// -Z, the prefetch: the lines the tick's pass will touch. The RX ring's next descriptors and, of the frames already
+// handed over, their headers (xsk_rx_lines: no buffer the device may still write); each input's state and the
+// playout rings' rows its next PDU writes; the CRF input's state (loop_prefetch.h)
+#define PF_RX_HEAD 128u                 // an AAF PDU's headers and its first samples
+static void prefetch_tick(const struct listener *ls, const struct state *st, const struct xsk *xs, struct pf_set *ps)
+{
+	const struct listener_cfg *c = &ls->cfg;
+	xsk_rx_lines(xs, c->n_streams + 1u, PF_RX_HEAD, ps);
+	for (unsigned i = 0; i < c->n_streams; ++i) {
+		const struct input *in = &st->in[i];
+		if (in->state == L_NONE) {
+			continue;
+		}
+		pf_add(ps, in, sizeof *in, true);
+		if (in->state == L_RUNNING) {
+			playout_lines(c->out, in->next_f, MEDIA_CLOCK_SLOT_FRAMES, ps);
+			if (c->jack != NULL && in->n_jack > 0u) {
+				playout_lines(c->jack, in->next_f, MEDIA_CLOCK_SLOT_FRAMES, ps);
+			}
+		}
+	}
+	if (c->loop != NULL && atomic_load_explicit(&c->loop->crf_inline, memory_order_relaxed)) {
+		crf_rx_lines(c->crf, ps);
+	}
+}
+
 static void *listener_main(void *arg)
 {
 	struct listener *ls = arg;
@@ -889,6 +920,7 @@ static void *listener_main(void *arg)
 		live_update(ls, &st);
 	}
 	if (c->loop != NULL) {
+		c->loop->prof.names = LISTENER_PHASES;
 		loop_publish(c->loop, xs);
 	}
 	struct timespec tick;
@@ -942,6 +974,17 @@ static void *listener_main(void *arg)
 			bool on = loop_follow(c->loop, xs);
 			if (on) {
 				int64_t due = ts_ns(&tick);
+				struct loop_prof *pq = &c->loop->prof;
+				if (prof_pf_due(pq, due - milan_mono_ns())) {
+					// in the spin, once: what the tick's pass will touch (loop_prefetch.h)
+					struct prof_pf pm;
+					prof_pf_begin(pq, &pm);
+					struct pf_set ps;
+					pf_reset(&ps);
+					prefetch_tick(ls, &st, xs, &ps);
+					pf_touch(&ps);
+					prof_pf_end(pq, &pm, ps.lines);
+				}
 				while (milan_mono_ns() < due) {
 				}
 			} else {
@@ -950,16 +993,22 @@ static void *listener_main(void *arg)
 			struct timespec m;
 			clock_gettime(CLOCK_MONOTONIC, &m);
 			int64_t work0 = ts_ns(&m);
-			if (work0 - ts_ns(&tick) > 10 * (int64_t)TICK_NS) {
+			// the pass's phases and counters in busy mode (loop_prof.h), LISTENER_PHASES: NULL otherwise, a no-op
+			struct loop_prof *pf = on ? &c->loop->prof : NULL;
+			prof_begin(pf);
+			int64_t late = work0 - ts_ns(&tick);    // after the tick
+			if (late > 10 * (int64_t)TICK_NS) {
 				media_tick_align(&tick, 0);
 			}
 			// every PDU in the ring now is written below: the playout waits
 			// for them (playout_drained)
 			int64_t drain = gptp_now(c->clk);
+			prof_when(pf, drain, late);
 			if (on) {
 				// the poll: RX flow's NAPI, in this call, into the ring, and the fill ring refilled
 				xsk_rx_poll(xs);
 			}
+			prof_mark(pf);  // "poll": the RX flow's NAPI
 			// what the steering program passed (a PDU of an input's stream in
 			// another subtype), before the ring: it came before the ring's next
 			// PDUs of that stream, and the sequence is judged in that order
@@ -967,6 +1016,7 @@ static void *listener_main(void *arg)
 			while ((got = recv(fd, frame[0], FRAME_BYTES, MSG_DONTWAIT)) > 0) {
 				dispatch(ls, &st, frame[0], (size_t)got, gptp_now(c->clk), false);
 			}
+			prof_mark(pf);  // "recv": the packet socket
 			const uint8_t *f[64];
 			size_t l[64];
 			unsigned n;
@@ -978,12 +1028,15 @@ static void *listener_main(void *arg)
 				}
 				xsk_rx_release(xs, n);
 			} while (n == 64);
+			prof_mark(pf);  // "ring": the AF_XDP ring's PDUs
 			crf_inline_step(c);
+			prof_mark(pf);  // "crf"
 			drained(c, drain);
 			interruptions(ls, &st, now);
 			if (on) {
 				loop_work(c->loop, milan_mono_ns() - work0);
 			}
+			prof_end(pf);   // "drain"
 			continue;
 		}
 

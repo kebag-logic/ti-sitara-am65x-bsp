@@ -19,6 +19,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "loop_prof.h"
 #include "xsk.h"
 
 enum loop_mode {
@@ -52,6 +53,8 @@ struct loop {
 	// for `crf_busy` 0 before it gives the input its thread back (crf_rx_spawn). Sequentially consistent, both.
 	atomic_bool crf_inline;
 	atomic_bool crf_busy;
+	// each pass's phases and PMU counters, slow passes to the log (loop_prof.h): opened with busy mode
+	struct loop_prof prof;
 };
 
 // the loop thread, once its socket is bound (xs NULL: none, which the main thread's check refuses)
@@ -63,7 +66,8 @@ static inline void loop_publish(struct loop *l, const struct xsk *xs)
 }
 
 // the loop thread, at the top of each slot and of each idle wait: takes up the mode the main thread set, and is
-// true while the thread runs as a loop (busy mode on its socket). It alone writes `busy`.
+// true while the thread runs as a loop (busy mode on its socket). It alone writes `busy`. Going into busy mode it
+// opens its PMU counters (prof_open), going out it closes them.
 static inline bool loop_follow(struct loop *l, struct xsk *xs)
 {
 	if (l == NULL) {
@@ -74,6 +78,7 @@ static inline bool loop_follow(struct loop *l, struct xsk *xs)
 	if (m == LOOP_ON && b == LOOP_BUSY_NO) {
 		errno = 0;
 		if (xs != NULL && xsk_set_busy(xs, true) != 0u) {
+			prof_open(&l->prof);
 			atomic_store(&l->busy, LOOP_BUSY_YES);
 			return true;
 		}
@@ -83,6 +88,7 @@ static inline bool loop_follow(struct loop *l, struct xsk *xs)
 	}
 	if (m != LOOP_ON && b == LOOP_BUSY_YES) {
 		(void)xsk_set_busy(xs, false);
+		prof_close(&l->prof);
 		atomic_store(&l->busy, LOOP_BUSY_NO);
 	}
 	return m == LOOP_ON && b == LOOP_BUSY_YES;

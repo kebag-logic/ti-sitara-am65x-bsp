@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #include "thread_best_effort.h"
 #include "crf_rx.h"
+#include "loop_prefetch.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -15,6 +16,7 @@
 #include <net/if.h>
 #include <poll.h>
 #include <sched.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -556,6 +558,17 @@ static void *crf_rx_main(void *arg)
 		(void)run_step(x, true);
 	}
 	return NULL;
+}
+
+void crf_rx_lines(const struct crf_rx *x, struct pf_set *s)
+{
+	if (x == NULL) {
+		return;
+	}
+	pf_add(s, x, sizeof x->cfg, false);
+	if (x->run != NULL) {
+		pf_add(s, x->run, offsetof(struct crf_run, frame), true);
+	}
 }
 
 void crf_rx_step(struct crf_rx *x)

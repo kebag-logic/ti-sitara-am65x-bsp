@@ -184,6 +184,10 @@ long playout_write_routed(struct playout *p, int64_t f, const struct playout_rou
 			  unsigned n, const int32_t *samples, unsigned frames);
 
 void playout_diag_bind(struct playout *p, unsigned path);
+struct pf_set;
+// The listener, the prefetch (loop_prefetch.h): the ring's rows of frames [f, f + frames), which its next writes
+// fill, and the writer's position it reads. Nothing while the writer is not placed (not running).
+void playout_lines(const struct playout *p, int64_t f, unsigned frames, struct pf_set *s);
 long playout_write_path(struct playout *p, unsigned path, int64_t f, const struct playout_route *routes,
 			unsigned n_routes, unsigned n, const int32_t *samples, unsigned frames);
 long playout_write_record(struct playout *p, unsigned path, int64_t f, const struct playout_route *routes,

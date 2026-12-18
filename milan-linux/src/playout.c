@@ -5,6 +5,7 @@
 
 #define _GNU_SOURCE
 #include "playout.h"
+#include "loop_prefetch.h"
 
 #include <errno.h>
 #include <sched.h>
@@ -61,6 +62,15 @@ static int64_t take_until(struct playout *p, int64_t now)
 	}
 	int64_t hold = p->cfg.queue_ns / 2 < PLAYOUT_HOLD_MAX_NS ? p->cfg.queue_ns / 2 : PLAYOUT_HOLD_MAX_NS;
 	return d > now - hold ? d : now - hold;
+}
+
+void playout_lines(const struct playout *p, int64_t f, unsigned frames, struct pf_set *s)
+{
+	if (p == NULL || !atomic_load_explicit(&p->running, memory_order_relaxed) || p->ring == NULL) {
+		return;
+	}
+	pf_add(s, &p->next, sizeof p->next, false);
+	pf_ring(s, p->ring, sizeof(int32_t) * p->cfg.channels, p->ring_frames - 1u, (uint32_t)(uint64_t)f, frames, true);
 }
 
 long playout_write(struct playout *p, int64_t f, unsigned off, unsigned n, unsigned stride, const int32_t *samples,

@@ -61,6 +61,17 @@ void xsk_tx_poll(struct xsk *x);
 // Busy mode: one recvfrom(MSG_DONTWAIT), the poll that receives into the ring and refills from the fill ring.
 void xsk_rx_poll(struct xsk *x);
 
+struct pf_set;
+// milan-mediad -Z, the prefetch (loop_prefetch.h): what the next xsk_tx_send() of n frames of lens[] will touch. The
+// TX ring's producer and consumer and its next n descriptors, the completion ring's and its next entries, and the
+// umem chunks the send will copy into, as it will pick them (the completions it reaps, the last first, then the free
+// stack's top): chunks the device has given back, which it no longer reads.
+void xsk_tx_lines(const struct xsk *x, const size_t *lens, unsigned n, struct pf_set *s);
+// The same for the next receive of up to n frames: the RX ring's consumer and producer and its next n descriptors,
+// the fill ring's producer and the n entries the release will write, and of the frames the RX ring's producer has
+// already handed over (acquire), the first `head` bytes. No frame the device may still write is touched.
+void xsk_rx_lines(const struct xsk *x, unsigned n, size_t head, struct pf_set *s);
+
 bool xsk_zero_copy(const struct xsk *x);
 bool xsk_huge_pages(const struct xsk *x);
 void xsk_close(struct xsk *x);

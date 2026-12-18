@@ -26,5 +26,10 @@ struct audio_src *audio_ring_open(struct audio_src *inner, unsigned frames);
 void audio_ring_on(struct audio_src *s);
 // The writer: what the PCM holds now, into the ring, as far as it has room. Nothing until audio_ring_on().
 void audio_ring_fill(struct audio_src *s);
+struct pf_set;
+// The reader, the prefetch (loop_prefetch.h): the cells its next read of `frames` frames copies from, from its
+// tail on (the wrap: two spans), the tail's line and the head's. Nothing before audio_ring_on(). The cells are the
+// playout thread's writes, coherent between the cores: a line the writer then writes is only taken back.
+void audio_ring_lines(const struct audio_src *s, unsigned frames, struct pf_set *set);
 
 #endif // MILAN_AUDIO_RING_H
