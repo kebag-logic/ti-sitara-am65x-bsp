@@ -1,9 +1,31 @@
 # Changelog
 
-## Unreleased
+## 4.0.3
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+The first release since 4.0.1. 4.0.2 was not released: its release candidates, 4.0.2-rc0 to rc20, were for testing.
 
+Hosts see USB device revision 40.03 (`0x4003`).
+
+The main changes, each detailed in the list below:
+
+- After a 1 s Ethernet link loss, Talker streams return in about 11 to 12 s instead of about 30 s: MAAP probes its held range again.
+- The Ethernet driver drops what the talker queued while the port was down; after a clean grandmaster handover, PDUs carry tu for 0.25 s.
+- flexptpd stays locked through a CPU load step: its servo follows the clock's frequency as board power moves it.
+- The USB loopback is a Talker source a controller can map. Updating to 4.0.3 resets the controller settings once: the entity model changes.
+- The SK-AM62B-P1 runs the same image; its 3.5 mm jack plays at 0 dB, and its AVB stack starts when its PHY attaches late.
+- Maintainability, no change to what the boards run: one make target per build step, each board's facts in one file, the documentation in one place.
+- A release build in a pinned container with a build receipt, and continuous integration on every pull request.
+
+In detail:
+
+- GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it. Boot, or a link flap while the board is grandmaster, counts 0.
+- LATE_TIMESTAMP again counts a single PDU stamped in the past on a locked input, once per PDU.
+
+  Since 4.0.2-rc3 such a PDU was played where the stream left off, and not counted.
+
+  A stamp a few frames off the stream but not yet past is not counted, also just after a step of gPTP time back.
+
+  While the USB host takes no audio, a PDU stamped more than 250 us in the past is counted too.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.

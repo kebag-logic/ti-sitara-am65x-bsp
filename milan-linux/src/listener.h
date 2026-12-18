@@ -22,8 +22,9 @@
 // * FRAMES_RX every PDU of its stream, SEQ_NUM_MISMATCH a sequence gap,
 //   MEDIA_RESET a toggle of mr (IEEE 1722-2016 4.4.4.3), TIMESTAMP_UNCERTAIN tu
 //   set (4.4.4.7), UNSUPPORTED_FORMAT a PDU in another format than the input's
-//   (INT32, 48 kHz, channels[k]; another subtype too), LATE_TIMESTAMP a PDU after its presentation
-//   time, EARLY_TIMESTAMP one more than 4 x PTO ahead, which is not played.
+//   (INT32, 48 kHz, channels[k]; another subtype too), LATE_TIMESTAMP a PDU
+//   stamped in the past, or too late for its frames to be played,
+//   EARLY_TIMESTAMP one more than 4 x PTO ahead, which is not played.
 // * The stream is placed by its first timed PDU; after that each PDU lands 6
 //   frames after the last. A PDU that would land more than a frame away is
 //   placed afresh (`jumps`), and the playback is interrupted
