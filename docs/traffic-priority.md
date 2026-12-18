@@ -41,8 +41,8 @@ CPU service priorities:
 - The table gives every SCHED_FIFO NAPI priority. Class A runs RX on CPU 2 and TX on CPU 1; everything else is on CPU 0.
 - Class A's TX thread is below milan-talker (70) on CPU 1, at 68: `AVB_NAPI_A_TX_PRIO` is empty in the shipped `avb.env`.
   - `AVB_NAPI_A_TX_PRIO=71` puts it above milan-talker. A talker catching up after a late wake then cannot hold off the thread that takes its PDUs.
-  - 71 is off by default. On the PREEMPT_RT kernel the thread runs its CPU's pending softirq work inline, above the talker.
-  - Under heavy load that held the talker past its skip margin at a 125 us presentation time offset, and a slot was dropped.
+  - 71 is off by default. With it, a 125 us presentation time offset and heavy CPU load, the talker skipped audio slots.
+  - The probable cause, not yet traced: on the PREEMPT_RT kernel the thread can run its CPU's pending softirq work inline, above the talker.
   - Class A's RX thread stays below milan-listener (69).
   - Every priority is 0 to 99 in plain digits. `+70` or `070` in `AVB_MEDIAD_PRIO` starts no AVB stack, and `milan-mediad` refuses it too.
   - `avb-irq.sh check` fails when the running talker is not on the side of the TX thread that `avb.env` puts it.
