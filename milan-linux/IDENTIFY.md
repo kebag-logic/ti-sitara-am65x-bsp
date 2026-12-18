@@ -103,7 +103,7 @@ LED1/GPIO0_6 keeps heartbeat, LED2/GPIO0_5 keeps mmc1, and LED4/GPIO0_3 keeps it
 
 No link/USB/stream/clock LED status scheme is added.
 
-Kernel sources above were checked at BSP Linux commit `ab05a5e6d5f1391c5a6ba6a6a0546a693100d922`.
+Kernel sources above were checked at the BSP Linux commit, v7.1 (`8cd9520d35a6c38db6567e97dd93b1f11f185dc6`).
 
 `drivers/leds/trigger/ledtrig-heartbeat.c` computes the idle period as `300 + 6720/7 = 1260 ms`.
 
