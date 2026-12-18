@@ -11,7 +11,7 @@ Usage: python3 tools/check_doc_links.py      (from any directory; the repository
 Exit status: 0 when every checked link resolves, 1 when any finding is printed. Each finding is printed as
 "path:line: reason"; the last line is a summary.
 
-Checked, as the CommonMark parser in doc_common reads root *.md files and docs/**/*.md: every rendered link and
+Checked, as the CommonMark parser in doc_common reads root *.md files, docs/**/*.md and other tracked Markdown: every rendered link and
 image, every reference definition CommonMark keeps (the first of a repeated label), used or not, and every
 href/src attribute in raw HTML. A target must exist inside the repository; a fragment on a Markdown target must
 name one of its headings or HTML id/name anchors.
@@ -188,7 +188,13 @@ def code_references(root, documented):
 def main(root=ROOT):
     """Check every document under root, print the findings and a summary, and return the exit status (0 or 1)."""
     failures = 0
-    paths = documents(root)
+    paths = set(documents(root))
+    # Component and board READMEs also link into docs. Avoid generated trees
+    # (including the kernel checkout) by restricting additions to tracked files.
+    tracked = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "*.md"],
+                             capture_output=True, check=False)
+    paths.update(root / name for name in tracked.stdout.decode().split("\0") if name)
+    paths = sorted(paths)
     for path in paths:
         for line, reason in check(path, root):
             print(f"{path.relative_to(root)}:{line}: {reason}")
