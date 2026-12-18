@@ -13,7 +13,7 @@ The main changes, each detailed in the list below:
 - flexptpd stays locked through a CPU load step: its servo follows the clock's frequency as board power moves it.
 - A new grandmaster a few ms off is followed at the clock's full rate: flexptpd's servo no longer winds up. Some grandmaster-change orderings still overshoot ([#83](https://github.com/kebag-logic/ti-sitara-am65x-bsp/issues/83)).
 - The USB loopback is a Talker source a controller can map. Updating to 4.0.3 resets the controller settings once: the entity model changes.
-- A talker catching up after a late wake no longer holds back its PDUs: its pace waits sleep. Class A's TX NAPI thread can run above it, off by default.
+- After a late wake, the talker sleeps through all but the last 20 us of longer pace waits. The TX NAPI thread then gets more time to send queued PDUs.
 - ADP announces once after a link-up draw, not 13 times. LATE_TIMESTAMP again counts a single PDU stamped in the past.
 - GPTP_GM_CHANGED counts a grandmaster lost and back. A late talker no longer moves the SK-AM62B-P1 microphone's pitch or drops its frames.
 - The SK-AM62B-P1 runs the same image; its 3.5 mm jack plays at 0 dB, and its AVB stack starts when its PHY attaches late.
@@ -31,7 +31,7 @@ In detail:
 
   The class A shaper then delivered the PDUs after them late, outside a 125 us presentation time offset's window.
 
-  A catch-up whose slots leave the talker no time to sleep can still hold them. The next item, off by default, puts the NAPI thread above the talker.
+  A catch-up whose slots leave the talker no time to sleep can still hold them. `AVB_NAPI_A_TX_PRIO=71`, off by default, puts the NAPI thread above the talker.
 
   At the pacing check, before the kernel's path, each gap is at least the spacing less 20 us. Ten slots span at least nine spacings less 1 us.
 
@@ -50,15 +50,15 @@ In detail:
 
   The shipped `avb.env` leaves `AVB_NAPI_A_TX_PRIO` empty: the thread stays at `AVB_NAPI_PRIO`, 68, below the talker.
 
-  Why off: on the PREEMPT_RT kernel the thread runs its CPU's pending softirq work inline, at its own priority, above the talker.
+  Why off: with the thread at 71, a 125 us presentation time offset and heavy CPU load, the talker skipped audio slots.
 
-  Under heavy load that delayed the talker past its skip margin at a 125 us presentation time offset, and a slot was dropped. This is tracked for 4.0.4.
+  The probable cause, not yet traced: on the PREEMPT_RT kernel the thread can run its CPU's pending softirq work inline, above the talker. Tracked for 4.0.4.
 
   At 71, a talker catching up after a late wake can no longer hold off the thread that hands its PDUs to the Ethernet controller.
 
   The class A shaper still decides when each PDU goes on the wire.
 
-  The talker gives up about 9 us of each 125 us slot to it. Class A's RX NAPI thread stays at 68, below the listener.
+  At 71 the talker gives up about 9 us of each 125 us slot to it. Class A's RX NAPI thread stays at 68, below the listener.
 
   The boot reads the priority back and starts no AVB stack when it is wrong. 70, the talker's own, is refused.
 
