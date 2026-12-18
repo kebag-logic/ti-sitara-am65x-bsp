@@ -1,0 +1,24 @@
+Subject: [PATCH] arm64: dts: ti: k3-am62-pocketbeagle2: add the 1.4 GHz OPP
+
+The AM6254 on the PocketBeagle 2 runs VDD_CORE at 0.85 V (TPS65219 buck1),
+the condition of speed grade T for 1.4 GHz (AM625 datasheet SPRSP58C, Table 6-1).
+Same node as k3-am625-sk-common.dtsi: ti-cpufreq enables it only on a T-grade eFuse.
+
+--- a/arch/arm64/boot/dts/ti/k3-am62-pocketbeagle2.dts
++++ b/arch/arm64/boot/dts/ti/k3-am62-pocketbeagle2.dts
+@@ -17,6 +17,15 @@
+ 	compatible = "beagle,am62-pocketbeagle2", "ti,am625";
+ 	model = "BeagleBoard.org PocketBeagle2";
+ 
++	opp-table {
++		/* Add 1.4GHz OPP for PocketBeagle 2. Requires VDD_CORE to be at 0.85V */
++		opp-1400000000 {
++			opp-hz = /bits/ 64 <1400000000>;
++			opp-supported-hw = <0x01 0x0004>;
++			clock-latency-ns = <6000000>;
++		};
++	};
++
+ 	aliases {
+ 		serial0 = &wkup_uart0;
+ 		serial1 = &main_uart1;
