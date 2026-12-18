@@ -310,6 +310,12 @@ Percentiles are resolved to 100 ns; a microsecond capture is good to 1 us.
 
 ---
 
+## trace-skip ;  what holds CPU 1 around a talker skip (trace kernel only)
+
+On the developer [trace kernel](../../docs/developer/trace-kernel.md): `trace-skip-capture.sh` freezes the kernel's
+trace when a talker skips a slot and `trace-skip-analyze.py` names the longest work on the talker's CPU before it.
+Runbook: [trace-skip.md](trace-skip.md).
+
 ## Self-test (V1.1, V1.2, V1.3)
 
 ```sh
