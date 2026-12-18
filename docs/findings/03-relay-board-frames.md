@@ -26,7 +26,7 @@ A USB host's shell session to the board reached `eth0`. The AVB network saw it.
 |---|---|
 | A set of the board's own addresses | [control-relay.nft, set board](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/control-relay.nft#L14) |
 | Frames to those addresses are dropped by the relay | [control-relay.nft, the rule](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/control-relay.nft#L60) |
-| The set is filled from `usb0` and `eth0` at start | [control-relay.sh](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/control-relay.sh#L104) |
+| The set is filled from `eth0` and `usb0` at start, `usb0` again when it returns | [control-relay.sh](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/control-relay.sh#L126) |
 
 The board's own stack still receives the frame. It arrives on its own port.
 

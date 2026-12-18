@@ -12,6 +12,7 @@ Historical guides keep prior measurements, limits and procedures. They do not sh
 | Manager | the release page and the live numbers | [Manager guide](manager/README.md) |
 | Developer | tracing, classic issues, offline tests | [Developer guide](developer/README.md) |
 | Controller user | the USB loopback on a Talker stream | [The USB loopback as a Talker source](usb-loopback-map.md) |
+| Linux computer user | the USB network: a stable name, ping and ssh over IPv6 link-local | [Linux hosts](linux-hosts.md) |
 | Anyone | what went wrong and how it was fixed | [Findings](findings/README.md) |
 | Anyone | the projects this BSP builds on | [Related projects](related-projects.md) |
 
@@ -30,6 +31,7 @@ Uppercase names in commands stand for values of your own setup; replace them bef
 | `CAP_ADDRESS` | the PocketBeagle 2 Ethernet Cap's eth0 address |
 | `ETH1_ADDRESS` | the MYIR board's eth1 address |
 | `USB0_ADDRESS` | the board's address on the USB gadget network link usb0 |
+| `USB_SERIAL` | the board's USB serial number, as `host/linux/check.sh` prints it |
 | `USER1@HOST1` and `USER2@HOST2` | the public keys allowed to log in as root |
 | `KERNEL_DIR` | a Linux tree with the BSP's kernel patches applied |
 | `FLEXPTP_DIR` | a clone of the flexPTP fork that holds the pinned revision |

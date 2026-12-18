@@ -2,7 +2,37 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+VERSION reads 4.0.4-rc5 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
+
+- A Linux host kit for the USB network: a stable interface name and IPv6 link-local only. Ping to the board no longer stops after a few minutes.
+
+  NetworkManager handled the board as a wired port: it asked DHCP, got no answer and removed every address, the link-local too. Each board reboot made a new interface.
+
+  `host/linux/` holds a udev rule, a NetworkManager profile, a systemd-networkd file, `install.sh` and the read-only `check.sh` ([Linux hosts](docs/linux-hosts.md)).
+
+  The rule matches vendor 1d6b, product 0104 and manufacturer Kebag-Logic on one USB device. It marks the board's interface `BOSPHORUS_USB=1`.
+
+  The profiles bind to the board, not to a name. networkd matches that mark. `install.sh` writes one NetworkManager profile per board found, bound to its MAC and the USB network drivers.
+
+  `validation/host-linux/test_host_kit.py` checks that a link named like the board, a USB Ethernet adapter, or a link with the board's MAC but another driver gets neither profile.
+
+  `install.sh` refuses `--root ""`, a staging directory that is `/` by another path, and conflicting `--board` names. It replaces a board's name by its serial or name field only.
+
+  `--uninstall` removes only the profiles enrolment wrote (file name and uuid); hand-made profiles stay. `--root` writes profiles only with `--enroll`.
+
+- A USB replug no longer touches eth0. The relay's watcher attaches only the relay's usb0 half again; eth0's filters and promiscuous mode stay as they are.
+
+  Before, it stopped and started the whole relay: eth0's filters were removed and added again, and eth0's promiscuous mode went off and on.
+
+  The watcher first checks the start requirements again: IP forwarding off, the PCP policy, the filter files. While one fails, usb0 stays detached and the watcher retries.
+
+  It also checks eth0's half: mirrors, classifiers, the redirect, the bridge port, devices up, promiscuity, the nft table as loaded. If one is off, it restarts the relay.
+
+  `test_netns.py` watches `tc monitor` and `ip monitor link` while usb0 drops and returns. No event may name eth0. What crosses the relay is unchanged.
+
+- The six relay devices have descriptions (`ip link` alias) and the link group 49152. `ip link show group default` lists the board's own interfaces only ([control relay](docs/control-relay.md)).
+
+- `docs/control-relay.md` now says that IPv4, ARP and IPv6 frames cross at layer 2 within the budget, and why eth0 and usb0 are promiscuous.
 
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
