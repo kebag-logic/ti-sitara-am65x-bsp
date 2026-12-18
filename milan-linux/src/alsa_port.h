@@ -21,7 +21,10 @@
 // A pitch control is a PCM control of the card (the UAC2 gadget's "Capture
 // Pitch 1000000" and "Playback Pitch 1000000"), written by a thread of its own
 // so a real-time loop that posts a value never waits for the card's control
-// lock (audio_alsa.c says why).
+// lock (audio_alsa.c says why). A post wakes the writer, or, with poll_ms, only
+// stores the value for the writer's own timer to find: a wake takes the run
+// queue's lock of the writer's CPU, and the one a loop of milan-mediad -Z made
+// every 50 ms held it up to 112 us when that CPU was loaded (image 6 fix5).
 
 #ifndef MILAN_ALSA_PORT_H
 #define MILAN_ALSA_PORT_H
@@ -73,10 +76,12 @@ unsigned long alsa_port_xruns(const struct alsa_port *p);
 
 struct alsa_pitch;
 
-// The PCM control `name` of card `ctl`, its range, its writer started. 0, or a
-// negative errno with *out NULL.
-int alsa_pitch_open(struct alsa_pitch **out, const char *ctl, const char *name);
-// Post a value for the writer: never waits for the write. 0, or a negative errno.
+// The PCM control `name` of card `ctl`, its range, its writer started, woken by
+// each post (poll_ms 0) or looking every poll_ms for one. 0, or a negative errno
+// with *out NULL.
+int alsa_pitch_open(struct alsa_pitch **out, const char *ctl, const char *name, unsigned poll_ms);
+// Post a value for the writer: never waits for the write, and with poll_ms makes
+// no system call. 0, or a negative errno.
 int alsa_pitch_post(struct alsa_pitch *p, long pitch);
 void alsa_pitch_range(const struct alsa_pitch *p, long *min, long *max);
 // The last value posted is written before the writer ends.

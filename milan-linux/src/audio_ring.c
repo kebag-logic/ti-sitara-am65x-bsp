@@ -135,7 +135,7 @@ static long ring_read(struct audio_src *s, int32_t *buf, unsigned frames)
 	return (long)n;
 }
 
-// the gadget's feedback: the ALSA source's is an atomic store and an eventfd write, never a wait (audio_alsa.c)
+// the gadget's feedback: with the loops the ALSA source's is an atomic store alone (audio_src.h pitch_poll_ms)
 static int ring_set_pitch(struct audio_src *s, long pitch)
 {
 	struct ring *r = (struct ring *)s;

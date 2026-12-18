@@ -19,7 +19,8 @@
 // card's controls, an amixer or alsactl run, would hold a SCHED_FIFO thread
 // off its slots for as long as that process is off its CPU. set_pitch only
 // posts the value; the writer, an ordinary thread on the housekeeping CPUs,
-// writes the latest value posted.
+// writes the latest value posted. The source's writer is not woken when the
+// talker is a loop of milan-mediad -Z: it looks every pitch_poll_ms (alsa_port.h).
 
 #include <errno.h>
 #include <stdio.h>
@@ -35,13 +36,14 @@
 
 // The pitch control `name` of card `ctl`, or none (NULL ctl): its range into
 // *min and *max, which stay nominal without one.
-static int open_pitch(struct alsa_pitch **pitch, const char *ctl, const char *name, long *min, long *max)
+static int open_pitch(struct alsa_pitch **pitch, const char *ctl, const char *name, unsigned poll_ms, long *min,
+		      long *max)
 {
 	*pitch = NULL;
 	if (ctl == NULL) {
 		return 0;
 	}
-	int rc = alsa_pitch_open(pitch, ctl, name);
+	int rc = alsa_pitch_open(pitch, ctl, name, poll_ms);
 	if (rc >= 0) {
 		alsa_pitch_range(*pitch, min, max);
 	}
@@ -93,7 +95,8 @@ static void src_close(struct audio_src *src)
 	free(a);
 }
 
-struct audio_src *audio_alsa_open(const char *pcm, const char *ctl, unsigned channels, unsigned rate)
+struct audio_src *audio_alsa_open(const char *pcm, const char *ctl, unsigned channels, unsigned rate,
+				  unsigned pitch_poll_ms)
 {
 	struct alsa_src *a = calloc(1, sizeof *a);
 	if (a == NULL) {
@@ -114,7 +117,7 @@ struct audio_src *audio_alsa_open(const char *pcm, const char *ctl, unsigned cha
 	if (rc >= 0) {
 		a->src.buffer_frames = alsa_port_buffer(a->port);
 		what = "Capture Pitch 1000000";
-		rc = open_pitch(&a->pitch, ctl, what, &a->src.pitch_min, &a->src.pitch_max);
+		rc = open_pitch(&a->pitch, ctl, what, pitch_poll_ms, &a->src.pitch_min, &a->src.pitch_max);
 	}
 	if (rc < 0) {
 		report(pcm, what, rc);
@@ -193,7 +196,7 @@ struct audio_sink *audio_alsa_sink_open(const char *pcm, const char *ctl, unsign
 	int rc = alsa_port_open(&a->port, &cfg, &what);
 	if (rc >= 0) {
 		what = "Playback Pitch 1000000";
-		rc = open_pitch(&a->pitch, ctl, what, &a->snk.pitch_min, &a->snk.pitch_max);
+		rc = open_pitch(&a->pitch, ctl, what, 0, &a->snk.pitch_min, &a->snk.pitch_max);
 	}
 	if (rc < 0) {
 		report(pcm, what, rc);

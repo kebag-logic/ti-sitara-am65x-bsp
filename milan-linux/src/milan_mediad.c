@@ -640,7 +640,7 @@ static struct jack_in *mic_open(const char *spec, unsigned target)
 	if (strncmp(spec, "sim:", 4) == 0) {
 		raw = audio_sim_codec_open(JACK_CHANNELS, 48000, strtod(spec + 4, NULL), JACK_SIM_SHIFT);
 	} else {
-		raw = audio_alsa_open(spec, NULL, JACK_CHANNELS, 48000);
+		raw = audio_alsa_open(spec, NULL, JACK_CHANNELS, 48000, 0);
 	}
 	return raw != NULL ? jack_in_open(raw, target, 2u * target) : NULL;
 }
@@ -950,7 +950,8 @@ int main(int argc, char **argv)
 	for (int i = 0; ((need_src && src == NULL) || (opt.listener && snk == NULL)) && !stop_requested; ++i) {
 		if (need_src && src == NULL) {
 			src = opt.sim != NULL ? audio_sim_open(opt.channels, 48000, strtod(opt.sim, NULL))
-					      : audio_alsa_open(opt.pcm, opt.ctl, opt.channels, 48000);
+					      : audio_alsa_open(opt.pcm, opt.ctl, opt.channels, 48000,
+								opt.loops ? LOOP_PITCH_POLL_MS : 0u);
 		}
 		if (opt.listener && snk == NULL) {
 			snk = opt.sim != NULL ? audio_sim_sink_open(play_channels, 48000, strtod(opt.sim, NULL), opt.sim_wav)

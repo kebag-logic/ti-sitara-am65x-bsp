@@ -114,6 +114,7 @@ struct listener {
 	struct listener_cfg cfg;
 	pthread_t thread;
 	struct listener_filter *filter; // housekeeping worker owns socket reconfiguration
+	struct xsk *xs;                 // the receive thread's AF_XDP socket, NULL for none: closed by listener_stop
 	atomic_bool stop;
 	struct rxsock_state rx;         // the receive socket's setup
 	atomic_uint map_seq;            // the datapath block's map_seq the inputs route by

@@ -35,8 +35,11 @@ struct audio_src {
 };
 
 // The gadget's capture PCM `pcm` (e.g. hw:CARD=UAC2Gadget,DEV=0) and its
-// control device `ctl` (hw:CARD=UAC2Gadget). NULL with a message on stderr.
-struct audio_src *audio_alsa_open(const char *pcm, const char *ctl, unsigned channels, unsigned rate);
+// control device `ctl` (hw:CARD=UAC2Gadget). set_pitch wakes the thread that
+// writes the control, or with pitch_poll_ms leaves the value for that thread to
+// find, every so often, and makes no system call. NULL with a message on stderr.
+struct audio_src *audio_alsa_open(const char *pcm, const char *ctl, unsigned channels, unsigned rate,
+				  unsigned pitch_poll_ms);
 
 // A USB host whose bus clock is host_ppm off gPTP, honouring the pitch like
 // the gadget's feedback, sending the validation kit's counting ramp

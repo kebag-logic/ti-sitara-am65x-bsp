@@ -199,7 +199,8 @@ struct talker_cfg {
 	// milan-mediad -Z (loop.h): the thread follows this loop's mode; once on, it spins to each slot and the pace
 	// instead of sleeping, and its socket polls the class A NAPI in its own sendto, one per slot. NULL: never
 	struct loop *loop;
-	// -Z: src is an audio_ring, which this (audio_ring_on, audio_ring.h) turns on when the loop is; NULL for none
+	// -Z: src is an audio_ring, which this (audio_ring_on, audio_ring.h) turns on when the loop is; NULL for none.
+	// src's set_pitch must wake no thread then (audio_src.h pitch_poll_ms)
 	void (*src_ring_on)(struct audio_src *s);
 };
 
@@ -230,6 +231,7 @@ struct talker {
 	struct talker_uncertainty uncertainty;  // the talker thread's own
 	struct media_clock clock;       // the talker thread's view of the board's media clock
 	atomic_int_least64_t pace_ns;   // the pace in force: cfg's, then talker_set_pace()'s
+	bool ring_on;                   // the talker thread's own: cfg.src_ring_on called
 };
 
 // Start the talker thread. 0, or an errno.

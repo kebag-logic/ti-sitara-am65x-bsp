@@ -24,9 +24,9 @@
 # AVB_LOOPS (empty: off; 1: on) runs it with -Z: the talker and the listener as
 # run-to-completion loops on AVB_RT_CPU and AVB_RX_CPU (src/loop.h). Each
 # loop writes every pass longer than AVB_LOOP_SLOW_US (empty: 60) with its
-# phases and PMU counts to /run/avb/loop-slow.log (src/loop_prof.h); sysctl
-# kernel.perf_user_access=1 lets it read all its counters in user space, and
-# AVB_LOOP_PROF=0 opens none: the passes are timed only (empty: on). While a
+# phases and PMU counts to /run/avb/loop-slow.log (src/loop_prof.h). The counts
+# need sysctl kernel.perf_user_access=1; without it, or with AVB_LOOP_PROF=0
+# (empty: on), the passes are timed only. While a
 # loop spins for its slot it prefetches what the slot's pass will touch
 # (src/loop_prefetch.h), when AVB_LOOP_PREFETCH_MIN_US (empty: 20) or more of
 # the spin is left; AVB_LOOP_PREFETCH=0 turns that off (empty: on).

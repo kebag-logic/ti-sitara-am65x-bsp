@@ -9,6 +9,7 @@
 #include <alsa/asoundlib.h>
 #include <errno.h>
 #include <limits.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -210,7 +211,8 @@ struct alsa_pitch {
 	snd_ctl_elem_value_t *value;
 	_Atomic long want;              // the latest value posted
 	_Atomic bool stop;
-	int efd;                        // each post counts one; the writer waits on it
+	int efd;                        // the writer waits on it: each post counts one (poll_ms 0), and the close
+	unsigned poll_ms;               // not 0: a post only stores; the writer looks at `want` this often
 	pthread_t writer;
 	bool running;
 	long min, max;
@@ -224,7 +226,7 @@ static void *pitch_writer(void *arg)
 	for (;;) {
 		// the stop before the value: a value posted before the stop is written before the thread ends
 		bool stop = atomic_load(&p->stop);
-		long want = atomic_load(&p->want);
+		long want = atomic_load_explicit(&p->want, memory_order_acquire);
 		if (want != written) {
 			snd_ctl_elem_value_set_integer(p->value, 0, want);
 			(void)snd_ctl_elem_write(p->ctl, p->value);
@@ -234,9 +236,12 @@ static void *pitch_writer(void *arg)
 		if (stop) {
 			return NULL;
 		}
-		// asleep until the next post: only that one came counts, not how many
+		// asleep until the next post, or the writer's own timer: only that one came counts, not how many
+		struct pollfd w = {.fd = p->efd, .events = POLLIN};
 		eventfd_t posts;
-		(void)eventfd_read(p->efd, &posts);
+		if (poll(&w, 1, p->poll_ms != 0u ? (int)p->poll_ms : -1) > 0) {
+			(void)eventfd_read(p->efd, &posts);
+		}
 	}
 }
 
@@ -305,7 +310,7 @@ static int pitch_spawn(struct alsa_pitch *p)
 	return 0;
 }
 
-int alsa_pitch_open(struct alsa_pitch **out, const char *ctl, const char *name)
+int alsa_pitch_open(struct alsa_pitch **out, const char *ctl, const char *name, unsigned poll_ms)
 {
 	*out = NULL;
 	struct alsa_pitch *p = calloc(1, sizeof *p);
@@ -315,6 +320,7 @@ int alsa_pitch_open(struct alsa_pitch **out, const char *ctl, const char *name)
 	atomic_init(&p->want, NO_PITCH);
 	atomic_init(&p->stop, false);
 	p->efd = -1;
+	p->poll_ms = poll_ms;
 	int rc = snd_ctl_open(&p->ctl, ctl, 0);
 	if (rc >= 0) {
 		rc = pitch_find(p, name);
@@ -335,7 +341,10 @@ int alsa_pitch_post(struct alsa_pitch *p, long pitch)
 	if (p == NULL || !p->running) {
 		return -ENODEV;
 	}
-	atomic_store(&p->want, pitch);
+	atomic_store_explicit(&p->want, pitch, memory_order_release);
+	if (p->poll_ms != 0u) {
+		return 0;               // no system call and no wake: the writer looks for itself
+	}
 	return eventfd_write(p->efd, 1) == 0 ? 0 : -errno;
 }
 

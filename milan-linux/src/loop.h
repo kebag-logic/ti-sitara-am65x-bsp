@@ -34,6 +34,12 @@ enum loop_busy {
 	LOOP_BUSY_FAILED,  // the thread could not set it (xsk_set_busy: errno in `err`)
 };
 
+// The loops wake no other thread: what they hand over they store (release), and who takes it looks on its own timer on
+// the housekeeping CPU. A wake from a loop waits for the run queue lock of the other thread's CPU, up to 112 us with
+// that CPU loaded (image 6 fix5: a 358 us gap on the wire). The timers of the two threads they used to wake:
+#define LOOP_PITCH_POLL_MS 50u   // milan-pitch, the gadget's feedback: the talker's servo posts every 50 ms (talker.c)
+#define LOOP_FILTER_POLL_MS 10u  // milan-rx-filter, the bindings' memberships and filter (as milan-crf-mcast's)
+
 #define LOOP_BINS 256u    // work per slot, 1 us bins: 0..254 us, the last bin everything from 255 us
 #define LOOP_BIN_NS 1000
 
@@ -92,6 +98,12 @@ static inline bool loop_follow(struct loop *l, struct xsk *xs)
 		atomic_store(&l->busy, LOOP_BUSY_NO);
 	}
 	return m == LOOP_ON && b == LOOP_BUSY_YES;
+}
+
+// the loop thread: its record while it is in busy mode, for prof_syscalls(); NULL otherwise
+static inline struct loop_prof *loop_prof_on(struct loop *l)
+{
+	return l != NULL && atomic_load_explicit(&l->busy, memory_order_relaxed) == LOOP_BUSY_YES ? &l->prof : NULL;
 }
 
 // the loop thread: one slot's work, from the end of its spin to the end of its send or receive

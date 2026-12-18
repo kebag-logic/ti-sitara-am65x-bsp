@@ -17,6 +17,10 @@
 //   - values set while a write is under way end in the latest one;
 //   - a value set while a write is under way, just before close, is written
 //     before close returns.
+//
+// The source again as milan-mediad -Z opens it (pitch_poll_ms): the same, and
+// set_pitch makes no system call (the kernel counts them, a seccomp filter on
+// the thread that sets it), so it wakes no thread.
 
 #define _GNU_SOURCE
 #include <alsa/asoundlib.h>
@@ -27,6 +31,7 @@
 #include <unistd.h>
 
 #include "audio_src.h"
+#include "syscall_trap.h"
 
 #define WRITE_MS 30                     // how long the control's write takes
 #define PITCH_MIN 750000                // the range f_uac2 gives both pitch controls
@@ -218,9 +223,55 @@ static void stop_case(struct audio_sink *snk)
     forced_state = -1;
 }
 
+// the talker's loop sets the pitch, with every system call of its thread trapped
+#define POLL_MS 50u
+static void *quiet_set(void *arg)
+{
+	struct audio_src *s = arg;
+	trap_syscalls(NULL, 0);
+	trap_calls = 0;
+	for (long p = 999900; p <= 999990; ++p) {
+		s->set_pitch(s, p);
+	}
+	static unsigned n;
+	n = trap_calls;
+	return &n;
+}
+
+static void polled_case(void)
+{
+	char d[160];
+	struct audio_src *s = audio_alsa_open("null", "fake", 24, 48000, POLL_MS);
+	if (s == NULL) {
+		check("the source opens with pitch_poll_ms", 0, "");
+		return;
+	}
+	pthread_mutex_lock(&lock);
+	writes = 0;
+	pthread_mutex_unlock(&lock);
+	pthread_t t;
+	void *calls = NULL;
+	if (pthread_create(&t, NULL, quiet_set, s) != 0 || pthread_join(t, &calls) != 0) {
+		check("the thread that sets the pitch", 0, "");
+		return;
+	}
+	snprintf(d, sizeof d, "91 values set with %u system calls", *(unsigned *)calls);
+	check("pitch_poll_ms: set_pitch makes no system call", *(unsigned *)calls == 0, d);
+	sleep_ms(POLL_MS + 2 * WRITE_MS + 100);
+	unsigned n, own;
+	long v;
+	counts(&n, &v, &own);
+	snprintf(d, sizeof d, "the control holds %ld after %u writes (999990 last set)", v, n);
+	check("pitch_poll_ms: the writer finds the latest value by itself", v == 999990 && n >= 1, d);
+	double t0 = now_ms();
+	s->close(s);
+	snprintf(d, sizeof d, "%.1f ms", now_ms() - t0);
+	check("pitch_poll_ms: an idle writer ends at once", now_ms() - t0 < POLL_MS / 2.0, d);
+}
+
 int main(void)
 {
-	struct audio_src *src = audio_alsa_open("null", "fake", 24, 48000);
+	struct audio_src *src = audio_alsa_open("null", "fake", 24, 48000, 0);
 	struct audio_sink *snk = audio_alsa_sink_open("null", "fake", 24, 48000);
 	if (src == NULL || snk == NULL) {
 		fprintf(stderr, "test_audio_alsa: alsa-lib's null PCM did not open\n");
@@ -228,6 +279,12 @@ int main(void)
 	}
 	stop_case(snk);
 	pitch_case("Capture Pitch 1000000", src, src_set, src_close, src->pitch_min, src->pitch_max);
+	struct audio_src *polled = audio_alsa_open("null", "fake", 24, 48000, POLL_MS);
+	if (polled != NULL) {
+		pitch_case("Capture Pitch 1000000, pitch_poll_ms", polled, src_set, src_close, polled->pitch_min,
+			   polled->pitch_max);
+	}
+	polled_case();
 	pitch_case("Playback Pitch 1000000", snk, snk_set, snk_close, snk->pitch_min, snk->pitch_max);
 	printf("test_audio_alsa: %s\n", failures == 0 ? "PASS" : "FAIL");
 	return failures == 0 ? 0 : 1;

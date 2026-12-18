@@ -12,6 +12,7 @@
 #include <linux/if_packet.h>
 #include <net/ethernet.h>
 #include <net/if.h>
+#include <poll.h>
 #include <sched.h>
 #include <stdlib.h>
 #include <sys/eventfd.h>
@@ -33,6 +34,7 @@ static const char *const LISTENER_PHASES[PROF_PHASES] = {"pmu", "poll", "recv", 
 
 #define CHECK_NS 10000000               // the datapath block is read every 10 ms
 #define REPORT_NS 50000000              // the report, every 50 ms
+#define DROPS_POLLS 5u                  // -Z: the filter worker reads the socket's drops every so many polls, 50 ms
 #define MAX_CHANNELS 64u
 #define MAX_FRAMES 64u
 #define MAX_STREAM_CHANNELS 8u          // an AAF input's channels at most (its family, Milan v1.2 6.4)
@@ -243,9 +245,15 @@ static void membership(int fd, int ifindex, uint64_t mac, bool add)
 // only a binding's membership and filter (docs/traffic-priority.md).
 // A snapshot always contains every still-listening destination, so applying
 // an older snapshot can delay only an input whose binding is changing.
+// With milan-mediad -Z (poll_ms) the receive thread wakes nobody (loop.h): the
+// worker looks at `seq` on its own timer, and reads the AF_XDP socket's drops,
+// a system call, in the receive thread's place.
 struct listener_filter {
 	pthread_t thread;
-	int wake;
+	int wake;                       // a post (poll_ms 0), or the stop
+	unsigned poll_ms;
+	struct xsk *_Atomic xs;         // with poll_ms: the socket whose drops it reads, closed after the worker's end
+	atomic_ullong drops;            // the latest
 	atomic_int fd;
 	int ifindex;
 	atomic_bool stop;
@@ -265,15 +273,24 @@ static void *filter_main(void *arg)
 {
 	struct listener_filter *f = arg;
 	uint64_t old[MILAN_MEDIA_MAX_AAF];
-	unsigned nold = 0;
+	unsigned nold = 0, applied = 0, polls = 0;
 	thread_make_best_effort("milan-rx-filter");
 	for (;;) {
+		struct pollfd w = {.fd = f->wake, .events = POLLIN};
+		int woken = poll(&w, 1, f->poll_ms != 0u ? (int)f->poll_ms : -1);
 		eventfd_t value;
-		if (eventfd_read(f->wake, &value) != 0) {
+		if (woken < 0 || (woken > 0 && eventfd_read(f->wake, &value) != 0)) {
 			if (errno == EINTR) continue;
 			return NULL;
 		}
 		if (atomic_load(&f->stop)) return NULL;
+		if (f->poll_ms != 0u) {
+			const struct xsk *xs = atomic_load_explicit(&f->xs, memory_order_acquire);
+			if (xs != NULL && polls++ % DROPS_POLLS == 0u) {
+				atomic_store_explicit(&f->drops, xsk_rx_drops(xs), memory_order_relaxed);
+			}
+			if (atomic_load_explicit(&f->seq, memory_order_acquire) == applied) continue;
+		}
 		uint64_t macs[MILAN_MEDIA_MAX_AAF];
 		unsigned n, seq;
 		for (;;) {
@@ -288,6 +305,7 @@ static void *filter_main(void *arg)
 		}
 		int fd = atomic_load(&f->fd);
 		if (fd < 0) continue;
+		applied = seq;
 		for (unsigned i = 0; i < n; i++) {
 			if (!has_mac(old, nold, macs[i])) membership(fd, f->ifindex, macs[i], true);
 		}
@@ -305,6 +323,7 @@ static int filter_start(struct listener *ls)
 	struct listener_filter *f = calloc(1, sizeof *f);
 	if (f == NULL) return ENOMEM;
 	atomic_init(&f->fd, -1);
+	f->poll_ms = ls->cfg.loop != NULL ? LOOP_FILTER_POLL_MS : 0u;
 	f->wake = eventfd(0, EFD_CLOEXEC);
 	if (f->wake < 0) {
 		int rc = errno;
@@ -351,7 +370,9 @@ static void filter_post(struct listener *ls, const struct state *st)
 		             ? st->in[i].dest_mac : 0);
 	}
 	atomic_fetch_add(&f->seq, 1);
-	(void)eventfd_write(f->wake, 1);
+	if (f->poll_ms == 0u) {
+		(void)eventfd_write(f->wake, 1);
+	}
 }
 
 // An input listens (+1) or no longer does (-1): the playout runs while any
@@ -919,7 +940,9 @@ static void *listener_main(void *arg)
 		}
 		live_update(ls, &st);
 	}
+	ls->xs = xs;
 	if (c->loop != NULL) {
+		atomic_store_explicit(&ls->filter->xs, xs, memory_order_release);
 		c->loop->prof.names = LISTENER_PHASES;
 		loop_publish(c->loop, xs);
 	}
@@ -947,7 +970,8 @@ static void *listener_main(void *arg)
 		if (now >= next_report || next_report - now > REPORT_NS) {
 			next_report = now + REPORT_NS;
 			if (xs != NULL) {
-				uint64_t drops = xsk_rx_drops(xs);
+				uint64_t drops = c->loop == NULL ? xsk_rx_drops(xs)
+								 : atomic_load_explicit(&ls->filter->drops, memory_order_relaxed);
 				for (unsigned i = 0; i < c->n_streams; ++i) {
 					st.in[i].rep.xsk_drops = drops;
 				}
@@ -975,9 +999,6 @@ static void *listener_main(void *arg)
 			if (on) {
 				int64_t due = ts_ns(&tick);
 				struct loop_prof *pq = &c->loop->prof;
-				if (prof_rearm_due(pq)) {
-					prof_rearm(pq, due - milan_mono_ns());  // before the prefetch, whose lines it may evict
-				}
 				if (prof_pf_due(pq, due - milan_mono_ns())) {
 					// in the spin, once: what the tick's pass will touch (loop_prefetch.h)
 					struct prof_pf pm;
@@ -1077,7 +1098,6 @@ static void *listener_main(void *arg)
 		}
 	}
 	drained(c, 0);
-	xsk_close(xs);
 	return NULL;
 }
 
@@ -1127,4 +1147,6 @@ void listener_stop(struct listener *ls)
 	atomic_store(&ls->stop, true);
 	pthread_join(ls->thread, NULL);
 	filter_stop(ls);
+	xsk_close(ls->xs);              // after the worker, which reads its drops
+	ls->xs = NULL;
 }

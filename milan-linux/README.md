@@ -203,7 +203,7 @@ The new anchor preserves timing within half a frame, or three frames when return
 
   No frame is resampled, dropped or repeated: the stream is bit-exact.
 
-  The talker only posts the value; a thread of its own (`milan-pitch`, an ordinary one on the housekeeping CPUs) writes the control, and the playout's pitch likewise (`src/audio_alsa.c`).
+  The talker only posts the value; a thread of its own (`milan-pitch`, an ordinary one on the housekeeping CPUs) writes the control, and the playout's pitch likewise (`src/audio_alsa.c`). With `-Z` the talker wakes nobody: `milan-pitch` looks for a new value every 50 ms itself (`src/loop.h`).
 
   On `PREEMPT_RT` a control write waits, unboosted, for every process reading the card's controls (an `amixer` run), and a real-time thread must not (`tests/test_audio_alsa.c`).
 

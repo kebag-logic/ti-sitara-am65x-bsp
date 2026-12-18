@@ -428,6 +428,18 @@ static void out_stop(struct out *o, struct milan_counters *c, uint64_t *stops)
 	(*stops)++;
 }
 
+// -Z, the loop in busy mode: the USB capture from the playout thread's ring from now on, no ALSA call here after the
+// ring's first fill (audio_ring.h)
+static void ring_on(struct talker *tk)
+{
+	if (tk->ring_on || tk->cfg.src_ring_on == NULL) {
+		return;
+	}
+	tk->cfg.src_ring_on(tk->cfg.src);
+	tk->ring_on = true;
+	prof_syscalls(loop_prof_on(tk->cfg.loop), 2u);  // the fill: the PCM's avail and read
+}
+
 // The outputs, from the first that streams to the last: until the talker is
 // told to stop, or no output is left with a destination.
 static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
@@ -461,6 +473,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			break;
 		}
 		struct timespec ts = {0, 50000};
+		prof_syscalls(loop_prof_on(c->loop), 1u);
 		nanosleep(&ts, NULL);
 	}
 
@@ -560,9 +573,6 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		bool on = loop_follow(c->loop, xs);
 		// the pass's phases and counters in busy mode (loop_prof.h), TALKER_PHASES: NULL otherwise, a no-op
 		struct loop_prof *pf = on ? &c->loop->prof : NULL;
-		if (prof_rearm_due(pf)) {
-			prof_rearm(pf, t - c->lead_ns - gptp_now(c->clk));      // before the prefetch, whose lines it may evict
-		}
 		if (pf != NULL && prof_pf_due(pf, t - c->lead_ns - gptp_now(c->clk))) {
 			// in the spin, once: what this slot's pass will touch (loop_prefetch.h), the last slot's PDUs its guide
 			struct prof_pf pm;
@@ -593,9 +603,11 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		int64_t ahead = on ? gptp_spin_until(c->clk, t - c->lead_ns) : gptp_sleep_until(c->clk, t - c->lead_ns);
 		int64_t work0 = on ? milan_mono_ns() : 0;
 		prof_begin(pf);
-		if (on && c->src_ring_on != NULL) {
-			// the USB capture from the playout thread's ring from now on, no ALSA call here (audio_ring.h)
-			c->src_ring_on(src);
+		if (on) {
+			ring_on(tk);
+			if (c->src_ring_on == NULL) {
+				prof_syscalls(pf, 2u);  // no ring: this slot's avail and read are the PCM's own
+			}
 		}
 		// the sleep never ends before its time, but when gPTP time went back
 		// past the whole wait: a step, as above
@@ -1078,7 +1090,11 @@ static void *talker_main(void *arg)
 	int fd = -1;
 	while (!atomic_load(&tk->stop)) {
 		bool on = loop_follow(c->loop, xs);
+		if (on) {
+			ring_on(tk);
+		}
 		if (fd < 0) {
+			prof_syscalls(loop_prof_on(c->loop), 6u);
 			fd = open_socket(c);
 		}
 		if (fd < 0 || (c->loopback == NULL && !any_stream(tk))) {
@@ -1087,6 +1103,7 @@ static void *talker_main(void *arg)
 			discard(c->src, a > 0 ? a : 0);
 			if (on) {
 				prof_idle(&c->loop->prof);
+				prof_syscalls(&c->loop->prof, 1u);      // the wait below
 			}
 			struct timespec ts = {0, 10000000};
 			nanosleep(&ts, NULL);

@@ -282,6 +282,24 @@ check: check-loop-prof
 check-loop-prof: $(O)/test_loop_prof
 	$(O)/test_loop_prof
 
+# milan-mediad -Z's loops make no system call but their socket's (loop.h): the real threads under a seccomp filter,
+# 1 the talker, 2 the listener with the CRF input inline
+LOOP_SYSCALLS_SRCS := $(addprefix src/,aaf.c crf.c pace.c servo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c \
+	gptp_shm.c loop_prof.c)
+LOOP_SYSCALLS_SRCS_1 := $(addprefix src/,talker_fifo.c audio_ring.c audio_alsa.c alsa_port.c)
+LOOP_SYSCALLS_SRCS_2 := $(addprefix src/,playout.c crf_rx.c)
+LOOP_SYSCALLS_LIBS_1 := -lasound
+$(O)/test_loop_syscalls_%: tests/test_loop_syscalls.c tests/syscall_trap.h src/talker.c src/listener.c \
+		$(LOOP_SYSCALLS_SRCS) $(LOOP_SYSCALLS_SRCS_1) $(LOOP_SYSCALLS_SRCS_2) src/*.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -DLOOP=$* -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< $(LOOP_SYSCALLS_SRCS) \
+		$(LOOP_SYSCALLS_SRCS_$*) $(LOOP_SYSCALLS_LIBS_$*) -lpthread -lm -lrt
+check: check-loop-syscalls
+.PHONY: check-loop-syscalls
+check-loop-syscalls: $(O)/test_loop_syscalls_1 $(O)/test_loop_syscalls_2
+	$(O)/test_loop_syscalls_1
+	$(O)/test_loop_syscalls_2
+
 # milan-mediad -Z's prefetch in the loops' spin (loop_prefetch.h): which lines for which pass
 $(O)/test_loop_prefetch: tests/test_loop_prefetch.c src/loop_prefetch.h src/xsk.c src/xsk.h src/audio_ring.c \
 		src/audio_ring.h src/playout.c src/playout.h
@@ -383,7 +401,7 @@ $(O)/test_audio_sim: tests/test_audio_sim.c src/audio_sim.c src/audio_src.h src/
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_audio_sim.c src/audio_sim.c -lm -lpthread
 
 # the gadget's pitch controls on alsa-lib's null PCM, their writes replaced by slow ones (the test's own)
-$(O)/test_audio_alsa: tests/test_audio_alsa.c src/audio_alsa.c src/alsa_port.c src/alsa_port.h src/audio_src.h
+$(O)/test_audio_alsa: tests/test_audio_alsa.c tests/syscall_trap.h src/audio_alsa.c src/alsa_port.c src/alsa_port.h src/audio_src.h
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_audio_alsa.c src/audio_alsa.c src/alsa_port.c -Wl,--wrap=snd_pcm_state,--wrap=snd_pcm_prepare -lasound -lpthread
 
@@ -781,9 +799,9 @@ check-worker-scheduling: $(O)/test_worker_scheduling_1 $(O)/test_worker_scheduli
 	$(O)/test_worker_scheduling_4
 
 $(O)/test_worker_scheduling_%: tests/test_worker_scheduling.c src/media.c src/crf_rx.c src/milan_mediad.c src/listener.c \
-	src/datapath.c src/shmblk.c src/*.h
+	src/datapath.c src/shmblk.c src/xsk.c src/*.h
 	@mkdir -p $(O)
-	$(CC) $(OWN_CFLAGS) -DWORKER=$* -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/datapath.c src/shmblk.c -lpthread
+	$(CC) $(OWN_CFLAGS) -DWORKER=$* -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ $< src/datapath.c src/shmblk.c src/xsk.c -lpthread
 
 .PHONY: check-adp-ready
 .PHONY: check-ethernet-adp
