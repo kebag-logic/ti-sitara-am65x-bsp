@@ -190,5 +190,8 @@ static inline int64_t gptp_now(const struct gptp_time *g)
 // ends it at once, with `t` still ahead. Returns how far ahead `t` was (ns,
 // negative when already past), so a caller can tell a time base that jumped.
 int64_t gptp_sleep_until(const struct gptp_time *g, int64_t t);
+// gptp_sleep_until() without the sleep: spun all the way to t, on the calling CPU, the same return value.
+// For a thread that owns its core and must not sleep while it runs (milan-mediad -Z, talker.h cfg.loop).
+int64_t gptp_spin_until(const struct gptp_time *g, int64_t t);
 
 #endif // MILAN_GPTP_TIME_H

@@ -29,5 +29,7 @@
 // Waits until earliest on the monotonic clock (milan_mono_ns), and returns the
 // mark the next slot's pace counts from (above).
 int64_t pace_wait(int64_t earliest);
+// pace_wait() spun all the way, never slept: the talker's loop mode (talker.h cfg.loop), whose thread owns its core.
+int64_t pace_spin(int64_t earliest);
 
 #endif // MILAN_PACE_H

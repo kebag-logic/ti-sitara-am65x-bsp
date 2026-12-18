@@ -339,3 +339,15 @@ int64_t gptp_sleep_until(const struct gptp_time *g, int64_t t)
 
 	return ahead;
 }
+
+int64_t gptp_spin_until(const struct gptp_time *g, int64_t t)
+{
+	int64_t ahead = t - gptp_now(g);
+	if (ahead <= 0) {
+		return ahead;
+	}
+	// as gptp_sleep_until(): a gPTP time further from t than at the start went back past the whole wait (a step)
+	for (int64_t left = ahead; left > 0 && left <= ahead; left = t - gptp_now(g)) {
+	}
+	return ahead;
+}

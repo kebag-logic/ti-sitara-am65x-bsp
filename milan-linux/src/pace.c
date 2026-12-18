@@ -25,3 +25,12 @@ int64_t pace_wait(int64_t earliest)
 	}
 	return now - earliest > PACE_LATE_NS ? now - PACE_LATE_NS : earliest;
 }
+
+int64_t pace_spin(int64_t earliest)
+{
+	int64_t now = milan_mono_ns();
+	while (now < earliest) {
+		now = milan_mono_ns();
+	}
+	return now - earliest > PACE_LATE_NS ? now - PACE_LATE_NS : earliest;
+}

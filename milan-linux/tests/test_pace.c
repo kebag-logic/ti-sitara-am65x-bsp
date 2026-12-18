@@ -8,7 +8,8 @@
 //   - a wait entered already past its time marks its time within PACE_LATE_NS of it, else the time less that;
 //   - a sleep that ends late does not shorten the next spacing, nor puts ten sends inside 1 ms (at 1 Gb/s: a
 //     first wake 120 us late, 40 us of work a slot, one timer 40 us or 10 us late);
-//   - a clock read's overshoot does not add up across thirty waits.
+//   - a clock read's overshoot does not add up across thirty waits;
+//   - pace_spin never sleeps, and marks its time as pace_wait does.
 
 #include <errno.h>
 #include <stdint.h>
@@ -202,8 +203,27 @@ static void read_overshoot(void)
 	}
 }
 
+// pace_spin (milan-mediad -Z): never sleeps, however far the wait, and marks its time as pace_wait does
+static void spin_only(void)
+{
+	now_ns = 1000000000LL;
+	read_cost_ns = 700;
+	sleeps = 0;
+	int64_t mark = pace_spin(now_ns + 500000);
+	CHECK(sleeps == 0, "pace_spin slept %d times", sleeps);
+	CHECK(mark == 1000500000LL, "a spin on time marks its time: %lld", (long long)mark);
+	CHECK(now_ns >= 1000500000LL, "the spin ended before its time: %lld", (long long)now_ns);
+	now_ns = 2000000000LL;
+	mark = pace_spin(now_ns - 3 * PACE_LATE_NS);
+	CHECK(sleeps == 0, "pace_spin slept %d times", sleeps);
+	CHECK(mark == 2000000000LL - PACE_LATE_NS, "entered past its time: the time less PACE_LATE_NS, %lld",
+	      (long long)mark);
+	read_cost_ns = 0;
+}
+
 int main(void)
 {
+	spin_only();
 	spin_threshold();
 	second_boundary();
 	a_signal();
