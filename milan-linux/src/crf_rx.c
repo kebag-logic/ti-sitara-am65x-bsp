@@ -15,6 +15,7 @@
 #include <net/if.h>
 #include <poll.h>
 #include <sched.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/eventfd.h>
@@ -242,7 +243,8 @@ void crf_rx_post_frame(struct crf_rx_others *o, const uint8_t *frame, size_t len
 	o->e[i].generation = generation;
 	memcpy(o->e[i].frame, frame, len);
 	atomic_store_explicit(&o->head, h + 1u, memory_order_release);
-	if (o->wake) {
+	// the listener's own loop takes it inline (crf_rx_step): no thread to wake
+	if (o->wake && !atomic_load_explicit(&o->inline_rx, memory_order_relaxed)) {
 		uint64_t one = 1;
 		while (write(o->wake - 1, &one, sizeof one) < 0 && errno == EINTR) {
 			// Retry an interrupted notification; EAGAIN is already readable.
@@ -260,268 +262,310 @@ static void ref_point(const struct crf_rx_cfg *c, bool new_run, bool locked, uin
 	}
 }
 
-static void *crf_rx_main(void *arg)
-{
-	struct crf_rx *x = arg;
-	const struct crf_rx_cfg *c = &x->cfg;
+// The receive path's state from one step to the next: crf_rx_main's, or the
+// listener's loop's when it steps the input inline (crf_rx_step).
+struct crf_run {
+	bool open;                      // the receive socket is open
 	struct milan_media_crf rep;
-	memset(&rep, 0, sizeof rep);
-	rep.margin_min_ns = INT32_MAX;
 	struct milan_obs obs;
-	milan_counters_zero(&rep.milan, &obs, 0, MILAN_OBS_CLASS_A_NS);
-	(void)pthread_setname_np(pthread_self(), "milan-crf-rx");
+	int fd;
+	uint64_t step_ns;               // the Milan format's nominal step between two stamps
+	enum cstate state;
+	uint64_t cur_stream, cur_mac;
+	bool have_seq, have_mr, last_mr;
+	uint8_t last_seq;
+	struct grid g;
+	int64_t last_rx, next_check, next_report;
+	uint8_t frame[2048];
+};
 
-	// no receive path: nothing counts the input, so none of its counters is
-	// valid; they are once it receives (rxsock.h)
+// The receive socket, and the counters it makes valid. False when there is no
+// receive path: nothing counts the input, so none of its counters is valid;
+// they are once it receives (rxsock.h)
+static bool run_open(struct crf_rx *x)
+{
+	struct crf_run *r = x->run;
+	const struct crf_rx_cfg *c = &x->cfg;
+	memset(&r->rep, 0, sizeof r->rep);
+	r->rep.margin_min_ns = INT32_MAX;
+	milan_counters_zero(&r->rep.milan, &r->obs, 0, MILAN_OBS_CLASS_A_NS);
 	int ifindex = 0;
-	int fd = rxsock_open(&x->rx, c->ifname, set_filter, &ifindex);
-	if (fd < 0) {
-		live_update(x, &rep);
-		return NULL;
+	r->fd = rxsock_open(&x->rx, c->ifname, set_filter, &ifindex);
+	if (r->fd < 0) {
+		live_update(x, &r->rep);
+		return false;
 	}
 	x->membership_ifindex = ifindex;
-	atomic_store_explicit(&x->membership_fd, fd, memory_order_release);
-	rep.milan.valid = MILAN_SI_VALID;       // this thread counts all ten (media.h)
-	live_update(x, &rep);
+	atomic_store_explicit(&x->membership_fd, r->fd, memory_order_release);
+	r->rep.milan.valid = MILAN_SI_VALID;    // this path counts all ten (media.h)
+	live_update(x, &r->rep);
 	int one = 1;
-	(void)setsockopt(fd, SOL_PACKET, PACKET_IGNORE_OUTGOING, &one, sizeof one);
+	(void)setsockopt(r->fd, SOL_PACKET, PACKET_IGNORE_OUTGOING, &one, sizeof one);
+	// timestamp_interval events at base_frequency (pull 0), in ns
+	r->step_ns = (uint64_t)CRF_MILAN_INTERVAL * 1000000000u / CRF_MILAN_BASE_FREQUENCY;
+	r->state = C_NONE;
+	r->open = true;
+	return true;
+}
 
-	// the nominal step between two timestamps of the Milan format, in ns:
-	// timestamp_interval events at base_frequency (pull 0)
-	const uint64_t step_ns = (uint64_t)CRF_MILAN_INTERVAL * 1000000000u / CRF_MILAN_BASE_FREQUENCY;
+// One PDU, from the listener's handoff or the socket, or none: true when one
+// was taken. `block`: wait up to 5 ms for one (crf_rx_main); else only what
+// is there now (crf_rx_step).
+static bool run_step(struct crf_rx *x, bool block)
+{
+	struct crf_run *r = x->run;
+	const struct crf_rx_cfg *c = &x->cfg;
+	bool worked = false;
+	int64_t now = gptp_now(c->clk);
+	bool publish = false;
+	// a deadline more than a period ahead was set on a time base that has
+	// moved back since (a gPTP step): it is due now
+	if (now >= r->next_check || r->next_check - now > CHECK_NS) {
+		r->next_check = now + CHECK_NS;
+		struct milan_dp_sink k;
+		bool read = sink_of(x, &k);
+		bool listening = read && milan_dp_sink_receives(&k);
+		bool rebound = read && k.binds != r->rep.milan.binds;
+		if (rebound || !listening || k.stream_id != r->cur_stream || k.dest_mac != r->cur_mac) {
+			if (r->state != C_NONE) {
+				set_locked(x, &r->rep, false);
+				r->rep.active = 0;
+			}
+			if (rebound) {
+				milan_counters_zero(&r->rep.milan, &r->obs, 0, MILAN_OBS_CLASS_A_NS);
+				r->rep.milan.binds = k.binds;
+			}
+			r->state = C_NONE;
+			r->cur_stream = r->cur_mac = 0;
+			if (c->others != NULL) {
+				atomic_store_explicit(&c->others->stream_id, 0u, memory_order_release);
+				atomic_fetch_add_explicit(&c->others->generation, 1, memory_order_acq_rel);
+				atomic_store_explicit(&c->others->tail, atomic_load_explicit(&c->others->head, memory_order_acquire), memory_order_release);
+			}
+			// what the socket holds from before is not this binding's to count
+			while (recv(r->fd, r->frame, sizeof r->frame, MSG_DONTWAIT) > 0) {
+			}
+			if (listening) {
+				r->cur_stream = k.stream_id;
+				r->cur_mac = k.dest_mac;
 
-	enum cstate state = C_NONE;
-	uint64_t cur_stream = 0, cur_mac = 0;
-	bool have_seq = false, have_mr = false, last_mr = false;
-	uint8_t last_seq = 0;
-	struct grid g = {0};
-	int64_t last_rx = 0, next_check = 0, next_report = 0;
-	uint8_t frame[2048];
-
-	while (!atomic_load(&x->stop)) {
-		int64_t now = gptp_now(c->clk);
-		bool publish = false;
-		// a deadline more than a period ahead was set on a time base that has
-		// moved back since (a gPTP step): it is due now
-		if (now >= next_check || next_check - now > CHECK_NS) {
-			next_check = now + CHECK_NS;
-			struct milan_dp_sink k;
-			bool read = sink_of(x, &k);
-			bool listening = read && milan_dp_sink_receives(&k);
-			bool rebound = read && k.binds != rep.milan.binds;
-			if (rebound || !listening || k.stream_id != cur_stream || k.dest_mac != cur_mac) {
-				if (state != C_NONE) {
-					set_locked(x, &rep, false);
-					rep.active = 0;
-				}
-				if (rebound) {
-					milan_counters_zero(&rep.milan, &obs, 0, MILAN_OBS_CLASS_A_NS);
-					rep.milan.binds = k.binds;
-				}
-				state = C_NONE;
-				cur_stream = cur_mac = 0;
 				if (c->others != NULL) {
-					atomic_store_explicit(&c->others->stream_id, 0u, memory_order_release);
-					atomic_fetch_add_explicit(&c->others->generation, 1, memory_order_acq_rel);
-					atomic_store_explicit(&c->others->tail, atomic_load_explicit(&c->others->head, memory_order_acquire), memory_order_release);
+					atomic_store_explicit(&c->others->dest_mac, r->cur_mac, memory_order_relaxed);
+					atomic_store_explicit(&c->others->stream_id, r->cur_stream, memory_order_release);
 				}
-				// what the socket holds from before is not this binding's to count
-				while (recv(fd, frame, sizeof frame, MSG_DONTWAIT) > 0) {
-				}
-				if (listening) {
-					cur_stream = k.stream_id;
-					cur_mac = k.dest_mac;
-
-					if (c->others != NULL) {
-						atomic_store_explicit(&c->others->dest_mac, cur_mac, memory_order_relaxed);
-						atomic_store_explicit(&c->others->stream_id, cur_stream, memory_order_release);
-					}
-					rep.stream_id = k.stream_id;
-					state = C_WAITING;
-					have_seq = have_mr = false;
-					g.have = false;
-				}
-				publish = true;
+				r->rep.stream_id = k.stream_id;
+				r->state = C_WAITING;
+				r->have_seq = r->have_mr = false;
+				r->g.have = false;
 			}
+			publish = true;
 		}
-		bool report = now >= next_report || next_report - now > REPORT_NS;
-		if (report) {
-			milan_obs_close(&obs, &rep.milan, -1);   // the last class interval with an event (media.h)
-		}
-		if (publish || report) {
-			live_update(x, &rep);
-		}
-		if (report) {
-			// the interval figures start over for the next report
-			next_report = now + REPORT_NS;
-			rep.step_err_max_ns = 0;
-			rep.margin_min_ns = INT32_MAX;
-		}
+	}
+	bool report = now >= r->next_report || r->next_report - now > REPORT_NS;
+	if (report) {
+		milan_obs_close(&r->obs, &r->rep.milan, -1);   // the last class interval with an event (media.h)
+	}
+	if (publish || report) {
+		live_update(x, &r->rep);
+	}
+	if (report) {
+		// the interval figures start over for the next report
+		r->next_report = now + REPORT_NS;
+		r->rep.step_err_max_ns = 0;
+		r->rep.margin_min_ns = INT32_MAX;
+	}
 
-		struct crf_rx_others *o = c->others;
-		unsigned t = o ? atomic_load_explicit(&o->tail, memory_order_relaxed) : 0;
-		unsigned h = o ? atomic_load_explicit(&o->head, memory_order_acquire) : 0;
-		ssize_t n;
-		if (t != h) {
-			unsigned i = t % CRF_RX_OTHERS;
-			if (o->e[i].generation != atomic_load_explicit(&o->generation, memory_order_acquire)) {
-				atomic_store_explicit(&o->tail, t + 1, memory_order_release);
-				continue;
-			}
-			now = o->e[i].at;
-			n = o->e[i].len;
-			if (n) memcpy(frame, o->e[i].frame, (size_t)n);
-			else if (state != C_NONE && o->e[i].stream_id == cur_stream)
-				other_pdu(x, &rep, &obs, &state, &have_seq, &last_seq, last_rx, &g,
-					  o->e[i].seq, now);
+	struct crf_rx_others *o = c->others;
+	unsigned t = o ? atomic_load_explicit(&o->tail, memory_order_relaxed) : 0;
+	unsigned h = o ? atomic_load_explicit(&o->head, memory_order_acquire) : 0;
+	ssize_t n;
+	if (t != h) {
+		worked = true;
+		unsigned i = t % CRF_RX_OTHERS;
+		if (o->e[i].generation != atomic_load_explicit(&o->generation, memory_order_acquire)) {
 			atomic_store_explicit(&o->tail, t + 1, memory_order_release);
-			if (!n) continue;
-		} else {
+			return worked;
+		}
+		now = o->e[i].at;
+		n = o->e[i].len;
+		if (n) memcpy(r->frame, o->e[i].frame, (size_t)n);
+		else if (r->state != C_NONE && o->e[i].stream_id == r->cur_stream)
+			other_pdu(x, &r->rep, &r->obs, &r->state, &r->have_seq, &r->last_seq, r->last_rx, &r->g,
+				  o->e[i].seq, now);
+		atomic_store_explicit(&o->tail, t + 1, memory_order_release);
+		if (!n) return worked;
+	} else {
+		if (block) {
 			// Sleep until either receive path has work; a socket timeout alone
 			// would delay redirected CRF by up to 5 ms (past its 2 ms PTO).
-			struct pollfd pf[] = {{fd, POLLIN, 0}, {o && o->wake ? o->wake - 1 : -1, POLLIN, 0}};
+			struct pollfd pf[] = {{r->fd, POLLIN, 0}, {o && o->wake ? o->wake - 1 : -1, POLLIN, 0}};
 			(void)poll(pf, 2, 5);
 			if (pf[1].revents & POLLIN) {
 				uint64_t count;
 				while (read(pf[1].fd, &count, sizeof count) < 0 && errno == EINTR) {
 					// Drain the notification before checking the handoff again.
 				}
-				continue;
-			}
-			n = recv(fd, frame, sizeof frame, MSG_DONTWAIT);
-			now = gptp_now(c->clk);
-		}
-		// The worker's filter may still name the previous destination. Check
-		// it here too, before parsing/counting a rebound stream with the same ID.
-		uint64_t destination = 0;
-		if (n >= 6) for (unsigned j = 0; j < 6; ++j) destination = (destination << 8) | frame[j];
-		bool receiving = state != C_NONE && destination == cur_mac;
-		struct crf_pdu pdu;
-		bool parsed = n > 0 && receiving && crf_parse(frame, (size_t)n, &pdu);
-		bool ours = parsed && pdu.stream_id == cur_stream;
-		// a Stream Data AVTPDU of the stream in a subtype other than CRF (other_pdu)
-		struct avtp_stream_hdr other;
-		if (n > 0 && receiving && !parsed && avtp_stream_peek(frame, (size_t)n, &other) &&
-		    other.stream_id == cur_stream) {
-			other_pdu(x, &rep, &obs, &state, &have_seq, &last_seq, last_rx, &g, other.seq, now);
-			continue;
-		}
-		if (!ours || !crf_is_milan(&pdu)) {
-			// no Milan PDU of the stream for interrupt_ns, PDUs of another format
-			// arriving or none: a timeout can race PDUs that came while this thread
-			// waited to run, and with any waiting the stream was not interrupted
-			uint8_t peek;
-			bool pending = n <= 0 && (recv(fd, &peek, 1, MSG_PEEK | MSG_DONTWAIT) > 0 ||
-				(o && atomic_load_explicit(&o->head, memory_order_acquire) !=
-				      atomic_load_explicit(&o->tail, memory_order_relaxed)));
-			if (state == C_RUNNING && !pending && now - last_rx > c->interrupt_ns) {
-				interrupt(x, &rep, &state, &have_seq, &g);
-			}
-			if (!ours) {
-				continue;
+				return true;
 			}
 		}
-		if (media_diagnostics) {
-			struct media_trace_record trace = {.word = {pdu.stream_id, pdu.seq, pdu.timestamps[0],
-				(uint64_t)now, 0, 0, MEDIA_TRACE_CRF, 1 | (pdu.tu << 1) | (pdu.mr << 2),
-				0, rep.milan.binds}};
-			media_trace_note(c->sink, &trace);
+		// inline (crf_rx_step): what the socket holds now, no wait
+		n = recv(r->fd, r->frame, sizeof r->frame, MSG_DONTWAIT);
+		now = gptp_now(c->clk);
+		worked = n > 0;
+	}
+	// The worker's filter may still name the previous destination. Check
+	// it here too, before parsing/counting a rebound stream with the same ID.
+	uint64_t destination = 0;
+	if (n >= 6) for (unsigned j = 0; j < 6; ++j) destination = (destination << 8) | r->frame[j];
+	bool receiving = r->state != C_NONE && destination == r->cur_mac;
+	struct crf_pdu pdu;
+	bool parsed = n > 0 && receiving && crf_parse(r->frame, (size_t)n, &pdu);
+	bool ours = parsed && pdu.stream_id == r->cur_stream;
+	// a Stream Data AVTPDU of the stream in a subtype other than CRF (other_pdu)
+	struct avtp_stream_hdr other;
+	if (n > 0 && receiving && !parsed && avtp_stream_peek(r->frame, (size_t)n, &other) &&
+	    other.stream_id == r->cur_stream) {
+		other_pdu(x, &r->rep, &r->obs, &r->state, &r->have_seq, &r->last_seq, r->last_rx, &r->g, other.seq, now);
+		return worked;
+	}
+	if (!ours || !crf_is_milan(&pdu)) {
+		// no Milan PDU of the stream for interrupt_ns, PDUs of another format
+		// arriving or none: a timeout can race PDUs that came while this thread
+		// waited to run, and with any waiting the stream was not interrupted
+		uint8_t peek;
+		bool pending = n <= 0 && (recv(r->fd, &peek, 1, MSG_PEEK | MSG_DONTWAIT) > 0 ||
+			(o && atomic_load_explicit(&o->head, memory_order_acquire) !=
+			      atomic_load_explicit(&o->tail, memory_order_relaxed)));
+		if (r->state == C_RUNNING && !pending && now - r->last_rx > c->interrupt_ns) {
+			interrupt(x, &r->rep, &r->state, &r->have_seq, &r->g);
 		}
-		// received, whatever is in it; then its header, as the AAF listener reads one
-		rep.pdus++;
-		milan_count_pdu(&rep.milan, MILAN_SI_FRAMES_RX);
-		// its events' class interval, placed by its own first stamp (media.h)
-		int64_t at = (int64_t)pdu.timestamps[0];
-		bool skipped = have_seq && pdu.seq != (uint8_t)(last_seq + 1u);
-		if (skipped) {
-			rep.seq_mismatch++;
-			media_diag_note(c->sink, MEDIA_RX_SEQ_GAP, 1);
-			milan_obs_note(&obs, &rep.milan, MILAN_SI_SEQ_NUM_MISMATCH, at);
-		}
-		last_seq = pdu.seq;
-		have_seq = true;
-		bool restart = have_mr && pdu.mr != last_mr;
-		last_mr = pdu.mr;
-		have_mr = true;
-		if (restart) {
-			rep.media_restarts++;
-			milan_obs_note(&obs, &rep.milan, MILAN_SI_MEDIA_RESET, at);
-		}
-		if (pdu.tu) {
-			rep.timestamp_uncertain++;
-			milan_obs_note(&obs, &rep.milan, MILAN_SI_TIMESTAMP_UNCERTAIN, at);
-		}
-		if (!crf_is_milan(&pdu)) {
-			rep.unsupported_format++;
-			milan_obs_note(&obs, &rep.milan, MILAN_SI_UNSUPPORTED_FORMAT, at);
-			continue;
-		}
-		// each timestamp, a presentation time (crf_rx.h)
-		int64_t margin = (int64_t)(pdu.timestamps[0] - (uint64_t)now);
-		if (margin < 0) {
-			rep.late_timestamp++;
-			milan_obs_note(&obs, &rep.milan, MILAN_SI_LATE_TIMESTAMP, at);
-		} else if (margin > c->early_ns) {
-			// too far in the future to process: counted, and not laid on the grid,
-			// so a run of them interrupts the stream as a gap would, judged on
-			// each one, not only when a receive times out
-			rep.early_timestamp++;
-			milan_obs_note(&obs, &rep.milan, MILAN_SI_EARLY_TIMESTAMP, at);
-			if (state == C_RUNNING && now - last_rx > c->interrupt_ns) {
-				interrupt(x, &rep, &state, &have_seq, &g);
-			}
-			continue;
-		}
-		if (media_diagnostics) {
-			int32_t m32 = margin < INT32_MIN ? INT32_MIN : margin > INT32_MAX ? INT32_MAX : (int32_t)margin;
-			rep.margin_min_ns = m32 < rep.margin_min_ns ? m32 : rep.margin_min_ns;
-		}
-		last_rx = now;
-		state = C_RUNNING;
-		rep.active = 1;
-
-		// the grid: a restart or an uncertain stamp starts it over
-		if (restart) {
-			set_locked(x, &rep, false);
-			g.have = false;
-		}
-		uint64_t ts = pdu.timestamps[0];
-		if (pdu.tu || !g.have) {
-			g = (struct grid){.have = !pdu.tu, .seq = pdu.seq, .ts = ts, .run_ts = ts};
-			if (g.have) {
-				ref_point(c, true, false, ts, 0);
-			}
-			continue;
-		}
-		uint8_t dseq = (uint8_t)(pdu.seq - g.seq);
-		int64_t err = (int64_t)(ts - g.ts) - (int64_t)(dseq * step_ns);
-		int64_t abs_err = err < 0 ? -err : err;
-		if (media_diagnostics) {
-			rep.step_err_max_ns = abs_err > rep.step_err_max_ns ? (int32_t)(abs_err > INT32_MAX ? INT32_MAX : abs_err)
-									 : rep.step_err_max_ns;
-		}
-		if (dseq == 0u || abs_err > CRF_RX_STEP_TOL_NS) {
-			// off the grid: the clock this stream carries is not the one it was
-			rep.grid_breaks++;
-			set_locked(x, &rep, false);
-			g = (struct grid){.have = true, .seq = pdu.seq, .ts = ts, .run_ts = ts};
-			ref_point(c, true, false, ts, 0);
-			continue;
-		}
-		g.seq = pdu.seq;
-		g.ts = ts;
-		g.steps++;
-		g.run_events += dseq;
-		if (g.steps >= CRF_RX_LOCK_STEPS && !rep.locked) {
-			set_locked(x, &rep, true);
-		}
-		ref_point(c, false, rep.locked, ts, g.run_events);
-		if (g.run_events > 0u) {
-			double nominal = (double)g.run_events * (double)step_ns;
-			rep.rate_ppb = (int64_t)(((double)(ts - g.run_ts) / nominal - 1.0) * 1e9);
+		if (!ours) {
+			return worked;
 		}
 	}
+	if (media_diagnostics) {
+		struct media_trace_record trace = {.word = {pdu.stream_id, pdu.seq, pdu.timestamps[0],
+			(uint64_t)now, 0, 0, MEDIA_TRACE_CRF, 1 | (pdu.tu << 1) | (pdu.mr << 2),
+			0, r->rep.milan.binds}};
+		media_trace_note(c->sink, &trace);
+	}
+	// received, whatever is in it; then its header, as the AAF listener reads one
+	r->rep.pdus++;
+	milan_count_pdu(&r->rep.milan, MILAN_SI_FRAMES_RX);
+	// its events' class interval, placed by its own first stamp (media.h)
+	int64_t at = (int64_t)pdu.timestamps[0];
+	bool skipped = r->have_seq && pdu.seq != (uint8_t)(r->last_seq + 1u);
+	if (skipped) {
+		r->rep.seq_mismatch++;
+		media_diag_note(c->sink, MEDIA_RX_SEQ_GAP, 1);
+		milan_obs_note(&r->obs, &r->rep.milan, MILAN_SI_SEQ_NUM_MISMATCH, at);
+	}
+	r->last_seq = pdu.seq;
+	r->have_seq = true;
+	bool restart = r->have_mr && pdu.mr != r->last_mr;
+	r->last_mr = pdu.mr;
+	r->have_mr = true;
+	if (restart) {
+		r->rep.media_restarts++;
+		milan_obs_note(&r->obs, &r->rep.milan, MILAN_SI_MEDIA_RESET, at);
+	}
+	if (pdu.tu) {
+		r->rep.timestamp_uncertain++;
+		milan_obs_note(&r->obs, &r->rep.milan, MILAN_SI_TIMESTAMP_UNCERTAIN, at);
+	}
+	if (!crf_is_milan(&pdu)) {
+		r->rep.unsupported_format++;
+		milan_obs_note(&r->obs, &r->rep.milan, MILAN_SI_UNSUPPORTED_FORMAT, at);
+		return worked;
+	}
+	// each timestamp, a presentation time (crf_rx.h)
+	int64_t margin = (int64_t)(pdu.timestamps[0] - (uint64_t)now);
+	if (margin < 0) {
+		r->rep.late_timestamp++;
+		milan_obs_note(&r->obs, &r->rep.milan, MILAN_SI_LATE_TIMESTAMP, at);
+	} else if (margin > c->early_ns) {
+		// too far in the future to process: counted, and not laid on the grid,
+		// so a run of them interrupts the stream as a gap would, judged on
+		// each one, not only when a receive times out
+		r->rep.early_timestamp++;
+		milan_obs_note(&r->obs, &r->rep.milan, MILAN_SI_EARLY_TIMESTAMP, at);
+		if (r->state == C_RUNNING && now - r->last_rx > c->interrupt_ns) {
+			interrupt(x, &r->rep, &r->state, &r->have_seq, &r->g);
+		}
+		return worked;
+	}
+	if (media_diagnostics) {
+		int32_t m32 = margin < INT32_MIN ? INT32_MIN : margin > INT32_MAX ? INT32_MAX : (int32_t)margin;
+		r->rep.margin_min_ns = m32 < r->rep.margin_min_ns ? m32 : r->rep.margin_min_ns;
+	}
+	r->last_rx = now;
+	r->state = C_RUNNING;
+	r->rep.active = 1;
+
+	// the grid: a restart or an uncertain stamp starts it over
+	if (restart) {
+		set_locked(x, &r->rep, false);
+		r->g.have = false;
+	}
+	uint64_t ts = pdu.timestamps[0];
+	if (pdu.tu || !r->g.have) {
+		r->g = (struct grid){.have = !pdu.tu, .seq = pdu.seq, .ts = ts, .run_ts = ts};
+		if (r->g.have) {
+			ref_point(c, true, false, ts, 0);
+		}
+		return worked;
+	}
+	uint8_t dseq = (uint8_t)(pdu.seq - r->g.seq);
+	int64_t err = (int64_t)(ts - r->g.ts) - (int64_t)(dseq * r->step_ns);
+	int64_t abs_err = err < 0 ? -err : err;
+	if (media_diagnostics) {
+		r->rep.step_err_max_ns = abs_err > r->rep.step_err_max_ns ? (int32_t)(abs_err > INT32_MAX ? INT32_MAX : abs_err)
+								 : r->rep.step_err_max_ns;
+	}
+	if (dseq == 0u || abs_err > CRF_RX_STEP_TOL_NS) {
+		// off the grid: the clock this stream carries is not the one it was
+		r->rep.grid_breaks++;
+		set_locked(x, &r->rep, false);
+		r->g = (struct grid){.have = true, .seq = pdu.seq, .ts = ts, .run_ts = ts};
+		ref_point(c, true, false, ts, 0);
+		return worked;
+	}
+	r->g.seq = pdu.seq;
+	r->g.ts = ts;
+	r->g.steps++;
+	r->g.run_events += dseq;
+	if (r->g.steps >= CRF_RX_LOCK_STEPS && !r->rep.locked) {
+		set_locked(x, &r->rep, true);
+	}
+	ref_point(c, false, r->rep.locked, ts, r->g.run_events);
+	if (r->g.run_events > 0u) {
+		double nominal = (double)r->g.run_events * (double)r->step_ns;
+		r->rep.rate_ppb = (int64_t)(((double)(ts - r->g.run_ts) / nominal - 1.0) * 1e9);
+	}
+	return worked;
+}
+
+static void *crf_rx_main(void *arg)
+{
+	struct crf_rx *x = arg;
+	(void)pthread_setname_np(pthread_self(), "milan-crf-rx");
+	if (!x->run->open && !run_open(x)) {
+		return NULL;
+	}
+	while (!atomic_load(&x->stop)) {
+		(void)run_step(x, true);
+	}
 	return NULL;
+}
+
+void crf_rx_step(struct crf_rx *x)
+{
+	if (x->run == NULL || !x->run->open) {
+		return;
+	}
+	// a burst is at most the handoff's and the socket's few PDUs of a slot
+	for (unsigned i = 0; i < CRF_RX_STEP_MAX && run_step(x, false); ++i) {
+	}
 }
 
 int crf_rx_start(struct crf_rx *x, const struct crf_rx_cfg *cfg)
@@ -529,6 +573,9 @@ int crf_rx_start(struct crf_rx *x, const struct crf_rx_cfg *cfg)
 	memset(x, 0, sizeof *x);
 	x->cfg = *cfg;
 	atomic_init(&x->membership_fd, -1);
+	x->run = calloc(1, sizeof *x->run);
+	if (x->run == NULL) return ENOMEM;
+	x->run->fd = -1;
 	if (cfg->others && !cfg->others->wake) {
 		int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 		if (fd < 0) return errno;
@@ -551,20 +598,16 @@ int crf_rx_start(struct crf_rx *x, const struct crf_rx_cfg *cfg)
 		}
 		return helper_rc;
 	}
-	if (cfg->rt_priority > 0) {
-		struct sched_param sp = {.sched_priority = cfg->rt_priority};
-		pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
-		pthread_attr_setschedpolicy(&attr, SCHED_FIFO);
-		pthread_attr_setschedparam(&attr, &sp);
-	}
-	if (cfg->cpu >= 0) {
-		cpu_set_t set;
-		CPU_ZERO(&set);
-		CPU_SET(cfg->cpu, &set);
-		pthread_attr_setaffinity_np(&attr, sizeof set, &set);
-	}
-	int rc = pthread_create(&x->thread, &attr, crf_rx_main, x);
 	pthread_attr_destroy(&attr);
+	int rc = 0;
+	if (cfg->loop) {
+		// milan-mediad -Z: the listener's loop steps the input (crf_rx_step), from its socket opened here;
+		// crf_rx_spawn() gives it its thread back if the loop does not start
+		if (cfg->others) atomic_store(&cfg->others->inline_rx, true);
+		(void)run_open(x);
+	} else {
+		rc = crf_rx_spawn(x);
+	}
 	if (rc) {
 		atomic_store(&x->stop, true);
 		pthread_join(x->membership_thread, NULL);
@@ -576,10 +619,39 @@ int crf_rx_start(struct crf_rx *x, const struct crf_rx_cfg *cfg)
 	return rc;
 }
 
+int crf_rx_spawn(struct crf_rx *x)
+{
+	const struct crf_rx_cfg *cfg = &x->cfg;
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	pthread_attr_setstacksize(&attr, 256u * 1024u);
+	pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
+	if (cfg->rt_priority > 0) {
+		struct sched_param sp = {.sched_priority = cfg->rt_priority};
+		pthread_attr_setschedpolicy(&attr, SCHED_FIFO);
+		pthread_attr_setschedparam(&attr, &sp);
+	} else {
+		struct sched_param housekeeping = {.sched_priority = 0};
+		pthread_attr_setschedpolicy(&attr, SCHED_OTHER);
+		pthread_attr_setschedparam(&attr, &housekeeping);
+	}
+	if (cfg->cpu >= 0) {
+		cpu_set_t set;
+		CPU_ZERO(&set);
+		CPU_SET(cfg->cpu, &set);
+		pthread_attr_setaffinity_np(&attr, sizeof set, &set);
+	}
+	if (cfg->others) atomic_store(&cfg->others->inline_rx, false);
+	int rc = pthread_create(&x->thread, &attr, crf_rx_main, x);
+	pthread_attr_destroy(&attr);
+	x->threaded = rc == 0;
+	return rc;
+}
+
 void crf_rx_stop(struct crf_rx *x)
 {
 	atomic_store(&x->stop, true);
-	pthread_join(x->thread, NULL);
+	if (x->threaded) pthread_join(x->thread, NULL);
 	pthread_join(x->membership_thread, NULL);
 	int fd = atomic_load(&x->membership_fd);
 	if (fd >= 0) close(fd);
@@ -587,4 +659,6 @@ void crf_rx_stop(struct crf_rx *x)
 		close(x->cfg.others->wake - 1);
 		x->cfg.others->wake = 0;
 	}
+	free(x->run);
+	x->run = NULL;
 }

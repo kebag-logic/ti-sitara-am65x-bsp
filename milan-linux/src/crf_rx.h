@@ -65,6 +65,7 @@ struct crf_rx_others {
 	atomic_uint tail;               // this path's
 	atomic_uint dropped;
 	atomic_uint generation;         // changes on every binding transition
+	atomic_bool inline_rx;          // the listener's loop steps the input itself (crf_rx_step): no wake
 	int wake;                      // eventfd + 1, zero for callers without a receiver
 	struct {
 		uint64_t stream_id;
@@ -91,6 +92,7 @@ struct crf_rx_cfg {
 	const struct milan_dp *dp;
 	struct media_ref *ref;          // the media clock it carries, for the board's timeline; NULL for none
 	struct crf_rx_others *others;   // its PDUs the AAF listener receives; NULL for none
+	bool loop;                      // milan-mediad -Z: no thread of its own, the listener's loop steps it
 };
 
 struct crf_rx_live {
@@ -98,9 +100,13 @@ struct crf_rx_live {
 	struct milan_media_crf r;
 };
 
+struct crf_run;
+
 struct crf_rx {
 	struct crf_rx_cfg cfg;
 	pthread_t thread;
+	bool threaded;                  // its receive thread runs (not cfg.loop, or crf_rx_spawn)
+	struct crf_run *run;            // the receive path's state (crf_rx.c)
 	pthread_t membership_thread;
 	atomic_int membership_fd;
 	int membership_ifindex;
@@ -110,6 +116,13 @@ struct crf_rx {
 };
 
 int crf_rx_start(struct crf_rx *x, const struct crf_rx_cfg *cfg);
+// cfg.loop: what has come in now, taken without waiting, at most CRF_RX_STEP_MAX PDUs: called by the listener's
+// loop, the input's only caller then. The same state machine as the thread's, minus its poll() and eventfd.
+#define CRF_RX_STEP_MAX 16u
+void crf_rx_step(struct crf_rx *x);
+// cfg.loop whose loop did not start (milan-mediad -Z, a start-up check failed): the input's own thread, as without
+// -Z. The listener must have stopped stepping it first. 0, or an errno.
+int crf_rx_spawn(struct crf_rx *x);
 void crf_rx_stop(struct crf_rx *x);
 void crf_rx_report(const struct crf_rx *x, struct milan_media_crf *out);
 
