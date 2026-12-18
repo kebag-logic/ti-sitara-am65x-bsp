@@ -13,7 +13,7 @@ The main changes, each detailed in the list below:
 - flexptpd stays locked through a CPU load step: its servo follows the clock's frequency as board power moves it.
 - A new grandmaster a few ms off is followed at the clock's full rate: flexptpd's servo no longer winds up. Some grandmaster-change orderings still overshoot ([#83](https://github.com/kebag-logic/ti-sitara-am65x-bsp/issues/83)).
 - The USB loopback is a Talker source a controller can map. Updating to 4.0.3 resets the controller settings once: the entity model changes.
-- A talker catching up after a late wake no longer holds back its PDUs: its pace waits sleep, and class A's TX NAPI thread runs above it.
+- A talker catching up after a late wake no longer holds back its PDUs: its pace waits sleep. Class A's TX NAPI thread can run above it, off by default.
 - ADP announces once after a link-up draw, not 13 times. LATE_TIMESTAMP again counts a single PDU stamped in the past.
 - GPTP_GM_CHANGED counts a grandmaster lost and back. A late talker no longer moves the SK-AM62B-P1 microphone's pitch or drops its frames.
 - The SK-AM62B-P1 runs the same image; its 3.5 mm jack plays at 0 dB, and its AVB stack starts when its PHY attaches late.
@@ -31,7 +31,7 @@ In detail:
 
   The class A shaper then delivered the PDUs after them late, outside a 125 us presentation time offset's window.
 
-  A catch-up whose slots leave the talker no time to sleep no longer holds them either: the next item puts the NAPI thread above the talker.
+  A catch-up whose slots leave the talker no time to sleep can still hold them. The next item, off by default, puts the NAPI thread above the talker.
 
   At the pacing check, before the kernel's path, each gap is at least the spacing less 20 us. Ten slots span at least nine spacings less 1 us.
 
@@ -46,9 +46,15 @@ In detail:
   Jack In now judges its queue at the level its slot was due to see, as the talker does for the USB channels.
 
   After skipped slots, their frames go at once. A talker later than Jack In's queue leaves the level unjudged.
-- Class A's TX NAPI thread runs at SCHED_FIFO 71, above the talker's 70 on the talker's CPU (`AVB_NAPI_A_TX_PRIO` in `avb.env`).
+- Class A's TX NAPI thread can run at SCHED_FIFO 71, above the talker's 70 on the talker's CPU (`AVB_NAPI_A_TX_PRIO=71` in `avb.env`), but it is off by default.
 
-  A talker catching up after a late wake can no longer hold off the thread that hands its PDUs to the Ethernet controller.
+  The shipped `avb.env` leaves `AVB_NAPI_A_TX_PRIO` empty: the thread stays at `AVB_NAPI_PRIO`, 68, below the talker.
+
+  Why off: on the PREEMPT_RT kernel the thread runs its CPU's pending softirq work inline, at its own priority, above the talker.
+
+  Under heavy load that delayed the talker past its skip margin at a 125 us presentation time offset, and a slot was dropped. This is tracked for 4.0.4.
+
+  At 71, a talker catching up after a late wake can no longer hold off the thread that hands its PDUs to the Ethernet controller.
 
   The class A shaper still decides when each PDU goes on the wire.
 
@@ -59,8 +65,6 @@ In detail:
   The talker's own priority (`AVB_MEDIAD_PRIO`) must be 0 to 99 in plain digits: the boot and `milan-mediad` refuse `+70` or `070`.
 
   `avb-irq.sh check` fails when the running talker is on the other side of the thread than the settings put it.
-
-  An empty `AVB_NAPI_A_TX_PRIO` puts the thread back at `AVB_NAPI_PRIO`, 68, as before.
 - GPTP_GM_CHANGED counts a grandmaster lost and back (+2), as GET_AVB_INFO shows it.
 
   Boot beside a grandmaster that already announces counts 0, and so does a link flap while the board is grandmaster.
@@ -305,6 +309,16 @@ In detail:
 
   It is rate-adapted to the media clock, so it is not bit-exact. The SK model ID changes to `0x024B4C534B000102`: an SK keeps no saved settings of the previous model.
 - milan-mediad reaches ALSA through one module (`alsa_port.c`), with one policy for every PCM: open, buffer sizes, start and stop, xrun and suspend recovery.
+
+Known issues:
+
+- **Class A timing under heavy CPU load.**
+
+  When the board runs other heavy work, a class A PDU can leave up to 0.35 ms late (about two a minute in our load test).
+
+  Audio is unaffected at the default presentation time offset of 2 ms.
+
+  With an offset of 125 us such a PDU can reach the listener after its presentation time: use 0.5 ms or more if the board carries other load.
 
 ## 4.0.2-rc3
 
