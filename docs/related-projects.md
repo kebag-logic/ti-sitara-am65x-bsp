@@ -40,7 +40,7 @@ Moving a pin is a reviewed change. Each pin file names its own checks.
 | gPTP | the flexPTP fork, or a patch here |
 | Kernel, init, image | this BSP |
 
-The ADP fix in [finding 2](findings/02-adp-at-link-up.md) is such a patch.
+The MAAP re-probe of the held range after a link return (`milan-linux/patches/milan-fpga/0022`) is such a patch. [Finding 2](findings/02-adp-at-link-up.md)'s link-up repeats were one until 4.0.3 dropped them.
 
 ## References
 

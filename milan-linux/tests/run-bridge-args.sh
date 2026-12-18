@@ -81,6 +81,13 @@ model=$(sed -n 's/^entity_model_id=0[xX]//p' "$HERE/../config/entity.conf" | tr 
 check "cluster names for the USB gadget: per model, $model" " [-C] [/var/lib/milan/cluster-names-$model] " "$line"
 check "journal: AVB_JOURNAL as it is" " [-N] [$TMP/journal.bin] " "$line"
 
+# a service start that opened the port is a startup like any other: ADP takes its
+# 0 to 2 s startup draw (Milan v1.2 5.6.3.5.2), and no option asks for another
+: > "$TMP/log"
+AVB_PORT_OPENED=1 bridge start
+bridge stop
+check "a start that opened the port: milan-ctrld's command line is any start's" "$line" "$(grep '^milan-ctrld ' "$TMP/log")"
+
 # a provisioned board's fixed journal-soc-<id>.bin: each model its own file beside it
 for name in journal-soc-0a1b2c3d4e5f.bin "journal-soc-0a1b2c3d4e5f-$model.bin"; do
 	: > "$TMP/log"

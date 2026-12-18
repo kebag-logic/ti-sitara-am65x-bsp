@@ -42,9 +42,10 @@ The release reports these software restart times:
 
 | Measure | Value |
 |---|---|
-| First announcement after port up | within 5.7 s |
 | gPTP lock after port up | 13.7 to 14.2 s |
 | Restarts that recovered | 25 of 25 |
+
+The entity announces itself within 4 s of the carrier's return (Milan v1.2 5.6.3.5.3).
 
 ## Grandmaster change
 
@@ -84,8 +85,8 @@ The offline burst test replays this sequence with faked tools.
 
 | Source |
 |---|
-| [S95avb: resume-port and the open check](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L329) |
-| [S95avb: the refusal message](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L380) |
+| [S95avb: resume-port and the open check](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L326) |
+| [S95avb: the refusal message](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L377) |
 | [The udev rule](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/udev/rules.d/81-avb-resume.rules) |
 | [Kernel patch 0037: the open ID event](../../res/tdm8-pb2/ethcap-patches/0037-am65-cpsw-hold-strict-port-until-policy-admission.patch#L312) |
 | [flexPTP: the lock ends with the grandmaster](https://github.com/kebag-logic/flexPTP/blob/a5abe9d953ce4e17b974e1460eadcf5ea7ce7fe5/src/flexptp/stats.c#L62) |

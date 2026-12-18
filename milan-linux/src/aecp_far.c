@@ -470,17 +470,17 @@ void aecp_far_poll(struct aecp_far *f)
 	}
 	// GPTP_GM_CHANGED counts a change from one grandmaster to another (Milan
 	// v1.2 Table 5.1, "Number of gPTP GM changes, since boot"); the first one
-	// known since boot replaces none, and is not counted. This clock standing
-	// as its own grandmaster before the port has received any Announce since
-	// it last came up is no grandmaster yet either: no BMCA has compared it
-	// with any other time-aware system (IEEE 802.1AS-2011 10.3.9.2 infoIs
-	// Disabled/Aged, 10.3.12.1.4 updtRolesTree), it is what a port that is
-	// down, not asCapable, or still listening reports. So the first foreign
-	// grandmaster after boot or a link flap is not counted, and a return to the
-	// same one is no change; a grandmaster lost while Announces were being
-	// received (this clock then takes over), or a different one, still counts.
+	// known since boot replaces none, and is not counted. Until then, this
+	// clock standing as its own grandmaster before the port has received any
+	// Announce since it last came up is no grandmaster yet either: no BMCA has
+	// compared it with any other time-aware system (IEEE 802.1AS-2011 10.3.9.2
+	// infoIs Disabled/Aged, 10.3.12.1.4 updtRolesTree), it is what a port that
+	// is down, not asCapable, or still listening reports. So boot counts none.
+	// Once a grandmaster is known, every change of the one GET_AVB_INFO
+	// reports counts: that grandmaster lost (link down, its gPTP stopped, its
+	// Syncs lost), this clock standing in, is one, and its return another.
 	uint64_t gm = sf->gm_known ? sf->gm_id : 0u;
-	uint64_t chosen = (sf->gm_own && !sf->gm_heard) ? 0u : gm;
+	uint64_t chosen = (f->gm_counted == 0u && sf->gm_own && !sf->gm_heard) ? 0u : gm;
 	if (chosen != 0u && chosen != f->gm_counted) {
 		if (f->gm_counted != 0u) {
 			f->gm_changes++;
