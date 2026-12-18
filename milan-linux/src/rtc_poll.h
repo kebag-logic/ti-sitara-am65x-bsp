@@ -65,11 +65,13 @@ struct rtc_poll_cfg {
 	// "socket" mode (milan-mediad -Z, loop.h): no poller thread and no io_uring. The talker and the listener loop
 	// poll their own AF_XDP sockets (busy mode, xsk.h): the talker's queue xsk_tx through RX flow xsk_tx's NAPI,
 	// which the combined-napi map has serve TX channel xsk_tx too (combined_napi_flows -1,-1,-1,3 for queue 3),
-	// the listener's through RX flow xsk_rx's. Both NAPIs get the hold-off below, their threads go to hk_cpu (the
-	// fallback, counted), and rcuc, ktimers and irq_work of both loop CPUs one above the loops. The map and the flag
-	// go in before the sockets bind (rtc_poll_socket_prepare); start reads them back, checks the sockets' NAPI ids
-	// against their RX queues', and that no other thread of the process may run on a loop CPU; any check failing
-	// undoes everything, the map and the flag too (the caller then runs without the loops). `cpu` is unused.
+	// the listener's through RX flow xsk_rx's. Both NAPIs get defer_hard_irqs 2 and RTC_POLL_SOCKET_HOLDOFF_NS,
+	// their threads go to hk_cpu (the fallback, counted), the talker's at the listener's priority
+	// (rtc_poll_fallback_prio, put back at stop), and rcuc, ktimers and irq_work of both loop CPUs one above the
+	// loops. The map and the flag go in before the sockets bind (rtc_poll_socket_prepare); start reads them back,
+	// checks the sockets' NAPI ids against their RX queues', and that no other thread of the process may run on a
+	// loop CPU; any check failing undoes everything, the map and the flag too (the caller then runs without the
+	// loops). `cpu` is unused.
 	bool sockets;
 	int tx_cpu, rx_cpu;     // the talker's and the listener's loop CPUs
 	int loop_prio;          // the loops' highest SCHED_FIFO priority
@@ -107,6 +109,23 @@ int rtc_poll_socket_prepare(const char *ifname, int xsk_tx, void (*log)(int leve
 // opens, so a flag already on with another map would leave that map in force (refused).
 enum rtc_poll_prep { RTC_POLL_PREP_NONE, RTC_POLL_PREP_FLAG, RTC_POLL_PREP_MAP_FLAG, RTC_POLL_PREP_REFUSE };
 enum rtc_poll_prep rtc_poll_prepare_step(const char *map_now, bool flag_on, const char *want);
+
+// Socket mode's hold-off, each loop socket's NAPI's gro_flush_timeout. With SO_PREFER_BUSY_POLL and
+// defer_hard_irqs, every busy poll the loop makes (its sendto, its recvfrom) ends with the interrupt still masked
+// and the NAPI's timer armed for this long (busy_poll_stop, napi_complete_done, net/core/dev.c); the next busy
+// poll pushes it back. It bounds the longest gap between two of a loop's busy polls before napi_watchdog hands
+// the queue to the NAPI's thread, so the hand-over after a real stop; it adds nothing while the loop runs.
+// irq_suspend_timeout is epoll's alone and stays 0. 200 us left the talker (one send per 125 us) 75 us: a tick
+// on its core with ktimers' softirqs (FIFO above the loops, 20-70 us) passed it, and the queue went to the
+// thread for 1-18 ms (arm L trace, 12-18). 2 ms holds through that many times over.
+#define RTC_POLL_SOCKET_HOLDOFF_NS 2000000u
+
+// Socket mode: the SCHED_FIFO priority for the talker socket's NAPI thread, the fallback on hk_cpu, from its
+// policy and priority and the listener socket's NAPI thread's. The listener's priority when that one is
+// real-time (avb-irq.sh napi gives RX flow AVB_NAPI_RX_FLOW AVB_NAPI_PRIO, 68); otherwise loop_prio - 2, where
+// avb.env puts AVB_NAPI_PRIO under the listener loop (at least 1). 0 when the thread already is real-time there
+// or above: left as it is.
+int rtc_poll_fallback_prio(int policy, int prio, int listener_policy, int listener_prio, int loop_prio);
 
 int rtc_poll_start(const struct rtc_poll_cfg *cfg);
 // Every 100 ms. Socket mode: every 10 s, each loop's work per slot (p50, p99.9, max) and passes, its involuntary

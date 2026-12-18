@@ -62,7 +62,7 @@ struct iou_napi {
 #define POLL_PRIO 2             // the loop: below every other real-time thread on its core
 #define HK_PRIO 3               // rcuc/N, ktimers/N, irq_work/N on the core: above the loop
 #define DEFER_IRQS 2u
-#define HOLDOFF_NS 200000u      // gro_flush_timeout: the loop's absence before the NAPI thread takes over
+#define HOLDOFF_NS 200000u      // gro_flush_timeout (-Y): the loop's absence before the NAPI thread takes over
 #define SQ_IDLE_MS (1u << 30)   // the SQPOLL thread's idle before it sleeps (12 days; the tick wakes it)
 #define FLAG_NAME "combined-napi"
 #define MAP_PARAM "/sys/module/ti_am65_cpsw_nuss/parameters/combined_napi_flows"
@@ -138,7 +138,7 @@ struct moved {                  // a NAPI thread moved off the core
 	char comm[20];
 	cpu_set_t was;
 };
-struct hk {                     // a housekeeping thread raised above the loop
+struct hk {                     // a thread given SCHED_FIFO: a housekeeping one, the talker's fallback
 	pid_t pid;
 	char comm[20];
 	int policy, prio;
@@ -168,6 +168,7 @@ static struct {
 	unsigned n_moved;
 	struct hk hk[MAX_HK];
 	unsigned n_hk;
+	struct hk fallback;     // socket mode: the talker's NAPI thread as found (pid 0: not changed)
 	cpu_set_t away;         // the CPUs the NAPI threads leave: the polling core, or the loops'
 	int hk_prio;            // rcuc, ktimers, irq_work there go to this SCHED_FIFO priority
 	bool sockets;           // socket mode (rtc_poll.h)
@@ -569,6 +570,64 @@ static void hk_back(void)
 	S.n_hk = 0;
 }
 
+int rtc_poll_fallback_prio(int policy, int prio, int listener_policy, int listener_prio, int loop_prio)
+{
+	bool listener_rt = (listener_policy == SCHED_FIFO || listener_policy == SCHED_RR) && listener_prio >= 1;
+	int want = listener_rt ? listener_prio : loop_prio - 2;
+	if (want < 1) {
+		want = 1;
+	}
+	if ((policy == SCHED_FIFO || policy == SCHED_RR) && prio >= want) {
+		return 0;
+	}
+	return want;
+}
+
+// socket mode: the talker's NAPI thread at the listener's priority. When the hold-off expires, the queue is the
+// thread's until it runs: SCHED_OTHER on hk_cpu, that took 1-18 ms; the listener's, FIFO, takes it at once
+static void fallback_raise(const char *name)
+{
+	pid_t pid = S.sl[0].napi_pid, lpid = S.sl[1].napi_pid;
+	struct sched_param sp, lsp = {.sched_priority = 0};
+	int pol = pid > 0 ? sched_getscheduler(pid) : -1;
+	if (pid <= 0 || pid == lpid || pol < 0 || sched_getparam(pid, &sp) != 0) {
+		return;
+	}
+	int lpol = lpid > 0 ? sched_getscheduler(lpid) : -1;
+	if (lpol < 0 || sched_getparam(lpid, &lsp) != 0) {
+		lpol = SCHED_OTHER;
+		lsp.sched_priority = 0;
+	}
+	int want = rtc_poll_fallback_prio(pol, sp.sched_priority, lpol, lsp.sched_priority, S.cfg.loop_prio);
+	struct hk *f = &S.fallback;
+	if (want == 0 || comm_of(pid, f->comm, sizeof f->comm) != 0) {
+		return;
+	}
+	struct sched_param to = {.sched_priority = want};
+	if (sched_setscheduler(pid, SCHED_FIFO, &to) != 0) {
+		say(LOG_WARNING, "%s NAPI thread %d (%s) stays at policy %d priority %d: %s", name, (int)pid, f->comm,
+		    pol, sp.sched_priority, strerror(errno));
+		return;
+	}
+	f->pid = pid;
+	f->policy = pol;
+	f->prio = sp.sched_priority;
+	say(LOG_INFO, "%s NAPI thread %d (%s): SCHED_FIFO %d (the listener's thread %d: policy %d priority %d; "
+	    "was policy %d priority %d)", name, (int)pid, f->comm, want, (int)lpid, lpol, lsp.sched_priority, pol,
+	    sp.sched_priority);
+}
+
+static void fallback_back(void)
+{
+	char comm[20];
+	struct hk *f = &S.fallback;
+	if (f->pid > 0 && comm_of(f->pid, comm, sizeof comm) == 0 && strcmp(comm, f->comm) == 0) {
+		struct sched_param sp = {.sched_priority = f->prio};
+		(void)sched_setscheduler(f->pid, f->policy, &sp);
+	}
+	f->pid = 0;
+}
+
 // ---- the io_uring ----
 
 static int ring_open(void)
@@ -770,6 +829,7 @@ void rtc_poll_stop(void)
 	}
 	moved_back();
 	hk_back();
+	fallback_back();
 	if (S.nl >= 0) {
 		close(S.nl);
 		S.nl = -1;
@@ -969,7 +1029,7 @@ static int start_sockets(const struct rtc_poll_cfg *cfg)
 	if (rc != 0) {
 		return fail("a thread of the process may run on a loop CPU", rc);
 	}
-	// the interrupt held off while each loop polls, its NAPI thread (the fallback after HOLDOFF_NS) elsewhere
+	// the interrupt held off while each loop polls, its NAPI thread (the fallback after the hold-off) elsewhere
 	for (unsigned i = 0; i < 2u; ++i) {
 		struct napi_info inf;
 		rc = napi_get(S.sl[i].napi, &inf);
@@ -977,13 +1037,14 @@ static int start_sockets(const struct rtc_poll_cfg *cfg)
 			return fail("NAPI get", rc);
 		}
 		S.napi[S.n_napi++] = (struct napi_was){.id = S.sl[i].napi, .defer = inf.defer, .gro = inf.gro};
-		rc = napi_set(S.sl[i].napi, DEFER_IRQS, HOLDOFF_NS);
+		rc = napi_set(S.sl[i].napi, DEFER_IRQS, RTC_POLL_SOCKET_HOLDOFF_NS);
 		if (rc != 0) {
 			return fail("NAPI set", rc);
 		}
 		S.sl[i].napi_pid = (pid_t)inf.pid;
 		move_off((pid_t)inf.pid);
 	}
+	fallback_raise(L[0]->name);
 	hk_raise();
 	for (unsigned i = 0; i < 2u; ++i) {
 		S.sl[i].passes = atomic_load(&L[i]->passes);

@@ -9,6 +9,8 @@
 //     rtc_poll_prepare_step: what goes in before the sockets bind. The order itself (map and flag, the listener's
 //     bind, the talker's bind, the NAPI id check) needs the am65-cpsw driver: a NAPI renumbered by napi_disable/
 //     napi_enable and by an RX restart on a zero-copy bind, which no host interface (veth) has; the board checks it;
+//   - rtc_poll_fallback_prio: the talker's NAPI thread at the listener's priority, or under the listener loop, never
+//     lowered; RTC_POLL_SOCKET_HOLDOFF_NS past a send period and a tick's ktimers burst, many times over;
 //   - loop_work / loop_stats: p50, p99.9 and max of the work per slot, per interval;
 //   - loop_follow: no loop, or a loop not on, leaves the thread as it is; on without a socket fails, with errno;
 //   - gptp_spin_until: returns at its time, and at once for a time past.
@@ -16,6 +18,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -222,6 +225,24 @@ static void socket_map(void)
 	CHECK(rtc_poll_prepare_step("4,6,5,2,-1,-1,-1,-1", true, want) == RTC_POLL_PREP_REFUSE, "the flag on, another map");
 }
 
+static void fallback(void)
+{
+	// the board: talker loop 70, the listener's NAPI thread FIFO 68 (avb-irq.sh), the talker's SCHED_OTHER
+	CHECK(rtc_poll_fallback_prio(SCHED_OTHER, 0, SCHED_FIFO, 68, 70) == 68, "the listener's 68");
+	CHECK(rtc_poll_fallback_prio(SCHED_OTHER, 0, SCHED_RR, 40, 70) == 40, "the listener's RR 40");
+	CHECK(rtc_poll_fallback_prio(SCHED_OTHER, 0, SCHED_OTHER, 0, 70) == 68, "the listener's not real-time: 70 - 2");
+	CHECK(rtc_poll_fallback_prio(SCHED_BATCH, 0, SCHED_OTHER, 0, 2) == 1, "-P 2: at least 1");
+	CHECK(rtc_poll_fallback_prio(SCHED_FIFO, 50, SCHED_FIFO, 68, 70) == 68, "FIFO 50 raised to 68");
+	CHECK(rtc_poll_fallback_prio(SCHED_FIFO, 68, SCHED_FIFO, 68, 70) == 0, "already at 68: left");
+	CHECK(rtc_poll_fallback_prio(SCHED_FIFO, 71, SCHED_FIFO, 68, 70) == 0, "FIFO 71 never lowered");
+
+	// the hold-off: a send every 125 us, a tick's ktimers burst up to 70 us (arm L trace), with room for many
+	const unsigned send_ns = 125000u, burst_ns = 70000u;
+	CHECK(RTC_POLL_SOCKET_HOLDOFF_NS >= 10u * (send_ns + burst_ns), "hold-off %u ns", RTC_POLL_SOCKET_HOLDOFF_NS);
+	CHECK(RTC_POLL_SOCKET_HOLDOFF_NS <= 10000000u, "hold-off %u ns: a stopped loop hands over within 10 ms",
+	      RTC_POLL_SOCKET_HOLDOFF_NS);
+}
+
 static void stats(void)
 {
 	static struct loop l;
@@ -278,6 +299,7 @@ int main(void)
 	ring_single();
 	ring_threads();
 	socket_map();
+	fallback();
 	stats();
 	follow();
 	spin();
