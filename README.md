@@ -1,4 +1,4 @@
-#PocketBeagle 2 sources to build from scratch
+# PocketBeagle 2 sources to build from scratch
 
 This is the repository base used to work with the pocketbeagle 2(PB2).
 
