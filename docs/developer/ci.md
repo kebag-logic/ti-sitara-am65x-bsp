@@ -13,6 +13,23 @@ Neither job uses a secret, reaches a board or publishes anything. The workflow's
 
 No image is built: a release build takes Buildroot an hour, and [the container](../build/container.md) and its receipt cover it.
 
+## Replaying `make-check` with act
+
+A hosted runner is a whole VM. Under [act](https://github.com/nektos/act), `make check` needs three container options to see the same machine:
+
+```sh
+act pull_request -j make-check -P ubuntu-24.04=catthehacker/ubuntu:full-latest \
+  --privileged --container-options "--pid=host -v /dev:/dev"
+```
+
+| Option | What needs it |
+|---|---|
+| `--privileged` | the loop devices of `tools/test_growrootfs.py`, and `unshare` for the namespace tests |
+| `-v /dev:/dev` | the partition nodes, such as `/dev/loop0p2`, that the host's udev makes after the container starts |
+| `--pid=host` | a PID 1 that reaps exited processes, which the start-up tests wait for, and the NAPI kernel threads the veth test reads |
+
+Without them, the job's setup steps pass and `make check` fails. With them, the job gets the host's devices and processes, so run it on a host that may run root tests.
+
 ## The privacy scan
 
 [`tools/check_privacy.py`](../../tools/check_privacy.py) refuses a pull request that would publish a private identifier.
