@@ -47,6 +47,7 @@ FILES=
 # the strict layout's NAPI priorities and roles, as the shipped avb.env sets
 # them for avb-irq.sh (whose own defaults are Q8's)
 NAPI_PRIO=${AVB_NAPI_PRIO:-68}
+# class A's TX thread: AVB_NAPI_PRIO when empty (shipped), else alone at it
 A_TX_PRIO=${AVB_NAPI_A_TX_PRIO:-$NAPI_PRIO}
 NETCTL_NAPI_PRIO=${AVB_NAPI_NETCTL_PRIO:-66}
 MRP_NAPI_PRIO=${AVB_NAPI_MRP_PRIO:-58}

@@ -53,7 +53,8 @@
 #   fails closed and napi-verify fails; STRICT-PRIO's four-TX layout by
 #   settings of its own, AVB_NAPI_A_TX_PRIO unset (TX3 68, TX2 64, TX1 57,
 #   TX0 38), is placed and verified, and
-#   so is the shipped avb.env (flexptpd at 60).
+#   so is the shipped avb.env (flexptpd at 60; AVB_NAPI_A_TX_PRIO empty: TX3
+#   at 68), also with AVB_NAPI_A_TX_PRIO=71 added (TX3 at 71).
 # - one NAPI ID for two queues fails closed; napi that turned threaded NAPI on
 #   and then cannot name the threads turns it off again, one that found it on
 #   leaves it and the threads; a thread refusing its place puts all back.
@@ -395,9 +396,9 @@ fail_closed "the relay time-shared at boot (arm C, AVB_RELAY_PRIO=0 in avb.env):
 	"the relay time-shared (AVB_RELAY_PRIO=0), not between ATDECC and interactive"
 envwith
 
-# STRICT-PRIO's layout, four TX channels, by this fixture's settings (not the
-# shipped avb.env, whose AVB_NAPI_A_TX_PRIO puts TX3 at 71): class A TX3 68,
-# gPTP TX2 64, MRP TX1 57, ATDECC/MAAP TX0 (shared with the best effort) 38,
+# STRICT-PRIO's layout, four TX channels, by this fixture's settings (the
+# shipped avb.env is placed further on): class A TX3 68, gPTP TX2 64, MRP TX1
+# 57, ATDECC/MAAP TX0 (shared with the best effort) 38,
 # no interactive TX channel; RX as arm B
 STRICT4="AVB_NAPI_TX_QUEUES=4 AVB_NAPI_TX_CHANNEL=3 AVB_NAPI_NETCTL_TX_CHANNEL=2 AVB_NAPI_NETCTL_TX_PRIO=64
 AVB_NAPI_MRP_TX_CHANNEL=1 AVB_NAPI_MRP_TX_PRIO=57 AVB_NAPI_AVDECC_TX_CHANNEL=0 AVB_NAPI_AVDECC_TX_PRIO=38
@@ -849,17 +850,27 @@ fail_closed "STRICT-PRIO's four TX channels with flexptpd at 56, under TX MRP's 
 envwith
 tree 0
 layout_fails "AVB_GPTP_PRIO=\"x\"" "AVB_GPTP_PRIO=\"x\" is not SCHED_FIFO 1-99" AVB_GPTP_PRIO=x
-# the shipped avb.env: flexptpd above MRP, and napi holds
+# the shipped avb.env: flexptpd above MRP, class A's TX thread at
+# AVB_NAPI_PRIO (AVB_NAPI_A_TX_PRIO empty), and napi holds; with
+# AVB_NAPI_A_TX_PRIO=71 added, that thread alone at 71
 g=$(sed -n 's/^AVB_GPTP_PRIO=//p' "$OVL/etc/avb/avb.env")
 m=$(sed -n 's/^AVB_NAPI_MRP_PRIO=//p' "$OVL/etc/avb/avb.env")
 # its TX queues: 8, or STRICT-PRIO's 4 once it composes
 ntx=$(sed -n 's/^AVB_NAPI_TX_QUEUES=//p' "$OVL/etc/avb/avb.env")
 NTX=${ntx:-8} tree 1
 { cat "$OVL/etc/avb/avb.env"; echo "AVB_IRQ_MATCH='8000000\\.ethernet\$'"; } > "$T/avb.env"
-if [ "$g" -gt "$m" ] && run napi && run napi-verify; then
-	ok "the shipped avb.env: flexptpd at $g above MRP's $m, napi and napi-verify hold"
+if [ "$g" -gt "$m" ] && grep -qx 'AVB_NAPI_A_TX_PRIO=' "$OVL/etc/avb/avb.env" && run napi &&
+	[ "$(prio "$(txpid 3)")" = 1/68/0 ] && run napi-verify; then
+	ok "the shipped avb.env: flexptpd at $g above MRP's $m, class A's TX thread at 68, napi and napi-verify hold"
 else
-	bad "the shipped avb.env: AVB_GPTP_PRIO $g, AVB_NAPI_MRP_PRIO $m; output: $(out)"
+	bad "the shipped avb.env: AVB_GPTP_PRIO $g, AVB_NAPI_MRP_PRIO $m, TX3 $(prio "$(txpid 3)"); output: $(out)"
+fi
+NTX=${ntx:-8} tree 1
+echo AVB_NAPI_A_TX_PRIO=71 >> "$T/avb.env"
+if run napi && [ "$(prio "$(txpid 3)")" = 1/71/0 ] && [ "$(prio 602)" = 1/68/0 ] && run napi-verify; then
+	ok "the shipped avb.env with AVB_NAPI_A_TX_PRIO=71: class A's TX thread at 71, RX flow 2 at 68, napi and napi-verify hold"
+else
+	bad "the shipped avb.env with AVB_NAPI_A_TX_PRIO=71: TX3 $(prio "$(txpid 3)"), rx2 $(prio 602); output: $(out)"
 fi
 envwith
 

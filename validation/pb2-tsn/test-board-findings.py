@@ -57,7 +57,8 @@ qdisc.write_text(original)
 napi.write_text(napi.read_text().replace('chip MSI-INTA', 'chip GIC')); run(kit / 'check-prio.sh', '--files', sample, want=1)
 napi.write_text(orig_napi.replace('cpu 2', 'cpu 0')); run(kit / 'check-prio.sh', '--files', sample, want=1)
 print('PASS mqprio hardware evidence, INTA-only unavailable masks, wrong NAPI rejected')
-# Class A's TX thread alone at AVB_NAPI_A_TX_PRIO (71, above milan-talker), its RX flow's at AVB_NAPI_PRIO.
+# Class A's TX thread alone at AVB_NAPI_A_TX_PRIO when set (71: above milan-talker), its RX flow's at AVB_NAPI_PRIO;
+# empty, as shipped, both at AVB_NAPI_PRIO.
 napi.write_text(orig_napi.replace('tx 3 pid 613 policy 1 prio 68 ', 'tx 3 pid 613 policy 1 prio 71 '))
 assert napi.read_text() != orig_napi
 run(kit / 'check-prio.sh', '--files', sample, want=1)
