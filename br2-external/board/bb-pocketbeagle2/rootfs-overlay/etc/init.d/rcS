@@ -106,7 +106,7 @@ serial() {
 			esac
 		fi
 		step ordinary "$script" || failed=1
-		[ "$script" != S11modules ] || diag_m4f
+		[ "$script" != S11modules ] || { diag_m4f; step ./S01cpu-lock rpm || failed=1; }
 	done
 	exit "$failed"
 }
@@ -116,7 +116,7 @@ serial() {
 for script in S[0-5]?*; do
 	[ -f "$script" ] || continue
 	case "$script" in
-	S00hostname|S01seedrng|S01syslogd|S02klogd|S02provision|S02sysctl|S04watchdog|\
+	S00hostname|S01cpu-lock|S01seedrng|S01syslogd|S02klogd|S02provision|S02sysctl|S04watchdog|\
 	S05avb-link|S05growrootfs|S06usb_gadgets|S07avb-early|S10udevd|S11modules|\
 	S30dbus-daemon|S35nftables|S40network|S41ptp0prio|S49ntp|S50crond|S50sshd|S51cgroups) ;;
 	*) echo "rcS: preserving serial order for $script"; serial strict ;;
@@ -126,6 +126,9 @@ done
 provision=/usr/sbin/bridge-provision.sh
 failed=0
 port_ok=1
+# The A53s at a fixed 1.4 GHz before anything else runs (cpu-lock.sh). A
+# failure is loud (console, kernel log, /run/rcS.failures) and the boot goes on.
+step ./S01cpu-lock start || failed=1
 # /data is mounted by inittab. Publish owner identity and the effective
 # interfaces file before either consumer reads them. SSH keys can take longer.
 if step "$provision" identity && step "$provision" network; then
@@ -187,6 +190,8 @@ if ! step ./S10udevd settle || ! step ./S11modules start; then
 	inhibit
 fi
 diag_m4f
+# The modules are in (McASP is one): hold the data path's runtime PM on.
+step ./S01cpu-lock rpm || failed=1
 if [ "$fast" != 1 ]; then
 	step ./S05growrootfs start || failed=1
 	port_gate

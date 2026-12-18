@@ -321,7 +321,10 @@ ab_check_slot() {
 	local r="$1" dtb="$1/boot/$DTB_USB_NAME.dtb" d bad=0
 	ab_check_board "$r"
 	for d in $KERNEL_DTBS; do
-		[ -s "$r/boot/$d.dtb" ] || { echo "$r/boot: no $d.dtb" >&2; bad=1; }
+		[ -s "$r/boot/$d.dtb" ] || { echo "$r/boot: no $d.dtb" >&2; bad=1; continue; }
+		# each of the SK's trees at the fixed 1.4 GHz
+		sh "$HERE/res/tdm8-pb2/check-cpu-dtb.sh" "$r/boot/$d.dtb" ||
+			{ echo "$r/boot/$d.dtb: not at 1.4 GHz (res/tdm8-pb2/check-cpu-dtb.sh)" >&2; bad=1; }
 	done
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$dtb" 1 >/dev/null || bad=1
 	# board-detect.sh picks the SK's board data by this compatible

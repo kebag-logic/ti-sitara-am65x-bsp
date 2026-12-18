@@ -16,14 +16,18 @@ The looping peer binds its inputs to the device’s outputs and returns each inp
 
 Any loop that returns the 32 channels unchanged and in order will do.
 
+The gadget's default capture has 34 channels: the 32 returned, then 2 loop channels.
+
+Record all 34 with `--capture-channels 34`; the checker holds the first 32 to the ramp.
+
 Before a run, check on the board (`milan-dp`) that each input's format and audio map carries all its channels.
 
 Reducing an AAF input’s channel count trims its map. Restoring the format does not restore mappings. Until repaired, that input returns only its initial channels.
 
 ## The checker
 
-`usb-ramp.py run` plays frame n with the value `(n mod W) * 24 + c` on channel c (W = 2^32 / 24), records, and holds
-every recorded frame to the next counter on every channel:
+`usb-ramp.py run` plays frame n with the value `(n mod W) * C + c` on channel c, records, and holds every recorded
+frame to the next counter on every channel. C is `--channels`, 32 by default, and W = 2^32 / C.
 
 | Defect | Meaning |
 |---|---|
@@ -35,7 +39,15 @@ Each defect is kept with its wall-clock time, to lay against the events of the s
 
 The host's own xruns are counted apart: they are the host's, not the board's.
 
-Exit 0 means the ramp came back bit-exact for the whole run with no host xrun.
+Exit 0 means the ramp came back bit-exact with no host xrun, and the whole ramp was checked.
+
+"Whole" allows `--max-short` seconds missing, 10 ms by default; the summary's `short_frames` gives the shortfall.
+
+The exit code knows nothing of injection windows: a defect anywhere in the run makes it 1.
+
+So a run with injections is graded from the defect times in the summary, not from the exit code.
+
+A run without injections must exit 0.
 
 The summary (`--out soak.json`) has the counts, the loop's latency, and up to 10000 defects as
 `[time, recorded frame, kind, detail]`.
@@ -47,7 +59,7 @@ no conversion.
 
 ```sh
 cat /proc/asound/cards                      # the board's card id, e.g. "bridge"
-python3 usb-ramp.py run --backend alsa --device <card id> --seconds 3600 --out soak.json --progress soak.log
+python3 usb-ramp.py run --backend alsa --device <card id> --capture-channels 34 --seconds 3600 --out soak.json --progress soak.log
 ```
 
 ## Windows 10 (1703 or later) and Windows 11
@@ -65,8 +77,8 @@ The check needs WASAPI in exclusive mode: shared mode mixes in floating point an
    - untick "Enable audio enhancements" where it is offered;
    - Levels: 100, not muted.
 4. Find the board's name: `py usb-ramp.py list`. A part of the name is enough for `--device`; the checker takes the
-   WASAPI device with 32 channels each way.
-5. Run: `py usb-ramp.py run --backend sounddevice --device "<part of the name>" --channels 32 --seconds 3600 --out soak.json --progress soak.log`
+   WASAPI device with 34 capture and 32 playback channels.
+5. Run: `py usb-ramp.py run --backend sounddevice --device "<part of the name>" --channels 32 --capture-channels 34 --seconds 3600 --out soak.json --progress soak.log`
 6. Close every other application that uses the board's audio first: exclusive mode refuses a device in use.
 
 The board's counters from Windows: `ssh root@<the board's address> milan-dp`, with the OpenSSH client built into Windows, over the NCM control interface after the [Windows NCM acceptance checks](../usb-ncm/WINDOWS.md).
@@ -92,6 +104,22 @@ Outside those windows, a pass is:
 - the two servo pitches steady: `talker_pitch` and `playout_pitch` in `milan-dp`; the gadget's "Capture Pitch" and "Playback Pitch" controls on the board.
 
   Each stays within ±100 ppm of its middle, and never at the control's ends (750000 and 1005000).
+
+- the CPU at 1.4 GHz the whole run, never throttled ([CPU frequency](../../docs/integrator/cpu-frequency.md)).
+
+  On the board, start the watch before the ramp: `cpu-lock.sh watch --interval 10 --count 375 > cpu-soak.txt`.
+
+  375 samples are 374 intervals of 10 s plus the sampling time: a little over 62 min. Size `--count` to the run.
+
+  It logs each CPU's frequency, each thermal zone's temperature and each cooling device's state every 10 s.
+
+  Its `SUMMARY` line gives the actual start and end times: they, not the count, must cover the ramp's start and end.
+
+  It ends with the maximum temperature and the board check: `RESULT: PASS` is required.
+
+  Any throttle, at any time, is a FAIL, injection windows included. A watch cut short or with an incomplete sample is a FAIL too.
+
+  Report the maximum temperature and its margin to the 95 C passive trip.
 
 Lay each defect against the counters that moved in the same interval:
 - `talker*` counters: the USB OUT direction, host to board;

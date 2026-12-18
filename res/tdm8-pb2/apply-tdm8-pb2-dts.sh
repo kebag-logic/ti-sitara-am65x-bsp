@@ -29,6 +29,8 @@ DTS_LIST="k3-am62-pocketbeagle2-tdm8 k3-am62-pocketbeagle2-tdm8-async k3-am62-po
 for d in $DTS_LIST; do
 	cp "$HERE/$d.dts" "$TI/$d.dts"
 done
+# the 1.4 GHz OPP each of them includes (not a tree of its own)
+cp "$HERE/k3-am62-pocketbeagle2-opp1400.dtsi" "$TI/k3-am62-pocketbeagle2-opp1400.dtsi"
 
 # Register next to k3-am62-pocketbeagle2.dtb so `make dtbs` builds them too.  A
 # direct `make ti/<name>.dtb` works without this, but only the Makefile entry

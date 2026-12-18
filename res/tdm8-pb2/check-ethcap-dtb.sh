@@ -32,4 +32,6 @@ fdtget "$dtb" "$cpsw" ti,dma-bus-priority-levels >/dev/null || fail "$cpsw lacks
 # disabled, so that no module load can probe it.
 [ "$(fdtget -t s "$dtb" /bus@f0000/crypto@40900000 status 2>/dev/null)" = disabled ] ||
 	fail "/bus@f0000/crypto@40900000 is not disabled"
+# The CPU at a fixed 1.4 GHz: the OPP and VDD_CORE (check-cpu-dtb.sh).
+sh "$(dirname "$0")/check-cpu-dtb.sh" "$dtb" || fail 'CPU policy (check-cpu-dtb.sh)'
 echo "ethcap DTB policy: PASS $dtb" >&2

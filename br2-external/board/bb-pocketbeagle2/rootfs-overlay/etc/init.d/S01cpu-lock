@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# The A53s at a fixed 1.4 GHz before any other boot step (cpu-lock.sh): a
+# FAIL is printed and written to the kernel log, and the boot goes on.
+# rpm: the data path's runtime PM held on again, once the modules are loaded.
+case "$1" in
+start) /usr/sbin/cpu-lock.sh pin ;;
+rpm) /usr/sbin/cpu-lock.sh rpm ;;
+stop) : ;;
+*) echo "Usage: $0 {start|rpm|stop}" >&2; exit 1 ;;
+esac
