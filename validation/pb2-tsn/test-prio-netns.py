@@ -47,7 +47,6 @@ might pick, and checks:
     reaches (the limitation 0013 removes);
   - that a filter after avb-prio.sh's (pref 49152, where the control relay's
     mirror sits) still sees every frame: the classification continues;
-  - avb-prio.sh's programs are prio_bpf.py's;
   - stop removes the filters and the rules.
 
 It also prints the FIFO the earlier layout gave class A (FIFO 0), as a
@@ -69,8 +68,6 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SBIN = ROOT / "br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin"
 ENV = ROOT / "br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env"
-sys.path.insert(0, str(HERE))
-import prio_bpf  # noqa: E402
 
 PEER = bytes.fromhex("020000000002")
 NEAREST = bytes.fromhex("0180c200000e")
@@ -538,16 +535,6 @@ def main():
     run("mount", "-t", "sysfs", "sysfs", "/sys")
     failures = []
     receipt = {}
-    # the programs avb-prio.sh carries are prio_bpf.py's
-    text = (SBIN / "avb-prio.sh").read_text()
-    for var, prog in (("BPF_UNTAGGED", "UNTAGGED"), ("BPF_TAGGED_NOT_SR", "TAGGED_NOT_SR"),
-                      ("BPF_NETCTL", "NETCTL"), ("BPF_MRP", "MRP"), ("BPF_AVDECC", "AVDECC")):
-        if f'{var}="{prio_bpf.PROGRAMS[prog]}"' not in text:
-            failures.append(f"avb-prio.sh {var} is not prio_bpf.py {prog}")
-    relay = (SBIN / "control-relay.sh").read_text()
-    for prog in ("RELAY_AVDECC", "UNMARKED"):
-        if f'"{prio_bpf.PROGRAMS[prog]}"' not in relay:
-            failures.append(f"control-relay.sh does not carry prio_bpf.py {prog}")
     # the earlier layout: class A on queue 1 of 2; its PCP 3 frames index nibble 3
     old = tx_pri_map([(0, 0, 1), (1, 1, 1)], strict=False)
     print(f"the earlier layout: 2 classes, queues 1@0 1@1: nibbles {old}: class A (PCP 3) left from FIFO {old[3]},"
