@@ -67,7 +67,7 @@
 #        bootbundle = build a signed RAUC bundle of the boot partition (no root needed)
 #        bootdir    = the factory card's boot files: boot.scr made here, hash-checked loaders
 # Env:   KVER BOARD JOBS CROSS_COMPILE PB2_DEFAULT_LABEL PB2_ETHCAP_APPEND UBOUT_PB2 UB_VARIANT
-#        PB2_CMDLINE_SLOT PB2_CMDLINE_BOOTVER ROOTTAR ROOT_OVERLAY BR_HOST VERSION
+#        PB2_CMDLINE_SLOT PB2_CMDLINE_BOOTVER PB2_KERNEL_TRACE ROOTTAR ROOT_OVERLAY BR_HOST VERSION
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 KVER="${KVER:-v7.1}"
@@ -150,6 +150,15 @@ PB2_ETHCAP_APPEND="${PB2_ETHCAP_APPEND-isolcpus=domain,managed_irq,1-3 nohz_full
 # the pb2.boot= it reports, the board's own (cat /proc/cmdline).
 PB2_CMDLINE_SLOT="${PB2_CMDLINE_SLOT:-}"
 PB2_CMDLINE_BOOTVER="${PB2_CMDLINE_BOOTVER:-unknown}"
+# Developer builds only, never a release: PB2_KERNEL_TRACE=1 adds the kernel
+# tracers (res/kl-pb2-trace.config; docs/developer/trace-kernel.md). The
+# kernel is then named 7.1.0-tdm8-pb2-rt-trace. Unset or 0: the release
+# kernel, no tracer.
+PB2_KERNEL_TRACE="${PB2_KERNEL_TRACE:-0}"
+case "$PB2_KERNEL_TRACE" in
+0|1) ;;
+*) echo "PB2_KERNEL_TRACE=$PB2_KERNEL_TRACE: not 0 or 1" >&2; exit 1 ;;
+esac
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 # The release is exactly 7.1.0-tdm8-pb2 on every rebuild, with the commit's
 # stamps. SOURCE_DATE_EPOCH also dates the bundle (its tar and squashfs) and
@@ -204,8 +213,22 @@ config() {
 		M defconfig
 	fi
 	config_merge "$HERE/res/kl-tdm8-uac2.config" "$HERE/res/kl-pb2-am62.config"
+	if [ "$PB2_KERNEL_TRACE" = 1 ]; then
+		config_merge "$HERE/res/kl-pb2-trace.config"
+		echo "config: developer build, kernel tracers on (PB2_KERNEL_TRACE=1)"
+	fi
 	cmdline_slot
 	config_sync
+	if [ "$PB2_KERNEL_TRACE" = 1 ]; then
+		config_require y 'must be =y (PB2_KERNEL_TRACE=1)' CONFIG_FTRACE CONFIG_FUNCTION_TRACER \
+			CONFIG_DYNAMIC_FTRACE CONFIG_TRACER_SNAPSHOT CONFIG_HIST_TRIGGERS CONFIG_OSNOISE_TRACER \
+			CONFIG_TIMERLAT_TRACER CONFIG_STACKTRACE CONFIG_RCU_TRACE
+		! grep -qE '^CONFIG_(IRQSOFF|PREEMPT)_TRACER=y' "$KSRC/.config" ||
+			{ echo "the irqsoff and preemptoff tracers must stay off (PB2_KERNEL_TRACE=1)" >&2; exit 1; }
+	else
+		! grep -q '^CONFIG_FTRACE=y' "$KSRC/.config" ||
+			{ echo "CONFIG_FTRACE=y without PB2_KERNEL_TRACE=1: a release kernel has no tracer" >&2; exit 1; }
+	fi
 	config_require '[ym]' 'did not survive olddefconfig' CONFIG_SND_SOC_KL_TDM8_DUMMY \
 		CONFIG_SND_SIMPLE_CARD CONFIG_SND_SOC_DAVINCI_MCASP CONFIG_USB_F_UAC2 CONFIG_USB_CONFIGFS \
 		CONFIG_USB_DWC3_AM62

@@ -34,7 +34,7 @@ Each folder appears at its own path, so every path a build records is the one a 
 
 The host's `/etc/localtime` is mounted read-only, for the time zone. Nothing else of the host is visible.
 
-It passes on `SOURCE_DATE_EPOCH`, `JOBS`, `BR2_JLEVEL` and `TZ` when they are set, so the container sees what a host build would. It does not pass `BOARD`.
+It passes on `SOURCE_DATE_EPOCH`, `JOBS`, `BR2_JLEVEL`, `TZ` and `PB2_KERNEL_TRACE` when they are set, so the container sees what a host build would. It does not pass `BOARD`.
 
 A clone made with `git clone --shared` or `--reference` keeps its objects in another repository; outside the mounts, git in the container cannot read them. Clone as the recipe does.
 

@@ -82,6 +82,7 @@ Each variable is optional; the script's default applies when it is unset. The sc
 | `PB2_DEFAULT_LABEL`, `SK_DEFAULT_LABEL` | the PB2 and SK scripts | the boot menu entry chosen when nobody touches the console; `TDM8_DEFAULT_LABEL`, the old name, still works |
 | `PB2_ETHCAP_APPEND`, `SK_USB_APPEND` | the PB2 and SK scripts | the extra kernel arguments of the Ethernet Cap and USB labels; empty boots without CPU isolation |
 | `PB2_CMDLINE_SLOT`, `PB2_CMDLINE_BOOTVER` | `build-tdm8-uac2-pb2.sh` | builds a kernel that boots one slot with its own command line |
+| `PB2_KERNEL_TRACE=1` | `build-tdm8-uac2-pb2.sh` | developer builds only: adds the kernel tracers and names the kernel `7.1.0-tdm8-pb2-rt-trace` ([Trace kernel](../developer/trace-kernel.md)); unset or `0` is the release kernel |
 | `UBOUT_PB2`, `UBOUT_SK` | the PB2 and SK scripts | where the `bootloader` check and the loaders look |
 | `UB_VARIANT` | `build-tdm8-uac2-pb2.sh` | the variant the `bootloader` check expects; the SK script always takes its conf's |
 | `ROOTTAR`, `ROOT_OVERLAY`, `BR_HOST`, `RAUC_KEY`, `RAUC_CERT` | the PB2 and SK scripts | the bundle and card inputs: root archive, overlay, Buildroot host tools, signing key and certificate |
