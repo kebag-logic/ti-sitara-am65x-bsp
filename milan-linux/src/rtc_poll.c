@@ -138,7 +138,7 @@ struct moved {                  // a NAPI thread moved off the core
 	char comm[20];
 	cpu_set_t was;
 };
-struct hk {                     // a thread given SCHED_FIFO: a housekeeping one, the talker's fallback
+struct hk {                     // a housekeeping thread given SCHED_FIFO
 	pid_t pid;
 	char comm[20];
 	int policy, prio;
@@ -168,7 +168,6 @@ static struct {
 	unsigned n_moved;
 	struct hk hk[MAX_HK];
 	unsigned n_hk;
-	struct hk fallback;     // socket mode: the talker's NAPI thread as found (pid 0: not changed)
 	cpu_set_t away;         // the CPUs the NAPI threads leave: the polling core, or the loops'
 	int hk_prio;            // rcuc, ktimers, irq_work there go to this SCHED_FIFO priority
 	bool sockets;           // socket mode (rtc_poll.h)
@@ -583,9 +582,11 @@ int rtc_poll_fallback_prio(int policy, int prio, int listener_policy, int listen
 	return want;
 }
 
-// socket mode: the talker's NAPI thread at the listener's priority. When the hold-off expires, the queue is the
-// thread's until it runs: SCHED_OTHER on hk_cpu, that took 1-18 ms; the listener's, FIFO, takes it at once
-static void fallback_raise(const char *name)
+// socket mode: the talker's NAPI thread, which takes the queue when the hold-off expires, read back against the
+// listener's: SCHED_OTHER on hk_cpu it took 1-18 ms, at the listener's priority (FIFO) it takes it at once.
+// avb-irq.sh napi places it (AVB_LOOPS: the talker's RX flow at class A's priority), at the port's admission and
+// at every placement after; this process never changes it, so the two never undo each other
+static void fallback_check(const char *name)
 {
 	pid_t pid = S.sl[0].napi_pid, lpid = S.sl[1].napi_pid;
 	struct sched_param sp, lsp = {.sched_priority = 0};
@@ -598,34 +599,15 @@ static void fallback_raise(const char *name)
 		lpol = SCHED_OTHER;
 		lsp.sched_priority = 0;
 	}
-	int want = rtc_poll_fallback_prio(pol, sp.sched_priority, lpol, lsp.sched_priority, S.cfg.loop_prio);
-	struct hk *f = &S.fallback;
-	if (want == 0 || comm_of(pid, f->comm, sizeof f->comm) != 0) {
-		return;
-	}
-	struct sched_param to = {.sched_priority = want};
-	if (sched_setscheduler(pid, SCHED_FIFO, &to) != 0) {
-		say(LOG_WARNING, "%s NAPI thread %d (%s) stays at policy %d priority %d: %s", name, (int)pid, f->comm,
-		    pol, sp.sched_priority, strerror(errno));
-		return;
-	}
-	f->pid = pid;
-	f->policy = pol;
-	f->prio = sp.sched_priority;
-	say(LOG_INFO, "%s NAPI thread %d (%s): SCHED_FIFO %d (the listener's thread %d: policy %d priority %d; "
-	    "was policy %d priority %d)", name, (int)pid, f->comm, want, (int)lpid, lpol, lsp.sched_priority, pol,
-	    sp.sched_priority);
-}
-
-static void fallback_back(void)
-{
 	char comm[20];
-	struct hk *f = &S.fallback;
-	if (f->pid > 0 && comm_of(f->pid, comm, sizeof comm) == 0 && strcmp(comm, f->comm) == 0) {
-		struct sched_param sp = {.sched_priority = f->prio};
-		(void)sched_setscheduler(f->pid, f->policy, &sp);
+	if (comm_of(pid, comm, sizeof comm) != 0) {
+		return;
 	}
-	f->pid = 0;
+	int want = rtc_poll_fallback_prio(pol, sp.sched_priority, lpol, lsp.sched_priority, S.cfg.loop_prio);
+	say(want == 0 ? LOG_INFO : LOG_WARNING,
+	    "%s NAPI thread %d (%s): policy %d priority %d (the listener's thread %d: policy %d priority %d)%s", name,
+	    (int)pid, comm, pol, sp.sched_priority, (int)lpid, lpol, lsp.sched_priority,
+	    want == 0 ? "" : ": below it, the fallback waits its turn on CPU 0 (avb-irq.sh napi places it with AVB_LOOPS)");
 }
 
 // ---- the io_uring ----
@@ -829,7 +811,6 @@ void rtc_poll_stop(void)
 	}
 	moved_back();
 	hk_back();
-	fallback_back();
 	if (S.nl >= 0) {
 		close(S.nl);
 		S.nl = -1;
@@ -1044,7 +1025,7 @@ static int start_sockets(const struct rtc_poll_cfg *cfg)
 		S.sl[i].napi_pid = (pid_t)inf.pid;
 		move_off((pid_t)inf.pid);
 	}
-	fallback_raise(L[0]->name);
+	fallback_check(L[0]->name);
 	hk_raise();
 	for (unsigned i = 0; i < 2u; ++i) {
 		S.sl[i].passes = atomic_load(&L[i]->passes);

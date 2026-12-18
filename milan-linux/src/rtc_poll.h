@@ -66,8 +66,8 @@ struct rtc_poll_cfg {
 	// poll their own AF_XDP sockets (busy mode, xsk.h): the talker's queue xsk_tx through RX flow xsk_tx's NAPI,
 	// which the combined-napi map has serve TX channel xsk_tx too (combined_napi_flows -1,-1,-1,3 for queue 3),
 	// the listener's through RX flow xsk_rx's. Both NAPIs get defer_hard_irqs 2 and RTC_POLL_SOCKET_HOLDOFF_NS,
-	// their threads go to hk_cpu (the fallback, counted), the talker's at the listener's priority
-	// (rtc_poll_fallback_prio, put back at stop), and rcuc, ktimers and irq_work of both loop CPUs one above the
+	// their threads go to hk_cpu (the fallback, counted), the talker's read back against the listener's priority
+	// (rtc_poll_fallback_prio; avb-irq.sh napi places it), and rcuc, ktimers and irq_work of both loop CPUs one above the
 	// loops. The map and the flag go in before the sockets bind (rtc_poll_socket_prepare); start reads them back,
 	// checks the sockets' NAPI ids against their RX queues', and that no other thread of the process may run on a
 	// loop CPU; any check failing undoes everything, the map and the flag too (the caller then runs without the
@@ -120,11 +120,12 @@ enum rtc_poll_prep rtc_poll_prepare_step(const char *map_now, bool flag_on, cons
 // thread for 1-18 ms (arm L trace, 12-18). 2 ms holds through that many times over.
 #define RTC_POLL_SOCKET_HOLDOFF_NS 2000000u
 
-// Socket mode: the SCHED_FIFO priority for the talker socket's NAPI thread, the fallback on hk_cpu, from its
-// policy and priority and the listener socket's NAPI thread's. The listener's priority when that one is
+// Socket mode: the SCHED_FIFO priority the talker socket's NAPI thread, the fallback on hk_cpu, should have, from
+// its policy and priority and the listener socket's NAPI thread's. The listener's priority when that one is
 // real-time (avb-irq.sh napi gives RX flow AVB_NAPI_RX_FLOW AVB_NAPI_PRIO, 68); otherwise loop_prio - 2, where
 // avb.env puts AVB_NAPI_PRIO under the listener loop (at least 1). 0 when the thread already is real-time there
-// or above: left as it is.
+// or above. Read back only, a warning when not 0: avb-irq.sh napi places the thread (AVB_LOOPS), the one owner of
+// every NAPI thread's place.
 int rtc_poll_fallback_prio(int policy, int prio, int listener_policy, int listener_prio, int loop_prio);
 
 int rtc_poll_start(const struct rtc_poll_cfg *cfg);
