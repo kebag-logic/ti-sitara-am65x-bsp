@@ -20,8 +20,10 @@ for band in control data; do
     cmp "$OUT/$band.bpf" "$installed"
 done
 python3 "$HERE/test-ntb.py" "$KERNEL" "$OUT"
+python3 "$HERE/test-paced-functions.py" "$KERNEL"
 sh "$HERE/test-bcd-device.sh" "$OUT/bcd-device"
 python3 "$HERE/test-gadget.py" --out "$OUT/gadget"
+python3 "$HERE/test-net-function.py" --out "$OUT/net-function"
 cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -I"$KERNEL/drivers/usb/gadget" "$HERE/test-ms-os-20.c" -o "$OUT/test-ms-os-20"
 "$OUT/test-ms-os-20" > "$OUT/kernel-descriptors.json"

@@ -62,7 +62,7 @@ With `TDM8_NCM_NAME` set, it also refuses a kernel lacking `if_ctrl_name`, befor
 
 Windows still names the adapter after its in-box INF ("UsbNcm Host Device"). Only a signed INF of our own changes that.
 
-**Private overlays:** if they replace `/etc/avb/uac2-milan.env`, add `TDM8_NET_FUNCTION=ncm` there too, preserving the existing addresses, serial, audio settings and product string.
+**Private overlays:** if they replace `/etc/avb/uac2-milan.env`, add `TDM8_NET_FUNCTION=ncm` there too, preserving the existing addresses, serial, audio settings and product string. Keep its `usb-net.env` line too: it reads the owner's RNDIS selection (docs/integrator/usb-rndis.md).
 
 Inspect the final assembled rootfs, not only the public source profile.
 
