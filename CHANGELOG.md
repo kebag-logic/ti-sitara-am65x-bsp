@@ -2,8 +2,13 @@
 
 ## Unreleased
 
-VERSION reads 4.0.2-rc20 for board tests: not a release, no tag. Hosts see USB device revision 40.02 (`0x4002`), as for 4.0.2-rc0 to rc19.
+VERSION reads 4.0.4-rc16 for board tests: not a release, no tag. Hosts see USB device revision 40.04 (`0x4004`).
 
+- The SK-AM62B-P1's card build copies `milan-bridge.sh` out of the root file system before its checks read it.
+
+  Its checks read a few files untarred from the root file system. A check reading a file left out failed the build, as if the image were wrong.
+
+  A host test (`tools/test_sk_rootfs_check.py`) now fails when the checks read a file that either tar list leaves out. No change to what the boards run.
 - A PHY not attached at boot no longer stops the AVB stack: the boot gate no longer reboots the board for it.
 
   The SK-AM62B-P1 booted without its stack, then rebooted in a loop: its boot link check could not read the PHY.
