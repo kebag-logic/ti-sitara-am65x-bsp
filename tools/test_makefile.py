@@ -62,6 +62,13 @@ class DryRunTests(unittest.TestCase):
             f'{base} host-rauc host-squashfs host-genimage host-dosfstools host-mtools'])
         self.assertEqual(self.lines('rootfs')[1], base)
 
+    def test_rootfs_trace(self):
+        base = f'make -C {self.br} O={self.out}'
+        self.assertEqual(self.lines('rootfs', 'PB2_KERNEL_TRACE=1')[1:3], [
+            f'{self.br}/utils/config --file {self.out}/.config --enable BR2_PACKAGE_PB2_KERNEL_TOOLS',
+            f'{base} olddefconfig'])
+        self.assertEqual(len(self.lines('rootfs', 'PB2_KERNEL_TRACE=0')), 3)
+
     def test_bundle(self):
         self.assertEqual(self.lines('bundle'), [
             f'BR_HOST={self.out}/host ROOTTAR={self.out}/images/rootfs.tar.gz '

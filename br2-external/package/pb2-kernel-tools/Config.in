@@ -1,0 +1,18 @@
+config BR2_PACKAGE_PB2_KERNEL_TOOLS
+	bool "pb2-kernel-tools (rtla and perf, developer builds only)"
+	depends on BR2_TOOLCHAIN_HAS_THREADS # libtracefs
+	depends on !BR2_STATIC_LIBS # libtracefs
+	select BR2_PACKAGE_LIBTRACEFS
+	select BR2_PACKAGE_LIBTRACEEVENT
+	select BR2_PACKAGE_HOST_FLEX
+	select BR2_PACKAGE_HOST_BISON
+	help
+	  rtla (timerlat, osnoise) and perf, built from the kernel tree
+	  the image's own kernel is built from (../linux, built by
+	  build-tdm8-uac2-pb2.sh outside Buildroot), so the tools
+	  match that kernel. Buildroot's own linux-tools need
+	  BR2_LINUX_KERNEL, which this BSP does not use.
+
+	  Developer builds only: `make rootfs` turns it on with
+	  PB2_KERNEL_TRACE=1, the trace kernel's switch
+	  (docs/developer/trace-kernel.md). A release has neither.

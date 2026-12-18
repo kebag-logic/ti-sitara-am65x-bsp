@@ -79,8 +79,12 @@ build-pb2: loaders-pb2 kernel
 build-sk: loaders-sk kernel
 build-myir: loaders-myir kernel-myir
 
+# PB2_KERNEL_TRACE=1, a developer build's trace kernel (build-tdm8-uac2-pb2.sh):
+# rtla and perf of that kernel's tree too (package/pb2-kernel-tools). Never in a release.
 rootfs:
 	$(MAKE) -C $(BR_SRC) O=$(BR_OUT) BR2_EXTERNAL=$(CURDIR)/br2-external bb_pocketbeagle2_avb_defconfig
+	$(if $(filter 1,$(PB2_KERNEL_TRACE)),$(BR_SRC)/utils/config --file $(BR_OUT)/.config --enable BR2_PACKAGE_PB2_KERNEL_TOOLS)
+	$(if $(filter 1,$(PB2_KERNEL_TRACE)),$(MAKE) -C $(BR_SRC) O=$(BR_OUT) olddefconfig)
 	$(MAKE) -C $(BR_SRC) O=$(BR_OUT) $(if $(BR2_JLEVEL),BR2_JLEVEL=$(BR2_JLEVEL))
 	$(MAKE) -C $(BR_SRC) O=$(BR_OUT) host-rauc host-squashfs host-genimage host-dosfstools host-mtools
 
