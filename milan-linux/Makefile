@@ -262,6 +262,16 @@ $(O)/test_rtc_poll_order: tests/test_rtc_poll_order.c src/rtc_poll.c src/rtc_pol
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_rtc_poll_order.c src/rtc_poll.c src/xsk.c
 
+# milan-mediad -Z's host-testable parts (loop.h): the USB ring, the socket mode's map, the work statistics
+LOOPS_SRCS := src/audio_ring.c src/rtc_poll.c src/xsk.c src/gptp_time.c src/gptp_shm.c
+$(O)/test_loops: tests/test_loops.c $(LOOPS_SRCS) src/audio_ring.h src/loop.h src/rtc_poll.h src/xsk.h src/gptp_time.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_loops.c $(LOOPS_SRCS) -lpthread -lrt
+check: check-loops
+.PHONY: check-loops
+check-loops: $(O)/test_loops
+	$(O)/test_loops
+
 $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c src/servo.h src/talker_fifo.c src/talker_fifo.h
 	@mkdir -p $(O)
 	$(CC) $(OWN_CFLAGS) -o $@ tests/test_cushion.c src/cushion.c src/servo.c src/talker_fifo.c -lm

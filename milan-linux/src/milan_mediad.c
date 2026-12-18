@@ -43,6 +43,7 @@
 #include <unistd.h>
 
 #include "asrc.h"
+#include "audio_ring.h"
 #include "audio_src.h"
 #include "cbs_qdisc.h"
 #include "jack_in.h"
@@ -54,6 +55,7 @@
 #include "media.h"
 #include "media_clock.h"
 #include "listener.h"
+#include "loop.h"
 #include "loopback.h"
 #include "playout.h"
 #include "talker.h"
@@ -99,6 +101,7 @@ static struct {
 	int xsk_tx, xsk_rx;             // -x: AF_XDP queues, -1 for the packet sockets
 	int rtc_cpu;                    // -Y: the polling core (rtc_poll.h), -1 for none
 	bool rtc_class_a;               // -Y CPU,a: the class A queue pair only
+	bool loops;                     // -Z: the talker and the listener as run-to-completion loops (loop.h)
 	bool use_syslog;
 } opt = {
 	.ifname = "eth0",
@@ -312,6 +315,11 @@ static void usage(FILE *to)
 		"  -Y CPU[,a]  run-to-completion polling (a prototype, off by default): one loop on CPU polls\n"
 		"              every NAPI of the -i interface, RX flows and TX channels, its interrupts held\n"
 		"              off; ,a: the -x class A pair only. Put no other real-time thread on CPU\n"
+		"  -Z          the talker on -a and the listener on -b as loops that never sleep while they\n"
+		"              stream, each polling its own -x socket's queue, the CRF input inline in the\n"
+		"              listener, the USB capture through a ring the playout thread on -A fills (off\n"
+		"              by default; needs -x and three different CPUs, excludes -Y). Any start-up check\n"
+		"              failing runs as without it\n"
 		"  -X          self-loop test through the MAC loopback: every input takes the board's own\n"
 		"              output of its index, and the talker sends from " SELF_LOOP_MAC_TEXT "\n"
 		"              (the switch's ALE drops a looped frame carrying the board's own MAC)\n"
@@ -391,7 +399,7 @@ static int fifo_prio(const char *s)
 static int parse(int argc, char **argv)
 {
 	int c;
-	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:J:T:S:W:j:p:q:Kk:G:B:w:c:u:o:e:F:L:M:P:a:b:A:x:XY:d:m:g:sh")) != -1) {
+	while ((c = getopt(argc, argv, "i:I:D:E:C:r:t:l:R:Q:J:T:S:W:j:p:q:Kk:G:B:w:c:u:o:e:F:L:M:P:a:b:A:x:XY:Zd:m:g:sh")) != -1) {
 		switch (c) {
 		case 'i': opt.ifname = optarg; break;
 		case 'I': opt.vlan_ifname = optarg; break;
@@ -460,6 +468,7 @@ static int parse(int argc, char **argv)
 				return -1;
 			}
 			break;
+		case 'Z': opt.loops = true; break;
 		case 'd': opt.dp_name = optarg; break;
 		case 'm': opt.media_name = optarg; break;
 		case 'g': opt.gptp_shm = optarg; break;
@@ -740,6 +749,82 @@ static void usb_loop_report(const struct loopback *l, bool every)
 	}
 }
 
+// -Z, the start (TWO-LOOPS.md section 5, fallback level 2): the loop threads have bound their sockets and published
+// their NAPI ids; rtc_poll's socket mode checks and sets up the interface; then each thread puts its socket in busy
+// mode and spins. Any step failing undoes them all, gives the CRF input its thread back, and runs as without -Z.
+static void loops_wait(struct loop *lp, bool (*done)(struct loop *l))
+{
+	for (unsigned i = 0; i < 100u && !(done(&lp[0]) && done(&lp[1])) && !stop_requested; ++i) {
+		struct timespec ts = {0, 20000000};
+		nanosleep(&ts, NULL);
+	}
+}
+static bool loop_published(struct loop *l)
+{
+	return atomic_load(&l->published);
+}
+static bool loop_answered(struct loop *l)
+{
+	return atomic_load(&l->busy) != LOOP_BUSY_NO;
+}
+static bool loop_left(struct loop *l)
+{
+	return atomic_load(&l->busy) != LOOP_BUSY_YES;
+}
+
+static bool loops_fall_back(struct loop *lp, struct crf_rx *crf, bool polled, const char *why)
+{
+	say(LOG_ERR, "-Z: %s; running without the loops (as without -Z)", why);
+	atomic_store(&lp[0].mode, LOOP_OFF);
+	atomic_store(&lp[1].mode, LOOP_OFF);
+	loops_wait(lp, loop_left);
+	if (polled) {
+		rtc_poll_stop();
+	}
+	if (crf != NULL) {
+		// the listener lets go of the CRF input before its thread starts: never both at once
+		atomic_store(&lp[1].crf_inline, false);
+		while (atomic_load(&lp[1].crf_busy)) {
+			struct timespec ts = {0, 100000};
+			nanosleep(&ts, NULL);
+		}
+		int rc = crf_rx_spawn(crf);
+		if (rc != 0) {
+			say(LOG_ERR, "CRF receive thread: %s; the CRF input is not received", strerror(rc));
+		}
+	}
+	return false;
+}
+
+static bool loops_start(struct loop *lp, struct crf_rx *crf)
+{
+	loops_wait(lp, loop_published);
+	if (!loop_published(&lp[0]) || !loop_published(&lp[1])) {
+		return loops_fall_back(lp, crf, false, "a loop thread did not bind its socket within 2 s");
+	}
+	struct rtc_poll_cfg rc_cfg = {.ifname = opt.ifname, .cpu = -1, .hk_cpu = 0, .xsk_tx = opt.xsk_tx,
+				      .xsk_rx = opt.xsk_rx, .log = say, .sockets = true, .tx_cpu = opt.cpu,
+				      .rx_cpu = opt.rx_cpu, .loop_prio = opt.rt_priority, .loops = {&lp[0], &lp[1]}};
+	if (rtc_poll_start(&rc_cfg) != 0) {
+		return loops_fall_back(lp, crf, false, "the socket mode's checks (above)");
+	}
+	atomic_store(&lp[0].mode, LOOP_ON);
+	atomic_store(&lp[1].mode, LOOP_ON);
+	loops_wait(lp, loop_answered);
+	for (unsigned i = 0; i < 2u; ++i) {
+		int b = atomic_load(&lp[i].busy);
+		if (b != LOOP_BUSY_YES) {
+			char why[128];
+			snprintf(why, sizeof why, "the %s loop's busy mode: %s", lp[i].name,
+				 b == LOOP_BUSY_FAILED ? strerror(atomic_load(&lp[i].err)) : "no answer within 2 s");
+			return loops_fall_back(lp, crf, true, why);
+		}
+	}
+	say(LOG_INFO, "-Z: loops on: the talker on CPU %d, the listener on CPU %d%s, busy polling their sockets",
+	    opt.cpu, opt.rx_cpu, crf != NULL ? " with the CRF input inline" : "");
+	return true;
+}
+
 int main(int argc, char **argv)
 {
 	if (parse(argc, argv) != 0) {
@@ -757,6 +842,12 @@ int main(int argc, char **argv)
 	}
 	if (opt.playout_cpu == -2) {
 		opt.playout_cpu = opt.cpu;
+	}
+	if (opt.loops && (opt.xsk_tx < 0 || opt.xsk_rx < 0 || opt.rtc_cpu >= 0 || opt.cpu < 0 || opt.rx_cpu < 0 ||
+			  opt.playout_cpu < 0 || opt.cpu == opt.rx_cpu || opt.cpu == opt.playout_cpu ||
+			  opt.rx_cpu == opt.playout_cpu || opt.rt_priority < 2)) {
+		say(LOG_ERR, "-Z: needs -x, three different CPUs in -a -b -A, a SCHED_FIFO -P of 2 or more, and no -Y");
+		return 2;
 	}
 	unsigned tch[MILAN_MEDIA_MAX_AAF], lch[MILAN_MEDIA_MAX_AAF];
 	int nt = runs(opt.talker_runs, tch);
@@ -881,6 +972,23 @@ int main(int argc, char **argv)
 			opt.level_max = m;
 		}
 	}
+	// -Z: the talker loop and the listener loop, or none (loop.h); a missing role is a start-up check failing
+	static struct loop lp[2] = {{.name = "talker"}, {.name = "listener"}};
+	bool loops = opt.loops && need_src && opt.listener;
+	if (opt.loops && !loops) {
+		say(LOG_ERR, "-Z: needs the talker and the listener; running without the loops (as without -Z)");
+	}
+	// the USB capture through the ring the playout thread fills (audio_ring.h), the ring owning the PCM's handle
+	bool src_ring = false;
+	if (loops && src != NULL) {
+		struct audio_src *ring = audio_ring_open(src, 2u * opt.level_max);
+		if (ring != NULL) {
+			src = ring;
+			src_ring = true;
+		} else {
+			say(LOG_WARNING, "-Z: the USB ring: %s; the talker loop reads the PCM itself", strerror(errno));
+		}
+	}
 	const struct milan_dp *dp = NULL;
 	for (int i = 0; dp == NULL && !stop_requested; ++i) {
 		dp = milan_dp_open(opt.dp_name);
@@ -944,6 +1052,8 @@ int main(int argc, char **argv)
 		.clk = &clk,
 		.dp = dp,
 		.mc = &mclock,
+		.loop = loops ? &lp[0] : NULL,
+		.src_ring_on = src_ring ? audio_ring_on : NULL,
 	};
 	memcpy(tcfg.channels, tch, sizeof tch);
 	// The clusters past the last output's run, as the model numbers them
@@ -982,6 +1092,8 @@ int main(int argc, char **argv)
 		.snk = snk,
 		.clk = &clk,
 		.mc = &mclock,
+		.capture = src_ring ? src : NULL,
+		.capture_fill = src_ring ? audio_ring_fill : NULL,
 	};
 	// the jack's playout: the same media clock and frames as the gadget's, into
 	// the codec through the rate converter, whose pitch its servo steers as it
@@ -997,6 +1109,8 @@ int main(int argc, char **argv)
 	jcfg.queue_ns = opt.jack_queue_ns;
 	jcfg.measure_latency = true;
 	jcfg.snk = jack_snk;
+	jcfg.capture = NULL;
+	jcfg.capture_fill = NULL;
 	static struct listener ls;
 	// the CRF input's PDUs in another subtype that the listener receives (crf_rx.h)
 	static struct crf_rx_others crf_others;
@@ -1016,6 +1130,7 @@ int main(int argc, char **argv)
 		.refs = &refs[1],
 		.mc = &mclock,
 		.crf_others = opt.crf ? &crf_others : NULL,
+		.loop = loops ? &lp[1] : NULL,
 	};
 	memcpy(lcfg.channels, lch, sizeof lch);
 	if (opt.listener && jack_snk != NULL) {
@@ -1049,7 +1164,13 @@ int main(int argc, char **argv)
 		.dp = dp,
 		.ref = &refs[0],
 		.others = &crf_others,
+		// -Z: stepped by the listener's loop, no thread of its own unless the loops do not start
+		.loop = loops,
 	};
+	if (loops && opt.crf) {
+		lcfg.crf = &crf;
+		atomic_store(&lp[1].crf_inline, true);
+	}
 	if (opt.crf) {
 		rc = crf_rx_start(&crf, &ccfg);
 		if (rc != 0) {
@@ -1133,6 +1254,9 @@ int main(int argc, char **argv)
 					      .class_a_only = opt.rtc_class_a, .log = say};
 		(void)rtc_poll_start(&rc_cfg);
 	}
+	if (loops) {
+		loops = loops_start(lp, opt.crf ? &crf : NULL);
+	}
 	for (unsigned tick = 0; !stop_requested; ++tick) {
 		struct timespec ts = {0, 100000000};
 		nanosleep(&ts, NULL);
@@ -1141,7 +1265,7 @@ int main(int argc, char **argv)
 		// measured now, not at the second's end: the talker has set tu since
 		// the slot it came in, and the time model takes it within a tick
 		gptp_time_watch_follow(&clk);
-		if (opt.rtc_cpu >= 0) {
+		if (opt.rtc_cpu >= 0 || loops) {
 			rtc_poll_tick();
 		}
 		uint32_t steps = gptp_phc_steps(&clk);
@@ -1249,7 +1373,7 @@ int main(int argc, char **argv)
 		}
 	}
 	loop_report();
-	if (opt.rtc_cpu >= 0) {
+	if (opt.rtc_cpu >= 0 || loops) {
 		rtc_poll_stop();
 	}
 	if (need_src && opt.pace_ns < 0 && !opt.link_mbps) {
