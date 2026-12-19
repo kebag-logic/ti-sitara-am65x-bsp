@@ -149,7 +149,7 @@ def checkout(folder):
 
 def inputs(br_src, loader_folders):
     kernel = checkout(ROOT / "linux")
-    # The kernel script clones the tag in KVER, not the gitlink, into an empty linux/.
+    # The kernel script clones the tag in KVER into an empty linux/.
     tags = kernel and checked("git", "tag", "--points-at", "HEAD", cwd=ROOT / "linux").split()
     return {
         "buildroot_tree": checkout(br_src),
@@ -194,7 +194,7 @@ def receipt(version, images_dir, br_src, br_host, loader_folders, release_output
         "bsp": {
             "version": version,
             "commit": checked("git", "rev-parse", "HEAD"),
-            # the kernel tree is the tag in KVER, not the gitlink: inputs record it
+            # the kernel tree carries the build's patches: inputs record its commit
             "changes": checked("git", "status", "--porcelain", "--untracked-files=normal",
                                "--ignore-submodules=all").splitlines(),
             "source_date_epoch": stamp,

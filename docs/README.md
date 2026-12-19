@@ -2,7 +2,7 @@
 
 [Start by role](../README.md#where-do-i-start). Run commands from the repository root unless a guide says otherwise.
 
-[Findings](findings/README.md) explain past failures. [Related projects](related-projects.md) lists dependencies. [Diagram sources](diagrams/render.sh) accompany the guides.
+[Findings](findings/README.md) explain past failures. [Linux hosts](linux-hosts.md) sets up the USB host. [Related projects](related-projects.md) lists dependencies. [Diagram sources](diagrams/render.sh) accompany the guides.
 
 ## Placeholders
 

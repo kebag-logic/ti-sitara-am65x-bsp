@@ -1,5 +1,5 @@
-# The kernel make release builds: the tag build-tdm8-uac2-pb2.sh clones into an
-# empty linux/ (KVER) and the commit that tag names. The linux gitlink is not
-# this pin. tools/release_guard.py refuses any other linux/ HEAD.
-KERNEL_TAG=v7.1
-KERNEL_REV=8cd9520d35a6c38db6567e97dd93b1f11f185dc6
+# The kernel the BSP builds: the tag the build scripts clone into an empty
+# linux/ (KVER) and the commit that tag names, the linux gitlink's too. The
+# scripts and tools/release_guard.py refuse any other linux/ HEAD.
+KERNEL_TAG=v7.3
+KERNEL_REV=c03c1a14507dfaf8b856c2608f9ac216021fc222

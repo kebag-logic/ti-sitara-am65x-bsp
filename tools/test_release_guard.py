@@ -335,6 +335,10 @@ class SameValues(unittest.TestCase):
         script = (ROOT / 'build-tdm8-uac2-pb2.sh').read_text()
         self.assertIn(f'KVER="${{KVER:-{release_guard.pin("linux.pin", "KERNEL_TAG")}}}"', script)
 
+    def test_the_kernel_gitlink_is_the_pin(self):
+        entry = subprocess.run(['git', 'ls-files', '-s', 'linux'], cwd=ROOT, capture_output=True, text=True, check=True)
+        self.assertEqual(entry.stdout.split()[1], release_guard.pin('linux.pin', 'KERNEL_REV'))
+
 
 if __name__ == '__main__':
     unittest.main()

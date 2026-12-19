@@ -28,26 +28,34 @@ class KernelFetchTest(unittest.TestCase):
         shim.write_text('#!/bin/sh\ntouch "$MARKER"\nexit 23\n')
         shim.chmod(0o755)
         self.makefile = self.kernel / 'Makefile'
+        self.pin('0' * 40)
+
+    def pin(self, revision):
+        (self.bsp / 'linux.pin').write_text(f'KERNEL_TAG=v7.3\nKERNEL_REV={revision}\n')
 
     def version(self, minor):
         self.makefile.write_text(f'VERSION = 7\nPATCHLEVEL = {minor}\nSUBLEVEL = 0\nEXTRAVERSION =\n')
 
-    def check_builders(self, action, error=None):
+    def git(self, *args):
+        return subprocess.check_output(['git', '-C', self.kernel, '-c', 'user.name=Tester', '-c',
+                                        'user.email=test@example.org', *args], text=True).strip()
+
+    def check_builders(self, action, error=None, kver='v7.3'):
         for builder in BUILDERS:
             with self.subTest(builder=builder, action=action):
                 result = subprocess.run([self.bsp / builder, action], cwd=self.bsp,
-                                        env=dict(os.environ, KVER='v7.3', KSRC=str(self.kernel),
+                                        env=dict(os.environ, KVER=kver, KSRC=str(self.kernel),
                                                  MARKER=str(self.marker), SOURCE_DATE_EPOCH='1'),
                                         capture_output=True, text=True)
                 if error is None:
                     self.assertEqual(result.returncode, 0, result.stderr)
                 else:
                     self.assertNotEqual(result.returncode, 0)
-                    for word in (error, 'v7.3', 'fresh'):
+                    for word in (error, kver, 'fresh'):
                         self.assertIn(word, result.stderr)
                 self.assertFalse(self.marker.exists(), 'patch staging started')
 
-    def test_source_tree(self):
+    def test_a_tree_without_git(self):
         self.version(3)
         self.check_builders('fetch')
         self.version(1)
@@ -56,28 +64,37 @@ class KernelFetchTest(unittest.TestCase):
         self.check_builders('build', error='v7.1')
         self.assertEqual(self.makefile.read_bytes(), original)
 
-    def test_checkout(self):
-        def git(*args):
-            return subprocess.check_output(['git', '-C', self.kernel, *args], text=True).strip()
-
+    def test_a_checkout_at_the_pin(self):
         self.version(3)
-        git('init', '-q')
-        git('add', 'Makefile')
-        commit = ('-c', 'user.name=Tester', '-c', 'user.email=test@example.org', 'commit', '-qm')
-        git(*commit, 'release')
-        # Submodule initialization can check out the gitlink without fetching tags.
-        subprocess.run(['git', 'init', '-q', self.bsp], check=True)
-        subprocess.run(['git', '-C', self.bsp, 'update-index', '--add', '--cacheinfo',
-                        '160000', git('rev-parse', 'HEAD'), 'linux'], check=True)
-        subprocess.run(['git', '-C', self.bsp, *commit, 'pin kernel'], check=True)
+        self.git('init', '-q')
+        self.git('add', 'Makefile')
+        self.git('commit', '-qm', 'release')
+        self.pin(self.git('rev-parse', 'HEAD'))
+        # a submodule checkout has the commit without its tag
         self.check_builders('fetch')
-        git('tag', 'v7.3')
         with self.makefile.open('a') as f:
             f.write('# local changes\n')
         self.check_builders('fetch')
-        git(*commit, 'later commit', '--allow-empty')
-        self.check_builders('fetch', error=git('rev-parse', '--short', 'HEAD'))
+        # a local tag does not stand in for the pin, and neither does the commit for another release's files
+        self.git('commit', '-q', '--allow-empty', '-m', 'later commit')
+        self.git('tag', 'v7.3')
+        self.check_builders('fetch', error=self.git('rev-parse', 'HEAD'))
+        self.git('checkout', '-q', 'HEAD~1')
         self.assertIn('# local changes', self.makefile.read_text())
+        self.version(1)
+        self.check_builders('fetch', error='v7.1')
+
+    def test_another_release_by_its_tag(self):
+        self.version(2)
+        self.git('init', '-q')
+        self.git('add', 'Makefile')
+        self.git('commit', '-qm', 'release')
+        self.check_builders('fetch', error='no such tag', kver='v7.2')
+        self.git('tag', 'v7.2')
+        self.check_builders('fetch', kver='v7.2')
+        self.check_builders('fetch', error='v7.2')
+        self.git('commit', '-q', '--allow-empty', '-m', 'later commit')
+        self.check_builders('fetch', error=self.git('rev-parse', 'HEAD'), kver='v7.2')
 
 
 if __name__ == '__main__':

@@ -9,10 +9,14 @@ need_wakeup, ndo_xsk_wakeup schedules the RX NAPI, and bind and unbind restart
 the RX channel with the link up and the page pools kept. Undelivered
 completions are drained instead of leaked. Copy-mode receive costs about 8k
 cycles a frame; zero-copy about 4k.
+
+Both receive paths take the ingress port from the low byte of the DMA source
+tag and drop a frame whose port is not valid, counted in rx_dropped. The tag's
+upper byte or a port without a network device used to index past the ports.
 ---
 --- a/drivers/net/ethernet/ti/am65-cpsw-nuss.h
 +++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.h
-@@ -107,6 +107,17 @@
+@@ -107,6 +107,18 @@
  	struct hrtimer rx_hrtimer;
  	unsigned long rx_pace_timeout;
  	struct page_pool *page_pool;
@@ -26,11 +30,12 @@ cycles a frame; zero-copy about 4k.
 +	/* this flow's own counters, written only by its NAPI (the device's are shared by all flows) */
 +	u64 zc_rx_packets;
 +	u64 zc_rx_dropped;
++	u64 rx_bad_port;	/* page-pool frames dropped: no valid ingress port */
 +	u64 zc_fill_empty;	/* polls that left the FDQ short of buffers: the fill ring ran dry */
  	char name[32];
  };
  
-@@ -118,9 +128,18 @@
+@@ -118,9 +129,18 @@
  	};
  };
  
@@ -330,7 +335,7 @@ cycles a frame; zero-copy about 4k.
  
 +	if (unlikely(!port)) {
 +		ndev = common->dma_ndev;
-+		dev_core_stats_rx_dropped_inc(ndev);
++		flow->rx_bad_port++;
 +		new_page = page;
 +		goto requeue;
 +	}
@@ -648,13 +653,14 @@ cycles a frame; zero-copy about 4k.
  	dev_dbg(common->dev, "%s num_rx:%d %d\n", __func__, num_rx, budget);
  
  	if (num_rx < budget && napi_complete_done(napi_rx, num_rx)) {
-@@ -2068,6 +2416,22 @@
+@@ -2068,6 +2416,24 @@
  	stats->rx_errors	= dev->stats.rx_errors;
  	stats->rx_dropped	= dev->stats.rx_dropped;
  	stats->tx_dropped	= dev->stats.tx_dropped;
 +
 +	/* the zero-copy flows count their drops per flow (each written by its own NAPI only); a flow counts for the
-+	 * port it serves, or the DMA port when it serves none
++	 * port it serves, or the DMA port when it serves none. A page-pool frame without a valid ingress port counts
++	 * for every port: nothing tells whose it was.
 +	 */
 +	{
 +		struct am65_cpsw_common *common = am65_ndev_to_common(dev);
@@ -666,12 +672,13 @@ cycles a frame; zero-copy about 4k.
 +
 +			if (owner == dev || (!owner && dev == common->dma_ndev))
 +				stats->rx_dropped += READ_ONCE(flow->zc_rx_dropped);
++			stats->rx_dropped += READ_ONCE(flow->rx_bad_port);
 +		}
 +	}
  }
  
  static int am65_cpsw_xdp_prog_setup(struct net_device *ndev,
-@@ -2083,30 +2447,53 @@
+@@ -2083,30 +2449,53 @@
  	return 0;
  }
  
@@ -744,7 +751,7 @@ cycles a frame; zero-copy about 4k.
  
  	if (running)
  		napi_disable(&tx_chn->napi_tx);
-@@ -2115,12 +2502,10 @@
+@@ -2115,12 +2504,10 @@
  		tx_chn->xsk_ndev = ndev;
  		WRITE_ONCE(tx_chn->xsk_pool, pool);
  	} else {
@@ -758,7 +765,7 @@ cycles a frame; zero-copy about 4k.
  			bool tdown = false;
  
  			if (k3_cppi_desc_pool_avail(tx_chn->desc_pool) >=
-@@ -2128,45 +2513,185 @@
+@@ -2128,45 +2515,185 @@
  				break;
  
  			local_bh_disable();
@@ -955,7 +962,7 @@ cycles a frame; zero-copy about 4k.
  }
  
  static int am65_cpsw_ndo_bpf(struct net_device *ndev, struct netdev_bpf *bpf)
-@@ -2619,6 +3144,8 @@
+@@ -2619,6 +3146,8 @@
  	u32 fdqring_id;
  	int i, ret = 0;
  
