@@ -1,0 +1,43 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] random: collect no interrupt randomness on nohz_full CPUs
+
+add_interrupt_randomness() arms the per-CPU mix timer at the first interrupt
+that comes more than a second after the last mix. On a nohz_full CPU running
+one busy task, interrupts are rare, so nearly every one of them does. Arming
+a timer there kicks the CPU and restarts its tick, and the timer then runs in
+softirq context. On PREEMPT_RT that is ktimers/N, which preempted a SCHED_FIFO
+task below it for 65 to 80 us after a single reschedule IPI (Cortex-A53,
+1.4 GHz).
+
+Return early on these CPUs, so no mix timer is ever armed there. At least
+one CPU always keeps its tick, and its interrupts go on feeding the input
+pool. tick_nohz_full_cpu() is the test the timer code itself makes before the
+kick. The HK_TYPE_TIMER housekeeping mask is not always the same set:
+tick_nohz_init() can take a CPU out of nohz_full at boot, and such a CPU keeps
+its tick and goes on contributing. Without nohz_full= the test is a static
+branch that is not taken.
+---
+--- a/drivers/char/random.c
++++ b/drivers/char/random.c
+@@ -54,6 +54,7 @@
+ #include <linux/suspend.h>
+ #include <linux/siphash.h>
+ #include <linux/sched/isolation.h>
++#include <linux/tick.h>
+ #include <crypto/chacha.h>
+ #include <crypto/blake2s.h>
+ #include <vdso/datapage.h>
+@@ -1104,6 +1105,13 @@
+ 	struct pt_regs *regs = get_irq_regs();
+ 	unsigned int new_count;
+ 
++	/*
++	 * The mix timer would restart the tick that a nohz_full CPU runs
++	 * without. The other CPUs' interrupts feed the pool.
++	 */
++	if (tick_nohz_full_cpu(smp_processor_id()))
++		return;
++
+ 	fast_mix(fast_pool->pool, entropy,
+ 		 (regs ? instruction_pointer(regs) : _RET_IP_) ^ swab(irq));
+ 	new_count = ++fast_pool->count;

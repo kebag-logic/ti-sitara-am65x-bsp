@@ -57,6 +57,8 @@
 #   0040  combined-napi private flag (off by default): an RX flow's NAPI also serves a TX channel
 #         (combined_napi_flows=, default 4,6,5,2), so a busy poller polls one NAPI per queue
 #   0041  the PocketBeagle 2's 1.4 GHz OPP (speed grade T at VDD_CORE 0.85 V, as on the SK)
+#   0042  no interrupt randomness from nohz_full CPUs: its timer restarted the tick of a loop's CPU and ran above
+#         the loop (ktimers/N)
 #
 # Idempotent and all-or-nothing, from any prefix of the series: the patches
 # touch the same functions, so a tree is taken as carrying the first k
