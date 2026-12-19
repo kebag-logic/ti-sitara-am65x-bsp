@@ -38,7 +38,9 @@ python3 tools/test_boot_tree.py
 python3 tools/test_sk_rootfs_check.py
 python3 tools/test_makefile.py
 python3 tools/test_fetch_milan_fpga.py
+python3 tools/test_release_guard.py
 python3 tools/test_build_receipt.py
+python3 tools/test_package_hashes.py
 python3 tools/test_check_privacy.py
 as_root python3 tools/test_growrootfs.py
 python3 tools/test_doc_checks.py

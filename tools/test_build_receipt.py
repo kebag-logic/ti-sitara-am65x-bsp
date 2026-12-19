@@ -47,6 +47,17 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(receipt.images(self.dir, "1.0.2"),
                          {"bosphorus-1.0.2.raucb": EMPTY_SHA256, "sd/sdcard-1.0.2.img": EMPTY_SHA256})
 
+    def test_release_records_its_output_folder_and_checkouts(self):
+        out = self.dir / "release" / "buildroot-x"
+        out.mkdir(parents=True)
+        state = {"bsp": {"head": "h", "status": []}, "buildroot": {"head": "b", "status": ["!! dl/"]}}
+        (out / "kl-release-checkouts.json").write_text(json.dumps(state))
+        self.assertEqual(receipt.release(out), {"output_dir": str(out.resolve()), "checkouts": state})
+        # a release output without the checkouts make release found stops the receipt
+        (out / "kl-release-checkouts.json").unlink()
+        with self.assertRaises(SystemExit):
+            receipt.release(out)
+
     def test_raucb_payload_leaves_out_the_signature(self):
         bundle = self.dir / "b.raucb"
         bundle.write_bytes(b"payload" + b"SIG" + struct.pack(">Q", 3))
@@ -86,6 +97,15 @@ class ReceiptTests(unittest.TestCase):
             content = receipt.receipt("1", self.dir / "images", self.dir / "br", self.dir, [])
         self.assertEqual(content["bsp"]["changes"], ["?? .gitignore", "?? overlay/"])
         self.assertEqual(content["images"], {"x-1.img": EMPTY_SHA256})
+        self.assertNotIn("release", content)
+        # make release's: its output folder and the checkouts it found
+        out = self.dir / "release-out"
+        files(out, "kl-release-checkouts.json")
+        (out / "kl-release-checkouts.json").write_text('{"bsp": {"head": "h"}}')
+        with mock.patch.object(receipt, "ROOT", self.dir), \
+                mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "1"}):
+            content = receipt.receipt("1", self.dir / "images", self.dir / "br", self.dir, [], out)
+        self.assertEqual(content["release"], {"output_dir": str(out.resolve()), "checkouts": {"bsp": {"head": "h"}}})
 
     def test_tool_version_tells_missing_from_failing(self):
         self.assertEqual(receipt.tool_version(self.dir / "absent", []), "not found")

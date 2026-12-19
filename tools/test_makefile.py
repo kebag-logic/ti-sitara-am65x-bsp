@@ -20,6 +20,10 @@ def kernel_lines(script):
             f'./{script} dtb', f'./{script} build']
 
 
+# nproc reads the OMP_ ones too
+ROOTFS_ENV = ('BR_JOBS', 'BR2_JLEVEL', 'BR_PER_PACKAGE', 'KL_DEVELOPER', 'OMP_NUM_THREADS', 'OMP_THREAD_LIMIT')
+
+
 class DryRunTests(unittest.TestCase):
     """make -n of each target: the exact lines, so the file and the docs cannot drift."""
 
@@ -35,7 +39,9 @@ class DryRunTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def lines(self, *args):
-        out = make('-n', f'BR_SRC={self.br}', f'BR_OUT={self.out}', f'IMAGES={self.img}', *args)
+        # the rootfs step's settings come from the command line here, never from the caller's environment
+        env = {k: v for k, v in os.environ.items() if k not in ROOTFS_ENV}
+        out = make('-n', f'BR_SRC={self.br}', f'BR_OUT={self.out}', f'IMAGES={self.img}', *args, env=env)
         # the stand-in Buildroot's own "make[1]: ... is up to date" lines aside
         return [line.rstrip() for line in out.replace('\\\n\t', '').splitlines()
                 if not line.startswith('make[')]
@@ -56,11 +62,32 @@ class DryRunTests(unittest.TestCase):
 
     def test_rootfs(self):
         base = f'make -C {self.br} O={self.out}'
-        self.assertEqual(self.lines('rootfs', 'BR2_JLEVEL=8'), [
-            f'{base} BR2_EXTERNAL={ROOT}/br2-external bb_pocketbeagle2_avb_defconfig',
-            f'{base} BR2_JLEVEL=8',
-            f'{base} host-rauc host-squashfs host-genimage host-dosfstools host-mtools'])
-        self.assertEqual(self.lines('rootfs')[1], base)
+        defconfig = f'{base} BR2_EXTERNAL={ROOT}/br2-external bb_pocketbeagle2_avb_defconfig'
+        config = f'{self.br}/utils/config --file {self.out}/.config'
+        # per-package directories: CPUS packages at once, and BR_JOBS x BR2_JLEVEL = CPUS
+        self.assertEqual(self.lines('rootfs', 'CPUS=6'), [defconfig, f'{base} -j6 BR2_JLEVEL=1'])
+        self.assertEqual(self.lines('rootfs', 'CPUS=6', 'BR_JOBS=3', 'BR2_JLEVEL=2'),
+                         [defconfig, f'{base} -j3 BR2_JLEVEL=2'])
+        # as before them: one package at a time, CPUS jobs each
+        self.assertEqual(self.lines('rootfs', 'CPUS=6', 'BR_PER_PACKAGE=0'), [
+            defconfig, f'{config} --disable PER_PACKAGE_DIRECTORIES', f'{base} olddefconfig',
+            f'{base} BR2_JLEVEL=6'])
+        self.assertEqual(self.lines('rootfs', 'CPUS=6', 'KL_DEVELOPER=1'), [
+            defconfig, f'{config} --enable CCACHE', f'{base} olddefconfig', f'{base} -j6 BR2_JLEVEL=1'])
+        # an empty BR_JOBS takes the default: a bare -j would start every job at once
+        self.assertEqual(self.lines('rootfs', 'CPUS=6', 'BR_JOBS=')[-1], f'{base} -j6 BR2_JLEVEL=1')
+        # at most 32 packages at once
+        self.assertEqual(self.lines('rootfs', 'CPUS=96')[-1], f'{base} -j32 BR2_JLEVEL=1')
+
+    def test_rootfs_cpus_are_the_affinity(self):
+        cpus = min(len(os.sched_getaffinity(0)), 32)
+        last = f'make -C {self.br} O={self.out} -j{cpus} BR2_JLEVEL=1'
+        self.assertEqual(self.lines('rootfs')[-1], last)
+        # not OpenMP's thread settings, which nproc obeys too
+        env = {k: v for k, v in os.environ.items() if k not in ROOTFS_ENV}
+        out = make('-n', f'BR_SRC={self.br}', f'BR_OUT={self.out}', 'rootfs',
+                   env={**env, 'OMP_NUM_THREADS': '1', 'OMP_THREAD_LIMIT': '1'})
+        self.assertIn(last, out.splitlines())
 
     def test_bundle(self):
         self.assertEqual(self.lines('bundle'), [
@@ -91,19 +118,53 @@ class DryRunTests(unittest.TestCase):
                 f'--br-src {self.br} --br-host {self.out}/host --loaders')
         self.assertEqual(self.lines('receipt'), [base])
         self.assertEqual(self.lines('receipt', 'LOADERS=/L /M'), [f'{base} /L /M'])
+        # make release's names its output folder
+        self.assertEqual(self.lines('receipt', 'LOADERS=/L', 'KL_RELEASE_OUT=/o'), [f'{base} /L --release-output /o'])
 
-    def test_release_is_the_steps_then_the_receipt(self):
-        steps = self.lines('kernel', 'rootfs', 'bundle', 'sd', 'LOADERS=/L')
-        sk_card = self.lines('sd-sk', 'LOADERS=/M')
-        self.assertEqual(self.lines('release', 'LOADERS=/L', 'SK_LOADERS=/M')[1:], [
-            'make kernel rootfs bundle sd LOADERS=/L', *steps,
-            'make sd-sk LOADERS=/M', *sk_card,
-            'make receipt LOADERS="/L /M"', *self.lines('receipt', 'LOADERS=/L /M')])
-        self.assertEqual(self.lines('release', 'LOADERS=/L')[1:], [
-            'make kernel rootfs bundle sd LOADERS=/L', *steps,
-            'make receipt LOADERS="/L"', *self.lines('receipt', 'LOADERS=/L')])
+    def release(self, *args, **env):
+        # make -n release with only the given environment (and HOME): its two lines, or make's refusal
+        return subprocess.run(['make', '--no-print-directory', '-n', 'release', *args], cwd=ROOT,
+                              capture_output=True, text=True, env={'PATH': os.environ['PATH'], 'HOME': '/h', **env})
+
+    def test_release_is_its_script_under_env_i(self):
+        # tools/release.sh is the recipe (tools/test_release_guard.py runs it on stand-ins); it starts with
+        # nothing of the caller's but HOME and the release's inputs
+        run = self.release('LOADERS=/L', "SK_LOADERS=/M 'x", 'BR_SRC=/b', 'KL_RELEASE_ROOT=/r',
+                           'RAUC_KEY=/k', 'BR2_DL_DIR=/d', 'TZ=UTC', 'BR_JOBS=4', BUILD_CONTAINER='c')
+        self.assertEqual(run.stdout.splitlines()[1],
+                         "exec /usr/bin/env -i BR_SRC='/b' KL_RELEASE_ROOT='/r' LOADERS='/L' "
+                         "SK_LOADERS='/M '\\''x' RAUC_KEY='/k' BR2_DL_DIR='/d' TZ='UTC' HOME='/h' "
+                         "BUILD_CONTAINER='c' BR_JOBS='4' /bin/bash tools/release.sh")
+        # the defaults: the Buildroot checkout and the release root beside this one; no BR_JOBS of its own
+        self.assertEqual(self.release('LOADERS=/L').stdout.splitlines()[1],
+                         f"exec /usr/bin/env -i BR_SRC='{ROOT.parent}/buildroot' "
+                         f"KL_RELEASE_ROOT='{ROOT.parent}/release' LOADERS='/L' HOME='/h' /bin/bash tools/release.sh")
+        # the inputs from the environment too, but nothing else of it
+        line = self.release(LOADERS='/L', BR_JOBS='4', HOSTCC='ccache gcc', BR2_CCACHE='y').stdout.splitlines()[1]
+        self.assertIn("LOADERS='/L' HOME='/h' BR_JOBS='4' /bin/bash", line)
+        self.assertNotIn('CC', line)
         run = subprocess.run(['make', '-s', 'release'], cwd=ROOT, capture_output=True, text=True)
         self.assertIn('usage: make release LOADERS=DIR', run.stderr)
+
+    def test_release_refuses_other_command_line_variables(self):
+        # from the command line or MAKEFLAGS, when make reads the Makefile: a Makefile without the check
+        # prints the release's lines here
+        for args, env in ((['KL_DEVELOPER=1'], {}), (['BR_OUT=/o', 'KSRC=/k'], {}), (['IMAGES=/i'], {}),
+                          (['FLEXPTP_GPTP_OVERRIDE_SRCDIR=/f'], {}), (['MAKE=true'], {}),
+                          ([], {'MAKEFLAGS': 'KL_MODDIR=none'})):
+            run = self.release('LOADERS=/L', *args, **env)
+            self.assertNotEqual(run.returncode, 0, args or env)
+            self.assertEqual(run.stdout, '')
+            self.assertIn('make release: ', run.stderr)
+            self.assertIn(' on the command line: a release takes only LOADERS SK_LOADERS RAUC_KEY BR_SRC '
+                          'BR2_DL_DIR BR_JOBS KL_RELEASE_ROOT TZ', run.stderr)
+        run = self.release('LOADERS=/L', 'BR_OUT=/o', 'KSRC=/k')
+        self.assertIn('make release: BR_OUT KSRC on the command line', run.stderr)
+        # and with other targets, whose settings it would share
+        run = subprocess.run(['make', '-n', 'kernel', 'release', 'LOADERS=/L'], cwd=ROOT, capture_output=True,
+                             text=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn('make release runs alone, not with kernel', run.stderr)
 
     def test_check(self):
         self.assertEqual(self.lines('check', 'PATCHED_KERNEL=/K', 'FLEXPTP_TREE=/F'),

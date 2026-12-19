@@ -1,0 +1,5 @@
+# The kernel make release builds: the tag build-tdm8-uac2-pb2.sh clones into an
+# empty linux/ (KVER) and the commit that tag names. The linux gitlink is not
+# this pin. tools/release_guard.py refuses any other linux/ HEAD.
+KERNEL_TAG=v7.1
+KERNEL_REV=8cd9520d35a6c38db6567e97dd93b1f11f185dc6
