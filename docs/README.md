@@ -19,4 +19,5 @@ Uppercase names in commands stand for values of your own setup; replace them bef
 | `NEWDIR` | a directory that does not exist yet, for test receipts |
 | `X.Y.Z` | the release version from the VERSION file |
 | `YOUR_KEY` | your RAUC signing key, a PEM file |
+| `PR_NUMBER` | the number of the pull request under test |
 | `LOADER_DIR` | a directory holding the release's three pinned loaders, `tiboot3.bin`, `tispl.bin` and `u-boot.img` |
