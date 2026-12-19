@@ -9,7 +9,7 @@
 #include "../src/talker.h"
 static int64_t test_now(const struct gptp_time *clk);
 static int64_t test_now_jumps(const struct gptp_time *clk, uint32_t *jumps);
-static int64_t test_sleep(const struct gptp_time *clk, int64_t target);
+static int64_t test_sleep(const struct gptp_time *clk, int64_t target, uint32_t jumps);
 #define gptp_now test_now
 #define gptp_now_jumps test_now_jumps
 #define gptp_sleep_until test_sleep
@@ -46,9 +46,10 @@ int64_t test_now_jumps(const struct gptp_time *clk, uint32_t *jumps)
 	return test_now(clk);
 }
 
-int64_t test_sleep(const struct gptp_time *clk, int64_t target)
+int64_t test_sleep(const struct gptp_time *clk, int64_t target, uint32_t jumps)
 {
 	(void)clk;
+	(void)jumps;
 	assert(++sleeps < 1000);
 	if (mode >= 6 && mode < 9 && sleeps == 39) {
 		media_clock_follow(&clock_source, MEDIA_CLOCK_INTERNAL, NULL, target);

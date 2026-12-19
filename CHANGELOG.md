@@ -12,6 +12,8 @@
   Sequence numbers run on, and the PDUs carry tu for 2 s. A step under 50 ms could pass unmarked before, or be taken for a late wake.
 
   A toggled mr now stays for at least eight PDUs on each stream (IEEE 1722-2016 4.4.4.3). A clock that is slewed restarts nothing.
+
+  milan-mediad logs each step and its amount to syslog.
 - MAAP takes PDUs from the all-zero source address as a peer's (IEEE 1722-2016 Annex B).
 
   They were dropped, so an address range such a peer held could be claimed over it.

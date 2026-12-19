@@ -254,9 +254,13 @@ The miss of each measurement is reported as `gptp_residual_ns`.
 
   When flexptpd steps the PHC (its first lock, a grandmaster change), the slots start over on the new time as soon as the time model has measured it, whatever the step's size or direction.
   Each output, the CRF output too, toggles mr once and counts one MEDIA_RESET; its sequence numbers run on, and its PDUs carry tu for 2 s.
-  The trigger is flexptpd's own step count, so a clock that slews, however fast, restarts nothing.
+  The trigger is flexptpd's own step count, so a clock that slews, however fast, restarts nothing, and the smallest step still does.
 
-  Without that count, a slot more than 50 ms ahead or behind means the same.
+  Steps less than 100 ms apart may be measured together. They are then one restart, as no PDU had a time between them.
+
+  milan-mediad logs each step to syslog, `gPTP time stepped by` and the ns.
+
+  Without that count, only a time base that went back by more than 1 ms or ahead by more than 50 ms restarts the streams.
 * **Frames go out tagged** by the talker itself (VID from the datapath block,
   PCP = `SO_PRIORITY` = 3), on `eth0`, so `mqprio` puts them in class A
   (`avb-shaper.sh`).
@@ -283,9 +287,10 @@ Increases apply before the corresponding licence opens. Decreases wait one secon
   `_skipped` counts slots never sent because the talker woke too late for
   them to be played (their sequence numbers are skipped too, with no mr
   and no tu: time did not move, the talker did; a step of gPTP time
-  rebases with mr and tu instead, see *Sleeping, and gPTP jumps*); a slot owed after a late wake is still sent if it
-  can arrive 125 us before its presentation time, so a wake later than
-  that by less than the PTO costs no audio; and
+  rebases with mr and tu instead, see *Sleeping, and gPTP jumps*); a slot
+  owed after a late wake is still sent if it can arrive 125 us before its
+  presentation time, so a wake later than that by less than the PTO costs
+  no audio; and
   `milan_stream_output0`, STREAM_OUTPUT 0's Milan counters (Milan v1.2 Table
   5.4), which GET_COUNTERS serves ([AECP-STATUS.md](AECP-STATUS.md)).
 
