@@ -1,6 +1,6 @@
 # Developer guide
 
-Tracing, diagnostics and offline tests for the bridge image.
+[Build and deploy one piece](build-one-piece.md) or [simulate audio on a host](simulation.md).
 
 | Page | Read it to |
 |---|---|
