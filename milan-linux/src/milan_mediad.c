@@ -671,8 +671,8 @@ static struct audio_src *mic_raw_open(const char *spec)
 	return audio_alsa_open(spec, NULL, JACK_CHANNELS, 48000);
 }
 
-// The jack's codec (-j). Its driver probes from udev once the AVB stack has
-// started, seconds after this daemon: the streams do not wait for it. The
+// The jack's codec (-j). Its card may come up after this daemon, or come back
+// after the codec was bound again: the streams do not wait for it. The
 // jack's playout and its microphone's tap start without it, silent, and each
 // direction is handed its PCM (playout_attach, jack_in_attach) once it opens:
 // tried before the threads start, then by the housekeeping loop, each

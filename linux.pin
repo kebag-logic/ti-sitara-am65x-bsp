@@ -1,5 +1,6 @@
 # The kernel the BSP builds: the tag the build scripts clone into an empty
 # linux/ (KVER) and the commit that tag names, the linux gitlink's too. The
-# scripts and tools/release_guard.py refuse any other linux/ HEAD.
+# scripts refuse any other linux/ HEAD unless KVER names another tag, and
+# tools/release_guard.py always does.
 KERNEL_TAG=v7.3
 KERNEL_REV=c03c1a14507dfaf8b856c2608f9ac216021fc222

@@ -11,8 +11,9 @@ completions are drained instead of leaked. Copy-mode receive costs about 8k
 cycles a frame; zero-copy about 4k.
 
 Both receive paths take the ingress port from the low byte of the DMA source
-tag and drop a frame whose port is not valid, counted in rx_dropped. The tag's
-upper byte or a port without a network device used to index past the ports.
+tag and drop a frame whose port is not valid, counted in rx_dropped. A tag
+with its upper byte set used to index past the ports, and a disabled port's tag
+to reach a NULL network device.
 ---
 --- a/drivers/net/ethernet/ti/am65-cpsw-nuss.h
 +++ b/drivers/net/ethernet/ti/am65-cpsw-nuss.h
