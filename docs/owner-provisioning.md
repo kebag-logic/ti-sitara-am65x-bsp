@@ -24,6 +24,8 @@ The ENTITY's field holds 64 octets. A longer `TDM8_SERIAL` stays whole on USB. m
 
 For optional USB SSH access, add `TDM8_USB0_IP='198.51.100.2/24'` to local.env and configure the host in that subnet. Choose addresses appropriate to your network.
 
+`/data/etc/avb/usb-net.env` selects the USB network function, [RNDIS for a Windows host](integrator/usb-rndis.md) or NCM, the default. Never put that selection in local.env.
+
 AVDECC uses Ethernet frames directly and does not require IP. Ethernet DHCP is the default administration route.
 
 ## SSH and network

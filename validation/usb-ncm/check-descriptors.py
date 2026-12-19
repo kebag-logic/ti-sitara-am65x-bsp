@@ -62,7 +62,8 @@ def check(dump):
     require(setup == struct.pack("<BBHHH", 0xc0, vendor, 0, 7, len(os20_descriptor)), "OS 2.0 request")
     require(len(os20_descriptor) == SINGLE_FUNCTION_SET_LENGTH, "expected one function-scoped compatible ID")
     require(struct.unpack_from("<HHIH", os20_descriptor) == (10, 0, version, 46), "set header")
-    require(struct.unpack_from("<HHBBH", os20_descriptor, SET_HEADER_LENGTH) == (8, 1, 1, 0, 36), "configuration subset")
+    # The configuration subset names c.1 by its index, 0, not its value.
+    require(struct.unpack_from("<HHBBH", os20_descriptor, SET_HEADER_LENGTH) == (8, 1, 0, 0, 36), "configuration subset")
     require(struct.unpack_from("<HHBBH", os20_descriptor, FUNCTION_OFFSET) == (8, 2, ncm_first_interface, 0, 28), "function scope must exclude UAC2")
     require(struct.unpack_from("<HH", os20_descriptor, COMPATIBLE_ID_OFFSET) == (20, 3), "compatible ID header")
     require(os20_descriptor[30:38] == b"WINNCM\0\0" and os20_descriptor[38:] == bytes(8), "WINNCM bytes/sub-ID")

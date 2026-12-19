@@ -55,7 +55,8 @@ int main(void) {
     assert(ms_os_20_desc(&dev,NULL)==46);
     assert(ms_os_20_cap(&dev,cap)==28 && cap[28]==0xa5);
     assert(ms_os_20_request(&dev,&ctrl)==46 && buf[46]==0xa5);
-    assert(buf[22]==3 && !memcmp(buf+30,"WINNCM\0\0",8));
+    /* Table 11 names the configuration by index: c.1 is index 0. */
+    assert(buf[14]==0 && buf[22]==3 && !memcmp(buf+30,"WINNCM\0\0",8));
     printf("{\"bos_hex\":\"050f210001"); hex(cap,28);
     printf("\",\"ms_os_20_hex\":\""); hex(buf,46);
     printf("\",\"setup_hex\":\"c0bc000007002e00\"}\n");
@@ -85,5 +86,14 @@ int main(void) {
     for (unsigned i=0;i<150;i++) many[i]=t;
     ncm.os_desc_table=many; ncm.os_desc_n=150;
     assert(ms_os_20_desc(&dev,buf)==-EOVERFLOW && buf[4096]==0xa5);
-    fprintf(stderr,"PASS: kernel serializer, scope, lengths, request rejection, bounds\n");
+    /* RNDIS linked first, at interface 0, with its sub-ID, then audio. */
+    char rndis_id[16] = "RNDIS\0\0\0" "5162001";
+    struct usb_os_desc rd = {0, rndis_id};
+    struct usb_os_desc_table rt = {0, &rd};
+    struct usb_function audio_after = {NULL, 0, NULL}, rndis = {&audio_after, 1, &rt};
+    struct usb_configuration rc = {&rndis, 1, 5};
+    dev.os_desc_config=&rc;
+    assert(ms_os_20_desc(&dev,buf)==46 && buf[14]==0 && buf[22]==0);
+    assert(!memcmp(buf+30,"RNDIS\0\0\0" "5162001\0",16));
+    fprintf(stderr,"PASS: kernel serializer, scope, lengths, request rejection, bounds, RNDIS at index 0\n");
 }

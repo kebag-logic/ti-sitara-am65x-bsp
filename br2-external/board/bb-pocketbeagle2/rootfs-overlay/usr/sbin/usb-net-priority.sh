@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Install the two FIFO bands before bringing up the NCM network interface.
+# Install the two FIFO bands before bringing up the gadget network interface
+# (NCM or RNDIS: both are paced by bulk_mbps, so the bands order what goes out).
 # Usage: usb-net-priority.sh INTERFACE
 set -eu
 dev=${1:?network interface required}

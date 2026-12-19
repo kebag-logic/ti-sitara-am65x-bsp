@@ -12,6 +12,7 @@ Start with the product page, then your task.
 | [Invariants](invariants.md) | find the file that enforces each owner rule |
 | [Porting to SK-AM62B-P1](porting-sk-am62b.md) | plan a port to TI's starter kit |
 | [Bring-up checklist](bring-up-sk-am62b.md) | verify every rule on the new board |
+| [USB network on Windows: RNDIS](usb-rndis.md) | select RNDIS for a Windows host without NCM, and check it by hand |
 
 By task:
 
