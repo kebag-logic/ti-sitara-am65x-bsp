@@ -4,6 +4,37 @@
 
 Hosts see USB device revision 40.04 (`0x4004`).
 
+Updating to 4.0.4 resets the controller settings (names, bindings, formats, maps) once, because the entity model changes ([updating](docs/avb-loopback.md#updating-to-404)).
+
+### Audio and streams
+
+- The loopback is between the AVB streams: a controller maps any received stream channel onto "Loopback In", and "Loopback Out" onto any sent one ([guide](docs/avb-loopback.md)).
+- USB is 32 × 32 again: input channels 33 and 34, "Loopback 01" and "Loopback 02", are gone ([USB audio names](docs/usb-names.md)).
+- The SK-AM62B-P1's streams start without waiting for its headset codec, about 4 s sooner. The jack and its microphone join when the codec appears.
+
+### Boot
+
+- The SK-AM62B-P1 boots with no U-Boot countdown, 2 s sooner. A card that still has the old 2 s changes over once a slot is marked good.
+- The SK-AM62B-P1 starts its AVB stack after a power-on that left the power chip's interrupt line held: the line is released at boot and can no longer power down the Ethernet PHY.
+
+### USB network
+
+- A Windows 10 or 11 host without a working NCM adapter can use RNDIS: `TDM8_NET_FUNCTION=rndis` in `/data/etc/avb/usb-net.env` ([RNDIS](docs/integrator/usb-rndis.md)). NCM stays the default.
+- An empty `TDM8_NET_FUNCTION` stops the gadget, as an unknown value does. It no longer builds an ECM network without the rate cap.
+- A Linux host kit gives the board a stable interface name and a ping that keeps working ([Linux hosts](docs/linux-hosts.md)).
+- A USB replug no longer touches eth0: only the USB half of the control relay is attached again ([control relay](docs/control-relay.md)).
+- The relay's six devices have descriptions and a link group of their own, so `ip link show group default` lists only the board's interfaces.
+
+### Building and developing
+
+- The root file system builds its packages in parallel, each seeing only the packages it declares ([parallel build](docs/build/buildroot.md#per-package-directories-and-parallel-build)).
+- `make release` builds only from clean checkouts at their pins, in a new output folder, with its documented inputs ([what it guarantees](docs/build/reproducible-build.md#what-make-release-guarantees)).
+- Every download of the root file system is checked against its hash.
+- `make dev-*` builds one piece, `deploy-*` tries it on a board and `rollback-slot` undoes it ([one piece](docs/developer/build-one-piece.md)).
+- Every packet filter has readable source: `prio_bpf.py` prints and names each program ([reading the filters](docs/traffic-priority.md#reading-and-debugging-the-filters)).
+- The guides are shorter and checked against the code, with a new [audio debugging guide](docs/developer/audio-debug.md).
+- Each pull request needs a signed local CI run at its head ([continuous integration](docs/developer/ci.md#local-ci-mandatory)).
+
 ## 4.0.3
 
 The first release since 4.0.1. 4.0.2 was not released: its release candidates, 4.0.2-rc0 to rc20, were for testing.
