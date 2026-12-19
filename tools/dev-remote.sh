@@ -62,30 +62,23 @@ kernel|dtb|slot)
 	[ -f "$mnt/boot/Image.gz" ] && [ -s "$mnt/boot/Image.gz" ] || fail "unpopulated spare"
 	[ -s "$mnt/boot/$1" ] || fail "wrong device tree"
 	if [ "$piece" = kernel ]; then
-		[ -d "$mnt/lib/modules/$2" ] || fail "use a populated spare with matching module release"
+		case $2 in ''|.*|-*|*[!A-Za-z0-9._+-]*) fail "invalid module release" ;; esac
+		[ -d "$mnt/lib/modules/$2" ] && [ ! -L "$mnt/lib/modules/$2" ] || fail "use a populated spare with matching module release"
 	fi
 	new=$(mktemp -d "$mnt/.bsp-upload.XXXXXX")
 	tar -C "$new" -xf -
+	# A link could stand for a file of the spare itself, gone once the trees are swapped.
+	[ -z "$(find "$new" ! -type f ! -type d)" ] || fail "only files and folders belong in an upload"
 	[ -s "$new/$1" ] || fail "wrong device tree"
 	if [ "$piece" = kernel ]; then
-		order=$new/$2/modules.order
-		[ -s "$new/Image.gz" ] && [ -f "$order" ] && [ ! -L "$order" ] && [ -s "$order" ] ||
-			fail "use a populated spare with matching module release"
-		# tar can accept EOF between members, even before the first module.
-		[ -f "$new/kernel.release" ] && [ "$(cat "$new/kernel.release")" = "$2" ] ||
-			fail "incomplete kernel upload"
-		# An interrupted modules_install can leave a complete order but only some files.
-		while IFS= read -r module || [ -n "$module" ]; do
-			case "$module" in
-				*/../*) fail "invalid module path" ;;
-				kernel/*.ko) ;;
-				*) fail "invalid module path" ;;
-			esac
-			module=$module${3:+.$3}
-			file=$new/$2/$module
-			[ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] ||
-				fail "missing or empty module: $module"
-		done < "$order"
+		# The sums of the whole build come last: tar can accept EOF between members.
+		sums=$new/dev-kernel.sha256
+		[ -s "$sums" ] || fail "incomplete kernel upload"
+		for file in Image.gz "$2/modules.order" "$2/modules.dep" "$2/modules.dep.bin"; do
+			[ -s "$new/$file" ] && grep -Fq "  $file" "$sums" || fail "missing or empty: $file"
+		done
+		bad=$(cd "$new" && sha256sum -c dev-kernel.sha256 2>&1 | grep -v ': OK$' | head -3) || true
+		[ -z "$bad" ] || fail "not the build's files: $bad"
 	fi
 	mkdir -p "$old/boot" "$old/lib/modules" "$old/discard"
 	echo "$id" > "$old/board"

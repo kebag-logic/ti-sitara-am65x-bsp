@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Exercise developer dispatch without an SSH connection or a kernel build."""
+import hashlib
 import io
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -66,28 +68,124 @@ if piece != "slot":
     def test_package_ownership(self):
         self.select_profile("pb2")
         file = "usr/sbin/ethtool"
-        binary = self.out / "target" / file
-        binary.parent.mkdir(parents=True)
-        binary.write_text("fixture")
+        for tree, content in (("target", "from the last whole build"), ("per-package/ethtool/target", "rebuilt")):
+            binary = self.out / tree / file
+            binary.parent.mkdir(parents=True)
+            binary.write_text(content)
         manifest = self.out / "build/ethtool-version/.files-list.txt"
         manifest.parent.mkdir(parents=True)
         args = ["deploy-pkg", "HOST=fixture", "PKG=ethtool", f"FILE={file}"]
         manifest.write_text("")
         self.invoke(*args, "BOARD=pb2", ok=False)
         manifest.write_text(f"ethtool,./{file}\n")
-        self.assertIn(file, self.invoke(*args, "BOARD=sk"))
+        size = len("from the last whole build")
+        self.assertRegex(self.invoke(*args, "BOARD=sk"), rf"{file}\n.* {size} .* ethtool\n")
+        with (self.out / ".config").open("a") as config:
+            config.write("BR2_PER_PACKAGE_DIRECTORIES=y\n")
+        self.assertRegex(self.invoke(*args, "BOARD=sk"), rf"{file}\n.* {len('rebuilt')} .* ethtool\n")
         self.invoke(*args, "BOARD=myir", ok=False)
 
     def test_sk_uses_board_binaries(self):
         self.select_profile("sk")
         ident = subprocess.check_output(["tools/board-conf.sh", "sk", "DEV_ID"], cwd=ROOT, text=True).strip()
-        directory = self.out / "target/usr/share/board" / ident / "usr/sbin"
-        directory.mkdir(parents=True)
-        for binary in ("milan-ctrld", "milan-mediad", "milan-dp"):
-            (directory / binary).write_text("fixture")
+        with (self.out / ".config").open("a") as config:
+            config.write("BR2_PER_PACKAGE_DIRECTORIES=y\n")
+        for tree in ("target", "per-package/milan-bridge/target"):
+            # the common folder alone holds the last whole build's daemons
+            if tree != "target":
+                self.invoke("deploy-milan", "BOARD=sk", "HOST=fixture", ok=False)
+            directory = self.out / tree / "usr/share/board" / ident / "usr/sbin"
+            directory.mkdir(parents=True)
+            for binary in ("milan-ctrld", "milan-mediad", "milan-dp"):
+                (directory / binary).write_text("fixture")
         self.assertIn(ident + " milan", self.invoke("deploy-milan", "BOARD=sk", "HOST=fixture"))
         self.invoke("deploy-milan", "BOARD=pb2", "HOST=fixture", ok=False)
         self.assertIn(ident + " slot", self.invoke("rollback-slot", "BOARD=sk", "HOST=fixture"))
+
+
+class KernelSums(unittest.TestCase):
+    """dev-kernel and deploy-kernel in a small checkout of their own, with a stand-in kernel tree."""
+
+    KERNEL = """
+Image.gz:
+	@test ! -e fail-image
+	@mkdir -p arch/arm64/boot && echo "image $$(cat source)" > arch/arm64/boot/Image.gz
+modules: ;
+modules_install:
+	@mkdir -p $(INSTALL_MOD_PATH)/lib/modules/release/kernel/sound/soc/codecs
+	@cd $(INSTALL_MOD_PATH)/lib/modules/release && echo module > kernel/sound/soc/codecs/snd-soc-kl-tdm8-dummy.ko
+	@cd $(INSTALL_MOD_PATH)/lib/modules/release && echo kernel/sound/soc/codecs/snd-soc-kl-tdm8-dummy.ko > modules.order
+	@test ! -e fail-install
+	@test -e no-depmod || for f in dep dep.bin; do echo index > $(INSTALL_MOD_PATH)/lib/modules/release/modules.$$f; done
+"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.bsp = Path(tmp.name) / "bsp"
+        for path in ("Makefile", "VERSION", "boards", "tools", "scripts", "res/kernel-build-stamps.sh", "res/build-date.sh"):
+            source, copy = ROOT / path, self.bsp / path
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            (shutil.copytree if source.is_dir() else shutil.copy)(source, copy)
+
+        def setting(key):
+            return subprocess.check_output(["tools/board-conf.sh", "pb2", key], cwd=ROOT, text=True).strip()
+
+        self.dt = setting("DEV_DTB") + ".dtb"
+        self.stage = self.bsp / setting("STAGE_DIR")
+        self.linux = self.bsp / "linux"
+        (self.linux / "include/config").mkdir(parents=True)
+        (self.linux / "include/config/kernel.release").write_text("release\n")
+        (self.linux / ".config").write_text("configured\n")
+        (self.linux / ".dev-profile").write_text(setting("DEV_ROOT") + "\n")
+        (self.linux / "Makefile").write_text(self.KERNEL)
+        (self.linux / "source").write_text("1")
+        for path, text in ((setting("DEV_SCRIPT"), ""), ("res/tdm8-pb2/check-ethcap-dtb.sh", "")):
+            (self.bsp / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.bsp / path).write_text("#!/bin/sh\n" + text)
+            (self.bsp / path).chmod(0o755)
+        (self.bsp / setting("DTB_DIR") / self.dt).write_text("tree")
+        self.upload = Path(tmp.name) / "upload.tar"
+        ssh = Path(tmp.name) / "bin/ssh"
+        ssh.parent.mkdir()
+        ssh.write_text(f"#!/bin/sh\ncat > {self.upload}\n")
+        ssh.chmod(0o755)
+        self.env = dict(os.environ, PATH=f"{ssh.parent}:{os.environ['PATH']}")
+
+    def make(self, target, *args):
+        return subprocess.run(["make", "--no-print-directory", target, "BOARD=pb2", "HOST=fixture", *args],
+                              cwd=self.bsp, env=self.env, text=True, capture_output=True)
+
+    def refused(self, why):
+        self.upload.unlink(missing_ok=True)
+        run = self.make("deploy-kernel")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn(why, run.stderr)
+        self.assertFalse(self.upload.exists())
+
+    def test_a_whole_build_is_sent_with_its_sums_last(self):
+        self.refused("build dev-kernel first")
+        run = self.make("dev-kernel")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        run = self.make("deploy-kernel")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        with tarfile.open(self.upload) as archive:
+            files = {m.name: archive.extractfile(m).read() for m in archive if m.isfile()}
+        self.assertEqual(list(files)[-1], "dev-kernel.sha256")
+        sums = dict(reversed(line.split("  ")) for line in files.pop("dev-kernel.sha256").decode().splitlines())
+        self.assertEqual(files.pop(self.dt), b"tree")
+        self.assertEqual(sums, {name: hashlib.sha256(data).hexdigest() for name, data in files.items()})
+        self.assertIn("release/modules.dep.bin", sums)
+
+    def test_a_build_that_stopped_is_not_sent(self):
+        for stop in ("fail-image", "fail-install", "no-depmod"):
+            with self.subTest(stop=stop):
+                run = self.make("dev-kernel")
+                self.assertEqual(run.returncode, 0, run.stderr)
+                (self.linux / stop).touch()
+                self.assertNotEqual(self.make("dev-kernel").returncode, 0)
+                self.refused("build dev-kernel first")
+                (self.linux / stop).unlink()
 
 
 class SpareSlot(unittest.TestCase):
@@ -147,20 +245,26 @@ mv() {
         return {p.relative_to(self.slot): p.read_bytes() if p.is_file() else None
                 for p in self.slot.rglob("*")}
 
-    def archive(self, piece="kernel", order="kernel/sample.ko\n"):
+    def archive(self, piece="kernel", spoil=lambda upload: None):
+        """An upload as dev-piece.sh sends it; spoil changes it after its sums were taken."""
         upload = self.root / "upload"
-        paths = [self.dt] if piece == "dtb" else [
-            self.dt, "Image.gz", "release/modules.order", "release/kernel/sample.ko", "kernel.release"
-        ]
-        contents = {"release/modules.order": order, "kernel.release": "release\n"}
-        for name in paths:
+        shutil.rmtree(upload, ignore_errors=True)
+        built = ["Image.gz", "release/modules.order", "release/modules.dep", "release/modules.dep.bin",
+                 "release/kernel/sample.ko"]
+        contents = {"release/modules.order": "kernel/sample.ko\n"}
+        for name in [self.dt, *built]:
             path = upload / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(contents.get(name, "replacement " + name + " " * 2048))
+        sums = upload / "dev-kernel.sha256"
+        sums.write_text("".join(f"{hashlib.sha256((upload / n).read_bytes()).hexdigest()}  {n}\n" for n in built))
+        spoil(upload)
+        names = ["release/kernel" if (upload / "release/kernel").is_symlink() and "/kernel/" in n else n for n in built]
+        paths = [self.dt] if piece == "dtb" else [self.dt, *(n for n in names if os.path.lexists(upload / n)), sums.name]
         return subprocess.check_output(["tar", "-cf", "-", *paths], cwd=upload)
 
-    def receive(self, piece, error=None, stop="", data=None):
-        args = {"slot": [], "dtb": [self.dt], "kernel": [self.dt, "release"]}[piece]
+    def receive(self, piece, error=None, stop="", data=None, release="release"):
+        args = {"slot": [], "dtb": [self.dt], "kernel": [self.dt, release]}[piece]
         if data is None:
             data = self.archive(piece) if args else b""
         result = subprocess.run(["sh", "-ec", self.script, "dev", self.board, piece, *args],
@@ -210,12 +314,32 @@ mv() {
                     self.receive("slot")
                     self.assertEqual(self.snapshot(), self.before)
 
-    def test_missing_listed_module(self):
+    def test_files_that_are_not_the_builds(self):
+        def to_spare(upload):
+            shutil.rmtree(upload / "release/kernel")
+            (upload / "release/kernel").symlink_to("../../lib/modules/release/kernel")
+
+        cases = {
+            "module missing": ("sample.ko", lambda u: (u / "release/kernel/sample.ko").unlink()),
+            "module cut short": ("sample.ko", lambda u: (u / "release/kernel/sample.ko").write_text("r")),
+            "image of another build": ("Image.gz", lambda u: (u / "Image.gz").write_text("another")),
+            "no index": ("missing or empty: release/modules.dep", lambda u: (u / "release/modules.dep").unlink()),
+            "empty index": ("missing or empty: release/modules.dep.bin",
+                            lambda u: (u / "release/modules.dep.bin").write_text("")),
+            "folder linked to the spare": ("only files and folders", to_spare),
+        }
         for active, board in (("A", "pb2"), ("B", "sk")):
-            with self.subTest(board=board):
-                self.fixture(active, board)
-                data = self.archive(order="kernel/sample.ko\nkernel/missing.ko\n")
-                self.receive("kernel", "missing.ko", data=data)
+            for case, (error, spoil) in cases.items():
+                with self.subTest(board=board, case=case):
+                    self.fixture(active, board)
+                    self.receive("kernel", error, data=self.archive(spoil=spoil))
+                    self.assertEqual(self.snapshot(), self.before)
+
+    def test_unsafe_release_names(self):
+        for name in ("..", ".hidden", "a/b", "-x"):
+            with self.subTest(name=name):
+                self.fixture()
+                self.receive("kernel", "invalid module release", release=name)
                 self.assertEqual(self.snapshot(), self.before)
 
     def test_incomplete_module_transfer(self):
@@ -228,7 +352,7 @@ mv() {
                         module = archive.getmember("release/kernel/sample.ko")
                         offsets = {"during module": module.offset_data + 512,
                                    "before module": module.offset,
-                                   "before trailer": archive.getmember("kernel.release").offset}
+                                   "before trailer": archive.getmember("dev-kernel.sha256").offset}
                     error = "tar:" if cut == "during module" else "incomplete kernel upload"
                     self.receive("kernel", error, data=data[:offsets[cut]])
                     self.assertEqual(self.snapshot(), self.before)
@@ -241,7 +365,7 @@ mv() {
                 other = self.slot / ".bsp-upload.earlier"
                 other.mkdir()
                 self.before = self.snapshot()
-                self.receive("kernel", "tar:" if case == "truncated" else "matching module release", data=data)
+                self.receive("kernel", "tar:" if case == "truncated" else "incomplete kernel upload", data=data)
                 self.assertEqual(self.snapshot(), self.before)
 
     def test_missing_image_needs_matching_backup(self):

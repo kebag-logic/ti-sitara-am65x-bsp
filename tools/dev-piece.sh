@@ -23,13 +23,38 @@ configure() (
 script=./$DEV_SCRIPT
 dt=$DEV_DTB.dtb
 out=${BR_OUT:-$root/../buildroot-dev-${DEV_ROOT%_defconfig}}
-target=$out/target
 base=br2-external/board
 jobs=${JOBS:-$(nproc)}
 check_profile() {
 	grep -Fxq "BR2_DEFCONFIG=\"$root/br2-external/configs/$DEV_ROOT\"" "$out/.config" ||
 		die "BR_OUT belongs to another configuration or checkout"
 }
+# Buildroot's -reconfigure installs into the package's own folder when packages
+# have one; the common target/ follows only at the end of a whole build.
+package_target() {
+	if grep -Fxq BR2_PER_PACKAGE_DIRECTORIES=y "$out/.config"; then
+		echo "$out/per-package/$PKG/target"
+	else
+		echo "$out/target"
+	fi
+}
+# The sums of everything deploy-kernel sends, beside the module stage. Written
+# after a whole dev-kernel, removed before the next one starts, so a build or
+# an install that stopped half way cannot be deployed.
+sums=dev-kernel.sha256
+kernel_sums() (
+	modules=$1/lib/modules rel=$(cat "$KSRC/include/config/kernel.release")
+	[[ -s $modules/$rel/modules.order ]] || die "no modules in the stage"
+	[[ -s $modules/$rel/modules.dep && -s $modules/$rel/modules.dep.bin ]] ||
+		die "no module index in the stage: install depmod (kmod) and rebuild"
+	{
+		cd "$KSRC/arch/arm64/boot"
+		sha256sum Image.gz
+		cd "$modules"
+		find "$rel" -type f -print0 | sort -z | xargs -0 sha256sum
+	} > "$1/$sums.new"
+	mv "$1/$sums.new" "$1/$sums"
+)
 safe_path() {
 	[[ $1 =~ ^[a-zA-Z0-9_][a-zA-Z0-9._+/-]*$ && $1 != *..* && $1 != */./* ]] || die "bad relative path: $1"
 }
@@ -93,7 +118,9 @@ if [[ $1 == dev-* ]]; then
 			if [[ $board == sk ]]; then stage=$(tools/board-conf.sh pb2 STAGE_DIR); else stage=$(tools/board-conf.sh "$board" STAGE_DIR); fi
 			[[ $stage == .kstage* && $stage != */* ]] || die "invalid kernel stage"
 			STAGE=$root/$stage
+			rm -f "$STAGE/$sums"
 			kernel_build
+			kernel_sums "$STAGE"
 		elif [[ $piece == module ]]; then
 			# A direct in-tree .ko target replaces modules.order with a single
 			# entry. That loses symbols supplied by other modules at modpost.
@@ -119,7 +146,7 @@ if [[ $1 == dev-* ]]; then
 		# Buildroot takes the "before" file list at configure time.
 		# A plain -rebuild leaves an empty install manifest on a warm tree.
 		"${br[@]}" "$PKG-reconfigure"
-		echo "$target"
+		package_target
 		;;
 	overlay) echo "$src -> /$FILE" ;;
 	esac
@@ -151,21 +178,11 @@ kernel|dtb|slot)
 	if [[ $piece == kernel ]]; then
 		rel=$(cat linux/include/config/kernel.release)
 		stage=$(tools/board-conf.sh pb2 STAGE_DIR)
-		[[ -f $stage/lib/modules/$rel/modules.order && $stage/lib/modules/$rel/modules.order -nt linux/arch/arm64/boot/Image.gz ]] ||
-			die "build dev-kernel first"
-		args+=(-C "$KSRC/arch/arm64/boot" Image.gz -C "$root/$stage/lib/modules" "$rel")
-		# modules_install leaves the compression suffix out of modules.order.
-		compression=$(awk '
-			/^CONFIG_MODULE_COMPRESS_ALL=y$/  { compress = 1 }
-			/^CONFIG_MODULE_COMPRESS_GZIP=y$/ { suffix = "gz" }
-			/^CONFIG_MODULE_COMPRESS_XZ=y$/   { suffix = "xz" }
-			/^CONFIG_MODULE_COMPRESS_ZSTD=y$/ { suffix = "zst" }
-			END { if (compress) print suffix }
-		' "$KSRC/include/config/auto.conf")
-		# Keep this last. The receiver checks it before replacing the module tree.
-		args+=(-C "$KSRC/include/config" kernel.release)
+		[[ -s $stage/$sums ]] && grep -Fq "  $rel/modules.order" "$stage/$sums" || die "build dev-kernel first"
+		# The sums go last: without them the receiver has an incomplete upload.
+		args+=(-C "$KSRC/arch/arm64/boot" Image.gz -C "$root/$stage/lib/modules" "$rel" -C "$root/$stage" "$sums")
 	fi
-	tar --owner=0 --group=0 --exclude=build --exclude=source -cf - "${args[@]}" | remote "$dt" "${rel:-}" "${compression:-}"
+	tar --owner=0 --group=0 --exclude=build --exclude=source -cf - "${args[@]}" | remote "$dt" "${rel:-}"
 	exit ;;
 module)
 	rel=$(cat linux/include/config/kernel.release)
@@ -175,11 +192,14 @@ overlay) ;;
 pkg)
 	safe_path "${FILE:?set FILE relative to the Buildroot target tree}"
 	grep -Fxq "$PKG,./$FILE" "$out"/build/"$PKG"*/.files-list.txt || die "file not installed by $PKG"
-	src=$target/$FILE ;;
+	src=$(package_target)/$FILE ;;
 milan)
+	target=$(package_target)
 	if [[ $board == sk ]]; then target=$target/usr/share/board/$DEV_ID; fi
 	files=(usr/sbin/milan-ctrld usr/sbin/milan-mediad usr/sbin/milan-dp) ;;
-flexptpd) files=(usr/sbin/flexptpd usr/bin/flexptpd-status) ;;
+flexptpd)
+	target=$(package_target)
+	files=(usr/sbin/flexptpd usr/bin/flexptpd-status) ;;
 esac
 if [[ $piece == module || $piece == overlay || $piece == pkg ]]; then
 	[[ -f $src && ! -L $src ]] || die "missing regular file: $src"
