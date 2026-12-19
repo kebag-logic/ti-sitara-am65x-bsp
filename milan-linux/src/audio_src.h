@@ -32,6 +32,10 @@ struct audio_src {
 	unsigned long overruns;
 	// frames the capture buffer holds, 0 when it has no bound (the simulated host)
 	unsigned long buffer_frames;
+	// Set by avail or read, in the calling thread, once the source has lost its
+	// device for good (unbound, unplugged): it gives no frame after, and only a
+	// close and a new open can bring the device back. An overrun is not this.
+	bool gone;
 };
 
 // The gadget's capture PCM `pcm` (e.g. hw:CARD=UAC2Gadget,DEV=0) and its
@@ -46,6 +50,11 @@ struct audio_src *audio_sim_open(unsigned channels, unsigned rate, double host_p
 // A codec's capture whose crystal runs ppm off gPTP: the same ramp, each sample
 // shifted left by `shift`, at a pitch fixed at 1000000 (a crystal takes none).
 struct audio_src *audio_sim_codec_open(unsigned channels, unsigned rate, double ppm, unsigned shift);
+
+// A simulated source of either open that loses its device (audio_src gone) at
+// its avail call number `calls` from now (0: the next), as a codec unbound
+// while it was handed over or once it ran.
+void audio_sim_src_gone_after(struct audio_src *src, unsigned long calls);
 
 struct audio_sink {
 	// Frames written and not yet in a USB packet (the PCM's delay).

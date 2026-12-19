@@ -95,6 +95,8 @@ else
 fi
 expect 0 "avb-cgroup.sh: logins confined to CPU 0, on procfs and cgroup2 trees of their own" sh "$HERE/test-cgroups.sh"
 expect 0 "S99bootgood: the AVB port expected from the booted device tree, on fake roots" sh "$HERE/test-bootgood-port.sh"
+expect 0 "S99bootgood: the board data's former U-Boot factory values moved on once the slot is good (the SK's bootdelay 2 -> 0), nothing on a PocketBeagle 2" sh "$HERE/test-bootgood-env.sh"
+expect 0 "the factory U-Boot environments: bootdelay 0 on both boards, valid CRCs, the bootchooser's start" $PY "$HERE/../../res/sdcard/test-factory-env.py"
 # the traffic order: avb-shaper.sh's layout and avb-prio.sh on a veth, frame by
 # frame, in a user, network and mount namespace of its own (unshare -rnm)
 if unshare -rnm true 2>/dev/null; then

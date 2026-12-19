@@ -13,7 +13,9 @@
 #                            key (SW5 is the power button; milan-bridge.sh
 #                            gives the LED alone there); AVB_JACK_PCM, the codec's playback PCM, and
 #                            AVB_JACK_SETUP, its mixer set once (sk-jack-mixer.sh),
-#                            for the headphone jack the PB2 does not have
+#                            for the headphone jack the PB2 does not have;
+#                            UBOOT_ENV_MIGRATE=bootdelay:2:0, for S99bootgood:
+#                            a card made before 4.0.4 boots with no autoboot wait
 #   /etc/avb/uac2-milan.env  TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2 and
 #                            TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS=1: the SK model's
 #                            cluster names have the jack's two outputs after the
@@ -68,6 +70,7 @@ board_copy etc/avb/avb.env
 del_key etc/avb/avb.env AVB_IDENTIFY_BUTTON
 add_key etc/avb/avb.env AVB_JACK_PCM hw:CARD=AM62xSKEVM,DEV=0
 add_key etc/avb/avb.env AVB_JACK_SETUP /usr/sbin/sk-jack-mixer.sh
+add_key etc/avb/avb.env UBOOT_ENV_MIGRATE bootdelay:2:0
 [ -x "$TARGET_DIR/usr/sbin/sk-jack-mixer.sh" ] || { echo "post-build: no /usr/sbin/sk-jack-mixer.sh" >&2; exit 1; }
 
 board_copy etc/avb/uac2-milan.env

@@ -264,7 +264,11 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 # the SK-AM62B-P1's headphone jack (config/sk-am62b): its model built into
 # $(O)/sk, its cluster names, maps and drift on two bridges (run-netns-jack.sh),
 # and its microphone mapped into a stream, a crystal fast and slow
-# (run-netns-jack-in.sh). Their drift is timed against the host clock, so check
+# (run-netns-jack-in.sh). The codec registering after milan-mediad, as on the
+# board: the streams run without it and the jack is attached when it appears,
+# with a map that survived a reboot (run-netns-jack-late.sh, both orders), and
+# the microphone's capture the same way (run-netns-jack-in.sh JAPPEAR). Their
+# drift is timed against the host clock, so check
 # runs them last, from the end of its recipe, with no other test beside them.
 # The USB loopback's clusters mapped onto a stream on this model too, with and
 # without the microphone: they stay the port's last two (run-netns-loopback-map.sh).
@@ -302,8 +306,12 @@ check: $(PREVIOUS)/build/milan-ctrld
 check-sk-jack: $(PREVIOUS)/build/sk/milan-ctrld
 	$(MAKE) CFG=config/sk-am62b O=$(O)/sk all
 	tests/run-netns-jack.sh $(O)/sk
+	JAPPEAR=0 tests/run-netns-jack-late.sh $(O)/sk
+	JAPPEAR=20000 tests/run-netns-jack-late.sh $(O)/sk
 	JPPM=150 tests/run-netns-jack-in.sh $(O)/sk
 	JPPM=-150 tests/run-netns-jack-in.sh $(O)/sk
+	JPPM=150 JAPPEAR=5000 tests/run-netns-jack-in.sh $(O)/sk
+	tests/run-netns-jack-retry.sh $(O)/sk
 	tests/run-netns-loopback-map.sh $(O)/sk sk
 	tests/run-netns-loopback-map.sh $(O)/sk sk-mic
 	tests/run-netns-model-change.sh $(O)/sk/milan-ctrld config/sk-am62b/entity.conf \
@@ -325,6 +333,16 @@ $(O)/test_alsa_port: tests/test_alsa_port.c src/alsa_port.c src/alsa_port.h
 # the microphone tap (jack_in.h) on a fake codec, slot by slot: priming, drift, xruns
 .PHONY: check-jack-in
 check: check-jack-in
+# milan-mediad's retry of each direction of the jack's codec (jack_retry.h).
+$(O)/test_jack_retry: tests/test_jack_retry.c src/jack_retry.h
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_jack_retry.c
+
+check-jack-retry: $(O)/test_jack_retry
+	$(O)/test_jack_retry
+
+check: check-jack-retry
+
 check-jack-in: $(O)/test_jack_in
 	$(O)/test_jack_in
 $(O)/test_jack_in: tests/test_jack_in.c src/jack_in.c src/jack_in.h src/asrc.c src/asrc.h src/servo.c src/shmblk.c
@@ -682,6 +700,49 @@ check-playout-backoff: $(O)/test_playout_backoff
 	$(O)/test_playout_backoff
 
 check: check-playout-backoff
+
+# A sinkless playout is not placed and refuses writes until its sink is attached.
+$(O)/test_playout_attach: tests/test_playout_attach.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -o $@ tests/test_playout_attach.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
+
+check-playout-attach: $(O)/test_playout_attach
+	$(O)/test_playout_attach
+
+check: check-playout-attach
+
+# The same handover on real threads under ThreadSanitizer: no input write may
+# overlap the writer's clear of the ring at the first placement. Skipped where
+# the compiler has no ThreadSanitizer runtime.
+TSAN_OK = $(shell printf 'int main(void){return 0;}' | $(CC) -fsanitize=thread -x c -o /dev/null - 2>/dev/null && echo 1)
+# GCC warns that ThreadSanitizer does not model atomic_thread_fence (-Wtsan);
+# a compiler without that warning (Clang) is not given its option
+TSAN_FLAGS = -O1 -g -fsanitize=thread $(shell printf 'int x;' | $(CC) -Werror -Wno-tsan -x c -c -o /dev/null - 2>/dev/null && echo -Wno-tsan)
+$(O)/test_playout_attach_race: tests/test_playout_attach_race.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) $(TSAN_FLAGS) -o $@ tests/test_playout_attach_race.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c -lpthread -lm
+
+# A capture that loses its device, handed back from the talker's thread to the
+# housekeeping thread (jack_in.h), on real threads: no race, nothing freed
+# while the talker may read it
+$(O)/test_jack_in_loss_race: tests/test_jack_in_loss_race.c src/jack_in.c src/jack_in.h src/asrc.c src/servo.c src/shmblk.c
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) $(TSAN_FLAGS) -o $@ tests/test_jack_in_loss_race.c src/jack_in.c src/asrc.c src/servo.c src/shmblk.c -lpthread -lm
+
+.PHONY: check-playout-attach-race check-jack-in-loss-race
+ifeq ($(TSAN_OK),1)
+check-playout-attach-race: $(O)/test_playout_attach_race
+	TSAN_OPTIONS=halt_on_error=1 $(O)/test_playout_attach_race
+check-jack-in-loss-race: $(O)/test_jack_in_loss_race
+	TSAN_OPTIONS=halt_on_error=1 $(O)/test_jack_in_loss_race
+else
+check-playout-attach-race:
+	@echo "check-playout-attach-race: SKIP, $(CC) has no ThreadSanitizer"
+check-jack-in-loss-race:
+	@echo "check-jack-in-loss-race: SKIP, $(CC) has no ThreadSanitizer"
+endif
+
+check: check-playout-attach-race check-jack-in-loss-race
 
 # A codec path's fixed latency is measured at placement; a 3 ms step still jumps.
 $(O)/test_playout_latency: tests/test_playout_latency.c src/playout.c src/audio_sim.c src/media.c src/media_clock.c src/shmblk.c src/servo.c

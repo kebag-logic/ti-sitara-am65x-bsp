@@ -29,10 +29,27 @@
 //
 // The codec's channel 0 is the microphone (the codec's left ADC; the board's
 // mixer set routes the jack's microphone there).
+//
+// The codec may register after the talker has started (its driver probes from
+// udev, after the AVB stack): jack_in_detached makes the tap with no capture
+// yet, silent, so the talker starts at once and its clusters are numbered as
+// with the codec; jack_in_attach hands the capture over later, having skipped
+// what the codec captured until then. The talker thread takes it up at its
+// next slot through one atomic pointer, no lock, and skips what came since at
+// most JACK_IN_SKIP_FRAMES a slot, unconverted, silent, before it primes: the
+// other outputs' slots keep their time.
+//
+// A capture that loses its device (audio_src gone: the codec unbound) is never
+// read again by the tap. Lost before the handover, while jack_in_attach skips
+// its backlog: refused (-ENODEV), closed there. Lost once the talker took it
+// up: the talker thread lets it go, the tap is silent and detached again, and
+// the housekeeping thread closes it (jack_in_reclaim) before it hands over the
+// next. No thread closes a capture another may still read.
 
 #ifndef MILAN_JACK_IN_H
 #define MILAN_JACK_IN_H
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -42,6 +59,7 @@
 #include "talker.h"
 
 #define JACK_IN_RANGE_PPM 1000          // how far off the media clock the codec's crystal may run
+#define JACK_IN_SKIP_FRAMES 256u        // the codec's frames a slot drops at most, skipping a backlog
 
 struct jack_in_counts {
 	bool running, locked;
@@ -56,7 +74,11 @@ struct jack_in_counts {
 
 struct jack_in {
 	struct talker_tap tap;          // first: what the talker holds
-	struct audio_src *src;          // the codec's capture behind the converter
+	struct audio_src *src;          // the codec's capture behind the converter; the talker thread's,
+					// NULL until it takes up `attach`
+	_Atomic(struct audio_src *) attach; // jack_in_attach's capture; cleared by the talker thread when lost
+	_Atomic(struct audio_src *) released; // a lost capture the talker thread let go, for jack_in_reclaim
+	bool skipping;                  // the talker thread's: a capture taken up, its backlog not yet skipped
 	unsigned target, max;           // frames
 	struct servo servo;
 	double level_sum;
@@ -73,6 +95,26 @@ struct jack_in {
 // with raw closed on a bad argument or without memory.
 struct jack_in *jack_in_open(struct audio_src *raw, unsigned target, unsigned max);
 void jack_in_close(struct jack_in *j);
+
+// The tap with no capture yet: silence until jack_in_attach. NULL on a bad
+// argument or without memory.
+struct jack_in *jack_in_detached(unsigned target, unsigned max);
+
+// Hand `raw` (as jack_in_open's) to a tap from jack_in_detached, from any one
+// thread but the talker's: what raw holds is skipped first, here. 0; -ENODEV
+// with raw closed if raw lost its device meanwhile; -1 with raw closed if the
+// tap has a capture, or one lost not yet reclaimed (jack_in_reclaim), or `max`
+// frames do not fit raw's converter (or without memory).
+int jack_in_attach(struct jack_in *j, struct audio_src *raw);
+
+// Whether the tap has a capture (jack_in_attach, or jack_in_open's): false
+// again once it lost its device.
+bool jack_in_attached(struct jack_in *j);
+
+// From the thread that attaches: close the capture the talker thread let go
+// after it lost its device. True if there was one: the codec is to be opened
+// and handed over again.
+bool jack_in_reclaim(struct jack_in *j);
 
 // A consistent copy of the counts, from any thread.
 void jack_in_report(struct jack_in *j, struct jack_in_counts *out);

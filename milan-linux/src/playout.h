@@ -29,6 +29,14 @@
 // not show, that would be a presentation error from the placement on. With
 // measure_latency, the first measurement after a placement takes it: that
 // many frames are skipped, and the 1 ms reset applies from there.
+//
+// A playout started with no sink is not placed: it keeps its inputs' demand
+// (playout_want), but refuses their writes (-1) and its writer touches nothing
+// until playout_attach hands it one, a codec that registered after the streams
+// started. The writer takes it up at its next tick through one atomic pointer,
+// no lock, and makes its first placement with it: the ring is cleared before
+// running is published, so no input has written it before, and none writes it
+// while it is cleared.
 
 #ifndef MILAN_PLAYOUT_H
 #define MILAN_PLAYOUT_H
@@ -65,7 +73,7 @@ struct playout_cfg {
 	int64_t ahead_ns;               // how far ahead of its presentation a frame may arrive (milan-mediad -e)
 	int rt_priority;
 	int cpu;
-	struct audio_sink *snk;         // NULL: nothing is written anywhere (the ring still runs)
+	struct audio_sink *snk;         // NULL: not placed, writes refused, until playout_attach
 	struct gptp_time *clk;
 	const struct media_clock *mc;   // the board's media clock; NULL for INTERNAL's
 };
@@ -130,6 +138,7 @@ struct playout {
 	atomic_int want;                // inputs that listen: the writer runs while any does
 	atomic_bool running;            // the writer is placed on the media clock
 	atomic_llong next;              // the next frame the writer takes
+	_Atomic(struct audio_sink *) attach; // playout_attach's sink, set once
 	atomic_llong drained;           // gPTP time the listener's last drain began, 0 for none (playout_drained)
 	atomic_int err_ns;              // its presentation error at the last servo update
 	atomic_llong latency_ns;        // measure_latency: the sink's latency at the last measurement,
@@ -146,6 +155,14 @@ struct playout {
 int playout_start(struct playout *p, const struct playout_cfg *cfg);
 void playout_stop(struct playout *p);
 void playout_report(const struct playout *p, struct milan_media_playout *out);
+
+// Hand `snk` to a playout started with none, from any one thread but its
+// writer's: 0, or EBUSY if it has a sink (its own or an attached one). The
+// playout owns it from then on as its own; whoever made it closes it after
+// playout_stop.
+int playout_attach(struct playout *p, struct audio_sink *snk);
+// Whether the playout writes into a sink (its own, or an attached one).
+bool playout_has_sink(struct playout *p);
 
 // An input listens (+1) or no longer does (-1).
 void playout_want(struct playout *p, int delta);

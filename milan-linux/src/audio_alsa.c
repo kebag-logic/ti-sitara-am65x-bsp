@@ -61,6 +61,16 @@ struct alsa_src {
 	struct alsa_pitch *pitch;
 };
 
+// An error past the xruns the port recovers from (-EPIPE) and a call to make
+// again (-EAGAIN, -EINTR): the PCM lost its device (-ENODEV once its card is
+// disconnected) or its state (-EBADFD), and stays so until it is opened again.
+static void note_gone(struct audio_src *src, long n)
+{
+	if (n < 0 && n != -EPIPE && n != -EAGAIN && n != -EINTR) {
+		src->gone = true;
+	}
+}
+
 static long src_avail(struct audio_src *src)
 {
 	struct alsa_src *a = (struct alsa_src *)src;
@@ -69,6 +79,7 @@ static long src_avail(struct audio_src *src)
 	if (n == -EPIPE) {
 		return -1;
 	}
+	note_gone(src, n);
 	return n < 0 ? 0 : n;
 }
 
@@ -77,6 +88,7 @@ static long src_read(struct audio_src *src, int32_t *buf, unsigned frames)
 	struct alsa_src *a = (struct alsa_src *)src;
 	long n = alsa_port_read(a->port, buf, frames);
 	src->overruns = alsa_port_xruns(a->port);
+	note_gone(src, n);
 	return n;
 }
 
