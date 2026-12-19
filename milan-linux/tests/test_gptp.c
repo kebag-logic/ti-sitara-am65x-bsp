@@ -159,6 +159,79 @@ static void test_first_step(void)
 	check("model: a PHC 36.9 ppm fast is no step at the second measurement", g.steps == 0, detail);
 }
 
+// The jumps: the steps flexptpd counts, once the model has taken them. One measurement of the main loop: flexptpd's
+// count is loaded (`before`), the PHC read, and the count loaded again (`after`).
+static void measure(struct gptp_time *g, struct gptp_shm_block *b, int64_t *mono, int64_t step, uint32_t before,
+		    uint32_t after)
+{
+	*mono += 100000000ll;
+	b->steps = after;
+	gptp_time_feed(g, *mono, phc_at(*mono, step) + noise());
+	g->phc_steps = before;
+}
+
+static void test_jumps(void)
+{
+	static struct gptp_shm_block b;
+	struct gptp_time g;
+	gptp_time_init(&g);
+	g.step_page = &b;
+	srand(3);
+
+	int64_t mono = 5000000000ll, step = 0;
+	char detail[128];
+	for (int i = 0; i < 10; ++i) {
+		measure(&g, &b, &mono, step, 2, 2);
+	}
+
+	step += 1000000;
+	measure(&g, &b, &mono, step, 2, 2);
+	snprintf(detail, sizeof detail, "steps %u, jumps %u", g.steps, g.model[0].jumps);
+	check("jumps: a step flexptpd did not count is none", g.steps == 1 && g.model[0].jumps == 0, detail);
+
+	measure(&g, &b, &mono, step, 4, 4);
+	snprintf(detail, sizeof detail, "steps %u, jumps %u", g.steps, g.model[0].jumps);
+	check("jumps: a count that moved with no step is none", g.steps == 1 && g.model[0].jumps == 0, detail);
+
+	step -= 150000;
+	measure(&g, &b, &mono, step, 6, 6);
+	uint32_t jumps;
+	int64_t err = gptp_at_jumps(&g, mono, &jumps) - phc_at(mono, step);
+	snprintf(detail, sizeof detail, "jumps %u, %lld ns from the PHC", jumps, (long long)err);
+	check("jumps: a counted step of -0.15 ms is one, read with the time that has it",
+	      jumps == 1 && err < 1000 && err > -1000, detail);
+
+	// right after: the model has one point, and 0.15 ms would pass as the oscillators' difference
+	step += 150000;
+	measure(&g, &b, &mono, step, 8, 8);
+	double ppm = (gptp_time_rate(&g) - 1.0) * 1e6;
+	snprintf(detail, sizeof detail, "jumps %u, rate %+.1f ppm", g.model[0].jumps, ppm);
+	check("jumps: a second step at the next measurement is one more, not a rate",
+	      g.model[0].jumps == 2 && ppm < 50 && ppm > 20, detail);
+
+	// a step that comes in during a measurement counts once, whichever of the two has it
+	step += 12000000;
+	measure(&g, &b, &mono, step, 8, 10);
+	measure(&g, &b, &mono, step, 10, 10);
+	measure(&g, &b, &mono, step, 10, 10);
+	snprintf(detail, sizeof detail, "jumps %u", g.model[0].jumps);
+	check("jumps: a step between the first load and the PHC's read is one", g.model[0].jumps == 3, detail);
+
+	measure(&g, &b, &mono, step, 10, 12);
+	step -= 12000000;
+	measure(&g, &b, &mono, step, 12, 12);
+	measure(&g, &b, &mono, step, 12, 12);
+	snprintf(detail, sizeof detail, "jumps %u", g.model[0].jumps);
+	check("jumps: a step between the PHC's read and the second load is one", g.model[0].jumps == 4, detail);
+
+	// flexptpd stopped between its two counts: odd, then even
+	step += 12000000;
+	measure(&g, &b, &mono, step, 13, 13);
+	measure(&g, &b, &mono, step, 14, 14);
+	snprintf(detail, sizeof detail, "jumps %u", g.model[0].jumps);
+	check("jumps: a step measured before flexptpd counts it done is one", g.model[0].jumps == 5, detail);
+}
+
 // ---- a reader while the writer is stopped mid-publish ----
 
 struct reader {
@@ -446,6 +519,7 @@ int main(void)
 {
 	test_model();
 	test_first_step();
+	test_jumps();
 	test_writer_stopped();
 	test_shm();
 	test_step_watch();

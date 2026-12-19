@@ -3,11 +3,15 @@
 // Run the actual talker loop with a deterministic clock and captured sends.
 // Milan v1.2 Table 5.4: timing recovery must retain the stream lifecycle,
 // and an mr transition must be counted on a successfully transmitted PDU.
+// No step is counted here: the talker tells one by its wake alone
+// (test_talker_step.c has the steps flexptpd counts).
 #define _GNU_SOURCE
 #include "../src/talker.h"
 static int64_t test_now(const struct gptp_time *clk);
+static int64_t test_now_jumps(const struct gptp_time *clk, uint32_t *jumps);
 static int64_t test_sleep(const struct gptp_time *clk, int64_t target);
 #define gptp_now test_now
+#define gptp_now_jumps test_now_jumps
 #define gptp_sleep_until test_sleep
 #define sendmmsg test_send
 #include "../src/talker.c"
@@ -34,6 +38,12 @@ int64_t test_now(const struct gptp_time *clk)
 {
 	(void)clk;
 	return now_ns;
+}
+
+int64_t test_now_jumps(const struct gptp_time *clk, uint32_t *jumps)
+{
+	*jumps = 0;
+	return test_now(clk);
 }
 
 int64_t test_sleep(const struct gptp_time *clk, int64_t target)

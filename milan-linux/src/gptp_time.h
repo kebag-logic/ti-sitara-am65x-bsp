@@ -30,6 +30,13 @@
 // tu from the slot a step comes in (talker.h), and the calibrating thread
 // measures the PHC at once (milan_mediad.c).
 //
+// A step the model detects is not always one of the PHC: a servo that slews at
+// hundreds of ppm also leaves the model more than GPTP_STEP_NS behind after a
+// second. The model therefore counts apart, as its jumps, the steps that
+// flexptpd counted too. The count is part of the model, so gptp_now_jumps()
+// gives a time and the jumps in it together: the talker restarts its media
+// clock at a jump, whatever its size or direction, and only then (talker.h).
+//
 // Without a PHC (a veth in the host tests) gPTP time is CLOCK_TAI.
 
 #ifndef MILAN_GPTP_TIME_H
@@ -52,6 +59,7 @@ struct gptp_model {
 	int64_t mono_ref;               // CLOCK_MONOTONIC_RAW at the anchor (ns)
 	int64_t phc_ref;                // the PHC at the anchor (ns)
 	double rate;                    // PHC ns per CLOCK_MONOTONIC_RAW ns
+	uint32_t jumps;                 // steps of the PHC, counted by flexptpd, that the model has taken
 };
 
 struct gptp_point {
@@ -77,6 +85,7 @@ struct gptp_time {
 	int64_t residual_ns;            // the last measurement's miss
 	int64_t spread_ns;              // its read window (its uncertainty)
 	uint32_t steps;                 // steps detected
+	uint32_t phc_steps;             // flexptpd's count (gptp_phc_steps) before the last measurement
 	bool calibrated;
 
 	// flexptpd's count of the PHC's steps (gptp_time_watch): the page the real-time path reads, at a fixed
@@ -148,8 +157,8 @@ static inline double gptp_time_rate(const struct gptp_time *g)
 	return g->model[0].rate;
 }
 
-// The model's gPTP time at a CLOCK_MONOTONIC_RAW reading.
-static inline int64_t gptp_at(const struct gptp_time *g, int64_t mono)
+// The model's gPTP time at a CLOCK_MONOTONIC_RAW reading, and the jumps in it.
+static inline int64_t gptp_at_jumps(const struct gptp_time *g, int64_t mono, uint32_t *jumps)
 {
 	struct gptp_model m;
 
@@ -165,21 +174,35 @@ static inline int64_t gptp_at(const struct gptp_time *g, int64_t mono)
 		}
 	}
 
+	*jumps = m.jumps;
 	return m.phc_ref + (int64_t)((double)(mono - m.mono_ref) * m.rate);
 }
 
-// gPTP time now, in ns.
-static inline int64_t gptp_now(const struct gptp_time *g)
+static inline int64_t gptp_at(const struct gptp_time *g, int64_t mono)
+{
+	uint32_t jumps;
+	return gptp_at_jumps(g, mono, &jumps);
+}
+
+// gPTP time now, in ns, and the jumps in it (none without a PHC).
+static inline int64_t gptp_now_jumps(const struct gptp_time *g, uint32_t *jumps)
 {
 	struct timespec ts;
 
 	if (g->phc_fd < 0 || !g->calibrated) {
 		clock_gettime(CLOCK_TAI, &ts);
+		*jumps = 0;
 		return ts_ns(&ts);
 	}
 
 	clock_gettime(CLOCK_MONOTONIC_RAW, &ts);
-	return gptp_at(g, ts_ns(&ts));
+	return gptp_at_jumps(g, ts_ns(&ts), jumps);
+}
+
+static inline int64_t gptp_now(const struct gptp_time *g)
+{
+	uint32_t jumps;
+	return gptp_now_jumps(g, &jumps);
 }
 
 // Sleep until gPTP time `t` (ns). The wait is measured in gPTP time now and

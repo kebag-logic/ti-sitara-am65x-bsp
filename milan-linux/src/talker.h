@@ -65,9 +65,16 @@
 // TIMESTAMP_UNCERTAIN
 // counts those intervals. flexptpd's count is read at every slot
 // (gptp_time.h), so the PDUs of the slot a step comes in carry tu, before the
-// time model has measured the step. A step or wake delay past 50 ms rebases
-// the slots in place, preserving stream counters and sequence numbers. It
-// toggles mr and counts MEDIA_RESET on the next successfully sent PDU.
+// time model has measured the step.
+//
+// Once the time model has taken a step that flexptpd counted, forward or back
+// and whatever its size, the slots start over in place on the new time. The
+// stream counters and the sequence numbers run on. INTERNAL is gPTP time's own
+// 125 us grid, so the media clock restarts: every output, the CRF output too,
+// toggles mr once and counts MEDIA_RESET with the first PDU sent so (IEEE
+// 1722-2016 4.4.4.3). With no count to tell (no flexptpd block), a time base
+// that went back past a slot's wait or ahead by more than 50 ms does the same.
+// A restart less than eight PDUs after a toggle waits for the output's ninth.
 //
 // Each slot's PDUs are sent lead_ns before its slot time (125 us on the board,
 // one class A interval): the thread wakes then, never sooner, and a wake up to

@@ -181,9 +181,9 @@ static void latch(struct gptp_time *g)
 
 // Publish a new model to the real-time path: readers on copy 1 while copy 0 is written, then on copy 0 while
 // copy 1 is.
-static void publish(struct gptp_time *g, int64_t mono, int64_t phc, double rate)
+static void publish(struct gptp_time *g, int64_t mono, int64_t phc, double rate, uint32_t jumps)
 {
-	const struct gptp_model m = {.mono_ref = mono, .phc_ref = phc, .rate = rate};
+	const struct gptp_model m = {.mono_ref = mono, .phc_ref = phc, .rate = rate, .jumps = jumps};
 
 	latch(g);
 	g->model[0] = m;
@@ -206,17 +206,22 @@ void gptp_time_feed(struct gptp_time *g, int64_t mono, int64_t phc)
 	// last point, tens of ppm, so the miss allowed is GPTP_UNRATED_PPM of that
 	// time on top. A step at the second point is flexptpd's first lock, which
 	// moves the PHC by days: fitted as a rate, gPTP time would run a million
-	// times fast and put every deadline days ahead.
+	// times fast and put every deadline days ahead. When flexptpd has counted a
+	// step since the last measurement, a miss is that step: no allowance, so a
+	// second step soon after another is not taken for a rate either.
 	bool rated = g->n_points >= 2;
+	bool counted = gptp_phc_steps(g) != g->phc_steps;
 	int64_t limit = GPTP_STEP_NS;
-	if (!rated && g->n_points == 1) {
+	if (!rated && g->n_points == 1 && !counted) {
 		const struct gptp_point *last = &g->points[(g->head + GPTP_RATE_WINDOW - 1) % GPTP_RATE_WINDOW];
 		int64_t dt = mono - last->mono;
 		limit += (dt > 0 ? dt : -dt) / 1000000 * GPTP_UNRATED_PPM;
 	}
 	bool step = g->n_points >= 1 && (g->residual_ns > limit || g->residual_ns < -limit);
+	uint32_t jumps = g->model[0].jumps;
 	if (step) {
 		g->steps++;
+		jumps += counted;
 		g->n_points = 0;
 		g->head = 0;
 	}
@@ -265,7 +270,7 @@ void gptp_time_feed(struct gptp_time *g, int64_t mono, int64_t phc)
 		}
 	}
 
-	publish(g, mono, anchor, rate);
+	publish(g, mono, anchor, rate, jumps);
 	g->calibrated = true;
 }
 
@@ -274,6 +279,10 @@ int gptp_time_calibrate(struct gptp_time *g)
 	if (g->phc_fd < 0) {
 		return 0;
 	}
+
+	// flexptpd's count before the PHC is read: a step that comes in after this
+	// load, seen by the read or not, is then still new to the next measurement
+	uint32_t phc_steps = gptp_phc_steps(g);
 
 	// CLOCK_MONOTONIC_RAW before, PHC, after; the narrowest window wins
 	struct ptp_sys_offset_extended ext;
@@ -303,6 +312,7 @@ int gptp_time_calibrate(struct gptp_time *g)
 
 	g->spread_ns = best_spread;
 	gptp_time_feed(g, best_mono, best_phc);
+	g->phc_steps = phc_steps;
 	return 0;
 }
 

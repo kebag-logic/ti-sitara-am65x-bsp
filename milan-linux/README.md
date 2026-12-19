@@ -180,7 +180,7 @@ Playout uses the same frames, preventing jumps for streams on that clock.
   unlocked.
 * **Restarts:** another CLOCK_SOURCE, or a new run of the input, is a media clock restart.
 
-Each stream toggles mr from that slot onward, incrementing MEDIA_RESET.
+Each stream toggles mr from that slot onward, incrementing MEDIA_RESET. A toggled mr stays for at least eight PDUs (IEEE 1722-2016 4.4.4.3): a restart that comes sooner toggles it at the output's ninth PDU.
 
 The new anchor preserves timing within half a frame, or three frames when returning to INTERNAL. Streams and playout continue running.
 * **Reported:** in the media block's `clock` (`clock_source`, `clock_locked`, `clock_rate_ppb`, `clock_restarts`).
@@ -226,7 +226,8 @@ The new anchor preserves timing within half a frame, or three frames when return
   - it is a least-squares line over the last 16 measurements, anchored at the
     newest;
   - a measurement that misses it by more than 20 us is a clock step, and the
-    window starts over;
+    window starts over. A step that flexptpd counted too is a jump, which the
+    talker reads together with the time;
   - The model has two copies under a seqcount latch. An ordinary-priority measuring thread updates them in turn. Real-time readers use the copy not being written.
 
     So a reader never waits for the writer.
@@ -249,7 +250,11 @@ The miss of each measurement is reported as `gptp_residual_ns`.
   It drops them, sends silence, and puts the pitch back at nominal.
 * **Sleeping, and gPTP jumps.** Each slot's wait, to `-w` before its time, is measured in gPTP time and slept on `CLOCK_MONOTONIC`, which no clock step moves.
 
-  A slot more than 50 ms ahead or behind means the time base jumped (flexptpd's first lock, a grandmaster change), and the stream starts over on the new time base.
+  When flexptpd steps the PHC (its first lock, a grandmaster change), the slots start over on the new time as soon as the time model has measured it, whatever the step's size or direction.
+  Each output, the CRF output too, toggles mr once and counts one MEDIA_RESET; its sequence numbers run on, and its PDUs carry tu for 2 s.
+  The trigger is flexptpd's own step count, so a clock that slews, however fast, restarts nothing.
+
+  Without that count, a slot more than 50 ms ahead or behind means the same.
 * **Frames go out tagged** by the talker itself (VID from the datapath block,
   PCP = `SO_PRIORITY` = 3), on `eth0`, so `mqprio` puts them in class A
   (`avb-shaper.sh`).
@@ -275,10 +280,8 @@ Increases apply before the corresponding licence opens. Decreases wait one secon
   the `CLOCK_MONOTONIC` time the last late slot was sent (0: none);
   `_skipped` counts slots never sent because the talker woke too late for
   them to be played (their sequence numbers are skipped too, with no mr
-  and no tu: time did not move, the talker did; a forward step of gPTP
-  time by more than 50 ms, which moves gPTP time and not
-  `CLOCK_MONOTONIC`, rebases with mr and tu as a step back does; a smaller
-  one is a late wake); a slot owed after a late wake is still sent if it
+  and no tu: time did not move, the talker did; a step of gPTP time
+  rebases with mr and tu instead, see *Sleeping, and gPTP jumps*); a slot owed after a late wake is still sent if it
   can arrive 125 us before its presentation time, so a wake later than
   that by less than the PTO costs no audio; and
   `milan_stream_output0`, STREAM_OUTPUT 0's Milan counters (Milan v1.2 Table
@@ -545,6 +548,7 @@ The pin must move to the upstream merge commit after #986 lands.
 `make check` starts with unit tests:
 
 - `test_gptp` and `test_clock`.
+- `test_talker_step`: the talker on a simulated PHC, stepped by 0.15, 12 and 60 ms each way. Every output toggles mr once and loses no sequence number; a slew toggles nothing.
 - `test_media`: byte-exact AAF/CRF PDUs, observation-interval counters, and closed-loop servo at 0, +/-100 and +300 ppm.
 - `test_xsk`: AF_XDP TX kicks, including a full ring.
 

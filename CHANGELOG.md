@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.0.4
+
+- When the gPTP clock is stepped, whatever the amount or direction, every Talker stream and the CRF stream mark it: one mr toggle, one MEDIA_RESET.
+
+  Sequence numbers run on, and the PDUs carry tu for 2 s. A step under 50 ms could pass unmarked before, or be taken for a late wake.
+
+  A toggled mr now stays for at least eight PDUs on each stream (IEEE 1722-2016 4.4.4.3). A clock that is slewed restarts nothing.
+
 ## 4.0.3
 
 The first release since 4.0.1. 4.0.2 was not released: its release candidates, 4.0.2-rc0 to rc20, were for testing.
