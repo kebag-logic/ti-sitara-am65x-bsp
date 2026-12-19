@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.0.4
+
+Hosts see USB device revision 40.04 (`0x4004`).
+
 ## 4.0.3
 
 The first release since 4.0.1. 4.0.2 was not released: its release candidates, 4.0.2-rc0 to rc20, were for testing.
