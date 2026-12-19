@@ -145,6 +145,11 @@ modules_install:
             (self.bsp / path).write_text("#!/bin/sh\n" + text)
             (self.bsp / path).chmod(0o755)
         (self.bsp / setting("DTB_DIR") / self.dt).write_text("tree")
+        self.other = subprocess.check_output(["tools/board-conf.sh", "sk", "DEV_DTB"], cwd=ROOT, text=True).strip() + ".dtb"
+        folder = self.bsp / subprocess.check_output(["tools/board-conf.sh", "sk", "DTB_DIR"], cwd=ROOT, text=True).strip()
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / self.other).write_text("other tree")
+        self.script = self.bsp / setting("DEV_SCRIPT")
         self.upload = Path(tmp.name) / "upload.tar"
         ssh = Path(tmp.name) / "bin/ssh"
         ssh.parent.mkdir()
@@ -173,7 +178,8 @@ modules_install:
             files = {m.name: archive.extractfile(m).read() for m in archive if m.isfile()}
         self.assertEqual(list(files)[-1], "dev-kernel.sha256")
         sums = dict(reversed(line.split("  ")) for line in files.pop("dev-kernel.sha256").decode().splitlines())
-        self.assertEqual(files.pop(self.dt), b"tree")
+        self.assertEqual(files[self.dt], b"tree")
+        self.assertNotIn(self.other, sums)
         self.assertEqual(sums, {name: hashlib.sha256(data).hexdigest() for name, data in files.items()})
         self.assertIn("release/modules.dep.bin", sums)
 
@@ -186,6 +192,12 @@ modules_install:
                 self.assertNotEqual(self.make("dev-kernel").returncode, 0)
                 self.refused("build dev-kernel first")
                 (self.linux / stop).unlink()
+        # the configuration, which runs first, fails
+        self.assertEqual(self.make("dev-kernel").returncode, 0)
+        (self.linux / ".config").unlink()
+        self.script.write_text("#!/bin/sh\nexit 1\n")
+        self.assertNotEqual(self.make("dev-kernel").returncode, 0)
+        self.refused("build dev-kernel first")
 
 
 class SpareSlot(unittest.TestCase):
@@ -257,9 +269,10 @@ mv() {
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(contents.get(name, "replacement " + name + " " * 2048))
         sums = upload / "dev-kernel.sha256"
-        sums.write_text("".join(f"{hashlib.sha256((upload / n).read_bytes()).hexdigest()}  {n}\n" for n in built))
+        sums.write_text("".join(f"{hashlib.sha256((upload / n).read_bytes()).hexdigest()}  {n}\n" for n in [self.dt, *built]))
         spoil(upload)
         names = ["release/kernel" if (upload / "release/kernel").is_symlink() and "/kernel/" in n else n for n in built]
+        names += ["release/kernel/additional.ko"]
         paths = [self.dt] if piece == "dtb" else [self.dt, *(n for n in names if os.path.lexists(upload / n)), sums.name]
         return subprocess.check_output(["tar", "-cf", "-", *paths], cwd=upload)
 
@@ -323,6 +336,9 @@ mv() {
             "module missing": ("sample.ko", lambda u: (u / "release/kernel/sample.ko").unlink()),
             "module cut short": ("sample.ko", lambda u: (u / "release/kernel/sample.ko").write_text("r")),
             "image of another build": ("Image.gz", lambda u: (u / "Image.gz").write_text("another")),
+            "device tree changed after the build": ("not the build's files", lambda u: (u / self.dt).write_text("changed")),
+            "a file the build does not list": ("files the build does not list",
+                                               lambda u: (u / "release/kernel/additional.ko").write_text("x")),
             "no index": ("missing or empty: release/modules.dep", lambda u: (u / "release/modules.dep").unlink()),
             "empty index": ("missing or empty: release/modules.dep.bin",
                             lambda u: (u / "release/modules.dep.bin").write_text("")),
@@ -332,6 +348,23 @@ mv() {
             for case, (error, spoil) in cases.items():
                 with self.subTest(board=board, case=case):
                     self.fixture(active, board)
+                    self.receive("kernel", error, data=self.archive(spoil=spoil))
+                    self.assertEqual(self.snapshot(), self.before)
+
+    def test_a_check_that_fails_itself_refuses_the_upload(self):
+        def cut(upload):
+            (upload / "release/kernel/sample.ko").write_text("x")
+
+        broken = {
+            "sha256sum stops early": ("not the build's files", cut,
+                                      'sha256sum() { head -1 "$2" | command sha256sum -c -; return 1; }\n'),
+            "find fails": ("cannot check the upload", lambda u: None, "find() { return 1; }\n"),
+        }
+        for active, board in (("A", "pb2"), ("B", "sk")):
+            for case, (error, spoil, function) in broken.items():
+                with self.subTest(board=board, case=case):
+                    self.fixture(active, board)
+                    self.script = function + self.script
                     self.receive("kernel", error, data=self.archive(spoil=spoil))
                     self.assertEqual(self.snapshot(), self.before)
 

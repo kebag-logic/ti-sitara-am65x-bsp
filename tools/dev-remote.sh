@@ -68,17 +68,20 @@ kernel|dtb|slot)
 	new=$(mktemp -d "$mnt/.bsp-upload.XXXXXX")
 	tar -C "$new" -xf -
 	# A link could stand for a file of the spare itself, gone once the trees are swapped.
-	[ -z "$(find "$new" ! -type f ! -type d)" ] || fail "only files and folders belong in an upload"
+	links=$(find "$new" ! -type f ! -type d) || fail "cannot check the upload"
+	[ -z "$links" ] || fail "only files and folders belong in an upload"
 	[ -s "$new/$1" ] || fail "wrong device tree"
 	if [ "$piece" = kernel ]; then
 		# The sums of the whole build come last: tar can accept EOF between members.
 		sums=$new/dev-kernel.sha256
 		[ -s "$sums" ] || fail "incomplete kernel upload"
-		for file in Image.gz "$2/modules.order" "$2/modules.dep" "$2/modules.dep.bin"; do
+		for file in "$1" Image.gz "$2/modules.order" "$2/modules.dep" "$2/modules.dep.bin"; do
 			[ -s "$new/$file" ] && grep -Fq "  $file" "$sums" || fail "missing or empty: $file"
 		done
-		bad=$(cd "$new" && sha256sum -c dev-kernel.sha256 2>&1 | grep -v ': OK$' | head -3) || true
-		[ -z "$bad" ] || fail "not the build's files: $bad"
+		report=$(cd "$new" && sha256sum -c dev-kernel.sha256 2>&1) ||
+			fail "not the build's files: $(echo "$report" | grep -v ': OK$' | head -3)"
+		sent=$(cd "$new" && find . -type f ! -path ./dev-kernel.sha256 | sort)
+		[ "$sent" = "$(sed 's,^[0-9a-f]*  ,./,' "$sums" | sort)" ] || fail "files the build does not list"
 	fi
 	mkdir -p "$old/boot" "$old/lib/modules" "$old/discard"
 	echo "$id" > "$old/board"

@@ -38,9 +38,9 @@ package_target() {
 		echo "$out/target"
 	fi
 }
-# The sums of everything deploy-kernel sends, beside the module stage. Written
-# after a whole dev-kernel, removed before the next one starts, so a build or
-# an install that stopped half way cannot be deployed.
+# The sums of everything deploy-kernel sends, for both boards, beside the
+# module stage. Written after a whole dev-kernel, removed before the next one
+# does anything, so a build that stopped half way cannot be deployed.
 sums=dev-kernel.sha256
 kernel_sums() (
 	modules=$1/lib/modules rel=$(cat "$KSRC/include/config/kernel.release")
@@ -50,6 +50,10 @@ kernel_sums() (
 	{
 		cd "$KSRC/arch/arm64/boot"
 		sha256sum Image.gz
+		for b in pb2 sk; do
+			cd "$root/$("$root/tools/board-conf.sh" "$b" DTB_DIR)"
+			sha256sum "$("$root/tools/board-conf.sh" "$b" DEV_DTB).dtb"
+		done
 		cd "$modules"
 		find "$rel" -type f -print0 | sort -z | xargs -0 sha256sum
 	} > "$1/$sums.new"
@@ -99,6 +103,12 @@ if [[ $1 == dev-* ]]; then
 	case $piece in
 	config) configure ;;
 	kernel|dtb|module)
+		if [[ $piece == kernel ]]; then
+			if [[ $board == sk ]]; then stage=$(tools/board-conf.sh pb2 STAGE_DIR); else stage=$(tools/board-conf.sh "$board" STAGE_DIR); fi
+			[[ $stage == .kstage* && $stage != */* ]] || die "invalid kernel stage"
+			STAGE=$root/$stage
+			rm -f "$STAGE/$sums"
+		fi
 		if [[ $board == myir && $piece != module ]]; then
 			[[ -s ${BASE_DTB:-} ]] || die "supply the MYIR vendor blob with BASE_DTB=..."
 			[[ $piece != dtb ]] || exec "$script" dtb
@@ -115,12 +125,8 @@ if [[ $1 == dev-* ]]; then
 			# edits to already patched driver sources in place here.
 			. scripts/lib/board-build.sh
 			JOBS=$jobs
-			if [[ $board == sk ]]; then stage=$(tools/board-conf.sh pb2 STAGE_DIR); else stage=$(tools/board-conf.sh "$board" STAGE_DIR); fi
-			[[ $stage == .kstage* && $stage != */* ]] || die "invalid kernel stage"
-			STAGE=$root/$stage
-			rm -f "$STAGE/$sums"
 			kernel_build
-			kernel_sums "$STAGE"
+			[[ $board == myir ]] || kernel_sums "$STAGE"
 		elif [[ $piece == module ]]; then
 			# A direct in-tree .ko target replaces modules.order with a single
 			# entry. That loses symbols supplied by other modules at modpost.
@@ -179,8 +185,12 @@ kernel|dtb|slot)
 		rel=$(cat linux/include/config/kernel.release)
 		stage=$(tools/board-conf.sh pb2 STAGE_DIR)
 		[[ -s $stage/$sums ]] && grep -Fq "  $rel/modules.order" "$stage/$sums" || die "build dev-kernel first"
-		# The sums go last: without them the receiver has an incomplete upload.
-		args+=(-C "$KSRC/arch/arm64/boot" Image.gz -C "$root/$stage/lib/modules" "$rel" -C "$root/$stage" "$sums")
+		# This board's sums, without the other board's tree. They go last:
+		# without them the receiver has an incomplete upload.
+		own=$(mktemp -d)
+		trap 'rm -rf "$own"' EXIT
+		awk -v dt="$dt" '$2 !~ /^[^\/]*\.dtb$/ || $2 == dt' "$stage/$sums" > "$own/$sums"
+		args+=(-C "$KSRC/arch/arm64/boot" Image.gz -C "$root/$stage/lib/modules" "$rel" -C "$own" "$sums")
 	fi
 	tar --owner=0 --group=0 --exclude=build --exclude=source -cf - "${args[@]}" | remote "$dt" "${rel:-}"
 	exit ;;

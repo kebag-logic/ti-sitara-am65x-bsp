@@ -84,9 +84,9 @@ Edit the extracted clock source under `build/flexptp-gptp-*/linux` for a quick e
 
 The [installer](../../tools/dev-remote.sh) cross-checks the boot slot and root device, saves replaced files on the spare and stages the selected DTB there. Kernel deployment also replaces Image.gz and matching modules.
 
-A complete `dev-kernel` leaves the sha256 of the image and of every module file beside the module stage. The installer checks each file first.
+A complete `dev-kernel` leaves the sha256 of the image, of both boards' device trees and of every module file beside the module stage. The installer checks each file before it replaces any.
 
-After a build or install that stopped, rebuild before you deploy.
+After a build that stopped, or a change to any of these files, run `dev-kernel` again before `deploy-kernel`. `deploy-dtb` sends a device tree alone.
 
 Boot selection and loader environment stay unchanged. A reboot alone need not select the spare. Use an existing bench boot selection procedure with console recovery available.
 

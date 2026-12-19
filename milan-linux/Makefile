@@ -296,7 +296,7 @@ $(PREVIOUS)/config/entity.conf:
 	git -C "$$(git rev-parse --show-toplevel)" archive $(PREVIOUS_REV):milan-linux | tar -x -C $(PREVIOUS)
 	test -f $@
 $(PREVIOUS)/build/milan-ctrld: $(PREVIOUS)/config/entity.conf
-	$(MAKE) -C $(PREVIOUS) MILAN_FPGA=$(abspath $(MILAN_FPGA)) build/milan-ctrld
+	$(MAKE) -C $(PREVIOUS) MILAN_FPGA=$(abspath $(MILAN_FPGA)) O=build build/milan-ctrld
 $(PREVIOUS)/build/sk/milan-ctrld: $(PREVIOUS)/config/entity.conf
 	$(MAKE) -C $(PREVIOUS) MILAN_FPGA=$(abspath $(MILAN_FPGA)) CFG=config/sk-am62b O=build/sk build/sk/milan-ctrld
 check: $(PREVIOUS)/build/milan-ctrld

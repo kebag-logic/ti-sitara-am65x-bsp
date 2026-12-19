@@ -102,8 +102,8 @@ A frame that reaches the bridge more than 2 ms after its presentation time is to
 
 - nothing is mapped onto "Loopback In";
 - the stream that feeds it is not bound, stopped, or not locked to the media clock;
-- the mapping onto "Loopback In" was removed, once the talker has the new map (below);
-- the mapping onto "Loopback In" was changed, until the bridge's talker and listener both have the new map;
+- the mapping onto "Loopback In" was removed, once the talker or the listener has the new map (below);
+- the mapping onto "Loopback In" was changed, from when one of them has the new map until both have it;
 - the stream that feeds it stopped being locked;
 - the bridge's talker timeline stepped back (a gPTP step), over frames it had already sent.
 
@@ -113,9 +113,11 @@ That happens before the next packet is received, so the next 125 us slot is alre
 
 The talker looks for a new map after each slot. Its first slot with the new map is the one after it has taken it.
 
-Until then, a "Loopback Out" that was already mapped plays on as before. In tests that was one packet after the command's `SUCCESS`, rarely two.
+The listener looks for a new map about every 10 ms.
 
-The listener looks for a new map about every 10 ms. Until both have it, a "Loopback In" whose source the map changes is silent.
+While neither has the new map, a "Loopback Out" that was already mapped can still carry the old source. In tests that was one packet after the command's `SUCCESS`, rarely two.
+
+From the first slot in which one of them has it, a "Loopback In" whose source the map changes is silent, until both have it. Then only the new source plays. A removed source stays silent.
 
 So a newly mapped "Loopback Out" never carries a source removed before it.
 
@@ -194,7 +196,7 @@ Tested on a host:
 | `make check` | [`run-netns-loopback-map.sh`](../milan-linux/tests/run-netns-loopback-map.sh) `pb2`: the loopback fed from every STREAM_PORT_INPUT in turn, in alternate rounds from another port's stream, and sent from every STREAM_PORT_OUTPUT; the samples bit-exact, 96 frames and one presentation time offset late, the same on all 16 pairs; silence while unmapped; a second source refused; Loopback In moved to another channel of the same stream: silence between the two, nothing of the first after it; the feeding stream dropped and back at the same delay; the maps kept across a milan-ctrld restart |
 | `make check` | `run-netns-loopback-map.sh` `pb2-mic`: the same with a microphone tap configured |
 | `make check` | [`test_loopback.c`](../milan-linux/tests/test_loopback.c): the line alone, written and read by two threads at once; a talker step back sends nothing twice; the generation wrap brings no old frame back |
-| `make check` | [`test_listener_rx.c`](../milan-linux/tests/test_listener_rx.c): the listener's own code; nothing written before the input locks; the old source silent in the very next slot after its mapping is removed or moved, its stream's mr toggle, a timestamp jump, an unbind or an interruption; the other loopback channel plays on |
+| `make check` | [`test_listener_rx.c`](../milan-linux/tests/test_listener_rx.c): the listener's own code; nothing written before the input locks; the old source silent in the very next slot after the listener takes a map that removes or moves it, its stream's mr toggle, a timestamp jump, an unbind or an interruption; the other loopback channel plays on |
 | `make check` | [`run-netns-model-change.sh`](../milan-linux/tests/run-netns-model-change.sh): beside the 4.0.3 model's journal, milan-ctrld starts on defaults, warns once, saves a renamed entity across a restart, and leaves the previous files byte for byte; the 4.0.3 milan-ctrld then starts on them |
 | `make check-sk-jack` | the same on the SK model, without and with the "Jack In" tap |
 | `make check` | [`aecp.py`](../milan-linux/tests/aecp.py): the cluster counts and names, `SET_NAME` and `GET_NAME`, the maps, an offset past the last cluster refused |

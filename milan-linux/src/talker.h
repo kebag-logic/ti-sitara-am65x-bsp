@@ -30,7 +30,7 @@
 // only the channels whose source changed change. Until milan-ctrld publishes a
 // map, each output carries its own run.
 //
-// A port's map may also name clusters past its run (talker_tap below): the
+// A port's map may also name clusters past its run (talker_tap.h): the
 // stream-port loopback's "Loopback Out 01" and "Loopback Out 02", the last two
 // clusters of every port (loopback.h), and on the SK-AM62B-P1's last port the
 // microphone before them. Their descriptor offsets are fixed by the model,
@@ -39,7 +39,7 @@
 // packed by the taps present, in the model's order, so a cluster is not found
 // by subtracting the run: with no microphone the loopback's cluster 9 reads
 // the buffer's channel 0, and cluster 8, which no tap feeds, is silent. Each
-// tap's place among the clusters is its from_end (talker_tap below). The
+// tap's place among the clusters is its from_end (talker_tap.h). The
 // default map names none of them.
 //
 // Each output's PTO is the one a controller set (SET_STREAM_INFO, the datapath

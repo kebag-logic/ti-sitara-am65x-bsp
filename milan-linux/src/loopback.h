@@ -54,7 +54,8 @@
 // reads, so a change while it reads silences that slot too. A change that
 // leaves a channel's selection as it was (another port's run, an output map)
 // mutes nothing. The first slot on the new maps is the one after the talker has
-// taken them: until then an output already connected plays on as before.
+// taken them. Until one of the two threads takes them, an output already
+// connected can still carry the old source.
 //
 // No lock and no wait on either thread: the writer's three stores a sample and
 // the reader's three loads are sequentially consistent, so a reader that finds
