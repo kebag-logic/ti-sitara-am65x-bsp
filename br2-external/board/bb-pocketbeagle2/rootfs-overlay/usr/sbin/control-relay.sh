@@ -31,11 +31,18 @@ LOGGER=${CONTROL_RELAY_LOGGER:-logger}
 # every other copy priority 0, eth0's queue 0. On usb0 the board's own frames
 # (ssh, scp) get 0 too, whatever their IP TOS made them.
 AVDECC_PRIO=$(printf '%x' "${AVB_AVDECC_PRIO:-6}")
-# validation/pb2-tsn/prio_bpf.py relay selectors and UNMARKED
+# Classic BPF from validation/pb2-tsn/prio_bpf.py: "prio_bpf.py NAME" prints
+# a program, "prio_bpf.py --list NAME" its listing (docs/traffic-priority.md).
+# prio_bpf.py [--list] RELAY_CONTROL
 AVDECC_BPF_PROG="29,40 0 0 12,21 7 0 33024,21 6 0 34984,21 0 24 8944,48 0 0 14,21 21 0 250,21 20 0 251,21 19 0 252,21 19 19 0,40 0 0 16,21 7 0 33024,21 6 0 34984,21 0 15 8944,48 0 0 18,21 12 0 250,21 11 0 251,21 10 0 252,21 10 10 0,32 0 0 4294963248,21 0 8 0,40 0 0 20,21 0 6 8944,48 0 0 22,21 3 0 250,21 2 0 251,21 1 0 252,21 1 1 0,6 0 0 1,6 0 0 0"
+# prio_bpf.py [--list] MARKED_AVDECC
 RELAY_AVDECC_BPF_PROG="31,32 0 0 4294963220,69 0 28 1073741824,40 0 0 12,21 7 0 33024,21 6 0 34984,21 0 24 8944,48 0 0 14,21 21 0 250,21 20 0 251,21 19 0 252,21 19 19 0,40 0 0 16,21 7 0 33024,21 6 0 34984,21 0 15 8944,48 0 0 18,21 12 0 250,21 11 0 251,21 10 0 252,21 10 10 0,32 0 0 4294963248,21 0 8 0,40 0 0 20,21 0 6 8944,48 0 0 22,21 3 0 250,21 2 0 251,21 1 0 252,21 1 1 0,6 0 0 1,6 0 0 0"
+# prio_bpf.py [--list] USB_AVDECC
 USB_AVDECC_BPF_PROG="36,32 0 0 4294963248,21 5 0 0,32 0 0 4294963260,21 0 3 33024,32 0 0 4294963244,84 0 0 4095,21 28 0 0,40 0 0 12,21 7 0 33024,21 6 0 34984,21 0 24 8944,48 0 0 14,21 21 0 250,21 20 0 251,21 19 0 252,21 19 19 0,40 0 0 16,21 7 0 33024,21 6 0 34984,21 0 15 8944,48 0 0 18,21 12 0 250,21 11 0 251,21 10 0 252,21 10 10 0,32 0 0 4294963248,21 0 8 0,40 0 0 20,21 0 6 8944,48 0 0 22,21 3 0 250,21 2 0 251,21 1 0 252,21 1 1 0,6 0 0 1,6 0 0 0"
+# prio_bpf.py [--list] UNMARKED
 UNMARKED_BPF_PROG="4,32 0 0 4294963220,69 1 0 1073741824,6 0 0 1,6 0 0 0"
+# prio_bpf.py [--list] NOT_PRIORITY_TAGGED
+NOT_PRIORITY_TAGGED_BPF_PROG="9,32 0 0 4294963248,21 5 0 0,32 0 0 4294963260,21 0 3 33024,32 0 0 4294963244,84 0 0 4095,21 1 0 0,6 0 0 1,6 0 0 0"
 fail() { echo "control-relay: $*" >&2; exit 1; }
 clsact() {
     tc qdisc show dev "$1" | grep -q "qdisc clsact" || tc qdisc add dev "$1" clsact
@@ -46,11 +53,13 @@ clsact() {
 # is shared by IP, ARP, IPv6 and AVDECC past its own; a frame over one budget
 # is not copied, and "continue" offers it to the next filter.
 mirror() { # physical device, direction, virtual endpoint
+    # control-relay-avdecc.bpf: prio_bpf.py [--list] MIRROR_AVDECC
     tc filter add dev "$1" "$2" pref "$PREF" protocol all bpf bytecode "$(cat "$AVDECC_BPF")" \
         action police rate 1mbit burst 8k conform-exceed continue/pipe \
         action police pkts_rate 500 pkts_burst 16 conform-exceed continue/pipe \
         action mirred egress mirror dev "$3" \
         action gact pass
+    # control-relay.bpf: prio_bpf.py [--list] MIRROR_SHARED
     tc filter add dev "$1" "$2" pref "$SHARED" protocol all bpf bytecode "$(cat "$BPF")" \
         action police rate 1mbit burst 8k conform-exceed continue/pipe \
         action police pkts_rate 500 pkts_burst 16 conform-exceed continue/pipe \
@@ -135,10 +144,9 @@ start() {
     # la_avdecc reads the EtherType at offset 12 ("ether proto 0x22f0") and
     # drops a tagged frame. Such a frame skips this filter and the kernel's
     # 802.1Q receive path hands it to cr-u.0, the VID 0 device, untagged; it
-    # leaves for usb0 from there. Other tags, inner ones too, stay. This
-    # filter takes a frame with no tag as metadata, or another TPID or VID.
-    untagged_or_vlan="9,32 0 0 4294963248,21 5 0 0,32 0 0 4294963260,21 0 3 33024,"
-    untagged_or_vlan="${untagged_or_vlan}32 0 0 4294963244,84 0 0 4095,21 1 0 0,6 0 0 1,6 0 0 0"
+    # leaves for usb0 from there. Other tags, inner ones too, stay. The
+    # NOT_PRIORITY_TAGGED filter below takes a frame with no tag as metadata,
+    # or another TPID or VID.
     # ATDECC first toward the USB host: its copies at AVDECC_PRIO, the rest at 0.
     for dev in cr-u cr-u.0; do
         prog=$AVDECC_BPF_PROG
@@ -147,7 +155,7 @@ start() {
             action skbedit mark "$MARK/$MARK" priority "$AVDECC_PRIO" \
             action mirred egress redirect dev usb0
     done
-    tc filter add dev cr-u ingress pref "$PREF" protocol all bpf bytecode "$untagged_or_vlan" \
+    tc filter add dev cr-u ingress pref "$PREF" protocol all bpf bytecode "$NOT_PRIORITY_TAGGED_BPF_PROG" \
         action skbedit mark "$MARK/$MARK" priority 0 \
         action mirred egress redirect dev usb0
     tc filter add dev cr-u.0 ingress pref "$PREF" protocol all matchall \
