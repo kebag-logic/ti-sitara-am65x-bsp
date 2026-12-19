@@ -1,0 +1,26 @@
+From: Kebag-Logic <noreply@kebag-logic.com>
+Subject: [PATCH] sched/deadline: Update the tick dependency at server dequeue
+
+A queued deadline entity keeps the tick of a nohz_full CPU on:
+sched_can_stop_tick() returns false while dl_nr_running is not zero. A
+task re-evaluates the dependency when it leaves, in sub_nr_running(). A
+deadline server is not counted in nr_running, so dec_dl_tasks() skips that
+call, and TICK_DEP_BIT_SCHED can stay set with no deadline entity left.
+
+It is then cleared only when the next task wakes up or sleeps on that CPU.
+A single SCHED_FIFO task that never sleeps can therefore run with a 1 kHz
+tick for as long as nothing else runs there.
+
+Re-evaluate the dependency when a server is dequeued too.
+---
+--- a/kernel/sched/deadline.c
++++ b/kernel/sched/deadline.c
+@@ -2078,6 +2078,8 @@
+ 
+ 	if (!dl_server(dl_se))
+ 		sub_nr_running(rq_of_dl_rq(dl_rq), 1);
++	else
++		sched_update_tick_dependency(rq_of_dl_rq(dl_rq));
+ 
+ 	dec_dl_deadline(dl_rq, dl_se->deadline);
+ }
