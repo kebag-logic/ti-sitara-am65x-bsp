@@ -1,0 +1,457 @@
+Subject: [PATCH] slave: step the clock once onto a new grandmaster's time, past 100 us
+
+A new grandmaster whose time was off by less than the coarse threshold
+(20 ms) was slewed, at no more than the PHC's limit (488281 ppb on an
+AM62x): 26 to 29 s for 12 ms. All that time everything the clock times, media
+streams above all, ran off the new grandmaster's rate. Nothing marked it
+either, as a slew is no step.
+
+A grandmaster change (ptp_slave_master_changed) now also arms one step:
+the first Sync whose time error is over the threshold steps the clock onto
+the new time, and the servo and the Sync cycles start afresh, keeping the
+tuning. The lock then takes 7.6 s in the host replay. Eight Syncs within
+the threshold disarm it. Several and not one, since a bridge may relay a
+Sync or two of the previous grandmaster after the new one's Announce. The
+check comes before those on the previous Sync, so a Sync they would reject
+still steps the clock.
+
+Within the threshold nothing changes: patch 0035's restart past 1 us, and a
+clean handover carried on. A grandmaster that moves its own time while it
+is tracked is slewed as before, up to the coarse threshold.
+
+"ptp gmstep NS" sets the threshold: 100000 by default, 0 for never.
+
+tests/linux/test_servo_windup covers steps of 0.101 to 150 ms both ways,
+late Syncs of the previous grandmaster, 0.099 ms, the same grandmaster and
+gmstep 0.
+
+--- a/README.md
++++ b/README.md
+@@ -251,6 +251,7 @@ ptp tlv [preset [name]|unload]                     Print or set TLV-chain, or li
+ ptp pflags [<flags>]                               Print or set profile flags
+ ptp period <delreq|sync|ann> [<lp>|matched]        Print or set log. periods
+ ptp coarse [threshold]                             Print or set coarse correction threshold
++ptp gmstep [threshold]                             Print or set grandmaster change step threshold (0: never)
+ ptp priority [<p1> <p2>]                           Print or set clock priority fields
+ ```
+ The library can load a previously stored or save the current configuration from and to a non-volatile storage with the help of some glue code.
+--- a/src/flexptp/cli_cmds.c
++++ b/src/flexptp/cli_cmds.c
+@@ -348,6 +348,16 @@ static CMD_FUNCTION(CB_coarseThreshold) {
+     return 0;
+ }
+ 
++static CMD_FUNCTION(CB_gmStepThreshold) {
++    if (argc > 0) {
++        int ns = atoi(ppArgs[0]);
++        ptp_set_gm_step_threshold(ns > 0 ? ns : 0);
++    }
++
++    MSG("PTP grandmaster change step threshold: %" __PRI64_PREFIX "u ns\n", ptp_get_gm_step_threshold());
++    return 0;
++}
++
+ static CMD_FUNCTION(CB_priority) {
+     if (argc >= 2) {
+         ptp_set_priority1(atoi(ppArgs[0]));
+@@ -523,6 +533,7 @@ enum PTP_CMD_IDS {
+     CMD_PROFILE_FLAGS,
+     CMD_LOGPERIOD,
+     CMD_COARSE_THRESHOLD,
++    CMD_GM_STEP_THRESHOLD,
+     CMD_PRIORITY,
+     CMD_GPTP,
+     CMD_RSYNC,
+@@ -558,6 +569,7 @@ void ptp_register_cli_commands() {
+     sCmds[CMD_PROFILE_FLAGS] = CLI_REG_CMD("ptp pflags [<flags>]\t\t\tPrint or set profile flags", 2, 0, CB_profile_flags);
+     sCmds[CMD_LOGPERIOD] = CLI_REG_CMD("ptp period <delreq|sync|ann> [<lp>|matched]\t\t\tPrint or set log. periods", 2, 0, CB_logPeriod);
+     sCmds[CMD_COARSE_THRESHOLD] = CLI_REG_CMD("ptp coarse [threshold]\t\t\tPrint or set coarse correction threshold", 2, 0, CB_coarseThreshold);
++    sCmds[CMD_GM_STEP_THRESHOLD] = CLI_REG_CMD("ptp gmstep [threshold]\t\t\tPrint or set grandmaster change step threshold (0: never)", 2, 0, CB_gmStepThreshold);
+     sCmds[CMD_PRIORITY] = CLI_REG_CMD("ptp priority [<p1> <p2>]\t\t\tPrint or set clock priority fields", 2, 0, CB_priority);
+     sCmds[CMD_GPTP] = CLI_REG_CMD("ptp gptp [status|nbthresh <ns>|lostresp <n>|gmcapable {on|off}|minorversion {0|1}|pathretain {on|off}|cease <s>|pdelay2011 {on|off}]\tPrint the 802.1AS status, or set its parameters", 2, 0, CB_gptp);
+     sCmds[CMD_RSYNC] = CLI_REG_CMD("ptp rsync [on|off|domain <n>|rate <pct>|interval <ms>]\t\t\tReverse sync: the recovered clock sent back to a tester", 2, 0, CB_rsync);
+--- a/src/flexptp/cli_cmds.h
++++ b/src/flexptp/cli_cmds.h
+@@ -24,6 +24,7 @@
+   ptp pflags [<flags>]                               Print or set profile flags
+   ptp period <delreq|sync|ann> [<lp>|matched]        Print or set log. periods
+   ptp coarse [threshold]                             Print or set coarse correction threshold
++  ptp gmstep [threshold]                             Print or set grandmaster change step threshold (0: never)
+   ptp priority [<p1> <p2>]                           Print or set clock priority fields
+   @endverbatim
+   ******************************************************************************
+--- a/src/flexptp/ptp_defs.h
++++ b/src/flexptp/ptp_defs.h
+@@ -152,6 +152,10 @@ extern const uint8_t PTP_ETHERNET_PEER_DELAY[6]; ///< PTP's L2 Peer_Delay Ethern
+ #define PTP_DEFAULT_COARSE_TRIGGER_NS (20000000) ///< Coarse correction kick-in threshold
+ #endif
+ 
++#ifndef PTP_DEFAULT_GM_STEP_NS
++#define PTP_DEFAULT_GM_STEP_NS (100000) ///< Time error above which a grandmaster change steps the clock (0: never)
++#endif
++
+ #ifndef PTP_BMCA_LISTENING_TIMEOUT_MS
+ #define PTP_BMCA_LISTENING_TIMEOUT_MS (3000) ///< BMCA LISTENING state timeout
+ #endif
+--- a/src/flexptp/ptp_types.h
++++ b/src/flexptp/ptp_types.h
+@@ -785,6 +785,7 @@ typedef struct {
+         TimestampI prevSyncSl;            ///< T2 from the previous cycle
+         TimestampI prevTimeError;         ///< Time error in the previous cycle
+         uint64_t coarseLimit;             ///< time error limit above coarse correction is engaged
++        uint64_t gmStepLimit;             ///< time error limit above a grandmaster change steps the clock (0: never)
+ 
+         uint32_t delReqTickPeriod; ///< ticks between Delay_Req transmissions
+         uint32_t delReqTmr;        ///< Timer counting ticks for Delay_Req transmissions
+--- a/src/flexptp/settings_interface.c
++++ b/src/flexptp/settings_interface.c
+@@ -218,6 +218,14 @@ uint64_t ptp_get_coarse_threshold() {
+     return S.slave.coarseLimit;
+ }
+ 
++void ptp_set_gm_step_threshold(uint64_t ns) {
++    S.slave.gmStepLimit = ns;
++}
++
++uint64_t ptp_get_gm_step_threshold() {
++    return S.slave.gmStepLimit;
++}
++
+ void ptp_set_priority1(uint8_t p1) {
+     S.capabilities.priority1 = p1;
+     ptp_reset();
+--- a/src/flexptp/settings_interface.h
++++ b/src/flexptp/settings_interface.h
+@@ -281,6 +281,20 @@ void ptp_set_coarse_threshold(uint64_t ns);
+  */
+ uint64_t ptp_get_coarse_threshold(); 
+ 
++/**
++ * Set the time error above which the clock is stepped, once, after a grandmaster change.
++ *
++ * @param ns threshold in nanoseconds, 0 to never step for a grandmaster change
++ */
++void ptp_set_gm_step_threshold(uint64_t ns);
++
++/**
++ * Get the time error above which the clock is stepped, once, after a grandmaster change.
++ *
++ * @return threshold in nanoseconds, 0 when a grandmaster change never steps the clock
++ */
++uint64_t ptp_get_gm_step_threshold();
++
+ /**
+  * Set master dataset Priority1 field.
+  */
+--- a/src/flexptp/slave.c
++++ b/src/flexptp/slave.c
+@@ -91,8 +91,20 @@ static void ptp_slave_restart_cycles() {
+  */
+ static bool sMasterChanged;
+ 
++/**
++ * Clean Syncs, within the step threshold, still to come before a time error over it is slewed again. Non-zero: the
++ * grandmaster changed, and the first Sync over the threshold steps the clock (ptp_slave_step_to_master). Several,
++ * not one: a bridge may relay a Sync or two of the previous grandmaster after the new one's Announce.
++ */
++static uint8_t sGmStepSyncs;
++
++#define PTP_GM_STEP_CLEAN_SYNCS (8)
++
++// Also called when this system becomes grandmaster, or there is none: harmless, as no Sync reaches the servo then,
++// and the way back to SLAVE is another grandmaster change.
+ void ptp_slave_master_changed() {
+     sMasterChanged = true;
++    sGmStepSyncs = PTP_GM_STEP_CLEAN_SYNCS;
+ }
+ 
+ // The time error moving more than this between the last Sync from the previous grandmaster and the first from the
+@@ -103,6 +115,45 @@ void ptp_slave_master_changed() {
+ // timestamp noise (82 ns of time error for a handover with no step, against 4 ns).
+ #define PTP_GM_CHANGE_RESTART_NS (1000)
+ 
++/**
++ * Step the clock onto a new grandmaster's time, at most once per grandmaster change, if the time error is over the
++ * threshold (ptp gmstep, 0: never). Slewed, 12 ms take 26 s at the PHC's limit, with everything timed by this clock
++ * off the grandmaster's rate meanwhile. The tuning stays: the new grandmaster's rate is close to the previous one's.
++ *
++ * @param d_ns the time error of this Sync, ours less the grandmaster's
++ * @return true if it stepped: this Sync was timestamped on the old timescale, and has no further use
++ */
++static bool ptp_slave_step_to_master(int64_t d_ns) {
++    if (sGmStepSyncs == 0 || S.slave.gmStepLimit == 0) {
++        return false;
++    }
++    if (llabs(d_ns) <= S.slave.gmStepLimit) {
++        sGmStepSyncs--;
++        return false;
++    }
++
++#ifdef PTP_STEP_CLOCK_NS
++    PTP_STEP_CLOCK_NS(-d_ns);
++#else
++    TimestampU now;
++    PTP_HW_GET_TIME(&now);
++    TimestampI target;
++    nsToTsI(&target, (int64_t)nsU(&now) - d_ns);
++    PTP_SET_CLOCK((uint32_t)target.sec, target.nanosec);
++#endif
++
++    // the servo and the cycles start afresh on the new timescale
++    sGmStepSyncs = 0;
++    sMasterChanged = false;
++    ptp_slave_restart_cycles();
++    PTP_SERVO_RESET();
++    ptp_gptp_sync_history_clear();
++
++    CLILOG(S.logging.logid && S.logging.info, "[LOG-INFO] ");
++    CLILOG(S.logging.info, "New grandmaster: clock stepped by %" __PRI64_PREFIX "d ns\n", -d_ns);
++    return true;
++}
++
+ /**
+  * Perform clock correction based on gathered timestamps.
+  */
+@@ -172,6 +223,14 @@ static void ptp_perform_correction() {
+ 
+     // normalize time difference (eliminate malformed time value issues)
+     normTime(&d);
++    int64_t d_ns = nsI(&d);
++
++    // ------------------------------
++
++    // before the checks on the previous Sync: the time error needs only this one
++    if (ptp_slave_step_to_master(d_ns)) {
++        return;
++    }
+ 
+     // ------------------------------
+ 
+@@ -199,7 +258,6 @@ static void ptp_perform_correction() {
+     // ------------------------------
+ 
+     // if time difference is greater than the predefined threshold then jump the clock
+-    int64_t d_ns = nsI(&d);
+     PtpFastCompState fcs = S.slave.fastCompState;
+     if ((llabs(d_ns) > S.slave.coarseLimit) || (fcs != PTP_FC_IDLE)) {
+         if (fcs == PTP_FC_IDLE) {
+@@ -401,6 +459,7 @@ static void ptp_commence_e2e_correction() {
+         }
+ 
+         // this Sync was timestamped on the old timescale: the cycles restart on the new one
++        sGmStepSyncs = 0; // at most one step per grandmaster change
+         ptp_slave_restart_cycles();
+         PTP_SERVO_RESET();
+         return;
+@@ -615,6 +674,9 @@ void ptp_slave_init() {
+     // initialize coarse threshold
+     ptp_set_coarse_threshold(PTP_DEFAULT_COARSE_TRIGGER_NS);
+ 
++    // initialize the step threshold after a grandmaster change
++    ptp_set_gm_step_threshold(PTP_DEFAULT_GM_STEP_NS);
++
+     // reset the slave module
+     ptp_slave_reset();
+ }
+@@ -648,6 +710,7 @@ void ptp_slave_reset() {
+     PTP_SERVO_RESET();
+     ptp_gptp_sync_history_clear();
+     sMasterChanged = false;
++    sGmStepSyncs = 0;
+ 
+     // reset fast correction state
+     S.slave.fastCompState = PTP_FC_IDLE;
+--- a/src/flexptp/slave.h
++++ b/src/flexptp/slave.h
+@@ -53,8 +53,10 @@ void ptp_slave_disable();
+ void ptp_slave_tick();
+ 
+ /**
+- * The grandmaster changed: the next Sync through the servo starts the servo and the Sync cycles afresh, from the
+- * clock's present tuning, if the time error stepped more than 1 us from the previous grandmaster's.
++ * The grandmaster changed. The first Sync whose time error is over the step threshold (ptp gmstep) steps the clock,
++ * once, unless 8 Syncs within it came first. Under the threshold, the next Sync through the servo starts the servo
++ * and the Sync cycles afresh, from the clock's present tuning, if the time error stepped more than 1 us from the
++ * previous grandmaster's.
+  */
+ void ptp_slave_master_changed();
+ 
+--- a/tests/linux/test_servo_windup.c
++++ b/tests/linux/test_servo_windup.c
+@@ -10,8 +10,10 @@
+  * limit (one board held -10.7 M ppb when it lost its grandmaster mid-slew) is cut back to the limit by the core's
+  * first tuning, before the servo has produced one: the servo must not take that cut as a tuning of its own.
+  * A grandmaster change while SLAVE, after 60 s locked to the previous one (set_grandmaster() in gptp_bmca.c), with
+- * the servo's state as it was: steps of 0.5 to 19.9 ms meet the same bounds as a first acquisition, and handovers
+- * of up to 10 us do not overshoot past 1 us.
++ * the servo's state as it was: with the step threshold off (ptp gmstep 0), steps of 0.5 to 19.9 ms meet the same
++ * bounds as a first acquisition; handovers of up to 10 us do not overshoot past 1 us. With the step threshold at its
++ * default, 100 us, a time error over it steps the clock once, tuning kept, and one under it is slewed; the previous
++ * grandmaster's Syncs may go on for a while after the change; the same grandmaster's time is slewed as before.
+  *
+  * test_servo_windup          the checks, for 1, 5, 8.8, 19.9, 27.7 and 50 ms of either sign, and the rest above
+  * test_servo_windup -t MS    the trajectory for one offset, one line per 0.75 s
+@@ -41,6 +43,10 @@ static double now, local, applied;
+ static double knownLimit = MAX_ADJ_PPB; // what the core is told of the limit (0: none)
+ static double held = HELD_TUNING_PPB;    // the tuning held from before the change
+ static bool gmChange; // the change is a grandmaster change while SLAVE, after 60 s locked to the previous one
++static bool sameGm;   // with gmChange: the time changes as it does there, but the grandmaster stays
++static int lateSyncs; // with gmChange: Syncs that still carry the previous time after the change
++static uint64_t gmStepNs = PTP_DEFAULT_GM_STEP_NS; // ptp gmstep
++static unsigned clockSteps; // times the core set or stepped the clock
+ static double maxCommanded;
+ static uint32_t noiseState;
+ static unsigned failures;
+@@ -59,8 +65,16 @@ void linux_get_time(TimestampU *t) {
+     t->nanosec = n % 1000000000;
+ }
+ 
+-void linux_set_time(uint32_t s, uint32_t ns) { local = s + ns * 1e-9; }
+-void linux_step_time(int64_t delta_ns) { local += delta_ns * 1e-9; }
++void linux_set_time(uint32_t s, uint32_t ns) {
++    local = s + ns * 1e-9;
++    clockSteps++;
++}
++
++void linux_step_time(int64_t delta_ns) {
++    local += delta_ns * 1e-9;
++    clockSteps++;
++}
++
+ double linux_max_tuning_ppb(void) { return knownLimit; }
+ 
+ // the driver's clamp (nsd_linux.c): the kernel refuses more
+@@ -91,7 +105,10 @@ typedef struct {
+     double maxTuning;   // the largest commanded |tuning|, ppb
+     double overshoot;   // the largest |time error| of the sign opposite to the start, ns
+     unsigned crossings; // sign changes of the time error beyond +-1 us
+-    bool stepped;       // the coarse correction set the clock
++    bool stepped;       // the clock was set or stepped after the change
++    unsigned steps;     // how many times
++    double stepTuningPpb; // the largest change of tuning on a Sync that stepped the clock, ppb
++    double settledS;    // from the new time's first Sync to the last |time error| over 1 us, s (0: none)
+     double finalNs;     // |time error| at the end, ns
+     double maxTeNs;     // the largest |time error| after the change, ns
+     double maxStepPpb;  // the largest change of tuning from one Sync to the next after the change, ppb
+@@ -103,6 +120,7 @@ static Outcome run(double offsetMs, bool trace, float *tunings) {
+     S.gptp.enabled = true;
+     S.gptp.pdelay.delayValid = true;
+     S.slave.coarseLimit = PTP_DEFAULT_COARSE_TRIGGER_NS;
++    S.slave.gmStepLimit = gmStepNs;
+     S.slave.messaging.syncPeriodMs = SYNC_S * 1000;
+     S.slave.messaging.logSyncPeriod = -3;
+     ptp_clear_stats();
+@@ -129,13 +147,15 @@ static Outcome run(double offsetMs, bool trace, float *tunings) {
+     for (int k = gmChange ? -480 : 0; k * SYNC_S <= RUN_S; ++k) {
+         double t = k * SYNC_S;
+         // after a grandmaster change, the new grandmaster's time is offsetMs behind ours
+-        double gmS = 100.0 + t - ((gmChange && k >= 0) ? offsetMs * 1e-3 : 0);
++        double gmS = 100.0 + t - ((gmChange && k >= lateSyncs) ? offsetMs * 1e-3 : 0);
+         if (gmChange && k == 0) {
+             o.lockedBefore = ptp_get_stats()->locked;
+-            set_grandmaster(2, &gm2);
++            if (!sameGm) {
++                set_grandmaster(2, &gm2);
++            }
+         }
+         advance(t);
+-        double before = local;
++        unsigned stepsBefore = clockSteps;
+         nsToTsI(&S.slave.scd.t[T1], llround(gmS * 1e9));
+         nsToTsI(&S.slave.scd.t[T2], llround(local * 1e9) + noise_ns());
+         advance(t + PROCESSING_S);
+@@ -144,7 +164,11 @@ static Outcome run(double offsetMs, bool trace, float *tunings) {
+             lastTuning = S.hwclock.tuning_ppb;
+             continue; // locking to the previous grandmaster
+         }
+-        o.stepped |= fabs(local - before - PROCESSING_S) > 1e-5; // a slew moves it 1 ns here, a step ms
++        if (clockSteps != stepsBefore) {
++            o.steps += clockSteps - stepsBefore;
++            o.stepTuningPpb = fmax(o.stepTuningPpb, fabs(S.hwclock.tuning_ppb - lastTuning));
++        }
++        o.stepped = o.steps != 0;
+ 
+         double te = (local - (gmS + PROCESSING_S)) * 1e9; // the true time error after this Sync's correction
+         o.maxTeNs = fmax(o.maxTeNs, fabs(te));
+@@ -157,6 +181,7 @@ static Outcome run(double offsetMs, bool trace, float *tunings) {
+             o.overshoot = fmax(o.overshoot, fabs(te));
+         }
+         if (fabs(te) > 1000) {
++            o.settledS = t - lateSyncs * SYNC_S + SYNC_S;
+             int s = te < 0 ? -1 : 1;
+             o.crossings += s != lastSign;
+             lastSign = s;
+@@ -240,11 +265,13 @@ static void wound(double offsetMs) {
+     check(o.crossings <= 1, "%+.4f ms, held past the limit: no oscillation", offsetMs);
+ }
+ 
+-// A grandmaster change while the port stays SLAVE (set_grandmaster() in gptp_bmca.c): 60 s locked to grandmaster
+-// 1, then grandmaster 2, offsetMs behind it. The same bounds as a first acquisition.
++// A grandmaster change while the port stays SLAVE (set_grandmaster() in gptp_bmca.c), the step threshold off: 60 s
++// locked to grandmaster 1, then grandmaster 2, offsetMs behind it. The same bounds as a first acquisition.
+ static void gm_scenario(double offsetMs) {
+     gmChange = true;
++    gmStepNs = 0;
+     Outcome o = run(offsetMs, false, NULL);
++    gmStepNs = PTP_DEFAULT_GM_STEP_NS;
+     gmChange = false;
+     bool slewed = fabs(offsetMs) * 1e6 <= PTP_DEFAULT_COARSE_TRIGGER_NS;
+     double bound = slewed ? slew_s(offsetMs) + LOCK_AFTER_SLEW_S : 12.0;
+@@ -273,6 +300,33 @@ static void handover(double offsetNs) {
+     check(o.overshoot <= 1000 && o.crossings <= 1, "%+.0f ns, handover while SLAVE: no overshoot past 1 us", offsetNs);
+ }
+ 
++typedef enum { SLEWED, STEPPED_ONCE } Expected;
++
++// A grandmaster change while SLAVE with the step threshold at its default. `late` Syncs of the previous time come
++// after the change; `same`: the time jumps, but the grandmaster does not change.
++static void gm_step(double offsetMs, int late, bool same, Expected expected) {
++    gmChange = true;
++    sameGm = same;
++    lateSyncs = late;
++    Outcome o = run(offsetMs, false, NULL);
++    lateSyncs = 0;
++    sameGm = false;
++    gmChange = false;
++    char what[96];
++    snprintf(what, sizeof(what), "%+.3f ms, %s grandmaster, %d late Syncs", offsetMs, same ? "same" : "new", late);
++    printf("%s: steps %u, settled %.2f s, max |tuning| %.0f ppb, tuning at the step moved %.1f ppb, overshoot %.0f ns, "
++           "first lock %.2f s, losses %u, final %.0f ns\n", what, o.steps, o.settledS, o.maxTuning, o.stepTuningPpb,
++           o.overshoot, o.lockS, o.losses, o.finalNs);
++    check(o.lockedBefore && o.overshoot <= 1000 && o.crossings <= 1 && o.finalNs < 100,
++          "%s: locked before, no overshoot past 1 us, under 100 ns at the end", what);
++    if (expected == SLEWED) {
++        check(o.steps == 0 && o.maxTuning <= MAX_ADJ_PPB, "%s: slewed, within the PHC's limit", what);
++    } else {
++        check(o.steps == 1 && o.stepTuningPpb == 0, "%s: one step, tuning kept", what);
++        check(o.settledS <= 2.0, "%s: under 1 us within 2 s", what);
++    }
++}
++
+ int main(int argc, char **argv) {
+     kalman_filter_init();
+     if (argc == 3 && !strcmp(argv[1], "-t")) {
+@@ -288,6 +342,23 @@ int main(int argc, char **argv) {
+         gm_scenario(-steps[i]);
+         gm_scenario(steps[i]);
+     }
++    const double slewed[] = {0.05, 0.099};
++    for (unsigned i = 0; i < sizeof(slewed) / sizeof(slewed[0]); ++i) {
++        gm_step(-slewed[i], 0, false, SLEWED);
++        gm_step(slewed[i], 0, false, SLEWED);
++    }
++    // 27.7 ms is over the coarse threshold; at +150 ms the new time does not advance over the previous Sync's
++    const double stepped[] = {0.101, 0.5, 1, 5, 12, 15, 19.9, 27.7, 150};
++    for (unsigned i = 0; i < sizeof(stepped) / sizeof(stepped[0]); ++i) {
++        gm_step(-stepped[i], 0, false, STEPPED_ONCE);
++        gm_step(stepped[i], 0, false, STEPPED_ONCE);
++    }
++    for (int sign = -1; sign <= 1; sign += 2) {
++        gm_step(sign * 12.0, 1, false, STEPPED_ONCE); // a bridge relays one more Sync of the previous grandmaster
++        gm_step(sign * 12.0, 7, false, STEPPED_ONCE);
++        gm_step(sign * 12.0, 8, false, SLEWED);       // 8 clean Syncs: the change is over
++        gm_step(sign * 12.0, 0, true, SLEWED);
++    }
+     const double clean[] = {0, 100, 500, 1000, 2000, 5000, 10000};
+     for (unsigned i = 0; i < sizeof(clean) / sizeof(clean[0]); ++i) {
+         handover(-clean[i]);

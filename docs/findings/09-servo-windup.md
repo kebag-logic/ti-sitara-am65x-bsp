@@ -1,6 +1,8 @@
 # Finding 9: the gPTP servo wound up past the clock's frequency limit
 
 > Fixed in 4.0.3. Product defect in the gPTP daemon.
+>
+> Since 4.0.4 a new grandmaster more than 100 us off is stepped to, not slewed: [A step onto a new grandmaster](#a-step-onto-a-new-grandmaster).
 
 ## Symptom
 
@@ -37,7 +39,7 @@ The control at 50 ms was over the threshold. The clock was stepped and locked in
 
 ## Fix
 
-All changes are in [flexPTP patch 0035](../../br2-external/package/flexptp-gptp/0035-servo-anti-windup.patch).
+The changes below are in [flexPTP patch 0035](../../br2-external/package/flexptp-gptp/0035-servo-anti-windup.patch).
 
 | Change | Where |
 |---|---|
@@ -52,11 +54,13 @@ Within the limit, and at a grandmaster change under 1 us, nothing changes: same 
 
 The coarse threshold stays at 20 ms.
 
-A lower threshold would step the clock where it slews today. That includes a handover from one grandmaster to another whose times differ by a few ms.
-
 This project's rule: no new step in normal tracking or in a clean handover.
 
-No standard sets the threshold. IEEE 802.1AS defines the synchronized time, not how a local clock is steered to it.
+A lower coarse threshold would break it: it also applies while one grandmaster is tracked.
+
+Since 4.0.4 a new grandmaster has a threshold of its own, 100 us ([below](#a-step-onto-a-new-grandmaster)).
+
+No standard sets either threshold. IEEE 802.1AS defines the synchronized time, not how a local clock is steered to it.
 
 The command `ptp coarse NS` in flexptpd's configuration file sets it per board if an integrator prefers steps.
 
@@ -131,11 +135,43 @@ Lock times after a grandmaster change are informational, not a requirement. No s
 
 The bound the test holds is no overshoot past 1 us.
 
+## A step onto a new grandmaster
+
+A slew is slow: at the PHC's limit, 12 ms take 26 to 29 s. Meanwhile every media stream runs off the new grandmaster's rate.
+
+Nothing marks it either. A step is marked: tu, then one media clock restart.
+
+[flexPTP patch 0036](../../br2-external/package/flexptp-gptp/0036-servo-step-on-grandmaster-change.patch) steps the clock once after a grandmaster change, when the time error is over 100 us.
+
+| Rule | Why |
+|---|---|
+| The first Sync over 100 us steps the clock, at most once per grandmaster change | the time is right at once |
+| The servo and the Sync cycles start afresh, keeping the tuning | the new grandmaster's rate is close to the previous one's |
+| Eight Syncs within 100 us end the wait for a step | a bridge may relay a Sync or two of the previous grandmaster after the new one's Announce |
+| Up to 100 us nothing changes: the restart past 1 us, the clean handover | a clean handover gets no step |
+| The same grandmaster moving its own time is slewed, up to the coarse threshold | no grandmaster change |
+
+`ptp gmstep NS` in flexptpd's configuration file sets the threshold. 0 turns the step off, and the figures of the section above apply up to 20 ms.
+
+Host figures, a grandmaster change while SLAVE:
+
+| time error | what happens | first lock | overshoot |
+|---|---|---|---|
+| +-0.05 and 0.099 ms | slewed | 10.4 to 11.3 s | 4 ns |
+| +-0.101 to 150 ms | one step, tuning unchanged | 7.6 s | 96 ns at most |
+| +-12 ms, 1 or 7 Syncs of the old time first | one step | 7.6 s | 69 ns at most |
+| +-12 ms, 8 Syncs of the old time first | slewed | 38.8 to 41.5 s | 4 ns |
+| +-12 ms, the same grandmaster | slewed | 37.9 to 40.5 s | 4 ns |
+
+The talker's part is in the [bridge's README](../../milan-linux/README.md): one mr toggle per stream for each step.
+
 ## Not covered: other grandmaster-change orderings
 
-Three cases bypass the restart. The servo then carries its state across the step, as before the fix.
+Three cases bypass the restart past 1 us. The servo then carries its state across the step, as before the fix.
 
 Then 0.5 to 2.5 ms overshoot up to 174 us, with 2 zero crossings.
+
+Since 4.0.4 the step covers the first and the last case over 100 us. The second, the same grandmaster, is as it was.
 
 | Case | Why the check misses it |
 |---|---|
@@ -199,9 +235,10 @@ No standard sets the coarse threshold or the servo. These are cited for the boun
 | Source |
 |---|
 | [flexPTP patch 0035](../../br2-external/package/flexptp-gptp/0035-servo-anti-windup.patch) |
+| [flexPTP patch 0036](../../br2-external/package/flexptp-gptp/0036-servo-step-on-grandmaster-change.patch) |
 | [test_flexptp.py](../../tools/test_flexptp.py) |
 | [Offline tests](../developer/offline-tests.md) |
-| [Changelog, 4.0.3](../../CHANGELOG.md#403) |
+| [Changelog, 4.0.3](../../CHANGELOG.md#403) and [4.0.4](../../CHANGELOG.md#404) |
 | [Findings index](README.md) |
 
-The test source `test_servo_windup.c` is inside the patch.
+The test source `test_servo_windup.c` is inside the patches.
