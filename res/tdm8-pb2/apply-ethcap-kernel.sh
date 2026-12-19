@@ -13,6 +13,7 @@
 #   0005  the DMA IRQs not force-threaded
 #   0006  the DMA IRQ disabled before its flag is set
 #   0007  AF_XDP zero-copy receive per RX flow (zc_rx_flows, default 2 and 3)
+#         and, in both receive paths, a frame without a valid ingress port dropped
 #   0008  RX steering by destination MAC (ethtool -N ... action FLOW)
 #   0009  the host port blocked across an AF_XDP RX restart
 #   0010  each queue names its NAPI (netdev netlink, for milan-napi)

@@ -32,13 +32,17 @@ sh tools/check-tdm8-env.sh
 python3 tools/test_version.py
 python3 tools/test_provision.py
 python3 tools/test_runtime_cleanup.py
+python3 tools/test_kernel_fetch.py
 python3 tools/test_install_kernel_modules.py
 python3 validation/pb2-tsn/test-board-findings.py
 python3 tools/test_boot_tree.py
 python3 tools/test_sk_rootfs_check.py
 python3 tools/test_makefile.py
 python3 tools/test_fetch_milan_fpga.py
+python3 tools/test_release_guard.py
+python3 tools/test_dev_piece.py
 python3 tools/test_build_receipt.py
+python3 tools/test_package_hashes.py
 python3 tools/test_check_privacy.py
 as_root python3 tools/test_growrootfs.py
 python3 tools/test_doc_checks.py
@@ -57,6 +61,7 @@ python3 validation/pb2-tsn/test-napi-dump.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-ale-classifier.py "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/ale-classifier"
 python3 validation/pb2-tsn/test-cpsw-strict.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-cpsw-lifecycle.py "$PATCHED_KERNEL"
+python3 validation/pb2-tsn/test-cpsw-rx-port.py "$PATCHED_KERNEL"
 python3 validation/pb2-tsn/test-pmic-irq-ack.py "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/pmic-irq-ack"
 python3 validation/pb2-tsn/test-sk-phy-int-output.py "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/sk-phy-int-output"
 sh validation/pb2-tsn/test-bridge-identify.sh

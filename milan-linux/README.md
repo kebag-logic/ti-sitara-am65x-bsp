@@ -228,8 +228,8 @@ The new anchor preserves timing within half a frame, or three frames when return
   - it is a least-squares line over the last 16 measurements, anchored at the
     newest;
   - a measurement that misses it by more than 20 us is a clock step, and the
-    window starts over. A step that flexptpd counted too is a jump, which the
-    talker reads together with the time;
+    window starts over. A step that flexptpd counted is a jump, however small,
+    which the talker reads together with the time;
   - The model has two copies under a seqcount latch. An ordinary-priority measuring thread updates them in turn. Real-time readers use the copy not being written.
 
     So a reader never waits for the writer.
@@ -435,7 +435,7 @@ So a binding, a name, a format or a map is restored before any channel opens, an
 
 `-N none` keeps the journal in memory for the life of the process.
 
-`-C FILE` (milan-bridge.sh: `/var/lib/milan/cluster-names-<model>`) leaves the AUDIO_CLUSTER names (66 on PB2, 69 on SK), saved names restored, one a line, after the boot and after each saved name. `tdm8-uac2.sh` names the USB channels from it at the next boot (docs/usb-names.md). `tests/test_cluster_names.c` and `tests/run-netns-cluster-names.sh` check it.
+`-C FILE` (milan-bridge.sh: `/var/lib/milan/cluster-names-<model>`) leaves every AUDIO_CLUSTER's name (80 on the PocketBeagle 2's model: 8 and the stream-port loopback's two for each stream port), saved names restored, one a line, after the boot and after each saved name. `tdm8-uac2.sh` names the USB channels from it at the next boot (docs/usb-names.md). `tests/test_cluster_names.c` and `tests/run-netns-cluster-names.sh` check it.
 
 * **Model upgrades:** keep separate model journals for A/B rollback. Init
   canonicalizes the model ID in `-N`; a retained `AVB_JOURNAL` that names an
@@ -447,17 +447,18 @@ So a binding, a name, a format or a map is restored before any channel opens, an
   schema. Supported predecessor model IDs are registered in `src/model_update.c`
   and share a record layout; a different source shape
   needs its own schema. Another model's journal with no schema here (the
-  32-channel models before the loopback's clusters) is not carried: the new
+  earlier 32-channel models, before the stream-port loopback's clusters) is not carried: the new
   model starts on its defaults, names that file in one warning and never
   changes it, so a fallback image finds it; a 24-channel journal beside it is
   older and is not carried either. Such a file counts by its name, whatever
   it holds, one that cannot be read included, unless it is a whole journal
-  with every byte erased: that holds no settings. It is never written. Where the
-  model this one replaces has no journal (a board first started on this
-  model), an erased one is created for it, `journal-<previous model>.bin` or
-  a provisioned board's fixed name: a fallback to its image then starts there
-  on its defaults, where it would otherwise find this model's journal in its
-  scan and refuse to start. An existing current journal is never replaced,
+  with every byte erased: that holds no settings. It is never written. Where
+  one of the two models before this one has no journal (a board first started
+  on this model), an erased one is created for it: `journal-<that model>.bin`,
+  or on a provisioned board `journal-soc-<id>-<that model>.bin` for the
+  previous model and the fixed name for the one before. A fallback to either
+  image then starts there on its defaults, where the older one would otherwise
+  find this model's journal in its scan and refuse to start. An existing current journal is never replaced,
   even if it is empty or invalid.
 
   Each surviving record is validated by the new model's AECP/ACMP restore
@@ -555,7 +556,7 @@ The pin must move to the upstream merge commit after #986 lands.
 `make check` starts with unit tests:
 
 - `test_gptp` and `test_clock`.
-- `test_talker_step`: the talker on a simulated PHC, stepped by 0.15, 12 and 60 ms each way. Every output toggles mr once and loses no sequence number; a slew toggles nothing.
+- `test_talker_step`: the talker on a simulated PHC, stepped by 0.01 to 60 ms each way. Every output toggles mr once and loses no sequence number; a slew toggles nothing.
 - `test_media`: byte-exact AAF/CRF PDUs, observation-interval counters, and closed-loop servo at 0, +/-100 and +300 ppm.
 - `test_xsk`: AF_XDP TX kicks, including a full ring.
 
@@ -696,7 +697,7 @@ Every AAF and CRF PDU carries tu for 0.25 s after a clean handover from one gran
 
 Any other change of the grandmaster holds tu 2 s, as a step does: to or from none, and any with no flexptpd block to tell.
 
-The talker's thread holds tu for each change it reads, also with no output streaming while the USB loopback (`-u`) keeps it running, as on the board. A link loss that makes this system its own grandmaster, then finds the other again, then holds tu 2 s from the return.
+The talker's thread holds tu for each change it reads, also with no output streaming while `-U` keeps it running, as on the board. A link loss that makes this system its own grandmaster, then finds the other again, then holds tu 2 s from the return.
 
 A thread that stops with its outputs sees no change meanwhile: under the grandmaster they stopped with, they start again with no tu; under another, that change's hold. Outputs first started under a steady grandmaster carry none, as before.
 

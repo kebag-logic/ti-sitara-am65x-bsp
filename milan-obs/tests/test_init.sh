@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # S97milan-obs on the host, with a milan-obs that logs its calls: off without
-# the /data switch (nothing called), on with it, the task page only with its
-# own switch, stop undoing what start did.
+# the /data switch (nothing called), on with it, the task page only on a kernel
+# with perf events, stop undoing what start did.
 set -u
 HERE=$(cd "$(dirname "$0")/.." && pwd)
 T=$(mktemp -d) || exit 1
@@ -23,7 +23,7 @@ EOF
 chmod +x "$T/milan-obs"
 export AVB_DIAG_BIN="$HERE/../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-diag"
 export AVB_DIAG_FILE="$T/switch.env" MILAN_OBS_DEFAULTS="$HERE/init/milan-obs.env"
-export MILAN_OBS_BIN="$T/milan-obs" MILAN_OBS_RUN="$T/run"
+export MILAN_OBS_BIN="$T/milan-obs" MILAN_OBS_RUN="$T/run" MILAN_OBS_PERF="$T/perf"
 S="sh $HERE/init/S97milan-obs"
 $S start && [ ! -e "$T/calls" ] || bad "started with setting absent"
 echo DIAG=yes > "$AVB_DIAG_FILE"
@@ -31,6 +31,10 @@ $S start && [ ! -e "$T/calls" ] || bad "started with malformed setting"
 $S status >/dev/null
 [ $? -eq 3 ] || bad "reported active while off"
 "$AVB_DIAG_BIN" on || exit 1
+$S start | grep -q "no perf events" || bad "a kernel without perf not named"
+[ -e "$T/run/found" ] && [ ! -e "$T/run/cpustated.pid" ] || bad "observer alone on a kernel without perf"
+$S stop
+touch "$T/perf"
 $S start || bad "observer start"
 sleep 0.3
 p=$(cat "$T/run/cpustated.pid")

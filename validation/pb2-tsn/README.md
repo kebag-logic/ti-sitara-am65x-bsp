@@ -23,9 +23,8 @@ Copy the needed scripts to a scratch directory. Keep [check-prio.sh](check-prio.
 | Command | Inspect |
 |---|---|
 | `sh check-rt.sh` | Scheduling latency under load. Allow an hour at the default duration. |
-| `sh check-gptp.sh --role slave` | Follower state and wire offsets with an external grandmaster |
-| `sh check-shaper.sh` | Traffic class configuration and queue counters |
-| `sh check-prio.sh --expect-class-a` | Priority and steering while class A streams run |
+| `sh check-gptp.sh --role slave --window 600` | Follower state, then ten minutes of wire offsets, with an external grandmaster. Without `--window` it checks the state only. |
+| `sh check-prio.sh --expect-class-a` | Traffic classes, the class A shaper, queue counters and steering while class A streams run |
 | `sh check-usbnet.sh` | Placement of the USB network receive thread |
 
 For packet analysis, use [aaf-analyze.py](aaf-analyze.py) with a capture that preserves VLAN tags. For latency use [latency-peer.py](latency-peer.py) with synchronized hardware receive timestamps.

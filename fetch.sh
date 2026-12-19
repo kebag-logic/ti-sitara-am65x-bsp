@@ -6,7 +6,7 @@
 # Outputs: source clones next to this script, Buildroot one level up.
 #
 # The kernel is not cloned here: ./linux is a submodule, and the
-# build-*-kernel / build-tdm8-* scripts clone it at KVER (v7.1) when empty.
+# build-*-kernel / build-tdm8-* scripts clone it at KVER (v7.3) when empty.
 
 #set -x
 # Most of the documentation is found here:

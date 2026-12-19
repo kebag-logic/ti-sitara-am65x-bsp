@@ -1,6 +1,6 @@
 # Developer guide
 
-Tracing, diagnostics and offline tests for the bridge image.
+[Build and deploy one piece](build-one-piece.md) or [simulate audio on a host](simulation.md).
 
 | Page | Read it to |
 |---|---|
@@ -9,7 +9,7 @@ Tracing, diagnostics and offline tests for the bridge image.
 | [Tools and logs](tools.md) | read every trace, status block and log in the image |
 | [Classic issues](classic-issues.md) | reproduce link flaps, grandmaster changes, rapid reopens |
 | [Offline tests](offline-tests.md) | run the host suites and add a regression test |
-| [Continuous integration](ci.md) | see what runs on each pull request, and keep private words out of it |
+| [Continuous integration](ci.md) | run the mandatory signed local CI, see what runs on each pull request, and keep private words out of it |
 | [Rebuilding a release](../build/reproducible-build.md) | trace a board's files back to the tagged commit |
 
 Design and history:

@@ -353,12 +353,25 @@ static bool routes_by_maps(const struct aecp_far *f, uint16_t port_type)
 	return port_type == STREAM_PORT_OUTPUT ? m->talker_maps_supported != 0u : m->maps_supported != 0u;
 }
 
-static uint64_t edit_beat(struct aecp_far *f, uint16_t port_type, unsigned phase)
+static uint64_t edit_beat(struct aecp_far *f, uint16_t port_type, unsigned phase, const uint32_t *r)
 {
 	if (phase == EDIT_BEGIN) {
 		bool taken = !f->open || routes_by_maps(f, port_type);
 		f->refused_edits += taken ? 0u : 1u;
 		return taken ? 1u : 0u;
+	}
+	// A record of an ADD, as the face sends it (aecp_face.c record): the
+	// stream and its channel in request word 3, the cluster and its channel
+	// in word 2
+	if (phase == EDIT_VALIDATE && f->add_allowed != NULL &&
+	    field(r[1], MBX_EDIT_BEAT_REMOVE_LSB, MBX_EDIT_BEAT_REMOVE_WIDTH) == 0u) {
+		const struct milan_dp_mapping row = {(uint16_t)(r[3] >> 16), (uint16_t)r[3], (uint16_t)(r[2] >> 16),
+						     (uint16_t)r[2]};
+		uint16_t index = (uint16_t)field(r[0], MBX_EDIT_REQ_INDEX_LSB, MBX_EDIT_REQ_INDEX_WIDTH);
+		if (!f->add_allowed(port_type, index, &row)) {
+			f->refused_records++;
+			return 0u;
+		}
 	}
 	if (phase == EDIT_FINISH) {
 		f->map_edits++;
@@ -395,7 +408,7 @@ static enum mbx_model_reply answer(void *ctx, unsigned interface, unsigned windo
 	} else if (interface == 0u && window == MBX_MODEL_WIN_EDIT) {
 		uint16_t port_type = (uint16_t)field(r[0], MBX_EDIT_REQ_TYPE_LSB, MBX_EDIT_REQ_TYPE_WIDTH);
 		ok = true;
-		*data = edit_beat(f, port_type, field(r[1], MBX_EDIT_BEAT_PHASE_LSB, MBX_EDIT_BEAT_PHASE_WIDTH));
+		*data = edit_beat(f, port_type, field(r[1], MBX_EDIT_BEAT_PHASE_LSB, MBX_EDIT_BEAT_PHASE_WIDTH), r);
 	}
 	f->answers += ok ? 1u : 0u;
 	f->silent += ok ? 0u : 1u;

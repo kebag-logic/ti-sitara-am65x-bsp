@@ -5,19 +5,17 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: MIT
 
-# The sound drivers are modules, and the boot loads them only after the AVB
-# stack has started: so 82-sk-jack-mixer.rules runs this when the card's
-# control device is added, after the codec's driver wrote its defaults
-# (aic3x_init: every volume at -23.5 dB), at every boot. milan-bridge.sh runs
-# it too, as AVB_JACK_SETUP (the SK's /etc/avb/avb.env: made by its
-# post-build, bound at boot by board-detect.sh), for a card already there,
-# such as at a restart of the stack; without a card that is no failure. The
-# codec's
-# DACs reach HPLOUT and HPROUT, the 3.5 mm jack (k3-am625-sk-usb.dts),
+# The sound drivers are built into the kernel. 82-sk-jack-mixer.rules runs this
+# at every boot, when udev handles the card's control device, and whenever the
+# card is added again: by then the codec's driver has written its defaults
+# (aic3x_init: every volume at -23.5 dB). milan-bridge.sh runs it too, as
+# AVB_JACK_SETUP (the SK's /etc/avb/avb.env: made by its post-build, bound at
+# boot by board-detect.sh), so the mixer is set whichever comes first; without
+# a card that is no failure. The codec's DACs reach HPLOUT and HPROUT, the 3.5 mm jack (k3-am625-sk-usb.dts),
 # through its HP mixers, which the driver resets to off:
 # DACL1 into the left HP mixer, DACR1 into the right, at 0 dB from the PCM to
 # the output stage, the output stage at 0 dB and unmuted. The control names are
-# tlv320aic3x.c's (Linux 7.1).
+# tlv320aic3x.c's (Linux 7.3).
 #
 # The headset's microphone, on MIC3R behind the codec's mic bias, goes into
 # the left PGA mixer, so it is the left ADC, channel 0 of the capture that

@@ -78,7 +78,7 @@ Each variable is optional; the script's default applies when it is unset. The sc
 | `SOURCE_DATE_EPOCH` | every build script | the date every build writes; by default the commit's ([reproducible build](reproducible-build.md)) |
 | `KVER`, `JOBS`, `CROSS_COMPILE` | `build-tdm8-uac2*.sh`; `KVER` and `JOBS` also `build-am62-kernel.sh` | the kernel tag, parallel jobs and cross-compiler |
 | `KSRC` | `build-tdm8-uac2-pb2.sh` | the kernel tree |
-| `BOARD` | `build-tdm8-uac2*.sh`, `build-am62-kernel.sh`, `flash-uboot-sd.sh`, `validate-ab.sh` | the ssh name of a live board, for `config` and `deploy` |
+| `BOARD` | `build-tdm8-uac2*.sh`, `build-am62-kernel.sh`, `flash-uboot-sd.sh`, `validate-ab.sh` | the ssh name of a live board, for `deploy`; for the MYIR board also for `config` |
 | `PB2_DEFAULT_LABEL`, `SK_DEFAULT_LABEL` | the PB2 and SK scripts | the boot menu entry chosen when nobody touches the console; `TDM8_DEFAULT_LABEL`, the old name, still works |
 | `PB2_ETHCAP_APPEND`, `SK_USB_APPEND` | the PB2 and SK scripts | the extra kernel arguments of the Ethernet Cap and USB labels; empty boots without CPU isolation |
 | `PB2_CMDLINE_SLOT`, `PB2_CMDLINE_BOOTVER` | `build-tdm8-uac2-pb2.sh` | builds a kernel that boots one slot with its own command line |
@@ -104,6 +104,28 @@ Each variable is optional; the script's default applies when it is unset. The sc
 
 The Buildroot defconfig, `br2-external/configs/bb_pocketbeagle2_avb_defconfig`, sets the root file system's packages. It takes effect on the next Buildroot run.
 
+## Kernel configuration
+
+One kernel runs on the PocketBeagle 2 and the SK. `build-tdm8-uac2-pb2.sh config` builds its configuration from these files alone:
+
+| File | What it holds |
+|---|---|
+| [`bosphorus_am62x_defconfig`](../../res/kernel/bosphorus_am62x_defconfig) | what every AM62x board needs, with the user of each group |
+| [`board-pb2-sk.config`](../../res/kernel/board-pb2-sk.config) | what these two boards add: PHY, expander, codec, power button, USB-C controller |
+| [`developer.config`](../../res/kernel/developer.config) | tracers, perf, debugfs and the crash log, only with `KL_DEVELOPER=1`; never in a release |
+
+A board's drivers are built in. Only the M4F's and the PRUs' drivers, the SK's USB-C controller and USB host network adapters are modules.
+
+USB mass storage, USB serial adapters and TUN devices have no driver: nothing in the image uses them.
+
+To add an option:
+
+1. Put it in the shared file when every board needs it, else in the board's part, with a comment that names its user.
+2. Write `=y`. Use `=m` only for what must not load at boot by itself.
+3. Run `./build-tdm8-uac2-pb2.sh config`. It stops and names each line that did not survive: a dependency is missing.
+
+The MYIR kernel still starts from the running board's configuration, with [`kl-tdm8-uac2.config`](../../res/kl-tdm8-uac2.config) over it.
+
 ## Make variables
 
 The top-level [`Makefile`](../../Makefile) passes these to its targets. A script variable given on make's command line also reaches the scripts, but not the makes they start.
@@ -111,13 +133,17 @@ The top-level [`Makefile`](../../Makefile) passes these to its targets. A script
 | Variable | Default | What it changes |
 |---|---|---|
 | `BR_SRC`, `BR_OUT` | `../buildroot`, `../buildroot-pb2` | the Buildroot tree and its output directory, for `rootfs`, `bundle`, `sd` and `sd-sk` |
-| `BR_HOST` | `BR_OUT/host` | the Buildroot host tools; the scripts' own default is `../buildroot/output/host` |
-| `BR2_JLEVEL` | the defconfig's | Buildroot's parallel jobs, for `rootfs` |
+| `BR_HOST` | `BR_OUT/host` | the Buildroot host tools; the scripts' own default is the same, `../buildroot-pb2/host` |
+| `BR_JOBS` | the CPUs the build may use (`nproc`), at most 32 | the packages `rootfs` builds at once; their make and ninja jobs share these slots ([parallel build](buildroot.md#per-package-directories-and-parallel-build)) |
+| `BR2_JLEVEL` | 1; the CPUs with `BR_PER_PACKAGE=0` | the jobs of each tool that takes its own, such as a cmake build, for `rootfs` |
+| `BR_PER_PACKAGE` | 1 | 0 builds `rootfs` one package at a time, without per-package directories |
+| `KL_DEVELOPER` | 0 | 1 adds ccache to `rootfs`, in `BR2_CCACHE_DIR`, and [`developer.config`](../../res/kernel/developer.config) to `kernel`; `release` refuses it ([what make release guarantees](reproducible-build.md#what-make-release-guarantees)) |
+| `KL_RELEASE_ROOT` | `../release` | where `release` makes its own new output folder, outside the checkouts |
 | `IMAGES` | `images` | where the bundle and the cards go |
 | `LOADERS` | none | the folder of pinned loaders `sd` and `sd-sk` require |
 | `PATCHED_KERNEL` | `linux` | the patched kernel tree `check` tests |
 | `FLEXPTP_TREE` | `../flexptp` | the flexPTP fork clone `check` patches and tests |
-| `BOARD` | `offline.invalid` for `kernel` and `kernel-myir` | the scripts' `BOARD`: a name that answers ssh gives the base configuration |
+| `BOARD` | `offline.invalid` for `kernel` and `kernel-myir` | the scripts' `BOARD`: for `kernel-myir`, a name that answers ssh gives the base configuration |
 
 ## The default boot label: /etc/avb
 
@@ -131,7 +157,7 @@ Each file explains its settings. A change takes effect at the next boot. `check-
 
 `S99usb_gadgets` and `tdm8-uac2.sh` source it at boot. Each board has its own copy: the PocketBeagle 2's and MYIR's in their root file system overlays, the SK's in `board-data/`.
 
-[`check-tdm8-env.sh`](../../tools/check-tdm8-env.sh) runs in `tools/local-ci.sh`. It fails on a name neither reader uses, on a value `tdm8-uac2.sh` refuses on its own, and on loopback channels the other settings do not allow.
+[`check-tdm8-env.sh`](../../tools/check-tdm8-env.sh) runs in `tools/local-ci.sh`. It fails on a name neither reader uses and on a value `tdm8-uac2.sh` refuses on its own.
 
 Other checks between settings, such as how many channels `TDM8_OUT_CHMASK` locates, are made at boot only.
 

@@ -38,7 +38,7 @@ The same patch registers usb0 with `tso_max_segs 1`, as NCM's does. `sch_prio` t
 
 The bridge's policy is its own, unchanged: the [USB control bridge](../control-relay.md) page lists what crosses. It works on usb0 whichever function makes it.
 
-The kernel fragment [`kl-pb2-am62.config`](../../res/kl-pb2-am62.config) pins `CONFIG_USB_CONFIGFS_RNDIS=y` beside NCM. `build-tdm8-uac2-pb2.sh config` merges it over the board's configuration or arm64 defconfig.
+The [shared kernel configuration](../build/config-map.md#kernel-configuration) has `CONFIG_USB_CONFIGFS_RNDIS=y` beside NCM.
 
 ## Select RNDIS
 
@@ -82,7 +82,7 @@ Never select `ecm` on this board: ECM has no cap, no priority bands and no Micro
 python3 validation/usb-ncm/test-net-function.py --out NEWDIR
 ```
 
-Each dump must match its fixture in [`validation/usb-ncm/fixtures`](../../validation/usb-ncm/fixtures). The NCM and ECM fixtures were taken from the builder before RNDIS existed.
+Each dump must match its fixture in [`validation/usb-ncm/fixtures`](../../validation/usb-ncm/fixtures). In the NCM and ECM fixtures the network settings are those of the builder before RNDIS. The audio settings are today's.
 
 A change to the default gadget's tree fails the test. So does an empty value that binds a gadget.
 

@@ -13,9 +13,8 @@ The same checker, `usb-ramp.py`, runs on Linux and on Windows.
 Use an isolated network and agree on an interruption. Disconnect speakers and headphones before playing the full-scale ramp.
 
 1. Save the original USB settings, stream formats, maps and bindings on both endpoints.
-2. On PB2 or SK set `TDM8_LOOPBACK_CHANNELS=0` in `etc/avb/local.env` on the persistent partition if needed for [32 × 32](../../docs/usb-names.md#the-usb-loopback). Reboot after a change.
-3. Bind all four Talkers to the returning peer as described below. Check both directions before playback.
-4. After the trial, stop playback, restore the original settings and reboot if changed. Restore the formats, maps and bindings. Verify the starting state on both endpoints.
+2. Bind all four Talkers to the returning peer as described below. Check both directions before playback.
+3. After the trial, stop playback, restore the original settings and reboot if changed. Restore the formats, maps and bindings. Verify the starting state on both endpoints.
 
 ## What is looped
 

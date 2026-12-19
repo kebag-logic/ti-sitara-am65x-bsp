@@ -7,7 +7,7 @@ Use a fresh checkout for each kernel configuration. Use the [container](containe
 | PB2 and SK | `make kernel` | Shared `linux/arch/arm64/boot/Image.gz`, staged modules and both sets of DTBs |
 | MYIR | `make kernel-myir BASE_DTB=vendor.dtb` | Separate configuration and modules. Supply the board's original DTB as `vendor.dtb`. |
 
-Leave `BOARD` unset for an offline build. A reachable SSH alias can replace the base configuration. See the [configuration map](config-map.md).
+For MYIR leave `BOARD` unset for an offline build. A reachable SSH alias can replace its base configuration. See the [configuration map](config-map.md).
 
 The MYIR `stage` phase reuses the first extlinux append line or falls back to the [script defaults](../../build-tdm8-uac2.sh). Check the [MYIR console and boot switches](../boards/myir-am62x.md#find-the-console-and-boot-medium) and the root partition before booting.
 

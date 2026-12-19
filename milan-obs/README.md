@@ -8,7 +8,7 @@ The A53 cores are watched from outside, by other cores on the SoC:
 
 Everything is loaded through remoteproc. There is no kernel driver and no boot change. With DIAG on, rcS loads the M4F's remoteproc driver; udev leaves it out (`/etc/modprobe.d/milan-m4f.conf`), so a release boot does not try to load an M4F firmware. `start` leaves out a PRU1 channel whose device is runtime-suspended, or could suspend (`control=auto`) unless `--allow-auto` is given, and the timer channels unless the arch timer is PPI 30.
 
-The observer and its per-core task publisher start in qualification mode. The publisher runs on CPU 0 by default. [Runtime diagnostics](../docs/runtime-diagnostics.md)
+The observer and its per-core task publisher start in qualification mode. The publisher runs on CPU 0 by default and needs a `KL_DEVELOPER=1` kernel, as a release kernel has no perf events. [Runtime diagnostics](../docs/runtime-diagnostics.md)
 
 | path | what |
 |---|---|

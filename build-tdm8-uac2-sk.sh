@@ -45,7 +45,7 @@
 #        UBOUT_SK BR_SRC BR_OUT BR_HOST ROOTTAR ROOT_OVERLAY RAUC_CERT RAUC_KEY SK_LOADERS
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
-KVER="${KVER:-v7.1}"
+KVER="${KVER:-v7.3}"
 . "$HERE/boards/sk.conf"
 BOARD="${BOARD:-$SSH_HOST}"        # ssh alias of a live SK-AM62B-P1
 JOBS="${JOBS:-$(nproc)}"
@@ -198,8 +198,9 @@ rootfs() {
 	local tar="$BR_OUT/images/rootfs.tar.gz"
 	[ -f "$BR_SRC/Makefile" ] || { echo "no Buildroot at $BR_SRC: run ./fetch.sh" >&2; exit 1; }
 	[ -d "$STAGE/lib/modules" ] || { echo "no modules in $STAGE: run $0 build first" >&2; exit 1; }
-	make -C "$BR_SRC" O="$BR_OUT" BR2_EXTERNAL="$HERE/br2-external" bb_pocketbeagle2_avb_defconfig
-	make -C "$BR_SRC" O="$BR_OUT" BR2_JLEVEL="$JOBS"
+	# the Makefile's step: the defconfig, then every package and the host
+	# tools, as many at once as the CPUs given (docs/build/buildroot.md)
+	make -C "$HERE" rootfs BR_SRC="$BR_SRC" BR_OUT="$BR_OUT"
 	ab_tmp
 	mkdir -p "$AB_TMP/rootfs"
 	tar -C "$AB_TMP/rootfs" -xzf "$tar" ./etc ./usr/share/board ./usr/sbin/board-detect.sh ./usr/sbin/sk-jack-mixer.sh ./usr/sbin/milan-bridge.sh
@@ -310,7 +311,7 @@ ab_check_board() {
 		{ echo "$r/usr/sbin/milan-bridge.sh: does not force -B none on the SK" >&2; bad=1; }
 	grep -qx 'AVB_JACK_PCM=hw:CARD=AM62xSKEVM,DEV=0' "$b/etc/avb/avb.env" 2>/dev/null ||
 		{ echo "$b: no SK jack PCM" >&2; bad=1; }
-	grep -qx 'entity_model_id=0x024B4C534B000103' "$b/etc/milan/entity.conf" 2>/dev/null ||
+	grep -qx 'entity_model_id=0x024B4C534B000104' "$b/etc/milan/entity.conf" 2>/dev/null ||
 		{ echo "$b: no SK entity model" >&2; bad=1; }
 	grep -q '^ttyS2::respawn:.*/sbin/getty .* ttyS2 ' "$b/etc/inittab" 2>/dev/null ||
 		{ echo "$b: no ttyS2 getty" >&2; bad=1; }
@@ -430,7 +431,7 @@ bundle() {
 ab_bundle_slot() {
 	local f
 	for f in rauc unsquashfs; do
-		[ -x "$BR_HOST/bin/$f" ] || { echo "missing: $BR_HOST/bin/$f (make -C $BR_SRC O=$BR_OUT host-$f)" >&2; exit 1; }
+		[ -x "$BR_HOST/bin/$f" ] || { echo "missing: $BR_HOST/bin/$f (make rootfs builds it in BR_OUT/host; BR_HOST names that folder)" >&2; exit 1; }
 	done
 	mkdir -p "$2/slot"
 	# rauc runs unsquashfs from PATH: Buildroot's
@@ -455,7 +456,7 @@ sdcard() {
 	ab_tmp
 	name="sdcard-sk-am62b-p1-$(python3 "$HERE/tools/version.py" version).img"
 	python3 "$HERE/tools/version.py" check --artifact "$out/$name" >/dev/null
-	[ -x "$BR_HOST/bin/genimage" ] || { echo "missing: $BR_HOST/bin/genimage (make -C $BR_SRC O=$BR_OUT host-genimage)" >&2; exit 1; }
+	[ -x "$BR_HOST/bin/genimage" ] || { echo "missing: $BR_HOST/bin/genimage (make rootfs builds it)" >&2; exit 1; }
 	w="$AB_TMP/sdcard"
 	mkdir -p "$w"
 	ab_bundle_slot "$bundle" "$w"
@@ -476,7 +477,6 @@ card() {
 	ab_tmp
 	v=$(python3 "$HERE/tools/version.py" version)
 	rootfs
-	make -C "$BR_SRC" O="$BR_OUT" host-rauc host-squashfs host-genimage host-dosfstools host-mtools
 	bootloader
 	[ -n "${SK_LOADERS:-}" ] || { loaders "$AB_TMP/loaders"; SK_LOADERS="$AB_TMP/loaders"; }
 	bundle "$out/bosphorus-$v.raucb"

@@ -17,11 +17,11 @@ This page tells you what the tag fixes, what your build host still supplies, and
 | Input | Pinned by | Source |
 |---|---|---|
 | This tree | the tag `vX.Y.Z`, set on the release commit itself | [Versioning](../versioning.md#tagging-and-merging) |
-| Buildroot | `BUILDROOT_REV` on branch `2026.08.x`; the build refuses any other revision or local changes | [`buildroot.pin`](../../buildroot.pin), [`external.mk`](../../br2-external/external.mk#L20) |
+| Buildroot | `BUILDROOT_REV` on branch `2026.08.x`; the build refuses any other revision or local changes | [`buildroot.pin`](../../buildroot.pin), [`external.mk`](../../br2-external/external.mk#L50) |
 | gPTP daemon | the fork revision in `flexptp.pin` | [`flexptp.pin`](../../br2-external/package/flexptp-gptp/flexptp.pin) |
 | milan-fpga sources | `milan-fpga.pin`, sha256 checked | [`milan-fpga.pin`](../../milan-linux/milan-fpga.pin) |
-| Kernel | the `linux` gitlink; the `v7.1` tag that the `fetch` phase clones into an empty `linux/` gives the same bytes | [`.gitmodules`](../../.gitmodules), [`KVER`](../../build-tdm8-uac2-pb2.sh#L73), [the clone](../../scripts/lib/board-build.sh#L10) |
-| Every build date | `SOURCE_DATE_EPOCH` = the release commit's committer date, from `tools/version.py epoch`; the kernel's version string gives it in UTC | [`version.py`](../../tools/version.py), [`build-date.sh`](../../res/build-date.sh), [`external.mk`](../../br2-external/external.mk#L31) |
+| Kernel | [`linux.pin`](../../linux.pin): the `v7.3` tag that the `fetch` phase clones into an empty `linux/`, and its commit, the `linux` gitlink's too. `make release` refuses any other; the build scripts do too, unless `KVER` names another tag | [`linux.pin`](../../linux.pin), [`KVER`](../../build-tdm8-uac2-pb2.sh#L73), [the check](../../scripts/lib/board-build.sh) |
+| Every build date | `SOURCE_DATE_EPOCH` = the release commit's committer date, from `tools/version.py epoch`; the kernel's version string gives it in UTC | [`version.py`](../../tools/version.py), [`build-date.sh`](../../res/build-date.sh), [`external.mk`](../../br2-external/external.mk#L61) |
 | Build ID | `VERSION` + the commit's 12-digit SHA | [`version.py`](../../tools/version.py#L44) |
 | Card loaders | `tiboot3.bin`, `tispl.bin` and `u-boot.img` by sha256 only: they are built outside this tree | [`pb2-loaders.sha256`](../../res/sdcard/pb2-loaders.sha256) |
 
@@ -30,7 +30,9 @@ This page tells you what the tag fixes, what your build host still supplies, and
 | Mechanism | Effect | Source |
 |---|---|---|
 | `BR2_REPRODUCIBLE=y` | Buildroot's own reproducibility mode: dates, locale, sorted archives | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L5), [Buildroot manual, "Reproducible builds"](https://buildroot.org/downloads/manual/manual.html#reproducible) |
-| Root password as a fixed-salt hash | the password is still `root`; a clear-text value got a random salt on every build | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L14) |
+| Per-package directories | each package sees only the packages it declares, so the order packages build in cannot change the image; a build without them gives the same root file system | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L10), [Buildroot](buildroot.md#per-package-directories-and-parallel-build) |
+| Only the release's inputs, a new output folder, clean checkouts at their pins | `make release` runs under `env -i`, in an output folder it makes, from checkouts it has checked ([below](#what-make-release-guarantees)) | [`release.sh`](../../tools/release.sh), [`release_guard.py`](../../tools/release_guard.py) |
+| Root password as a fixed-salt hash | the password is still `root`; a clear-text value got a random salt on every build | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L19) |
 | `-ffile-prefix-map` on the kernel | the tree's path leaves the debug info that build IDs hash | [`kernel-build-stamps.sh`](../../res/kernel-build-stamps.sh) |
 | libtool and CMake build RPATHs | no build-directory bytes stay in a binary | [`libtool-no-build-rpath.py`](../../br2-external/board/common/libtool-no-build-rpath.py) |
 | Slot archive | `tar --sort=name --mtime=@SOURCE_DATE_EPOCH`, `gzip -n` | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh#L839) |
@@ -59,13 +61,13 @@ No two MYIR builds have been compared yet: the MYIR row says what is set, not wh
 | MYIR loaders | `u-boot-official`'s binman certificates still date from now(), with a random serial | nothing: no release carries them |
 | OpenSSL below 3.4 | the loader certificates take their dates from `openssl req -not_before`, new in 3.4; without it they carry the build time | build the loaders with OpenSSL 3.4 or later; `build.sh` says so at its end |
 | PB2 loader sources | `fetch.sh` clones u-boot-pb, optee_os and ti-linux-firmware at branch heads, and `build.sh PB2` checks no commit | check them out at the commits in [`loaders.pin`](../../res/uboot/loaders.pin), which `build.sh SK` requires |
-| `config` with a reachable `BOARD` | `config` reads a live board's kernel configuration when `BOARD` answers ssh | leave `BOARD` unset: `make kernel` then sets `BOARD=offline.invalid` |
+| The MYIR kernel's `config` with a reachable `BOARD` | it reads a live board's kernel configuration when `BOARD` answers ssh | nothing for the release: the PB2 and SK kernel takes [its configuration files](config-map.md#kernel-configuration) only |
 | A tree without git metadata | an archive download has no commit date, so every date is the build time; the build scripts say so | build from a clone of the tag |
 | A rebased or merged copy | another commit has another date and SHA, so other bytes | build from the tagged commit, not from a merge commit |
 
 ## Build from the tag
 
-Run in a clean clone of the tag, with [uppercase placeholders](../README.md#placeholders) replaced. Do not set `SOURCE_DATE_EPOCH`, `KCFLAGS` or `KAFLAGS`.
+Run in fresh clones, with [uppercase placeholders](../README.md#placeholders) replaced. Keep the loaders and the key outside the clones: `make release` refuses a checkout with any file git does not track.
 
 ```sh
 git clone -b vX.Y.Z https://github.com/kebag-logic/ti-sitara-am65x-bsp.git bsp && cd bsp
@@ -74,7 +76,18 @@ git -C ../buildroot checkout --detach "$(sed -n 's/^BUILDROOT_REV=//p' buildroot
 RAUC_KEY=YOUR_KEY make release LOADERS=LOADER_DIR
 ```
 
-`make release` runs the steps in order: kernel, root file system, bundle, card, receipt. The [`Makefile`](../../Makefile) holds their commands, the one copy of this recipe; `make -n release LOADERS=LOADER_DIR` prints them.
+`make release` runs [`tools/release.sh`](../../tools/release.sh): kernel, root file system, bundle, card, receipt, in that order. Each step is the [`Makefile`](../../Makefile) target of that name.
+
+### What make release guarantees
+
+| Guarantee | How | Refused |
+| --- | --- | --- |
+| Only its inputs | It starts `release.sh` under `env -i` with `PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin`, `LANG=C`, `CCACHE_DISABLE=1`, `HOME`, and the inputs `LOADERS`, `SK_LOADERS`, `RAUC_KEY`, `BR_SRC`, `BR2_DL_DIR`, `BR_JOBS`, `KL_RELEASE_ROOT`, `TZ` (and `BUILD_CONTAINER` in the container). Nothing else of the environment reaches a step: `HOSTCC`, `BR2_` symbols, `*_OVERRIDE_SRCDIR`, `KSRC`, `KL_MODDIR` are dropped. | Any other variable on the command line or in `MAKEFLAGS`; `release` with another target; `release.sh` started with anything else in its environment. |
+| Its own output folder | `mktemp -d KL_RELEASE_ROOT/buildroot-XXXXXXXX` (by default `../release`), printed and recorded in the receipt (`release.output_dir`). Every package builds there from its pinned source, each download checked against its hash (`BR2_DOWNLOAD_FORCE_CHECK_HASHES`); the defconfig enables no ccache. | A `KL_RELEASE_ROOT` inside the BSP or Buildroot checkout. |
+| Clean checkouts at their pins | Before anything builds, `git status --porcelain --ignored` and `git ls-files -v` of the BSP, `BR_SRC` and `linux/`, and their HEADs, recorded in the receipt (`release.checkouts`). | Any changed, untracked or ignored file but `__pycache__` and Buildroot's `dl/`; a tracked file hidden from `git status`: a sparse checkout, an index entry marked skip-worktree or assume-unchanged; a Buildroot HEAD other than `buildroot.pin`; a `linux/` HEAD other than `linux.pin`, before and after the kernel step. `linux/` may be empty: the kernel step clones it. |
+| This run's tools | After the root file system, `rauc`, `mksquashfs`, `unsquashfs`, `mkimage`, `dtc` and `genimage` must resolve to the run's `host/bin`. | A missing one. |
+
+A second release needs fresh clones: the first leaves `images/` and a built `linux/`.
 
 The outputs go to `images/`: the bundle `bosphorus-X.Y.Z.raucb`, the card `sd/sdcard-X.Y.Z.img` with its `.xz`, and the [receipt](container.md#the-receipt) `receipt-X.Y.Z.json`.
 

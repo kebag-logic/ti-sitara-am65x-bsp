@@ -54,7 +54,7 @@ ip link set veth1 up
 sleep 0.2
 
 E="$HERE/../config/sk-am62b/entity.conf"
-grep -q '^entity_model_id=0x024B4C534B000103$' "$E" || { echo "jack-in: $E is not the SK model"; exit 1; }
+grep -q '^entity_model_id=0x024B4C534B000104$' "$E" || { echo "jack-in: $E is not the SK model"; exit 1; }
 fail=0
 
 "$B/milan-ctrld" -i veth0 -e "$E" -g none -n -d "$DPA" -m "$MDA" -N "$TMP/a.bin" > "$TMP/ctrld-a.log" 2>&1 &

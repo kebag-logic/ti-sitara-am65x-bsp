@@ -10,8 +10,8 @@ and with TDM8_NET_FUNCTION=rndis or =ecm in the owner's usb-net.env.
 
 Each dump is the end state of the fake configfs (every attribute written, every symlink), the order in
 which the functions were linked into the configuration, and what ran after the UDC bind. It is compared
-with fixtures/tree-<function>.txt line by line: the NCM and ECM fixtures were taken from the builder
-before RNDIS was added, so a difference there is a change of the default gadget.
+with fixtures/tree-<function>.txt line by line. The NCM and ECM fixtures hold the network settings of the
+builder before RNDIS was added, and the audio settings of today's: a difference there is a change of that gadget.
 
 The owner's files, local.env and usb-net.env, are in a scratch data directory that the profile reads in place
 of /data/etc/avb. The same directory is also given to the builder and profile from before RNDIS, taken from
@@ -110,14 +110,14 @@ def compare(out, function, dump, write):
 
 
 def check_default(bsp_root, out, write):
-    """The shipped profile: NCM, its configfs tree as before RNDIS existed."""
+    """The shipped profile: NCM, its network settings as before RNDIS existed."""
     gadget_dir, _, log, _ = build(bsp_root, out / "ncm", owner_files(out / "ncm"))
     assert compare(out, "ncm", tree(gadget_dir, log), write), "the default (NCM) gadget changed"
     print("PASS: the default gadget (NCM) has the configfs tree of fixtures/tree-ncm.txt")
 
 
 def check_ecm(bsp_root, out, write):
-    """TDM8_NET_FUNCTION=ecm: its configfs tree as before RNDIS existed."""
+    """TDM8_NET_FUNCTION=ecm: its network settings as before RNDIS existed."""
     gadget_dir, _, log, _ = build(bsp_root, out / "ecm", owner_files(out / "ecm", "ecm"))
     assert compare(out, "ecm", tree(gadget_dir, log), write), "the ECM gadget changed"
     print("PASS: TDM8_NET_FUNCTION=ecm has the configfs tree of fixtures/tree-ecm.txt")

@@ -65,7 +65,7 @@ ip link set veth1 up
 sleep 0.2
 
 E="$HERE/../config/sk-am62b/entity.conf"
-grep -q '^entity_model_id=0x024B4C534B000103$' "$E" || { echo "jack-retry: $E is not the SK model"; exit 1; }
+grep -q '^entity_model_id=0x024B4C534B000104$' "$E" || { echo "jack-retry: $E is not the SK model"; exit 1; }
 fail=0
 check() { if [ "$2" = 0 ]; then echo "[PASS] $1: $3"; else echo "[FAIL] $1: $3"; fail=1; fi; }
 

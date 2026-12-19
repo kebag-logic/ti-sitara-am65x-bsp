@@ -2,7 +2,7 @@
 
 [Start by role](../README.md#where-do-i-start). Run commands from the repository root unless a guide says otherwise.
 
-[Findings](findings/README.md) explain past failures. [Related projects](related-projects.md) lists dependencies. [Diagram sources](diagrams/render.sh) accompany the guides.
+[Findings](findings/README.md) explain past failures. [Linux hosts](linux-hosts.md) sets up the USB host. [Related projects](related-projects.md) lists dependencies. [Diagram sources](diagrams/render.sh) accompany the guides.
 
 ## Placeholders
 
@@ -19,4 +19,5 @@ Uppercase names in commands stand for values of your own setup; replace them bef
 | `NEWDIR` | a directory that does not exist yet, for test receipts |
 | `X.Y.Z` | the release version from the VERSION file |
 | `YOUR_KEY` | your RAUC signing key, a PEM file |
+| `PR_NUMBER` | the number of the pull request under test |
 | `LOADER_DIR` | a directory holding the release's three pinned loaders, `tiboot3.bin`, `tispl.bin` and `u-boot.img` |

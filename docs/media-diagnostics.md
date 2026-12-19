@@ -49,7 +49,7 @@ faults.
 
 Frame tags are diagnostic only; audio never depends on them.
 
-Read `/sys/kernel/debug/uac2-card*/completions` with debugfs mounted.
+Read `/sys/kernel/debug/uac2-card*/completions` on a [developer kernel](build/config-map.md#kernel-configuration) with debugfs mounted. A release kernel has no debugfs.
 
 It has an epoch start_ns, monotonic sample time and sparse error bins for USB IN, OUT
 and feedback.

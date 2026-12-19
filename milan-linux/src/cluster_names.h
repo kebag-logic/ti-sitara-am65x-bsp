@@ -4,19 +4,19 @@
 // cluster_names.h - the AUDIO_CLUSTERs' object_names in a file, for the USB
 // gadget's channel names.
 //
-// The USB host's channel n is AUDIO_CLUSTER n-1 (input, STREAM_PORT_INPUT) or
-// 31+n (output, STREAM_PORT_OUTPUT): listener.c and talker.c route cluster c
-// of port p to USB channel 8p + c. On the SK-AM62B-P1 two input clusters more,
-// the jack's, come after the 32 USB ones (AUDIO_CLUSTER 32 and 33), and the
-// outputs' follow them (TDM8_CHANNEL_NAMES_EXTRA_INPUTS). The output clusters
-// no USB output channel carries come last: the SK's microphone
-// (TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS), then on both boards "Loopback 01" and
-// "Loopback 02", which name the host's capture channels 33 and 34
-// (TDM8_CHANNEL_NAMES_LOOPBACK). tdm8-uac2.sh names the USB channels from
-// this file when it builds the gadget at boot, so a host shows the names the
-// entity serves, a controller's SET_NAME included. The gadget is never
-// rebuilt while running, so a rename reaches USB at the next boot
-// (docs/usb-names.md).
+// listener.c and talker.c route cluster c (0..7) of stream port p to the USB
+// host's channel 8p + c + 1 of its direction. The model's other clusters carry
+// no USB channel: on every stream port the stream-port loopback's two after
+// those eight ("Loopback In 01", "Loopback In 02" on a STREAM_PORT_INPUT,
+// "Loopback Out 01", "Loopback Out 02" on a STREAM_PORT_OUTPUT,
+// TDM8_CHANNEL_NAMES_PORT_CHANNELS and TDM8_CHANNEL_NAMES_PORT_EXTRA), and on
+// the SK-AM62B-P1 the jack's two among the last input port's
+// (TDM8_CHANNEL_NAMES_EXTRA_INPUTS) and its microphone among the last output
+// port's (TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS). tdm8-uac2.sh names the USB
+// channels from this file when it builds the gadget at boot and passes over
+// those, so a host shows the names the entity serves, a controller's SET_NAME
+// included. The gadget is never rebuilt while running, so a rename reaches
+// USB at the next boot (docs/usb-names.md).
 //
 // The file holds one line per cluster, in descriptor index order: the
 // object_name up to its NUL, a control character (a newline in a name) as a
@@ -34,8 +34,8 @@
 #include <stdint.h>
 
 // AUDIO_CLUSTERs at most: 8 STREAM_PORTs (4 each way) of up to 16 clusters.
-// The models have 66 (PocketBeagle 2: 64 and the USB loopback's two) and 69
-// (SK-AM62B-P1: 64, the jack's three, the loopback's two). Not the shape's
+// The models have 80 (PocketBeagle 2: 64 and the loopback's two on each of the
+// 8 ports) and 83 (SK-AM62B-P1: the jack's three more). Not the shape's
 // AECP_ENTITY_KEY_CLUSTERS: that counts a STREAM_PORT_INPUT's clusters only,
 // the map keys, and an output port's added clusters would be cut from the
 // file. milan-ctrld refuses to build for a model with more names than this.

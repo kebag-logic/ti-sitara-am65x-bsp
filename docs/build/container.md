@@ -28,13 +28,17 @@ The script runs the command in the container, as you, from the repository root. 
 
 It mounts the repository and the Buildroot tree and output folder, `../buildroot` and `../buildroot-pb2`; set `BR_SRC` or `BR_OUT` in the environment to move them.
 
-It also mounts `RAUC_KEY` read-only, and `BR2_DL_DIR` and each `CONTAINER_MOUNTS` folder read-write. Every path must be absolute.
+It also mounts `RAUC_KEY` read-only, and `BR2_DL_DIR`, `BR2_CCACHE_DIR` and each `CONTAINER_MOUNTS` folder read-write. Every path must be absolute.
 
 Each folder appears at its own path, so every path a build records is the one a host build records.
 
 The host's `/etc/localtime` is mounted read-only, for the time zone. Nothing else of the host is visible.
 
-It passes on `SOURCE_DATE_EPOCH`, `JOBS`, `BR2_JLEVEL` and `TZ` when they are set, so the container sees what a host build would. It does not pass `BOARD`.
+It passes on `SOURCE_DATE_EPOCH`, `JOBS`, `BR_JOBS`, `BR2_JLEVEL`, `BR_PER_PACKAGE`, `KL_DEVELOPER` and `TZ` when they are set, so the container sees what a host build would. It does not pass `BOARD`.
+
+The command runs on the script's own CPUs: `taskset` in the container sets them. Podman and Docker do not pass the caller's affinity on.
+
+So `taskset -c 8-15 tools/in-container.sh make release ...` builds on those 8 CPUs, and `nproc` in the container counts 8 ([parallel build](buildroot.md#the-numbers)).
 
 A clone made with `git clone --shared` or `--reference` keeps its objects in another repository; outside the mounts, git in the container cannot read them. Clone as the recipe does.
 

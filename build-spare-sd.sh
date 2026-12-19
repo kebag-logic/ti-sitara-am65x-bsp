@@ -20,7 +20,7 @@ R5="${R5:-$UBOUT/r5/$R5_NAME}"
 TISPL="${TISPL:-$UBOUT/a53/tispl.bin}"
 UB="${UB:-$UBOUT/a53/u-boot.img}"
 # which staged kernel must be present (build-tdm8-uac2.sh stage writes Image-<rel>.gz)
-KIMG_NAME="${KIMG_NAME:-Image-7.1.0.gz}"
+KIMG_NAME="${KIMG_NAME:-Image-7.3.0.gz}"
 SIZE_MB="${SIZE_MB:-1600}"; BOOT_MB="${BOOT_MB:-300}"
 
 for f in "$BOOTSRC/$KIMG_NAME" "$ROOTTAR" "$R5" "$TISPL" "$UB"; do [ -s "$f" ] || { echo "missing input: $f"; exit 1; }; done

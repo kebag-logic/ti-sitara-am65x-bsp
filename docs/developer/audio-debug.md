@@ -73,11 +73,9 @@ The [UAC2 patches](../../res/tdm8-pb2/uac2-patches) expose one module parameter,
 | Board `milan-dp \| grep -E '^(source\|sink)[0-9]'` | `bound:1`, `started:1` | Expected sink bound and started. Check its `format:` and the source's `declared:` separately. | Wrong binding, stopped stream or mismatched format. |
 | Board `milan-dp \| grep -E 'map[0-9]=\|map_seq=\|output_clusters'` | `input_map0=count:8 0.0>0.0` | Rows cover intended channels. Media and Talker sequence numbers catch up to the control map. | Missing rows after a format change or persistently stale maps. |
 
-For the [USB loopback](../usb-loopback-map.md#clusters-per-board), inspect output port 3. The example routing puts `3.0>8.0` on PB2 or `3.0>9.0` on SK.
+For the [stream-port loopback](../avb-loopback.md#clusters-per-board), follow a Listener channel to Loopback In, then the matching Loopback Out to the Talker. Cluster offsets differ between PB2 and SK.
 
-For the [proposed AVB stream-port loopback](https://github.com/kebag-logic/ti-sitara-am65x-bsp/pull/72), follow a Listener channel to Loopback In, then matching Loopback Out to the Talker.
-
-Use that model's offsets only with that proposal. See [controller readback](#controller-readback-on-an-isolated-network) for both maps.
+See [controller readback](#controller-readback-on-an-isolated-network) for both maps.
 
 ## Where is a glitch?
 
@@ -89,7 +87,7 @@ A sequence mismatch can mean reordering. A late timestamp alone does not prove a
 | `dmesg \| grep -E 'wMaxPacketSize\|config_ep_by_speed\|usb_ep_enable\|dwc3\|u_audio'` | `may drop data!` | No endpoint failures. | Packet size capped, endpoint configuration or enable failed. Correlate with host open and close. |
 | `avb-diag enabled && echo on \|\| echo off` | `off` | Off in release operation. | Unexpectedly enabled across boots. |
 | `cat /sys/module/u_audio/parameters/diagnostics` | `Y` | The module's diagnostics switch agrees with the boot setting after gadget setup. | Missing module or stale setting. |
-| `cat /sys/kernel/debug/uac2-card*/completions` | `ep=usb_in status=0 count=0 last_ns=0` | Coverage rows for USB IN, OUT and feedback. Zero rows do not count successes. | Growing negative statuses during steady traffic. Separate normal teardown from faults. Verify debugfs if missing. |
+| `cat /sys/kernel/debug/uac2-card*/completions` | `ep=usb_in status=0 count=0 last_ns=0` | Coverage rows for USB IN, OUT and feedback. Zero rows do not count successes. A release kernel has no debugfs. | Growing negative statuses during steady traffic. Separate normal teardown from faults. If missing, use a [developer kernel](../build/config-map.md#kernel-configuration). |
 | `milan-dp \| grep -E '^(MEDIA_DIAG\|DIAG_CLOCK\|COUNTER_SAMPLE)'` | `MEDIA_DIAG v=1` | With diagnostics enabled, compare each event's count and last time within one epoch. | New `rx_late_drop`, ring errors or PCM xruns. Compare monotonic times with USB errors. |
 | `avb-trace.sh status` | `avb-trace: running` | Recorder active after diagnostic boot. | Recorder absent or stale tail. |
 | `tail /var/lib/avb-trace/trace.log` | `no status block` | Fresh log, scheduler and observer entries. | Missing clock block, long waits or a daemon restart near the glitch. |

@@ -3,6 +3,11 @@ BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_KL_AM62X_PATH)/board/bb-pocketbeagle2/patch
 # Same commit, same image, byte for byte, wherever it is built: SOURCE_DATE_EPOCH
 # (the BSP commit's date, external.mk), no build path in binaries, no build IDs.
 BR2_REPRODUCIBLE=y
+# Per-package directories: each package sees only what it declares, so the
+# order packages happen to build in cannot change the image, and Buildroot
+# builds independent packages at once (make -jN). The Makefile's rootfs step
+# sets N and BR2_JLEVEL from the CPUs given (docs/build/buildroot.md).
+BR2_PER_PACKAGE_DIRECTORIES=y
 BR2_cortex_a53=y
 BR2_ARM_FPU_VFPV4=y
 BR2_TOOLCHAIN_BUILDROOT_CXX=y
@@ -114,3 +119,17 @@ BR2_PACKAGE_MILAN_OBS=y
 # build-tdm8-uac2-pb2.sh bootdir makes the card's boot.scr from this tree.
 BR2_PACKAGE_HOST_UBOOT_TOOLS=y
 BR2_PACKAGE_HOST_UBOOT_TOOLS_FIT_SUPPORT=y
+# Host only too: the bundle's and the cards' tools (rauc, mksquashfs and
+# unsquashfs, genimage, mkdosfs, mtools). Listed here, they are in the output's
+# host/ after the build: with per-package directories, "make host-rauc" alone
+# would build rauc but leave it out of host/.
+BR2_PACKAGE_HOST_RAUC=y
+BR2_PACKAGE_HOST_SQUASHFS=y
+BR2_PACKAGE_HOST_GENIMAGE=y
+BR2_PACKAGE_HOST_DOSFSTOOLS=y
+BR2_PACKAGE_HOST_MTOOLS=y
+# Every download is checked against its hash, a custom version's too. A wrong
+# archive in the download cache is rejected and downloaded again, and the build
+# stops if no copy matches. Every package that downloads has a .hash file
+# (tools/test_package_hashes.py).
+BR2_DOWNLOAD_FORCE_CHECK_HASHES=y

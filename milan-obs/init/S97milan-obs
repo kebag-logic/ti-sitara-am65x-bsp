@@ -6,14 +6,20 @@
 # Usage: S97milan-obs {start|stop|restart|status}.
 # The outside observer: PRU0 and PRU1 sample the cores' interrupt state and
 # and USB/audio. The persistent diagnostics setting selects all probes.
+# The task publisher needs perf events, which only a KL_DEVELOPER=1 kernel has.
 DEFAULTS=${MILAN_OBS_DEFAULTS:-/etc/milan-obs/milan-obs.env}
 BIN=${MILAN_OBS_BIN:-/usr/sbin/milan-obs}
 RUN=${MILAN_OBS_RUN:-/run/milan-obs}
 export MILAN_OBS_RUN=$RUN
 [ ! -r "$DEFAULTS" ] || . "$DEFAULTS"
 PIDF=$RUN/cpustated.pid
+PERF=${MILAN_OBS_PERF:-/proc/sys/kernel/perf_event_paranoid}
 
 cpustated_up() {
+	if [ ! -e "$PERF" ]; then
+		echo "milan-obs: no task publisher, this kernel has no perf events (KL_DEVELOPER=1 builds one that has)"
+		return 0
+	fi
 	# it pins itself to the CPUs (and fails if it cannot)
 	"$BIN" cpustated -p "${MILAN_OBS_CPUSTATE_PERIOD_US:-1000}" -c "${MILAN_OBS_CPUSTATE_CPUS:-0}" \
 		< /dev/null > /dev/null 2>&1 &

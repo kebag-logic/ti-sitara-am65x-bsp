@@ -18,8 +18,8 @@ frame n carrying n * 32 + c, as four 8-channel streams bound to B's inputs.
 2. ADD_AUDIO_MAPPINGS on port 3 (IEEE 1722.1-2021 7.4.45, Milan v1.2 5.4.2.26):
    stream 0 channel 2 into cluster 8 (Jack Out L), stream 1 channel 5 into
    cluster 9 (Jack Out R): any input's stream may feed the port's clusters
-   (7.2.19, 5.3.10.1). Cluster 10 is past the port's clusters, and port 0 has
-   no cluster 8: both BAD_ARGUMENTS.
+   (7.2.19, 5.3.10.1). Cluster 12 is past the port's 12 clusters (10 and 11
+   are the loopback's), and port 0 has no cluster 10: both BAD_ARGUMENTS.
 3. The jack plays the two channels from the next PDU on: R - L stays 11
    (USB channel 13 - USB channel 2), and L climbs by 32 a frame, never a frame
    skipped or played twice; over the last seconds, the codec's frames carry
@@ -161,11 +161,11 @@ def main() -> int:
         g.check("1 the jack plays before any mapping (its playout runs with the inputs)", mark_add > RATE,
                 f"{mark_add} frames")
 
-        st = aecp.map_edit(ctl, aecp.ADD_AUDIO_MAPPINGS, aecp.D_STREAM_PORT_INPUT, JACK_PORT, [(0, 0, RUN + 2, 0)])
-        g.check("2 ADD_AUDIO_MAPPINGS onto cluster 10 of port 3, past its clusters: BAD_ARGUMENTS",
+        st = aecp.map_edit(ctl, aecp.ADD_AUDIO_MAPPINGS, aecp.D_STREAM_PORT_INPUT, JACK_PORT, [(0, 0, RUN + 4, 0)])
+        g.check("2 ADD_AUDIO_MAPPINGS onto cluster 12 of port 3, past its 12 clusters: BAD_ARGUMENTS",
                 st == aecp.BAD_ARGUMENTS, str(st))
-        st = aecp.map_edit(ctl, aecp.ADD_AUDIO_MAPPINGS, aecp.D_STREAM_PORT_INPUT, 0, [(0, 0, RUN, 0)])
-        g.check("2 ADD_AUDIO_MAPPINGS onto cluster 8 of port 0, which has 8: BAD_ARGUMENTS",
+        st = aecp.map_edit(ctl, aecp.ADD_AUDIO_MAPPINGS, aecp.D_STREAM_PORT_INPUT, 0, [(0, 0, RUN + 2, 0)])
+        g.check("2 ADD_AUDIO_MAPPINGS onto cluster 10 of port 0, which has 10: BAD_ARGUMENTS",
                 st == aecp.BAD_ARGUMENTS, str(st))
         st = aecp.map_edit(ctl, aecp.ADD_AUDIO_MAPPINGS, aecp.D_STREAM_PORT_INPUT, JACK_PORT, ROWS)
         rows = port_map(ctl, JACK_PORT)

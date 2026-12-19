@@ -46,7 +46,7 @@ Patch 0003 moves u_ether's network work out of the USB completions into a thread
 
 The PocketBeagle build's `shim` step applies both.
 
-Custom builds bypassing `shim` must patch their kernel build tree explicitly. Merge the NCM gadget/host symbols from `res/kl-pb2-am62.config`.
+Custom builds bypassing `shim` must patch their kernel build tree explicitly. Merge the NCM gadget/host symbols from `res/kernel/bosphorus_am62x_defconfig`.
 
 Rebuild the kernel and matching modules, then stage them together with the new rootfs.
 
