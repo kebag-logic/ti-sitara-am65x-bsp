@@ -15,7 +15,7 @@ Updating to 4.0.4 resets the controller settings (names, bindings, formats, maps
 ### Boot
 
 - The SK-AM62B-P1 boots with no U-Boot countdown, 2 s sooner. A card that still has the old 2 s changes over once a slot is marked good.
-- The SK-AM62B-P1 starts its AVB stack after a power-on that left the power chip's interrupt line held: the line is released at boot and can no longer power down the Ethernet PHY.
+- The SK-AM62B-P1 starts its AVB stack also after a power-on that left the power chip's interrupt line held, which used to power down the Ethernet PHY.
 
 ### USB network
 
