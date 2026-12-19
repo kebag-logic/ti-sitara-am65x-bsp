@@ -117,7 +117,9 @@ The listener looks for a new map about every 10 ms.
 
 While neither has the new map, a "Loopback Out" that was already mapped can still carry the old source. In tests that was one packet after the command's `SUCCESS`, rarely two.
 
-From the first slot in which one of them has it, a "Loopback In" whose source the map changes is silent, until both have it. Then only the new source plays. A removed source stays silent.
+A "Loopback In" whose source the map changes is silent from the first slot in which one of them has the map.
+
+Once both have it, only the new source plays. A removed source stays silent.
 
 So a newly mapped "Loopback Out" never carries a source removed before it.
 

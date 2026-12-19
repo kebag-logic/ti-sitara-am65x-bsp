@@ -29,7 +29,7 @@ Updating to 4.0.4 resets the controller settings (names, bindings, formats, maps
 - A Windows 10 or 11 host without a working NCM adapter can use RNDIS: `TDM8_NET_FUNCTION=rndis` in `/data/etc/avb/usb-net.env` ([RNDIS](docs/integrator/usb-rndis.md)). NCM stays the default.
 - An empty `TDM8_NET_FUNCTION` stops the gadget, as an unknown value does. It no longer builds an ECM network without the rate cap.
 - A Linux host kit gives the board a stable interface name and a ping that keeps working ([Linux hosts](docs/linux-hosts.md)).
-- A USB replug no longer touches eth0: only the USB half of a whole control relay is attached again ([control relay](docs/control-relay.md)).
+- On a USB replug the control relay attaches only its USB side again when its Ethernet side is intact ([control relay](docs/control-relay.md)).
 - The relay's six devices have descriptions and a link group of their own, so `ip link show group default` lists only the board's interfaces.
 
 ### Building and developing
@@ -37,10 +37,13 @@ Updating to 4.0.4 resets the controller settings (names, bindings, formats, maps
 - The root file system builds its packages in parallel, each seeing only the packages it declares ([parallel build](docs/build/buildroot.md#per-package-directories-and-parallel-build)).
 - `make release` builds only from clean checkouts at their pins, in a new output folder, with its documented inputs ([what it guarantees](docs/build/reproducible-build.md#what-make-release-guarantees)).
 - Every download of the release image's root file system is checked against its hash.
-- `make dev-*` builds one piece, `deploy-*` tries it on a board, and a reboot or `rollback-slot` undoes it ([one piece](docs/developer/build-one-piece.md)).
-- Every packet filter has readable source: `prio_bpf.py` prints and names each program ([reading the filters](docs/traffic-priority.md#reading-and-debugging-the-filters)).
+- `make dev-*` builds one piece and `deploy-*` tries it on a board ([one piece](docs/developer/build-one-piece.md)).
+- A reboot drops a file or module on trial. `rollback-slot` takes back a kernel or device tree, on the PocketBeagle 2 and the SK-AM62B-P1.
+- `make sim` runs the 32 × 32 bridge on a PC, without a board.
+- The packet filters the board attaches with `tc` have readable source: `prio_bpf.py` prints and names each one ([reading the filters](docs/traffic-priority.md#reading-and-debugging-the-filters)).
 - The guides are shorter and checked against the code, with a new [audio debugging guide](docs/developer/audio-debug.md).
 - Each pull request needs a signed local CI run at its head ([continuous integration](docs/developer/ci.md#local-ci-mandatory)).
+- The CI checks also run under `act` on a host without the AppArmor setting, or with a read-only folder around the checkout.
 
 ## 4.0.3
 

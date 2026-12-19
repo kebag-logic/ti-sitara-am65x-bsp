@@ -82,7 +82,7 @@ Never select `ecm` on this board: ECM has no cap, no priority bands and no Micro
 python3 validation/usb-ncm/test-net-function.py --out NEWDIR
 ```
 
-Each dump must match its fixture in [`validation/usb-ncm/fixtures`](../../validation/usb-ncm/fixtures). The NCM and ECM fixtures were taken from the builder before RNDIS existed.
+Each dump must match its fixture in [`validation/usb-ncm/fixtures`](../../validation/usb-ncm/fixtures). In the NCM and ECM fixtures the network settings are those of the builder before RNDIS. The audio settings are today's.
 
 A change to the default gadget's tree fails the test. So does an empty value that binds a gadget.
 

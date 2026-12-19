@@ -23,7 +23,7 @@ Give each change of `BR_PER_PACKAGE` or `KL_DEVELOPER` its own output folder (`B
 - Each package builds in its own host and target folders, under `BR_OUT/per-package/PACKAGE/`. Buildroot fills them from the package's declared dependencies only.
 - So a package sees only what it declares. Without this, it also sees whatever happened to build before it, and a different build order could give a different image.
 - It also lets Buildroot build independent packages at once: `make -jN` at the top.
-- `BR_OUT/host` and `BR_OUT/target` are filled only at the end of the build (`target-finalize`). The post-build scripts run after that, on the finished target folder, as before.
+- `BR_OUT/host` and `BR_OUT/target` are filled only at the end of the build (`host-finalize` and `target-finalize`). The post-build scripts run after that, on the finished target folder, as before.
 - The bundle's and the cards' host tools (`host-rauc`, `host-squashfs`, `host-genimage`, `host-dosfstools`, `host-mtools`) are in the defconfig.
 - A lone `make host-rauc` would build into its per-package folder only, not into `BR_OUT/host`.
 - Where two packages install one file, the old build kept the later install. The merge keeps the package later in name order.
