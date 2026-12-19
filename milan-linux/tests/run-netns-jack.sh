@@ -5,10 +5,10 @@
 
 # The SK-AM62B-P1's headphone jack on a running media path, between two bridges
 # of the SK model on a veth pair (tests/jack.py says what is graded):
-#   1. milan-ctrld's cluster names (-C, docs/usb-names.md): the SK model's 69,
-#      "Jack Out L" and "Jack Out R" after the 32 inputs' and before the 32
-#      outputs', "Jack In" after the outputs', then the USB loopback's
-#      "Loopback 01" and "Loopback 02"
+#   1. milan-ctrld's cluster names (-C, docs/usb-names.md): the SK model's 83,
+#      each stream port's 8 then the stream-port loopback's two, with "Jack Out
+#      L" and "Jack Out R" before the last input port's "Loopback In" and "Jack
+#      In" before the last output port's "Loopback Out"
 #   2. bridge A (veth0) sends the 32-channel counting ramp of a simulated USB
 #      host as four AAF streams of 8 channels; bridge B (veth1), each
 #      STREAM_INPUT k bound to A's STREAM_OUTPUT k, plays the jack's clusters of
@@ -55,7 +55,7 @@ ip link set veth1 up
 sleep 0.2
 
 E="$HERE/../config/sk-am62b/entity.conf"
-grep -q '^entity_model_id=0x024B4C534B000103$' "$E" || { echo "jack: $E is not the SK model"; exit 1; }
+grep -q '^entity_model_id=0x024B4C534B000104$' "$E" || { echo "jack: $E is not the SK model"; exit 1; }
 fail=0
 check() { if [ "$2" = 0 ]; then echo "[PASS] $1: $3"; else echo "[FAIL] $1: $3"; fail=1; fi; }
 
@@ -67,15 +67,20 @@ PIDS="$!"
 PIDS="$PIDS $!"
 
 {
-	n=1; while [ $n -le 32 ]; do printf 'AVB In %02u\n' $n; n=$((n + 1)); done
-	printf 'Jack Out L\nJack Out R\n'
-	n=1; while [ $n -le 32 ]; do printf 'AVB Out %02u\n' $n; n=$((n + 1)); done
-	printf 'Jack In\nLoopback 01\nLoopback 02\n'
+	for d in In Out; do
+		n=1; while [ $n -le 32 ]; do
+			printf 'AVB %s %02u\n' "$d" $n
+			if [ $n = 32 ] && [ $d = In ]; then printf 'Jack Out L\nJack Out R\n'; fi
+			if [ $n = 32 ] && [ $d = Out ]; then printf 'Jack In\n'; fi
+			[ $((n % 8)) != 0 ] || printf 'Loopback %s 01\nLoopback %s 02\n' "$d" "$d"
+			n=$((n + 1))
+		done
+	done
 } > "$TMP/want"
 i=0
 while [ "$i" -lt 50 ] && ! cmp -s "$TMP/cluster-names" "$TMP/want"; do sleep 0.1; i=$((i + 1)); done
-check "1 the SK model's 69 cluster names, the jack's after the inputs' and the outputs', the loopback's last" "$(cmp -s "$TMP/cluster-names" "$TMP/want"; echo $?)" \
-	"$(wc -l < "$TMP/cluster-names" 2>/dev/null) lines; $(sed -n '32p;33p;34p;35p;67p;68p;69p' "$TMP/cluster-names" 2>/dev/null | tr '\n' '|')"
+check "1 the SK model's 83 cluster names, the jack's after their port's 8 and the loopback's last on every port" "$(cmp -s "$TMP/cluster-names" "$TMP/want"; echo $?)" \
+	"$(wc -l < "$TMP/cluster-names" 2>/dev/null) lines; $(sed -n '9p;10p;38p;39p;40p;41p;42p;43p;80p;81p;82p;83p' "$TMP/cluster-names" 2>/dev/null | tr '\n' '|')"
 
 # as run-netns-maps.sh: a 50 ms PTO and loose bounds absorb the host's stalls
 "$B/milan-mediad" -i veth0 -r talker,crfout -c 32 -t 8,8,8,8 -S 80 -P 0 -M 2400 -o 50000000 \

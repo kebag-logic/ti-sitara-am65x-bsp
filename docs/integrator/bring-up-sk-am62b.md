@@ -44,7 +44,7 @@ Step 9 uses port 2 register addresses by default, the SK bridge's port as the ca
 | # | Invariant or item | Verify with | Expect | Source |
 |---|---|---|---|---|
 | 16 | USB device revision | `lsusb -v -d 1d6b:0104` | `bcdDevice` matches `VERSION` | [Image build](image-build.md#version-to-usb-device-revision) |
-| 17 | 34 x 32 audio | the host's audio settings | 34 input channels (the last two "Loopback 01", "Loopback 02"), 32 output | [`AVB_USB_CHANNELS`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L145) |
+| 17 | 32 x 32 audio | the host's audio settings | 32 input channels, 32 output | [`AVB_USB_CHANNELS`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/avb.env#L145) |
 | 18 | Entity under 20 s | stopwatch from power-on to the entity in a controller app | every one of ten boots under 20 s | [release page](https://github.com/kebag-logic/ti-sitara-am65x-bsp/releases/latest), known issues |
 | 19 | Entity without a link | unplug Ethernet, refresh the controller | the entity stays listed | [USB entity visibility](../usb-entity-visibility.md) |
 
@@ -84,7 +84,9 @@ Milan v1.2 maps a STREAM_PORT_INPUT dynamically, with no AUDIO_MAP descriptor (5
 
 A stream channel may feed the jack and a USB channel at once (5.3.10.1).
 
-The SK answers `BAD_ARGUMENTS` to a cluster_offset past 9 on port 3, and to 8 or 9 on ports 0 to 2.
+The SK answers `BAD_ARGUMENTS` to a cluster_offset past 11 on port 3, and past 9 on ports 0 to 2.
+
+Each port's last two clusters are the [loopback](../avb-loopback.md)'s, "Loopback In 01" and "Loopback In 02": 10 and 11 on port 3, 8 and 9 on ports 0 to 2.
 
 The journal has room for port 3's ten clusters' mappings (`MILAN_NVM3_MAPIN_ENTRIES_3` in [`nvm_shape_gen.h`](../../milan-linux/config/sk-am62b/nvm_shape_gen.h)); a jack mapping kept across a reboot is not tested here.
 
@@ -143,9 +145,11 @@ The tree leaves them as mainline does, and their state at power-on is not known 
 
 The jack changes the entity model, so the model ID changes (`0x024B4C4250420202` to `0x024B4C534B000101` for the jack output, then to `0x024B4C534B000102` with "Jack In", then to `0x024B4C534B000103` with the USB loopback's clusters).
 
+4.0.4 changes it to `0x024B4C534B000104`, with the stream-port loopback's clusters.
+
 The journal in `/var/lib/milan` is named after the model ID, so the new model starts a new one.
 
-`milan-ctrld` does not carry the earlier SK journals' settings: `0x024B4C534B000103` starts on its defaults ([updating to 4.0.3](../usb-loopback-map.md#updating-to-403)).
+`milan-ctrld` does not carry the earlier SK journals' settings: `0x024B4C534B000104` starts on its defaults ([updating to 4.0.4](../avb-loopback.md#updating-to-404)).
 
 It logs a warning naming each earlier journal, and leaves them as they are for a rollback to the other slot.
 
@@ -167,7 +171,7 @@ Tested on a host, with no codec:
 
 The SK image captures the jack's microphone as one AUDIO_CLUSTER of its STREAM_PORT_OUTPUT 3, "Jack In".
 
-It is descriptor 66, cluster 8 of the port, after "AVB Out 25" to "AVB Out 32".
+It is descriptor 80, cluster 8 of the port, after "AVB Out 25" to "AVB Out 32".
 
 A controller sends it in any channel of STREAM_OUTPUT 3's stream. The jack outputs, "Jack Out L" and "Jack Out R", stay as above.
 
@@ -188,7 +192,9 @@ A stream channel has one source, so the channel it takes must first be freed.
 
 Milan v1.2 maps a STREAM_PORT_OUTPUT dynamically (5.3.3.9, 5.3.9.1). A channel no mapping names carries silence (5.3.9.1).
 
-The SK answers `BAD_ARGUMENTS` to a cluster_offset past 10 on port 3 (clusters 9 and 10 are the USB loopback's), and to 8 on ports 0 to 2.
+The SK answers `BAD_ARGUMENTS` to a cluster_offset past 10 on port 3, and past 9 on ports 0 to 2.
+
+Each port's last two clusters are the [loopback](../avb-loopback.md)'s, "Loopback Out 01" and "Loopback Out 02": 9 and 10 on port 3, 8 and 9 on ports 0 to 2.
 
 ### Clocking, latency and drift
 

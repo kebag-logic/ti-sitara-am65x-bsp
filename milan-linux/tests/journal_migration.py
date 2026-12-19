@@ -21,6 +21,9 @@ NEW = int(dict(line.split("=", 1) for line in (Path(__file__).resolve().parents[
 NAMES = int(next(l.split()[2] for l in (Path(__file__).resolve().parents[1] / "config/nvm_shape_gen.h").read_text().splitlines()
                  if l.startswith("#define MILAN_NVM3_N_NAME ")).rstrip("u"), 16)
 CLOCK_DOMAIN_NAME = 222 + NAMES - 1
+# and its STREAM_PORT_INPUT maps' records: 8 octets a mapping, a port's every cluster
+MAPIN = 8 * int(next(l.split()[2] for l in (Path(__file__).resolve().parents[1] / "config/nvm_shape_gen.h").read_text().splitlines()
+                     if l.startswith("#define MILAN_NVM3_MAPIN_ENTRIES_0 ")).rstrip("u"), 16)
 ENTITY = 0x020000FFFE000002
 SLOT = 327680
 # Frozen shipping ...383 layout; includes deliberately erased SUID and MCR.
@@ -37,6 +40,7 @@ SAVED = {0:b"\0\0", 2:struct.pack(">I",48000), 10:b"\0\0",
          292:b"Clock domain name".ljust(64,b"\0")}
 EXPECTED = dict(SAVED)
 EXPECTED[CLOCK_DOMAIN_NAME] = EXPECTED.pop(292)
+EXPECTED[158] = EXPECTED[158].ljust(MAPIN, b"\xff")
 
 def frame(i,p):
     h=struct.pack(">HBBHH",0x1722,3,0,i,len(p))
@@ -56,7 +60,7 @@ def decode(blob):
     assert zlib.crc32(blob[:length-4])==struct.unpack_from("<I",blob,length-4)[0]
     pos=40; out={}
     for base, sizes in GROUPS:
-        if base == 158: sizes = [64]*4
+        if base == 158: sizes = [MAPIN]*4
         if base == 222: sizes = [64]*NAMES
         for offset,n in enumerate(sizes):
             i = base+offset
@@ -118,8 +122,10 @@ class Migration(unittest.TestCase):
         self.assertEqual(self.run_import().returncode, 0)
         added = b"".join(struct.pack(">4H", 2, ch, ch, 0) for ch in range(4,8))
         actual = decode(self.new.read_bytes())
-        self.assertEqual(actual, {61:small, 94:bytes.fromhex("0205022002006000"), 160:row.ljust(64,b"\xff"),
-                                  192:(row+added).ljust(320,b"\xff"), 222+21+56:name})
+        # "Last port": the first cluster of STREAM_PORT_OUTPUT 3, after this model's 4 input ports and 3 output
+        # ports of MAPIN // 8 clusters each
+        self.assertEqual(actual, {61:small, 94:bytes.fromhex("0205022002006000"), 160:row.ljust(MAPIN,b"\xff"),
+                                  192:(row+added).ljust(320,b"\xff"), 222+21+7*(MAPIN//8):name})
         self.assertEqual(self.run_import().returncode, 0)
         self.assertEqual(old.stat().st_ino, inode)
         self.assertEqual(old.read_bytes(), original)

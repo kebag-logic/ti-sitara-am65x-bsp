@@ -29,14 +29,16 @@ The [PB2 profile](config/endstation_pb2_bridge.yaml) and [SK profile](config/sk-
 | CLOCK_SOURCE 0..5 | INTERNAL, the CRF input's on STREAM_INPUT 4, and each AAF input's |
 | AVB_INTERFACE 0 | flexptpd's dataset at its pin: priorities 248/248, clockClass 248, accuracy 0xFE, variance 0xFFFF, log intervals -3/0/0, port 1 |
 
-Each port starts with eight USB clusters. Port 3 covers channels 25 to 32 at offsets 0 to 7. Additional clusters do not widen the stream.
+Each port starts with eight USB clusters and ends with the loopback's two. Port 3 covers channels 25 to 32 at offsets 0 to 7. Additional clusters do not widen the stream.
+
+Ports 0 to 2 have 10 clusters on both boards, the loopback's at offsets 8 and 9.
 
 | Board | STREAM_PORT_INPUT 3 | STREAM_PORT_OUTPUT 3 |
 |---|---|---|
-| PB2 | 8 | 10 including Loopback 01 and 02 at offsets 8 and 9 |
-| SK | 10 including Jack Out L and R at offsets 8 and 9 | 11 including Jack In at 8 and Loopback 01 and 02 at 9 and 10 |
+| PB2 | 10 including Loopback In 01 and 02 at offsets 8 and 9 | 10 including Loopback Out 01 and 02 at offsets 8 and 9 |
+| SK | 12 including Jack Out L and R at offsets 8 and 9 and Loopback In 01 and 02 at 10 and 11 | 11 including Jack In at 8 and Loopback Out 01 and 02 at 9 and 10 |
 
-Read [the loopback map](../docs/usb-loopback-map.md#clusters-per-board) for cluster indices and model IDs. ADP advertises five sources and five sinks.
+Read [the loopback map](../docs/avb-loopback.md#clusters-per-board) for cluster indices and model IDs. ADP advertises five sources and five sinks.
 
 The image bakes the config's MAC into three mac-derived fields (ENTITY entity_id, AVB_INTERFACE mac_address and clock_identity).
 

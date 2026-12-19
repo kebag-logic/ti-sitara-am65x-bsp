@@ -73,11 +73,9 @@ The [UAC2 patches](../../res/tdm8-pb2/uac2-patches) expose one module parameter,
 | Board `milan-dp \| grep -E '^(source\|sink)[0-9]'` | `bound:1`, `started:1` | Expected sink bound and started. Check its `format:` and the source's `declared:` separately. | Wrong binding, stopped stream or mismatched format. |
 | Board `milan-dp \| grep -E 'map[0-9]=\|map_seq=\|output_clusters'` | `input_map0=count:8 0.0>0.0` | Rows cover intended channels. Media and Talker sequence numbers catch up to the control map. | Missing rows after a format change or persistently stale maps. |
 
-For the [USB loopback](../usb-loopback-map.md#clusters-per-board), inspect output port 3. The example routing puts `3.0>8.0` on PB2 or `3.0>9.0` on SK.
+For the [stream-port loopback](../avb-loopback.md#clusters-per-board), follow a Listener channel to Loopback In, then the matching Loopback Out to the Talker. Cluster offsets differ between PB2 and SK.
 
-For the [proposed AVB stream-port loopback](https://github.com/kebag-logic/ti-sitara-am65x-bsp/pull/72), follow a Listener channel to Loopback In, then matching Loopback Out to the Talker.
-
-Use that model's offsets only with that proposal. See [controller readback](#controller-readback-on-an-isolated-network) for both maps.
+See [controller readback](#controller-readback-on-an-isolated-network) for both maps.
 
 ## Where is a glitch?
 

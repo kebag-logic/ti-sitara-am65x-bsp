@@ -19,40 +19,40 @@
 #   STREAM_OUTPUT 0..3  AAF, the same formats, from USB host playback channels
 #   STREAM_OUTPUT 4     CRF, the media clock output (Milan v1.2 7.2.3)
 #
-# The jack: STREAM_PORT_INPUT 3 has 10 clusters, not 8. Its first 8 are USB
-# host capture channels 25-32, as on the PocketBeagle 2; clusters 8 and 9,
-# "Jack Out L" and "Jack Out R" (AUDIO_CLUSTER 32 and 33), are the jack's
-# left and right channels, which milan-mediad -j plays to the codec. Like every
-# cluster of a STREAM_PORT_INPUT, they take a stream channel only through the
-# port's dynamic map (Milan v1.2 5.3.3.9: no AUDIO_MAP descriptor), and a row
-# of that map may name any STREAM_INPUT's channel (IEEE 1722.1-2021 7.2.19,
-# 7.4.44.2); the default map leaves them unmapped, so the jack is silent until
-# a controller maps it. They come last in the input direction, so the USB
-# channels keep their AUDIO_CLUSTER indices; the outputs' move up by two.
+# The jack: STREAM_PORT_INPUT 3 has 12 clusters (10 with the jack, 2 for the
+# stream-port loopback below). Its first 8 are USB host capture channels
+# 25-32, as on the PocketBeagle 2; clusters 8 and 9, "Jack Out L" and "Jack
+# Out R" (AUDIO_CLUSTER 38 and 39), are the jack's left and right channels,
+# which milan-mediad -j plays to the codec. Like every cluster of a
+# STREAM_PORT_INPUT, they take a stream channel only through the port's dynamic
+# map (Milan v1.2 5.3.3.9: no AUDIO_MAP descriptor), and a row of that map may
+# name any STREAM_INPUT's channel (IEEE 1722.1-2021 7.2.19, 7.4.44.2); the
+# default map leaves them unmapped, so the jack is silent until a controller
+# maps it.
 #
-# The microphone: STREAM_PORT_OUTPUT 3 has 11 clusters, not 8 (9 for the
-# microphone, 2 for the USB loopback below). Its first 8 are
-# USB host playback channels 25-32; cluster 8, "Jack In" (AUDIO_CLUSTER 66),
-# is the codec's capture, which milan-mediad -j rate-converts onto the media
-# clock. A STREAM_PORT_OUTPUT's clusters reach a stream only through its
-# dynamic map too (Milan v1.2 5.3.9.1 and 5.4.2.26-28; IEEE 1722.1-2021
-# 7.4.44-7.4.46), so "Jack In" is silent in every stream until a controller
-# maps it into a STREAM_OUTPUT channel; a stream channel takes one source
-# across the output ports (Milan v1.2 5.4.2.27). It comes last, after the 32
-# USB output clusters, so no other cluster index moves.
+# The microphone: STREAM_PORT_OUTPUT 3 has 11 clusters (9 with the microphone,
+# 2 for the stream-port loopback below). Its first 8 are USB host playback
+# channels 25-32; cluster 8, "Jack In" (AUDIO_CLUSTER 80), is the codec's
+# capture, which milan-mediad -j rate-converts onto the media clock. A
+# STREAM_PORT_OUTPUT's clusters reach a stream only through its dynamic map too
+# (Milan v1.2 5.3.9.1 and 5.4.2.26-28; IEEE 1722.1-2021 7.4.44-7.4.46), so
+# "Jack In" is silent in every stream until a controller maps it into a
+# STREAM_OUTPUT channel; a stream channel takes one source across the output
+# ports (Milan v1.2 5.4.2.27).
 #
-# The USB loopback, as on the PocketBeagle 2: STREAM_PORT_OUTPUT 3's clusters
-# 9 and 10, "Loopback 01" and "Loopback 02" (AUDIO_CLUSTER 67 and 68), carry
-# what milan-mediad -u returns to the host on its capture channels 33 and 34:
-# host playback channels 1 and 2, bit for bit, delayed by the loopback's
-# constant latency (loopback.h). They come after "Jack In", so its index and
-# every other one stay.
+# The stream-port loopback, as on the PocketBeagle 2 (docs/avb-loopback.md):
+# the last two clusters of every STREAM_PORT_INPUT, "Loopback In 01" and
+# "Loopback In 02" (cluster offsets 8 and 9, on port 3 after the jack's: 10
+# and 11), and of every STREAM_PORT_OUTPUT, "Loopback Out 01" and "Loopback
+# Out 02" (8 and 9, on port 3 after "Jack In": 9 and 10). They come last on
+# each port, so the jack's cluster offsets stay.
 #
 # The extra clusters change the model's shape, so this entity has its own
 # model ID (entity.conf), journal and cluster-names file. The model with the
-# loopback's clusters is 0x024B4C534B000103; 0x024B4C534B000102 had the
-# microphone, 0x024B4C534B000101 the jack's output alone. milan-ctrld carries
-# a ...0102 journal over (model_update.c).
+# stream-port loopback is 0x024B4C534B000104; 0x024B4C534B000103 had the USB
+# loopback's two clusters, 0x024B4C534B000102 the microphone,
+# 0x024B4C534B000101 the jack's output alone. milan-ctrld carries none of
+# their journals over: this model starts on its defaults (model_update.c).
 
 schema: kebag-logic/milan-endstation-config
 schema_version: "1.3.0"
@@ -111,40 +111,36 @@ audio_interface:
   kind: usb_audio                    # the UAC2 gadget (uac2-milan.env)
   channels: 32
   word_length_bits: 32
-  # AUDIO_CLUSTER object_names, as the PocketBeagle 2's: input k names USB
-  # host input channel k+1, output k USB host output channel k+1. The two
-  # input names after the 32 USB ones name the jack's clusters, the virtual
-  # clusters 8 and 9 of STREAM_PORT_INPUT 3 (patches/milan-fpga/0021).
-  # tdm8-uac2.sh skips them (TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2 in the SK's
-  # uac2-milan.env): the USB function has no channel of theirs. The output
-  # name after the 32 USB ones names the microphone, the virtual cluster 8 of
-  # STREAM_PORT_OUTPUT 3 (TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS=1); the two after it
-  # the loopback's, clusters 9 and 10, which the gadget gives its capture
-  # channels 33 and 34 (TDM8_CHANNEL_NAMES_LOOPBACK=2).
+  # AUDIO_CLUSTER object_names, as the PocketBeagle 2's, in cluster order: each
+  # stream port's 8 USB channels' clusters, then the stream-port loopback's
+  # two. On STREAM_PORT_INPUT 3 the jack's two come between them, the virtual
+  # clusters 8 and 9 (patches/milan-fpga/0021), and on STREAM_PORT_OUTPUT 3 the
+  # microphone's, the virtual cluster 8. tdm8-uac2.sh passes over all of them:
+  # the USB function has no channel of theirs
+  # (TDM8_CHANNEL_NAMES_PORT_EXTRA=2, and TDM8_CHANNEL_NAMES_EXTRA_INPUTS=2
+  # and TDM8_CHANNEL_NAMES_EXTRA_OUTPUTS=1 in the SK's uac2-milan.env).
   cluster_names:
     input:
-      ["AVB In 01", "AVB In 02", "AVB In 03", "AVB In 04", "AVB In 05", "AVB In 06", "AVB In 07", "AVB In 08",
-      "AVB In 09", "AVB In 10", "AVB In 11", "AVB In 12", "AVB In 13", "AVB In 14", "AVB In 15", "AVB In 16",
-      "AVB In 17", "AVB In 18", "AVB In 19", "AVB In 20", "AVB In 21", "AVB In 22", "AVB In 23", "AVB In 24",
-      "AVB In 25", "AVB In 26", "AVB In 27", "AVB In 28", "AVB In 29", "AVB In 30", "AVB In 31", "AVB In 32",
-      "Jack Out L", "Jack Out R"]
+      ["AVB In 01", "AVB In 02", "AVB In 03", "AVB In 04", "AVB In 05", "AVB In 06", "AVB In 07", "AVB In 08", "Loopback In 01", "Loopback In 02",
+      "AVB In 09", "AVB In 10", "AVB In 11", "AVB In 12", "AVB In 13", "AVB In 14", "AVB In 15", "AVB In 16", "Loopback In 01", "Loopback In 02",
+      "AVB In 17", "AVB In 18", "AVB In 19", "AVB In 20", "AVB In 21", "AVB In 22", "AVB In 23", "AVB In 24", "Loopback In 01", "Loopback In 02",
+      "AVB In 25", "AVB In 26", "AVB In 27", "AVB In 28", "AVB In 29", "AVB In 30", "AVB In 31", "AVB In 32", "Jack Out L", "Jack Out R", "Loopback In 01", "Loopback In 02"]
     output:
-      ["AVB Out 01", "AVB Out 02", "AVB Out 03", "AVB Out 04", "AVB Out 05", "AVB Out 06", "AVB Out 07", "AVB Out 08",
-      "AVB Out 09", "AVB Out 10", "AVB Out 11", "AVB Out 12", "AVB Out 13", "AVB Out 14", "AVB Out 15", "AVB Out 16",
-      "AVB Out 17", "AVB Out 18", "AVB Out 19", "AVB Out 20", "AVB Out 21", "AVB Out 22", "AVB Out 23", "AVB Out 24",
-      "AVB Out 25", "AVB Out 26", "AVB Out 27", "AVB Out 28", "AVB Out 29", "AVB Out 30", "AVB Out 31", "AVB Out 32",
-      "Jack In", "Loopback 01", "Loopback 02"]
+      ["AVB Out 01", "AVB Out 02", "AVB Out 03", "AVB Out 04", "AVB Out 05", "AVB Out 06", "AVB Out 07", "AVB Out 08", "Loopback Out 01", "Loopback Out 02",
+      "AVB Out 09", "AVB Out 10", "AVB Out 11", "AVB Out 12", "AVB Out 13", "AVB Out 14", "AVB Out 15", "AVB Out 16", "Loopback Out 01", "Loopback Out 02",
+      "AVB Out 17", "AVB Out 18", "AVB Out 19", "AVB Out 20", "AVB Out 21", "AVB Out 22", "AVB Out 23", "AVB Out 24", "Loopback Out 01", "Loopback Out 02",
+      "AVB Out 25", "AVB Out 26", "AVB Out 27", "AVB Out 28", "AVB Out 29", "AVB Out 30", "AVB Out 31", "AVB Out 32", "Jack In", "Loopback Out 01", "Loopback Out 02"]
 
 streams:
   listeners:
-    - { name: "AVB In 01-08", channels: 8, map_mode: dynamic }
-    - { name: "AVB In 09-16", channels: 8, map_mode: dynamic }
-    - { name: "AVB In 17-24", channels: 8, map_mode: dynamic }
-    # 8 USB channels and the jack's two (clusters 8 and 9)
-    - { name: "AVB In 25-32", channels: 8, clusters: 10, map_mode: dynamic }
+    - { name: "AVB In 01-08", channels: 8, clusters: 10, map_mode: dynamic }
+    - { name: "AVB In 09-16", channels: 8, clusters: 10, map_mode: dynamic }
+    - { name: "AVB In 17-24", channels: 8, clusters: 10, map_mode: dynamic }
+    # 8 USB channels, the jack's two (clusters 8 and 9) and "Loopback In 01" and "02" (10, 11)
+    - { name: "AVB In 25-32", channels: 8, clusters: 12, map_mode: dynamic }
   talkers:
-    - { name: "AVB Out 01-08", channels: 8, map_mode: dynamic }
-    - { name: "AVB Out 09-16", channels: 8, map_mode: dynamic }
-    - { name: "AVB Out 17-24", channels: 8, map_mode: dynamic }
-    # 8 USB channels, the microphone (cluster 8) and the loopback's two (9, 10)
+    - { name: "AVB Out 01-08", channels: 8, clusters: 10, map_mode: dynamic }
+    - { name: "AVB Out 09-16", channels: 8, clusters: 10, map_mode: dynamic }
+    - { name: "AVB Out 17-24", channels: 8, clusters: 10, map_mode: dynamic }
+    # 8 USB channels, the microphone (cluster 8) and "Loopback Out 01" and "02" (9, 10)
     - { name: "AVB Out 25-32", channels: 8, clusters: 11, map_mode: dynamic }

@@ -106,6 +106,13 @@ struct aecp_far {
 	// begins refused because milan-mediad does not route by the maps
 	uint32_t map_edits;
 	bool open;                                  // AECP is open: an edit is a controller's (aecp_far_open)
+	// Whether one mapping of an ADD_AUDIO_MAPPINGS is taken, asked for each as
+	// the edit validates it, before any is applied: false refuses the whole
+	// command, BAD_ARGUMENTS, with no map changed (the core's edit port,
+	// aecp_face.c edit). NULL takes every one. `refused_records` counts the
+	// refusals.
+	bool (*add_allowed)(uint16_t port_type, uint16_t port_index, const struct milan_dp_mapping *row);
+	uint32_t refused_records;
 };
 
 // Bind the far side to fab's mailbox model. dp and fab outlive it.

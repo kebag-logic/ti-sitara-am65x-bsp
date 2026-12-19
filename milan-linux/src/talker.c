@@ -125,25 +125,23 @@ static unsigned tap_channels(const struct talker_cfg *c)
 }
 
 // The source of cluster `cluster` of port p: a USB channel of the port's run,
-// or past the run of the taps' port, a tap's channel, where the tap's clusters
-// are (talker_tap from_end); UNMAPPED for neither. The taps' channels follow
-// the USB channels in the slot's samples, in list order (read_taps).
+// or past the run, a channel of a tap the port has (the taps' port's, or every
+// port's: talker_tap all_ports), where the tap's clusters are (from_end);
+// UNMAPPED for neither. The taps' channels follow the USB channels in the
+// slot's samples, in list order (read_taps).
 static int cluster_source(const struct talker_cfg *c, const struct milan_dp *dp, unsigned p, const unsigned *offset,
 			  unsigned cluster)
 {
 	if (cluster < c->channels[p]) {
 		return (int)(offset[p] + cluster);
 	}
-	if (p != c->tap_port) {
-		return UNMAPPED;
-	}
 	const unsigned clusters = dp->output_maps[p].clusters;
-	// The clusters the end-anchored taps own are theirs on every model, active
-	// or not (tap_end_reserved, also without the loopback's -u): a tap placed
-	// after the run (the microphone) gets a cluster only before them. On the
-	// PocketBeagle 2 model, whose port has the run and the loopback's two alone,
-	// a microphone so has none: the loopback's offsets never carry it, whatever
-	// -j gives.
+	// The clusters the end-anchored taps own are theirs on every model and
+	// port, active or not (tap_end_reserved, also in a run without the
+	// loopback): a tap placed after the run (the microphone) gets a cluster
+	// only before them. On the PocketBeagle 2 model, whose ports have the run
+	// and the loopback's two alone, a microphone so has none: the loopback's
+	// offsets never carry it, whatever -j gives.
 	unsigned reserved = c->tap_end_reserved;
 	for (unsigned i = 0; i < c->n_taps; ++i) {
 		if (c->taps[i]->from_end > reserved) {
@@ -154,6 +152,9 @@ static int cluster_source(const struct talker_cfg *c, const struct milan_dp *dp,
 	unsigned first = c->channels[p];
 	for (unsigned i = 0, at = 0; i < c->n_taps; at += c->taps[i]->channels, ++i) {
 		const struct talker_tap *t = c->taps[i];
+		if (p != c->tap_port && !t->all_ports) {
+			continue;               // not this port's
+		}
 		if (t->from_end != 0u) {
 			if (clusters < first + t->from_end) {
 				continue;       // the model has no room for it past the clusters before
@@ -214,7 +215,7 @@ static int64_t gm_change_hold(uint64_t from, uint64_t to, uint64_t own)
 // (phc_stepped, at every slot): UNCERTAIN_HOLD_NS, the time base moved. A
 // change of the grandmaster: gm_change_hold(), for each change the thread
 // reads. It reads the block while it runs: while its outputs stream, and with
-// none while the USB loopback's hook keeps it running (-u, as on the board).
+// none when it runs on (talker_cfg run_always, milan-mediad -U, as on the board).
 // So a link loss that makes this system its own grandmaster and finds the
 // other again holds tu 2 s from the return, outputs started within it
 // included. A thread stopped with its outputs sees no change meanwhile: under
@@ -303,6 +304,16 @@ static void route_samples(int32_t *samples, const int32_t *usb, const int32_t *t
 	for (unsigned f = 0; f < frames; ++f) {
 		for (unsigned j = 0; j < channels; ++j) {
 			samples[f * channels + j] = sample_of(route[j], usb, tap, f, usb_channels, tap_width);
+		}
+	}
+}
+
+// The snapshot of the datapath block the next slots route by, to every tap that follows it (talker_tap follow)
+static void follow_taps(const struct talker_cfg *c, const struct milan_dp *dp)
+{
+	for (unsigned i = 0; i < c->n_taps; ++i) {
+		if (c->taps[i]->follow != NULL) {
+			c->taps[i]->follow(c->taps[i], dp);
 		}
 	}
 }
@@ -492,6 +503,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 	streams_of(tk, &dp, now, n + 1u);
 	routes_t route;
 	routes_of(c, &dp, offset, route);
+	follow_taps(c, &dp);
 	report_settings(rep, now, n, dp.map_seq);
 	bool tu = uncertain(tk, &dp);
 	uint8_t srcmac[6];
@@ -715,9 +727,6 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		if (!have) {
 			memset(usb, 0, sizeof(int32_t) * fpp * c->usb_channels);
 		}
-		if (c->loopback != NULL) {
-			c->loopback->write(c->loopback, f, have ? usb : NULL, fpp, c->usb_channels);
-		}
 		read_taps(c, f, t - c->lead_ns, skip, tap, fpp, tap_width);
 
 		if (phc_stepped(tk)) {
@@ -910,6 +919,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		if ((milan_dp_seq(c->dp) != dp.seq || (k + 1) % DP_SLOTS == 0u) && milan_dp_snapshot(c->dp, &dp)) {
 			streams_of(tk, &dp, now, n + 1u);
 			routes_of(c, &dp, offset, route);
+			follow_taps(c, &dp);
 			report_settings(rep, now, n, dp.map_seq);
 			tu = uncertain(tk, &dp);
 			bool any = false;
@@ -939,7 +949,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 				}
 				any = any || o->active;
 			}
-			if (!any && c->loopback == NULL) {
+			if (!any && !c->run_always) {
 				break;
 			}
 		}
@@ -1016,7 +1026,7 @@ static void *talker_main(void *arg)
 		if (fd < 0) {
 			fd = open_socket(c);
 		}
-		if (fd < 0 || (c->loopback == NULL && !any_stream(tk))) {
+		if (fd < 0 || (!c->run_always && !any_stream(tk))) {
 			// nothing to send: what the host sends goes, so a start primes afresh
 			long a = c->src->avail(c->src);
 			discard(c->src, a > 0 ? a : 0);

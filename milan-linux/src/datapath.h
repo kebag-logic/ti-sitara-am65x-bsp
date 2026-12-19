@@ -19,19 +19,25 @@
 
 #define MILAN_DP_NAME "/milan-datapath"         // shm_open() name
 #define MILAN_DP_MAGIC 0x3150444Du              // "MDP1"
-#define MILAN_DP_VERSION 7u
+#define MILAN_DP_VERSION 8u
 #define MILAN_DP_MAX_SOURCES 8u
 #define MILAN_DP_MAX_SINKS 8u
 #define MILAN_DP_MAX_PORTS 4u           // STREAM_PORT_INPUTs, and STREAM_PORT_OUTPUTs, with a dynamic map
 // Mappings an input port holds at most: one per cluster channel of the widest
 // STREAM_PORT_INPUT, the shape header's key domain (srp_entity_gen.h, which
-// every unit is compiled with): 8 on the PocketBeagle 2, 10 on the
-// SK-AM62B-P1, whose port 3 has the jack's two clusters too
+// every unit is compiled with): 10 on the PocketBeagle 2, 8 USB clusters and
+// the loopback's two, 12 on the SK-AM62B-P1, whose port 3 has the jack's two
+// clusters too
 #define MILAN_DP_MAP_ROWS (AECP_ENTITY_KEY_CLUSTERS * AECP_ENTITY_KEY_CLUSTER_CHANNELS)
 // Mappings an output port holds at most: one per AAF stream channel of the
-// model (8 + 8 + 4 + 4), since a stream channel has one source across every
-// output port (Milan v1.2 5.4.2.27)
-#define MILAN_DP_OUT_MAP_ROWS 24u
+// model (8 + 8 + 8 + 8), since a stream channel has one source across every
+// output port (Milan v1.2 5.4.2.27), and one port's clusters may be the
+// source of them all (its "Loopback Out 01" into every stream)
+#define MILAN_DP_OUT_MAP_ROWS 32u
+// The stream-port loopback's clusters (loopback.h): the last two of every
+// STREAM_PORT_INPUT, "Loopback In 01" and "Loopback In 02", and of every
+// STREAM_PORT_OUTPUT, "Loopback Out 01" and "Loopback Out 02", on every model
+#define MILAN_DP_LOOPBACK_CLUSTERS 2u
 
 // One mapping of a STREAM_PORT_INPUT's dynamic map (IEEE 1722.1-2021 7.4.44.2):
 // channel `channel` of STREAM_INPUT `stream` to channel `cluster_channel` of
@@ -45,7 +51,9 @@ struct milan_dp_mapping {
 
 struct milan_dp_map {
 	uint16_t count;
-	uint16_t pad[3];
+	uint16_t clusters;      // the port's number_of_clusters (IEEE 1722.1-2021 7.2.13): its stream's run of USB
+				// channels, then the clusters played elsewhere (listener.h: the jack, the loopback)
+	uint16_t pad[2];
 	struct milan_dp_mapping rows[MILAN_DP_MAP_ROWS];
 };
 

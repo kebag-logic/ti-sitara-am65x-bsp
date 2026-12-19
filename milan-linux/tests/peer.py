@@ -120,6 +120,8 @@ def parse_maap(p: bytes) -> dict:
 class Wire:
     """Every AVTP frame the DUT sends, timestamped, and a way to send ours."""
 
+    poll = 0.01             # how often wait() looks for a new frame, in seconds
+
     def __init__(self, ifname: str, dut_mac: bytes):
         self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
         self.sock.bind((ifname, ETH_P_ALL))
@@ -177,7 +179,7 @@ class Wire:
             for t, f in frames:
                 if t >= since and pred(f):
                     return t, f
-            time.sleep(0.01)
+            time.sleep(self.poll)
         return None
 
     def all(self, pred, since: float = 0.0) -> list[tuple[float, bytes]]:

@@ -4,6 +4,7 @@
 #include "model_update.h"
 #include "binding_log.h"
 #include "nvm_klj2.h"
+#include <ctype.h>
 #include <errno.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -91,11 +92,16 @@ static int name_index(const struct model_update_target *t, unsigned index)
 		const struct aecp_name_run *a = &old_names[i];
 		if (index < a->ordinal || index-a->ordinal >= a->count) continue;
 		unsigned descriptor = a->index+index-a->ordinal;
-		// Cluster names belong to (direction, port, local channel).
-		// Ports 2 and 3 grow from four to eight clusters each.
+		// Cluster names belong to (direction, port, local channel): the
+		// predecessor's ports have 8, 8, 4 and 4 clusters each way, this
+		// model's start where the target says, with clusters of their own
+		// after those.
 		if (a->type == 20u) {
-			unsigned channel = descriptor % 24u;
-			descriptor = (descriptor / 24u) * 32u + channel + (channel >= 20u ? 4u : 0u);
+			static const unsigned first[] = {0u, 8u, 16u, 20u};
+			unsigned output = descriptor / 24u, channel = descriptor % 24u, port = 3u;
+			while (channel < first[port]) --port;
+			if (output > 1u || t->port_base == NULL || port >= t->ports) return -1;
+			descriptor = t->port_base[output * t->ports + port] + channel - first[port];
 		}
 		for (size_t j=0; j<t->name_runs; ++j) {
 			const struct aecp_name_run *b = &t->names[j];
@@ -447,18 +453,26 @@ static bool blank_journal(const char *path)
 
 // Whether another model's journal is beside this one: a journal-<model>.bin
 // of a model with no frozen schema here (the 32-channel models this one
-// replaces: the loopback's clusters changed the model), or a provisioned
-// board's fixed journal-soc-<id>.bin, whatever either holds, unless it is
-// blank (blank_journal: it holds no settings, and keep_previous may have made
-// it). Their settings are not carried: this model starts on its defaults in
-// its own journal. Each is named once, at the warning level, and never
-// written, so a fallback to the image that wrote it finds it as it was. A
-// directory that cannot be read counts as holding one: nothing is carried
-// then either.
+// replaces: the loopback's clusters changed the model each time), on a
+// provisioned board a journal-soc-<id>-<model>.bin of another model or the
+// fixed journal-soc-<id>.bin, whatever any of them holds, unless it is blank
+// (blank_journal: it holds no settings, and keep_previous may have made it).
+// Their settings are not carried: this model starts on its defaults in its own
+// journal. Each is named once, at the warning level, and never written, so a
+// fallback to the image that wrote it finds it as it was. A directory that
+// cannot be read counts as holding one: nothing is carried then either.
 static bool other_model_journals(const char *parent, const char *journal, uint64_t model,
 				 const struct model_update_target *t)
 {
 	bool found = false;
+	char fixed[PATH_BYTES], stem[PATH_BYTES] = "journal-";
+	const bool provisioned = fixed_name(journal,model,fixed,sizeof fixed);
+	if (provisioned) {
+		// "journal-soc-<id>-", which another model's journal of this board begins with
+		const char *base = strrchr(fixed,'/');
+		base = base != NULL ? base+1 : fixed;
+		snprintf(stem,sizeof stem,"%.*s-",(int)(strlen(base)-4),base);
+	}
 	DIR *d = opendir(parent);
 	if (d == NULL) {
 		report(t,"saved state: %s cannot be read (%s): this model starts on its defaults",parent,strerror(errno));
@@ -476,11 +490,14 @@ static bool other_model_journals(const char *parent, const char *journal, uint64
 			break;
 		}
 		const char *name = entry->d_name;
-		if (strncmp(name,"journal-",8) != 0) continue;
+		const char *digits = NULL;
+		if (strncmp(name,"journal-",8) == 0 && isxdigit((unsigned char)name[8])) digits = name+8;
+		else if (provisioned && strncmp(name,stem,strlen(stem)) == 0) digits = name+strlen(stem);
+		if (digits == NULL || !isxdigit((unsigned char)digits[0])) continue;
 		char *end;
 		errno = 0;
-		uint64_t id = strtoull(name+8,&end,16);
-		if (errno != 0 || end == name+8 || strcmp(end,".bin") != 0 || id == model || registered(id)) continue;
+		uint64_t id = strtoull(digits,&end,16);
+		if (errno != 0 || end == digits || strcmp(end,".bin") != 0 || id == model || registered(id)) continue;
 		char path[PATH_BYTES];
 		if (snprintf(path,sizeof path,"%s/%s",parent,name) < (int)sizeof path && blank_journal(path)) continue;
 		report(t,"saved state: %s/%s is model %016" PRIx64 "'s journal, whose settings this model does not carry: "
@@ -488,10 +505,8 @@ static bool other_model_journals(const char *parent, const char *journal, uint64
 		found = true;
 	}
 	closedir(d);
-	char fixed[PATH_BYTES];
 	struct stat st;
-	if (fixed_name(journal,model,fixed,sizeof fixed) && (lstat(fixed,&st) == 0 || errno != ENOENT) &&
-	    !blank_journal(fixed)) {
+	if (provisioned && (lstat(fixed,&st) == 0 || errno != ENOENT) && !blank_journal(fixed)) {
 		report(t,"saved state: %s is an earlier image's journal, whose settings this model does not carry: "
 		       "it starts on its defaults, and leaves that file as it is",fixed);
 		found = true;
@@ -499,34 +514,51 @@ static bool other_model_journals(const char *parent, const char *journal, uint64
 	return found;
 }
 
-// The model each one replaces on its board, whose image the other slot may
-// hold. That image imports when its own journal is absent, and refuses to
-// start beside a journal of a model it does not know, as this one would be.
-static const struct { uint64_t model, previous; } replaces[] = {
-	{UINT64_C(0x024B4C4250420203), UINT64_C(0x024B4C4250420202)},
-	{UINT64_C(0x024B4C534B000103), UINT64_C(0x024B4C534B000102)},
+// The models each one replaces on its board, whose images the other slot may
+// hold: the image before this one, and the one before that. The older one
+// imports when its own journal is absent, and refuses to start beside a
+// journal of a model it does not know, as this one would be; the newer one
+// starts on its defaults then, after a warning. On a provisioned board the
+// older one keeps every model's journal under the fixed name (fixed), the
+// newer one under journal-soc-<id>-<its model>.bin.
+static const struct { uint64_t model, previous; bool fixed; } replaces[] = {
+	{UINT64_C(0x024B4C4250420204), UINT64_C(0x024B4C4250420203), false},
+	{UINT64_C(0x024B4C4250420204), UINT64_C(0x024B4C4250420202), true},
+	{UINT64_C(0x024B4C534B000104), UINT64_C(0x024B4C534B000103), false},
+	{UINT64_C(0x024B4C534B000104), UINT64_C(0x024B4C534B000102), true},
 };
 
-// Beside this model's journal, the previous image's must exist: an erased
+// The journal the image of model previous opens on this board, beside this
+// model's: journal-<previous>.bin, or on a provisioned board the fixed name
+// (fixed) or journal-soc-<id>-<previous>.bin.
+static bool previous_journal(const char *journal, uint64_t model, uint64_t previous, bool fixed, char *path,
+			     size_t size)
+{
+	char directory[PATH_BYTES], name[PATH_BYTES];
+	if (strlen(journal) >= sizeof directory) return false;
+	if (fixed_name(journal,model,name,sizeof name)) {
+		if (fixed) return snprintf(path,size,"%s",name) < (int)size;
+		return snprintf(path,size,"%.*s-%" PRIX64 ".bin",(int)(strlen(name)-4),name,previous) < (int)size;
+	}
+	strcpy(directory,journal);
+	return snprintf(path,size,"%s/journal-%" PRIX64 ".bin",dirname(directory),previous) < (int)size;
+}
+
+// Beside this model's journal, each previous image's must exist: an erased
 // one, a blank state, where there is none, so a fallback to that image finds
-// its own journal and never scans. That is journal-<previous model>.bin, or
-// on a provisioned board the fixed name, which that image uses for every
-// model. Checked at every boot, also for a board whose journal an earlier
-// image of this model made. An existing one is never touched. A failure is
-// logged only: this model starts all the same.
+// its own journal and never scans. Checked at every boot, also for a board
+// whose journal an earlier image of this model made. An existing one is never
+// touched. A failure is logged only: this model starts all the same.
 static void keep_previous(const char *journal, uint64_t model, const struct model_update_target *t)
 {
 	for (size_t i=0; i<sizeof replaces/sizeof replaces[0]; ++i) {
 		if (replaces[i].model != model) continue;
 		char directory[PATH_BYTES], path[PATH_BYTES];
 		struct stat st;
-		if (strlen(journal) >= sizeof directory) return;
+		if (!previous_journal(journal,model,replaces[i].previous,replaces[i].fixed,path,sizeof path)) continue;
 		strcpy(directory,journal);
 		const char *parent = dirname(directory);
-		if (!fixed_name(journal,model,path,sizeof path) &&
-		    snprintf(path,sizeof path,"%s/journal-%" PRIX64 ".bin",parent,replaces[i].previous) >= (int)sizeof path)
-			return;
-		if (lstat(path,&st) == 0 || errno != ENOENT) return;
+		if (lstat(path,&st) == 0 || errno != ENOENT) continue;
 		int dir = open(parent,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
 		int rc = dir < 0 ? -errno : 0;
 		uint8_t *blank = rc == 0 ? malloc(NVM_JOURNAL_SIZE) : NULL;
@@ -537,7 +569,7 @@ static void keep_previous(const char *journal, uint64_t model, const struct mode
 		}
 		free(blank);
 		if (dir >= 0) close(dir);
-		if (t == NULL || rc == -EEXIST) return;
+		if (t == NULL || rc == -EEXIST) continue;
 		if (rc == 0) report(t,"saved state: %s created blank, for a fallback to model %016" PRIx64 "'s image",path,
 				    replaces[i].previous);
 		else report(t,"saved state: %s: %s; a fallback to model %016" PRIx64 "'s image may not start",path,
