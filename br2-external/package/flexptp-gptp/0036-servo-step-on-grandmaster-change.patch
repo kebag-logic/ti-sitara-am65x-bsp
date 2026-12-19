@@ -19,11 +19,12 @@ Within the threshold nothing changes: patch 0035's restart past 1 us, and a
 clean handover carried on. A grandmaster that moves its own time while it
 is tracked is slewed as before, up to the coarse threshold.
 
-"ptp gmstep NS" sets the threshold: 100000 by default, 0 for never.
+"ptp gmstep NS" sets the threshold: 100000 by default, 0 for never. Anything
+but a decimal number is refused and leaves it.
 
 tests/linux/test_servo_windup covers steps of 0.101 to 150 ms both ways,
 late Syncs of the previous grandmaster, 0.099 ms, the same grandmaster and
-gmstep 0.
+gmstep 0. tests/linux/test_gmstep_cli covers the command.
 
 --- a/README.md
 +++ b/README.md
@@ -37,14 +38,27 @@ gmstep 0.
  The library can load a previously stored or save the current configuration from and to a non-volatile storage with the help of some glue code.
 --- a/src/flexptp/cli_cmds.c
 +++ b/src/flexptp/cli_cmds.c
-@@ -348,6 +348,16 @@ static CMD_FUNCTION(CB_coarseThreshold) {
+@@ -1,5 +1,6 @@
+ #include "cli_cmds.h"
+ 
++#include <errno.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <inttypes.h>
+@@ -348,6 +349,22 @@ static CMD_FUNCTION(CB_coarseThreshold) {
      return 0;
  }
  
 +static CMD_FUNCTION(CB_gmStepThreshold) {
 +    if (argc > 0) {
-+        int ns = atoi(ppArgs[0]);
-+        ptp_set_gm_step_threshold(ns > 0 ? ns : 0);
++        // decimal digits only: a mistyped threshold must not read as 0, which turns the step off
++        char *end;
++        errno = 0;
++        uint64_t ns = strtoull(ppArgs[0], &end, 10);
++        if (ppArgs[0][0] < '0' || ppArgs[0][0] > '9' || *end != '\0' || errno != 0) {
++            return -1;
++        }
++        ptp_set_gm_step_threshold(ns);
 +    }
 +
 +    MSG("PTP grandmaster change step threshold: %" __PRI64_PREFIX "u ns\n", ptp_get_gm_step_threshold());
@@ -54,7 +68,7 @@ gmstep 0.
  static CMD_FUNCTION(CB_priority) {
      if (argc >= 2) {
          ptp_set_priority1(atoi(ppArgs[0]));
-@@ -523,6 +533,7 @@ enum PTP_CMD_IDS {
+@@ -523,6 +540,7 @@ enum PTP_CMD_IDS {
      CMD_PROFILE_FLAGS,
      CMD_LOGPERIOD,
      CMD_COARSE_THRESHOLD,
@@ -62,7 +76,7 @@ gmstep 0.
      CMD_PRIORITY,
      CMD_GPTP,
      CMD_RSYNC,
-@@ -558,6 +569,7 @@ void ptp_register_cli_commands() {
+@@ -558,6 +576,7 @@ void ptp_register_cli_commands() {
      sCmds[CMD_PROFILE_FLAGS] = CLI_REG_CMD("ptp pflags [<flags>]\t\t\tPrint or set profile flags", 2, 0, CB_profile_flags);
      sCmds[CMD_LOGPERIOD] = CLI_REG_CMD("ptp period <delreq|sync|ann> [<lp>|matched]\t\t\tPrint or set log. periods", 2, 0, CB_logPeriod);
      sCmds[CMD_COARSE_THRESHOLD] = CLI_REG_CMD("ptp coarse [threshold]\t\t\tPrint or set coarse correction threshold", 2, 0, CB_coarseThreshold);
@@ -276,6 +290,80 @@ gmstep 0.
   */
  void ptp_slave_master_changed();
  
+--- a/tests/linux/Makefile
++++ b/tests/linux/Makefile
+@@ -30,7 +30,7 @@ all: check
+ 
+ check: unit netns
+ 
+-unit: $(O)/test_txts $(O)/test_pdelay_negative $(O)/test_gmchange $(O)/test_servo_transient $(O)/test_servo_boot $(O)/test_lock_phase $(O)/test_lock_gm_change $(O)/test_servo_cli $(O)/test_servo_windup
++unit: $(O)/test_txts $(O)/test_pdelay_negative $(O)/test_gmchange $(O)/test_servo_transient $(O)/test_servo_boot $(O)/test_lock_phase $(O)/test_lock_gm_change $(O)/test_servo_cli $(O)/test_gmstep_cli $(O)/test_servo_windup
+ 	$(O)/test_txts
+ 	$(O)/test_pdelay_negative
+ 	$(O)/test_gmchange
+@@ -45,6 +45,8 @@ unit: $(O)/test_txts $(O)/test_pdelay_negative $(O)/test_gmchange $(O)/test_serv
+ 
+ 	$(O)/test_servo_cli
+ 
++	$(O)/test_gmstep_cli
++
+ 	$(O)/test_servo_windup
+ 
+ $(O)/test_lock_gm_change: test_lock_gm_change.c $(TOP)/src/flexptp/stats.c $(wildcard $(TOP)/src/flexptp/*.[ch])
+@@ -69,6 +71,11 @@ $(O)/test_servo_cli: test_servo_cli.c $(TOP)/src/flexptp/servo/kalman_filter.c $
+ 	@mkdir -p $(O)
+ 	$(CC) $(PDELAY_FLAGS) -o $@ $^ -lm
+ 
++$(O)/test_gmstep_cli: test_gmstep_cli.c $(wildcard $(TOP)/src/flexptp/*.[ch])
++	@mkdir -p $(O)
++	$(CC) $(PDELAY_FLAGS) -I$(TOP)/src/flexptp -ffunction-sections -fdata-sections \
++		-o $@ test_gmstep_cli.c -Wl,--gc-sections -lm
++
+ $(O)/test_servo_boot: test_servo_boot.c $(TOP)/src/flexptp/servo/kalman_filter.c $(TOP)/linux/cli/cli.c $(TOP)/linux/flexptpd_print.c
+ 	@mkdir -p $(O)
+ 	$(CC) $(PDELAY_FLAGS) -o $@ $^ -lm
+--- /dev/null
++++ b/tests/linux/test_gmstep_cli.c
+@@ -0,0 +1,39 @@
++// SPDX-License-Identifier: MIT
++#include <stdarg.h>
++#include <stdio.h>
++#include "cli_cmds.c"
++#include "settings_interface.c"
++
++// "ptp gmstep", as a line of flexptpd's configuration file gives it: a number of nanoseconds sets the step threshold,
++// and anything else is refused and leaves it. 0 turns the step off, so a mistyped threshold must not read as 0.
++
++PtpCoreState gPtpCoreState;
++
++int flexptpd_printf(const char *fmt, ...) { (void)fmt; return 0; }
++
++static const struct {
++    const char *arg;
++    int ret;
++    uint64_t ns; // the threshold after it, from 100000
++} cases[] = {
++    {"250000", 0, 250000}, {"0", 0, 0}, {"3000000000", 0, 3000000000u},
++    {"-1", -1, 100000}, {"+5", -1, 100000}, {"", -1, 100000}, {"off", -1, 100000}, {"100us", -1, 100000},
++    {"0x10", -1, 100000}, {"99999999999999999999", -1, 100000},
++};
++
++int main(void)
++{
++    unsigned failures = 0;
++    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
++        CliToken_Type arg;
++        snprintf(arg, sizeof arg, "%s", cases[i].arg);
++        ptp_set_gm_step_threshold(100000);
++        int ret = CB_gmStepThreshold(&arg, 1);
++        bool ok = ret == cases[i].ret && ptp_get_gm_step_threshold() == cases[i].ns;
++        failures += !ok;
++        printf("[%s] ptp gmstep '%s': returns %d, threshold %llu ns\n", ok ? "PASS" : "FAIL", arg, ret,
++               (unsigned long long)ptp_get_gm_step_threshold());
++    }
++    printf("test_gmstep_cli: %s\n", failures ? "FAIL" : "PASS");
++    return failures != 0;
++}
 --- a/tests/linux/test_servo_windup.c
 +++ b/tests/linux/test_servo_windup.c
 @@ -10,8 +10,10 @@

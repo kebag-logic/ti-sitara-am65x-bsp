@@ -6,7 +6,7 @@
 
   gPTP locks 7.6 s after the change in the host replay, and the streams mark the step as below. A clean handover is not stepped.
 
-  `ptp gmstep NS` in flexptpd's configuration file sets the threshold; 0 turns the step off ([finding 9](docs/findings/09-servo-windup.md#a-step-onto-a-new-grandmaster)).
+  `ptp gmstep NS` in flexptpd's configuration file sets the threshold; 0 turns the step off, and anything but a number is refused ([finding 9](docs/findings/09-servo-windup.md#a-step-onto-a-new-grandmaster)).
 - When the gPTP clock is stepped, whatever the amount or direction, every Talker stream and the CRF stream mark it: one mr toggle, one MEDIA_RESET.
 
   Sequence numbers run on, and the PDUs carry tu for 2 s. A step under 50 ms could pass unmarked before, or be taken for a late wake.
