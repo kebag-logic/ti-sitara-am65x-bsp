@@ -122,7 +122,7 @@ In detail:
   A udev rule now sets the mixer when the codec's card registers, after the driver's defaults ([SK bring-up](docs/integrator/bring-up-sk-am62b.md)).
 
   The stack's start no longer waits for the card. The script logs to syslog. The headset microphone (Jack In) is set as before.
-- The USB loopback is a Talker source: a controller can map "Loopback 01" and "Loopback 02" onto any Talker stream's channels ([the USB loopback as a Talker source](docs/usb-loopback-map.md)).
+- The USB loopback is a Talker source: a controller can map "Loopback 01" and "Loopback 02" onto any Talker stream's channels (4.0.4 replaces it: [the AVB stream-port loopback](docs/avb-loopback.md)).
 
   They are mono AUDIO_CLUSTERs of STREAM_PORT_OUTPUT 3. The PocketBeagle 2 has them at offsets 8 and 9 (64, 65), the SK-AM62B-P1 at 9 and 10 (67, 68).
 
@@ -299,7 +299,7 @@ In detail:
 
   Channels 33 and 34, "Loopback 01" and "Loopback 02", carry back what the computer plays on output channels 1 and 2, bit for bit.
 
-  The latency is constant (about 6 ms by design), with or without Milan streams ([docs/usb-names.md](docs/usb-names.md#the-usb-loopback)).
+  The latency is constant (about 6 ms by design), with or without Milan streams ([docs/usb-names.md](docs/usb-names.md#the-loopback)).
 - The USB descriptors change only by that: 34 input channels and their 2 names. The output side, the AVDECC model, the streams and the `ios` profile (still 32 × 32) are unchanged.
 
   `TDM8_LOOPBACK_CHANNELS=0` in `/data/etc/avb/local.env` turns the loopback off.
