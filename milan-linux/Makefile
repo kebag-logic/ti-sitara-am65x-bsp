@@ -276,18 +276,26 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 # must match (checked). PREVIOUS_DROPPED names the patches dropped since,
 # each gone from this directory and used by none of PREVIOUS_REV's sources:
 # 0019, the ADP link-up repeats, changed only tsn-c-stack's ADP timing.
+# PREVIOUS_ADDED names the patches added since, each absent at PREVIOUS_REV:
+# they change no interface PREVIOUS_REV's sources use. 0023 changes which
+# source addresses MAAP accepts.
 PREVIOUS_REV ?= fc9bb492e5b2a56194aa34537bb360451f008d5f
 PREVIOUS_DROPPED := 0019-adp-announce-at-link-up.patch
+PREVIOUS_ADDED := 0023-maap-accept-zero-source.patch
 PREVIOUS := $(O)/previous-$(PREVIOUS_REV)
 $(PREVIOUS)/config/entity.conf:
 	@git cat-file -e $(PREVIOUS_REV)^{commit} || \
 		{ echo "PREVIOUS_REV $(PREVIOUS_REV) is not in this clone's history: fetch it" >&2; exit 1; }
 	@git diff --quiet $(PREVIOUS_REV) -- milan-fpga.pin patches/milan-fpga \
-		$(addprefix ':!patches/milan-fpga/',$(PREVIOUS_DROPPED)) || \
+		$(patsubst %,':!patches/milan-fpga/%',$(PREVIOUS_DROPPED) $(PREVIOUS_ADDED)) || \
 		{ echo "the milan-fpga pin or patches differ from PREVIOUS_REV's" >&2; exit 1; }
 	@for p in $(PREVIOUS_DROPPED); do \
 		test ! -e patches/milan-fpga/$$p && git cat-file -e $(PREVIOUS_REV):milan-linux/patches/milan-fpga/$$p || \
 		{ echo "PREVIOUS_DROPPED: $$p is not a patch dropped since PREVIOUS_REV" >&2; exit 1; }; \
+	done
+	@for p in $(PREVIOUS_ADDED); do \
+		test -e patches/milan-fpga/$$p && ! git cat-file -e $(PREVIOUS_REV):milan-linux/patches/milan-fpga/$$p 2>/dev/null || \
+		{ echo "PREVIOUS_ADDED: $$p is not a patch added since PREVIOUS_REV" >&2; exit 1; }; \
 	done
 	mkdir -p $(PREVIOUS)
 	git -C "$$(git rev-parse --show-toplevel)" archive $(PREVIOUS_REV):milan-linux | tar -x -C $(PREVIOUS)
