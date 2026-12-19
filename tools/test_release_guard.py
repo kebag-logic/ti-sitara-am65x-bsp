@@ -283,11 +283,25 @@ class ReleaseTests(unittest.TestCase):
         run = self.refused('hides tracked files from git status (core.sparseCheckout=true, ', 0)
         self.assertIn('S linux.pin', run.stderr)
 
-    def test_a_sparse_checkout_file_alone(self):
-        info = Path(git(self.br, 'rev-parse', '--absolute-git-dir')) / 'info'
-        info.mkdir(exist_ok=True)
-        (info / 'sparse-checkout').write_text('/*\n')
-        self.refused('/info/sparse-checkout exists', 0)
+    def test_a_checkout_complete_again_after_sparse(self):
+        git(self.bsp, 'sparse-checkout', 'set', '--no-cone', '/*', '!/linux.pin')
+        git(self.bsp, 'sparse-checkout', 'disable')
+        self.assertTrue((self.bsp / 'linux.pin').exists())
+        self.assertTrue((Path(git(self.bsp, 'rev-parse', '--absolute-git-dir')) / 'info/sparse-checkout').exists())
+        run, steps = self.release()
+        self.assertEqual(steps, CLEAN, run.stderr)
+
+    def test_a_changed_executable_bit_hidden_by_filemode(self):
+        for folder, path in ((self.bsp, 'tools/release.sh'), (self.br, 'package/stress-ng/stress-ng.mk')):
+            file = folder / path
+            mode = file.stat().st_mode
+            git(folder, 'config', 'core.fileMode', 'false')
+            file.chmod(mode ^ 0o111)
+            self.assertEqual(git(folder, *STATUS), '')
+            self.refused(f'is not a clean checkout ( M {path})', 0)
+            file.chmod(mode)
+        run, steps = self.release()
+        self.assertEqual(steps, CLEAN, run.stderr)
 
     # (d) this run's tools
     def test_packaging_takes_this_runs_tools_only(self):

@@ -79,7 +79,8 @@ def is_top(folder):
 
 def status(name, folder):
     """git status of everything, ignored files included, less what ALLOWED lets a checkout hold."""
-    lines = git(folder, 'status', '--porcelain', '--ignored', '--untracked-files=all',
+    # fileMode: a checkout may be set to ignore a changed executable bit, which the image would carry
+    lines = git(folder, '-c', 'core.fileMode=true', 'status', '--porcelain', '--ignored', '--untracked-files=all',
                 '--ignore-submodules=all').splitlines()
     allowed = ALLOWED.get(name, ())
     kept = [line for line in lines
@@ -92,16 +93,14 @@ def status(name, folder):
 
 def index(folder):
     """What git status leaves out: a sparse checkout, and index entries marked skip-worktree (ls-files -v tag S, which
-    a sparse checkout also sets) or assume-unchanged (a lowercase tag). Refused when there is any; else recorded."""
+    a sparse checkout also sets) or assume-unchanged (a lowercase tag). Refused when there is any; else recorded. The
+    patterns file that git keeps after `git sparse-checkout disable` hides nothing."""
     sparse = subprocess.run(['git', '-C', str(folder), 'config', '--bool', '--get', 'core.sparseCheckout'],
                             capture_output=True, text=True).stdout.strip()
-    sparse_file = Path(git(folder, 'rev-parse', '--git-path', 'info/sparse-checkout').strip())
-    sparse_file = sparse_file if sparse_file.is_absolute() else folder / sparse_file
     entries = [e for e in git(folder, 'ls-files', '-v', '-z').split('\0') if e]
     hidden = [e for e in entries if not e.startswith('H ')]
     problems = ([f'core.sparseCheckout={sparse}'] if sparse == 'true' else []) + \
-        ([f'{sparse_file} exists'] if sparse_file.exists() else []) + hidden[:5] + \
-        ([f'and {len(hidden) - 5} more'] if len(hidden) > 5 else [])
+        hidden[:5] + ([f'and {len(hidden) - 5} more'] if len(hidden) > 5 else [])
     if problems:
         raise Refused(f'{folder} hides tracked files from git status ({", ".join(problems)}): '
                       'make release builds from complete clones')
