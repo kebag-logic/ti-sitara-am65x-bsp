@@ -4,6 +4,7 @@ Tracing, diagnostics and offline tests for the bridge image.
 
 | Page | Read it to |
 |---|---|
+| [Debug audio](audio-debug.md) | trace a sample from the host to a stream and back |
 | [The DIAG switch](diag-switch.md) | turn qualification diagnostics on and off safely |
 | [Tools and logs](tools.md) | read every trace, status block and log in the image |
 | [Classic issues](classic-issues.md) | reproduce link flaps, grandmaster changes, rapid reopens |
@@ -19,8 +20,6 @@ Design and history:
 | [Ethernet link policy](../link-policy.md) | see why the bridge uses no PAUSE frames and no EEE |
 | [USB control bridge](../control-relay.md) | trace AVDECC control between the USB host and Ethernet |
 | [Documentation checks](../testing/documentation.md) | run the link, style and placeholder checks on your doc change |
-| [Historical TDM8 validation log](../testing/tdm8-validation.md), [manual steps](../testing/manual-steps.md) | read earlier bench procedures and measurements |
-| [Original overview](../reference/overview.md), [USB Ethernet gadget](../reference/ethernetgadget.md) | look up the original repository's notes |
 
 Each fixed defect has a page under [findings](../findings/README.md).
 

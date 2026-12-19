@@ -8,6 +8,15 @@ Meanwhile the board's own glitch counters are read.
 
 The same checker, `usb-ramp.py`, runs on Linux and on Windows.
 
+## Prepare and restore the bench
+
+Use an isolated network and agree on an interruption. Disconnect speakers and headphones before playing the full-scale ramp.
+
+1. Save the original USB settings, stream formats, maps and bindings on both endpoints.
+2. On PB2 or SK set `TDM8_LOOPBACK_CHANNELS=0` in `etc/avb/local.env` on the persistent partition if needed for [32 × 32](../../docs/usb-names.md#the-usb-loopback). Reboot after a change.
+3. Bind all four Talkers to the returning peer as described below. Check both directions before playback.
+4. After the trial, stop playback, restore the original settings and reboot if changed. Restore the formats, maps and bindings. Verify the starting state on both endpoints.
+
 ## What is looped
 
 The board plays the host's 32 channels into its AAF talkers (8, 8, 8 and 8 channels) and records its AAF listeners into the host's 32 capture channels.
@@ -16,13 +25,15 @@ The looping peer binds its inputs to the device’s outputs and returns each inp
 
 Any loop that returns the 32 channels unchanged and in order will do.
 
+Use the [32-channel profile in both directions](../../docs/usb-names.md). Run from `validation/pb2-tsn` unless stated otherwise.
+
 Before a run, check on the board (`milan-dp`) that each input's format and audio map carries all its channels.
 
-Reducing an AAF input’s channel count trims its map. Restoring the format does not restore mappings. Until repaired, that input returns only its initial channels.
+Narrowing a format can require removing mappings first. Restoring the format alone leaves those channels unmapped.
 
 ## The checker
 
-`usb-ramp.py run` plays frame n with the value `(n mod W) * 24 + c` on channel c (W = 2^32 / 24), records, and holds
+`usb-ramp.py run` plays frame n with the value `(n mod W) * C + c` on channel c (C = channel count, W = 2^32 / C), records, and holds
 every recorded frame to the next counter on every channel:
 
 | Defect | Meaning |
@@ -35,19 +46,32 @@ Each defect is kept with its wall-clock time, to lay against the events of the s
 
 The host's own xruns are counted apart: they are the host's, not the board's.
 
-Exit 0 means the ramp came back bit-exact for the whole run with no host xrun.
+Exit 0 means the checked ramp was bit-exact with no host xrun. The checker accepts `checked_seconds` up to one second short of the requested duration.
 
 The summary (`--out soak.json`) has the counts, the loop's latency, and up to 10000 defects as
 `[time, recorded frame, kind, detail]`.
 
 ## Linux
 
-Needs Python 3 with numpy, and alsa-utils (aplay, arecord). The ALSA backend opens the card's `hw` device: no mixer,
-no conversion.
+Install Python 3, NumPy and alsa-utils (aplay, arecord). The ALSA backend opens the card's `hw` device directly without mixing or conversion.
+
+### One-minute check
+
+Run from the repository root. Replace `CARD_ID` with the host's gadget card ID from `cat /proc/asound/cards`.
+Close other audio applications.
+
+`python3 validation/pb2-tsn/usb-ramp.py run --backend alsa --device CARD_ID --channels 32 --rate 48000 --seconds 60 --out soak.json`
+
+Example [summary](../../validation/pb2-tsn/usb-ramp.py) field, `"pass": true`. Check the duration and both host xrun counts.
+A false verdict or nonzero exit needs investigation. Compare the first defect with the board counters.
+
+### Longer run
+
+Run from `validation/pb2-tsn`.
 
 ```sh
 cat /proc/asound/cards                      # the board's card id, e.g. "bridge"
-python3 usb-ramp.py run --backend alsa --device <card id> --seconds 3600 --out soak.json --progress soak.log
+python3 usb-ramp.py run --backend alsa --device CARD_ID --channels 32 --seconds 3600 --out soak.json --progress soak.log
 ```
 
 ## Windows 10 (1703 or later) and Windows 11
@@ -89,9 +113,11 @@ Outside those windows, a pass is:
 - the ramp bit-exact;
 - the board's glitch counters unmoved: `talker*_underruns`, `talker*_overruns`, `talker*_late`,
   `listener*_jumps`, `playout_underruns`, `playout_jumps`;
-- the two servo pitches steady: `talker_pitch` and `playout_pitch` in `milan-dp`; the gadget's "Capture Pitch" and "Playback Pitch" controls on the board.
+- steady `talker_pitch` and `playout_pitch` in `milan-dp`. Never poll ALSA controls on the live board. See [audio snapshots](../../docs/developer/audio-debug.md).
 
   Each stays within ±100 ppm of its middle, and never at the control's ends (750000 and 1005000).
+
+Keep the summary, progress log, exact injection times and before/after `milan-dp` snapshots privately. Record any restart that resets the counters.
 
 Lay each defect against the counters that moved in the same interval:
 - `talker*` counters: the USB OUT direction, host to board;

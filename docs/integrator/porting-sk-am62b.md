@@ -134,7 +134,7 @@ The SK boots exactly as the PocketBeagle 2 does: [boot path and A/B slots](image
 | Bootchooser | `BOOT_ORDER="A B"`, three attempts each | the same |
 | Device tree | `/boot/${pb2_dtb}` | `/boot/${sk_dtb}`, default `k3-am625-sk-usb.dtb` |
 | Watchdog | RTI0, 60 s, from the script | the same |
-| Deadline | `S04watchdog`, evidence in `/data/log/failed-boot` | the same |
+| Deadline | `S04watchdog`, evidence in `log/failed-boot` on the persistent partition | the same |
 | Card layout | [`layout.json`](../../res/sdcard/layout.json) | the same |
 | Console | `ttyS3` | `ttyS2` |
 

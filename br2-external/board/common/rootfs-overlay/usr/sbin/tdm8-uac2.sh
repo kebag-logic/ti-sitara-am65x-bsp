@@ -135,7 +135,7 @@ TDM8_ECM=${TDM8_ECM:-yes}
 TDM8_USB0_IP=${TDM8_USB0_IP:-}
 TDM8_ECM_DEV_ADDR=${TDM8_ECM_DEV_ADDR:-}
 TDM8_ECM_HOST_ADDR=${TDM8_ECM_HOST_ADDR:-}
-# USB profile (docs/audio/tdm8-uac2.md, "iPhone and iPad"). Empty keeps the
+# USB profile (docs/usb-names.md#iphone-and-ipad). Empty keeps the
 # descriptors every other host was validated with. "ios" gives the host ->
 # board channels a front left/right location (TDM8_OUT_CHMASK=0x3) and accepts
 # a host's SET_CUR of the fixed sampling frequency (TDM8_CLK_SET_CUR=yes); an

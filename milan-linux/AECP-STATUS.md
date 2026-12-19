@@ -4,7 +4,7 @@ Status: milan-ctrld serves milan-fpga's AECP from a host AEM store generated fro
 
 milan-mediad keeps the Milan counters of all ten streams and routes both directions by the dynamic maps.
 
-On a veth pair, the x86 build passes the host suites (`make check`).
+Run `make check` from `milan-linux` to exercise the native daemons on a veth pair.
 
 The la_avdecc run below was made at the earlier one-input model.
 
@@ -12,38 +12,31 @@ The la_avdecc run below was made at the earlier one-input model.
 
 Implementation support does not establish qualification.
 
-The gaps below remain.
-
-The pin names the published head of milan-fpga PR #986 (milan-fpga#983, the descriptor-only host profile this config needs).
-
-`tools/fetch-milan-fpga.sh` verifies its archive hash; no local checkout is required.
-
-The pin must move to the upstream merge commit after #986 lands.
+See the historical results below for the scope of earlier checks.
 
 ## The entity
 
-`config/endstation_pb2_bridge.yaml` is milan-fpga's host profile
-(`board.target: host`, `board.gptp_owner: host-phc`). It states the board's
-inventory once, and `tools/gen-config.sh` generates everything else from it
-through milan-fpga's generators. `make check` refuses a stale file.
+The [PB2 profile](config/endstation_pb2_bridge.yaml) and [SK profile](config/sk-am62b/endstation_sk_am62b_bridge.yaml) define the two inventories.
+`tools/gen-config.sh` generates the descriptors. `make check` rejects stale output.
 
 | Descriptor | What it is |
 | --- | --- |
-| STREAM_INPUT 0..3 | AAF, 48 kHz, 32-bit, 8, 8, 4 and 4 channels; each takes every 48 kHz PCM32 format of 1 to 8 channels (Milan v1.2 6.4) |
+| STREAM_INPUT 0..3 | AAF, 48 kHz, 32-bit, eight channels each by default. Each accepts one to eight channels subject to the map (Milan v1.2 6.4) |
 | STREAM_INPUT 4 | CRF, `0x041060010000BB80` (Milan v1.2 7.2.2, 7.3.2) |
-| STREAM_OUTPUT 0..3 | AAF, the same formats, each its one |
+| STREAM_OUTPUT 0..3 | AAF, 48 kHz, 32-bit, eight channels each |
 | STREAM_OUTPUT 4 | CRF, the media clock output (Milan v1.2 7.2.3) |
-| STREAM_PORT_INPUT and STREAM_PORT_OUTPUT 0..3 | one per AAF stream, with 8, 8, 4 and 4 mono clusters; every map dynamic, no AUDIO_MAP (Milan v1.2 5.3.3.9) |
+| STREAM_PORT_INPUT and STREAM_PORT_OUTPUT 0..3 | one per AAF stream. Dynamic maps use mono clusters, with no AUDIO_MAP descriptor (Milan v1.2 5.3.3.9) |
 | CLOCK_SOURCE 0..5 | INTERNAL, the CRF input's on STREAM_INPUT 4, and each AAF input's |
 | AVB_INTERFACE 0 | flexptpd's dataset at its pin: priorities 248/248, clockClass 248, accuracy 0xFE, variance 0xFFFF, log intervals -3/0/0, port 1 |
 
-ADP advertises 5 sources and 5 sinks.
+Each port starts with eight USB clusters. Port 3 covers channels 25 to 32 at offsets 0 to 7. Additional clusters do not widen the stream.
 
-The entity_model_id is read from `config/entity.conf` by the descriptor generator (IEEE 1722.1-2021 7.2.1: controllers cache the model by it).
+| Board | STREAM_PORT_INPUT 3 | STREAM_PORT_OUTPUT 3 |
+|---|---|---|
+| PB2 | 8 | 10 including Loopback 01 and 02 at offsets 8 and 9 |
+| SK | 10 including Jack Out L and R at offsets 8 and 9 | 11 including Jack In at 8 and Loopback 01 and 02 at 9 and 10 |
 
-It is the shape's hash plus one: the strings changed, and IEEE 1722.1-2021 6.2.2.8 then asks for a new ID.
-
-The image is 80 descriptors, 7881 bytes.
+Read [the loopback map](../docs/usb-loopback-map.md#clusters-per-board) for cluster indices and model IDs. ADP advertises five sources and five sinks.
 
 The image bakes the config's MAC into three mac-derived fields (ENTITY entity_id, AVB_INTERFACE mac_address and clock_identity).
 
@@ -175,7 +168,7 @@ For STREAM_OUTPUT, la_avdecc takes the IEEE 1722.1-2021 layout (Table 7-158) fro
 
 This entity's GET_MILAN_INFO has no such field (protocol_version 1), so it is judged by v1.2's Table 5.17, which is the layout served.
 
-## As a la_avdecc controller sees it
+## Historical controller run on the one-input model
 
 `tests/milan-compat/` is a controller on la_avdecc 4.3.1.1 (tag v4.3.1.1, 6d61a92e).
 
@@ -209,7 +202,9 @@ No compatibility finding was left unfixed, so none is listed as unfixable.
 3. **Timing:** the loop's budgets are the host row's stated profile. The
    millisecond bounds of AECP notices and SRP are not measured on the board.
 
-## Acceptance (bsp#29)
+## Historical acceptance record (bsp#29)
+
+The following tables and evidence describe that review, including the pin and installation state at the time.
 
 | Criterion | State |
 | --- | --- |
@@ -218,7 +213,7 @@ No compatibility finding was left unfixed, so none is listed as unfixable.
 | Board: a controller enumerates the board without errors | **open.** The owner's controller enumerated the f405a57 build on the board and reported the STREAM_INPUT counters error. The 49b2035 build is installed on the board: read from a controller, STREAM_INPUT 0 and 1 report all ten counters valid and STREAM_OUTPUT 0 its five. Its enumeration by the owner's controller is not recorded. This build is not installed on the board |
 | Install: under the RAUC flow, or a documented manual install | **partly met.** A manual install is documented in the change's receipts: the cross-built binaries and their list, milan-ctrld, milan-mediad and milan-dp together. The 49b2035 build was installed on the board that way; this build is not. The Buildroot packages are in the defconfig, but the Buildroot image build has not been run with the published archive |
 
-## Evidence
+### Evidence from that review
 
 - `make check` covers:
 

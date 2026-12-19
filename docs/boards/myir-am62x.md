@@ -1,68 +1,43 @@
-# MYIR MYD-YM62X / MYC-YM62X (AM6254) — board fact sheet
+# MYIR MYD-AM62x
 
-Historical guide: versions, deployment state, and validation claims below describe the original setup. Recheck them against your checkout and hardware before use.
+The MYD-YM62X with the MYC-YM6254 module has a separate [TDM8 path](../audio/tdm8-uac2.md).
 
-Run repository commands from the repository root. Replace [uppercase placeholders](../README.md#placeholders) with your own configuration; recorded observations are not new validation.
+| Part | What exists |
+|---|---|
+| Loaders | [GP configuration](../../boards/myir.conf) requiring the [MYIR U-Boot port](../build/uboot.md) |
+| Linux | [Kernel and DT builder](../../build-tdm8-uac2.sh) using the vendor device tree |
+| User space | [MYIR Buildroot configuration](../../br2-external/configs/myir_am62x_avb_defconfig) with common and MYIR overlays |
 
-Sourced from the manufacturer PDFs (docs.tar.gz). SoM under test:
-MYC-YM6254-8E2D (quad Cortex-A53 @ 1.4 GHz, 2 GB DDR4, 8 GB eMMC).
+Porting the PB2 and SK bridge image, board selection and release workflow is still pending. Do not apply their card layout or jack settings here.
 
-## Ethernet (AVB-relevant)
+## Find the console and boot medium
 
-- **2× RJ45, both gigabit** (10/100/1000) off the CPSW3g MAC over RGMII.
-- CPSW3g MAC, **RGMII1 → ENET1 (J22)** and **RGMII2 → ENET2 (J23)**; MAC supports **IEEE 1588**.
+These settings come from the MYD-YM62X with the MYC-YM6254-8E2D module. Check the carrier revision, switch legend and schematic before changing anything.
 
-  The DT supplies no vendor `compatible`, so the kernel binds generic PHY drivers.
+Use J12 USB-C debug (CH342) or J26 RX, TX and ground at 3.3 V. Select 115200 baud, 8N1, no flow control.
 
-  In the recorded setup, `MOTORCOMM_PHY` was not built; the MYD PDF's YT8531 used the generic driver.
+The [vendor tree](../../res/k3-am625x-myd-6254.dts) aliases the UART at `0x02800000` as `serial2`. The [stage script](../../build-tdm8-uac2.sh) falls back to `console=ttyS2,115200n8`.
 
-  **MDIO addresses: `eth0` = 5, `eth1` = 1.** Both PHYs are held in reset by an **NXP PCA9555** (`nxp,pca9555` @ I2C `0x20` on `main_i2c1`, pins 5/6 → needs `CONFIG_GPIO_PCA953X`, which the board config has).
-- Recorded interface roles:
+The separate [uEnv example](../../res/uEnv.txt) uses `console=ttyS7,115200n8`. Run `cat /proc/cmdline` on a working boot. Confirm the console and root device against the selected DT before editing extlinux.
 
-  - `eth1`: AVB switch connection. U-Boot randomizes its MAC each boot because DT `port@2` lacks an eFuse MAC, changing the AVB entity ID.
-  - `eth0`: management and deployment, using a stable eFuse MAC.
+Record the original switches. With power off, read B3 through B9 in order, ON = 1.
 
-  Bind AVB to `eth1`; ssh/TFTP/NFS over `eth0`. `eth0` is currently **down (cable not seated)**, so the board is reached via the JUMP_HOST jump: `ssh -J JUMP_HOST root@ADDRESS` (eth1 carries a temporary `ADDRESS/24`, dhcpcd static).
+| Boot medium | B3 through B6 | B7 through B9 |
+|---|---|---|
+| SD | `0 0 0 1` | `0 0 1` |
+| eMMC | `1 0 0 1` | `0 0 0` |
+| OSPI | `0 1 1 1` | `0 0 1` |
 
-  The physical RJ45→ethN mapping is not in the docs — verify with `ip -o addr`/`ethtool -P` on the board if needed.
+## Find the AVB port
 
-## USB (UAC2 audio endpoint)
+The vendor tree assigns Ethernet port 1 to MDIO address 5 and port 2 to address 1. Read the PHY `reg` values, since the first node is named `ethernet-phy@0`.
 
-- **2× USB 2.0 Type-A host** (J16, double-stacked) + **1× USB-C OTG** (J15/J10).
-- **No USB3.** Plug the USB Audio Class 2.0 interface into a Type-A host port.
+Both resets use the PCA9555 at I²C address `0x20`, lines 5 and 6 respectively. If both PHYs are missing, check expander probing and `CONFIG_GPIO_PCA953X`.
 
-## Audio (on-board, not used by the USB-audio demo)
+Confirm the interface names by checking `ethtool eth0` and `ethtool eth1` with one cable at a time on an isolated bench. Keep management on `eth0`. Never apply AVB shaping or VLAN setup there.
 
-- **SGTL5000XNAA3** codec on **McASP**, broken out on header **J14**
-  (stereo line/HP out + mic in; no line-in). ALSA in the FULL image only.
+The [MYIR startup script](../../br2-external/board/myir-am62x/rootfs-overlay/etc/init.d/S95avb) defaults to `eth1`. It skips AVB when `/opt/pipewire-helper` is missing.
 
-## Serial console
+With the helpers installed, `/etc/init.d/S95avb start` can change VLAN and shaping before starting `bringup-avb-am62x.sh` for gPTP, all-multicast reception and PipeWire.
 
-- SoC **UART0 / WKUP_UART0**, **115200 8N1**, no flow control.
-- Two options: 3-pin 3V3 header **J26** (RX/TX/GND) or **USB-C debug J12**
-  (CH342 bridge → "USB-Enhanced-SERIAL-A CH342" COM port). MYIR recommends J12.
-- The project boots with `console=ttyS7,115200n8` (see `res/uEnv.txt`); the ttySx
-  index is not in the docs — it is the project-determined mapping.
-
-## Boot
-
-- Ships booting from **eMMC** (factory image). Boot switch (B3..B9, ON=1):
-  - **SD (MMCSD):** `0 0 0 1 / 0 0 1`
-  - **eMMC:** `1 0 0 1 / 0 0 0`
-  - **OSPI:** `0 1 1 1 / 0 0 1`
-- U-Boot supports **USB DFU** (the basis for `snagboot` no-JTAG recovery) — but **DFU/snagboot is not currently set up**, so a bad bootloader recovers only via an SD-card reader or serial.
-
-  Flash bootloaders recoverably (see [U-Boot build and recovery](../build/uboot.md)).
-- **Security variant**: docs do not state GP vs HS. The project targets **GP**
-  (build uses `gp-evm` + unsigned `tispl`; [Silicon security variants and bootloader selection](silicon.md) notes GP/old silicon).
-
-## As-shipped software baseline (porting reference only)
-
-- Kernel **6.1.46** (`MYIR-TI/myir-ti-linux`, branch `myd-am62x-linux-6.1.46`).
-- U-Boot **2023.04** (`MYIR-TI/myir-ti-uboot`).
-- **Yocto / Arago** (not Buildroot). Root login: user `root`, **empty password**.
-  Hostname `myd-am62x`. Network: DHCP / random MAC (set static via
-  `/etc/network/interfaces`).
-- **Now running:** a rebuilt **mainline `7.1.0 PREEMPT`** kernel (cross-built from
-  the board's own config — see [Kernel installation](../build/install-kernel.md)) + Buildroot rootfs, with
-  the prior `6.16.0-…-dirty` mainline kept as an extlinux fallback.
+Check `ip -s link show eth1` for `ALLMULTI` and advancing RX packets during playback. On the recorded CPSW setup the multicast count stayed zero even with traffic.

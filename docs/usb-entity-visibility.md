@@ -44,6 +44,6 @@ IEEE 802.1Q-2018 section 10.7.6.3 defines Applicant transmission actions. With M
 
 ## Validation
 
-Farm tests cover no-link discovery, 20 link cycles, loaded reconnects, rapid toggles, concurrent streams and daemon resource growth. Relay namespace tests cover duplicate suppression.
+Host tests cover no-link discovery, 20 link cycles, loaded reconnects, rapid toggles, concurrent streams and daemon resource growth. Relay namespace tests cover duplicate suppression.
 
-Physical audio, pacing and hardware priority require separate board qualification. Native farm results do not establish those properties.
+Physical audio, pacing and hardware priority require separate board qualification. Native host results do not establish those properties.

@@ -80,4 +80,3 @@ expect 0 "resume-port under a burst of reopens: superseded events leave quietly,
 | [Image build: the admission test runs here](../../build-tdm8-uac2-pb2.sh#L167) |
 | [flexPTP: the unit target](https://github.com/kebag-logic/flexPTP/blob/a5abe9d953ce4e17b974e1460eadcf5ea7ce7fe5/tests/linux/Makefile#L33) |
 | [flexPTP pin](../../br2-external/package/flexptp-gptp/flexptp.pin) |
-| [Validation guide](../testing/tdm8-validation.md) |

@@ -425,7 +425,7 @@ So a binding, a name, a format or a map is restored before any channel opens, an
 
 `-N none` keeps the journal in memory for the life of the process.
 
-`-C FILE` (milan-bridge.sh: `/var/lib/milan/cluster-names-<model>`) leaves the 64 AUDIO_CLUSTER names, saved names restored, one a line, after the boot and after each saved name. `tdm8-uac2.sh` names the USB channels from it at the next boot (docs/usb-names.md). `tests/test_cluster_names.c` and `tests/run-netns-cluster-names.sh` check it.
+`-C FILE` (milan-bridge.sh: `/var/lib/milan/cluster-names-<model>`) leaves the AUDIO_CLUSTER names (66 on PB2, 69 on SK), saved names restored, one a line, after the boot and after each saved name. `tdm8-uac2.sh` names the USB channels from it at the next boot (docs/usb-names.md). `tests/test_cluster_names.c` and `tests/run-netns-cluster-names.sh` check it.
 
 * **Model upgrades:** keep separate model journals for A/B rollback. Init
   canonicalizes the model ID in `-N`; a retained `AVB_JOURNAL` that names an
@@ -489,7 +489,7 @@ So a binding, a name, a format or a map is restored before any channel opens, an
 
   Every operation ends in a RAM image of the journal: `busy()` is 0 once `program()` or `erase()` returns, and the store's blank check and verify read that image. The operation and the bytes it left are queued for a writer thread, which puts them in the file in issue order, all of them up to the next erase in one `pwrite`, syncs (`fdatasync`) everything before each erase, and syncs whenever it has caught up. The store erases only the slot that is not authoritative, so the slot sealed last is on the card before any byte of the other slot changes, and a power cut at any point leaves one accepted slot.
 
-  The store's write order is the flash's, and neither the control loop nor the store's flash timeouts (`MILAN_NVM_PROGRAM_TIMEOUT_MS`, 50 ms; `MILAN_NVM_ERASE_TIMEOUT_MS`) ever wait on the card, the file system or the scheduler. They did in 3.96.10: a page program ended once its `pwrite` returned, and on the board under load a `pwrite` into `/data` can take longer than 50 ms (ext4's journal, other writers' syncs, and the writer thread waiting for CPU 0). Every attempt of a save could then time out, and the store abandoned the save after three; the change stayed unsaved however long the power stayed on (es-5.1 on 3.96.10, AUDIO_CLUSTER 0's name). Before that, in 3.96.9, the sync was inside the page program (`tests/test_nvm_file.c`, `tests/test_nvm_file_order.c`, `tests/run-netns-nvm-slow.sh`, `tests/run-netns-nvm-board.sh`).
+  The store's write order is the flash's, and neither the control loop nor the store's flash timeouts (`MILAN_NVM_PROGRAM_TIMEOUT_MS`, 50 ms; `MILAN_NVM_ERASE_TIMEOUT_MS`) ever wait on the card, the file system or the scheduler. They did in 3.96.10: a page program ended once its `pwrite` returned, and on the board under load a `pwrite` on the persistent partition can take longer than 50 ms (ext4's journal, other writers' syncs, and the writer thread waiting for CPU 0). Every attempt of a save could then time out, and the store abandoned the save after three; the change stayed unsaved however long the power stayed on (saving the name of AUDIO_CLUSTER 0 on 3.96.10). Before that, in 3.96.9, the sync was inside the page program (`tests/test_nvm_file.c`, `tests/test_nvm_file_order.c`, `tests/run-netns-nvm-slow.sh`, `tests/run-netns-nvm-board.sh`).
 
   The queue holds `NVM_FILE_QUEUE` operations, about seventeen saves; a medium that writes nothing for that long makes the next operation fail, as a flash fault fails an attempt.
 
@@ -581,15 +581,14 @@ So the test runs a 50 ms PTO and drop level, and a 100 ms interruption threshold
 
 The board runs 2 ms, 2 ms and 10 ms, on its own isolated core.
 
-`tests/run-netns-nvm.sh` runs the saved state against real power cuts (SIGKILL,
-nothing flushed):
+`tests/run-netns-nvm.sh` simulates abrupt shutdown with SIGKILL and checks saved state:
 
-* A6.1: a bind is written, B is killed and restarted, and B settles on the
+* **Restore a binding.** A bind is written, B is killed and restarted, and B settles on the
   talker again with no controller, once it sees the talker's next
   ENTITY_AVAILABLE and probes it: within two re-advertise periods (10 s; TMR_ADVERTISE 5 s
   and TMR_DELAY 0 to 4 s, Milan v1.2 Table 5.50).
-* A6.2: an unbind survives a power cut.
-* A6.3 makes 20 cuts at random bind/unbind points. Every boot must accept a slot, restore bindings without read faults, and still accept another binding.
+* **Keep a stream unbound.** An unbind survives a restart.
+* **Interrupt updates.** The script makes 20 cuts at random bind/unbind points. Every boot must accept a slot, restore bindings without read faults, and still accept another binding.
 * Settings tests change STREAM_OUTPUT 1's PTO and remove one output mapping and one input mapping (`tests/nvm_settings.py`).
 
   After a power cut, B must retain all three changes (Milan v1.2 5.3.7.6, 5.3.9.1, 5.3.10.1).
@@ -623,13 +622,13 @@ departed
 **The window.** A binding answered SUCCESS is on storage once the writer's burst sync returns:
 * the writer takes a posted record at once; `BINDING_LOG_BEHIND_MS` (100 ms) is the bound on that, and `tests/run-netns-acmp-stall.sh` holds it to it;
 * the record then waits only for a write the medium still holds (another sink's record, or an older record of its own sink, which the newer replaces: a sink has one record waiting at most), then joins the next burst;
-* one synced write: host ext4 (`rw,relatime`; the card's `/data` is `rw,noatime`) median 3.1 ms, worst 12 ms over 1000 writes (`test_binding_log <dir>`); the farm's 408 saves median 2 ms, 99th percentile 15 ms. A stalled medium adds its stall.
+* one synced write: host ext4 (`rw,relatime`; the persistent partition is `rw,noatime`) median 3.1 ms, worst 12 ms over 1000 writes (`test_binding_log <dir>`); 408 host saves had a median of 2 ms, 99th percentile 15 ms. A stalled medium adds its stall.
 
 A power cut inside the window may lose that sink's last change: B boots with the binding it had before. It never corrupts the binding log or the journal: a torn record fails its CRC and the sink's other slot stands, and the store judges its slots as it always has.
 
 A failed write is made again 1 s later (`BINDING_LOG_RETRY_MS`), unless a newer record of its sink replaced it, and the wait holds no other sink's record. On SIGTERM the writer writes every posted record before milan-ctrld exits.
 
-Why behind the response: a medium can hold a synced write for long. On the desk farm a shared disk held one for 669 ms, where IEEE 1722.1-2021 Table 8.1 gives a controller 500 ms for DISCONNECT_RX (UNBIND_RX). The owner's rule (12-02) is that the entity answers under any user-space load, the disk's included. This departs from the order Milan v1.2 5.5.3.5.3 and 5.5.3.5.5 give, as patch 0005 reads them (saved, then responded): the window is what it costs.
+Why behind the response: a medium can hold a synced write for long. In a host run a shared disk held one for 669 ms, where IEEE 1722.1-2021 Table 8.1 gives a controller 500 ms for DISCONNECT_RX (UNBIND_RX). The entity must keep answering while the disk is busy. This departs from the order Milan v1.2 5.5.3.5.3 and 5.5.3.5.5 give, as patch 0005 reads them (saved, then responded): the window is what it costs.
 
 SIGKILL preserves data already handed to the kernel. The burst's fdatasync puts its binding records on storage when it returns; `nvm_file.c` uses `fdatasync` for journal writes.
 
