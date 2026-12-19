@@ -75,16 +75,16 @@ void loopback_write(struct loopback *l, unsigned k, int64_t f, const int32_t *sa
 	}
 }
 
-// The talker's slot of frames f .. f + frames - 1 carries the line's frames
-// LOOPBACK_DELAY_FRAMES before them; a frame the line does not hold is silence,
-// and so is one the talker has passed under the same generation (its timeline
-// put back): it went out once
 // Where tests/test_loopback.c runs the listener's thread inside the talker's
 // read, to order the two exactly; nothing in milan-mediad
 #ifndef LOOPBACK_TEST_POINT
 #define LOOPBACK_TEST_POINT(l, k, at) ((void)0)
 #endif
 
+// The talker's slot of frames f .. f + frames - 1 carries the line's frames
+// LOOPBACK_DELAY_FRAMES before them; a frame the line does not hold is silence,
+// and so is one the talker has passed under the same generation (its timeline
+// put back): it went out once
 static void tap_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned frames)
 {
 	struct loopback *l = (struct loopback *)t;
@@ -115,10 +115,11 @@ static void tap_read(struct talker_tap *t, int64_t f, int32_t *buf, unsigned fra
 		LOOPBACK_TEST_POINT(l, k, 1);
 		// The two loads above are not one: between them, or during the reads,
 		// the listener may have cut and applied another selection (and back),
-		// and written its frames under the generation taken. The listener only
-		// changes a selection right after a cut, so frames read under a
-		// generation that is still current, with the talker's selection still
-		// applied, are that selection's; otherwise the slot is silence here
+		// and written its frames under the generation taken. A selection changes
+		// only after a cut, or while the line holds none of its frames, whose
+		// first write then cuts. So frames read under a generation that is still
+		// current, with the talker's selection still applied, are that
+		// selection's; otherwise the slot is silence here
 		if (sent != 0u && (atomic_load(&c->applied) != c->wanted || atomic_load(&c->generation) != generation)) {
 			for (unsigned j = 0; j < frames; ++j) {
 				buf[(size_t)j * LOOPBACK_CLUSTERS + k] = 0;

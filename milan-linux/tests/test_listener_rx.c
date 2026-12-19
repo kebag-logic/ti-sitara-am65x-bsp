@@ -1245,8 +1245,8 @@ static void test_loop_cut(void)
 
 // ---- 11. the talker's maps and the listener's line on the same selection
 //
-// The talker takes the maps at the end of the slot in which they change, the
-// listener within 10 ms: while one has a Loopback In row the other has not yet,
+// The talker takes the maps at the end of a slot, the listener about every
+// 10 ms: while one has a Loopback In row the other has not yet,
 // the talker reads silence on that channel (loopback.h), so a Loopback Out
 // newly mapped never carries a route removed before it.
 
