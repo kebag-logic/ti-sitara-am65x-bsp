@@ -57,3 +57,5 @@ The entity is not visible on the USB host while the Ethernet link is down. Corre
 The EEE device-tree properties are present. The MAAP allocation range is conformant.
 
 See [Windows hosts](windows-hosts.md) for drivers, controller access, and descriptor-cache recovery.
+
+See [Linux hosts](linux-hosts.md) for a stable USB interface name and ping over IPv6 link-local.

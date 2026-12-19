@@ -66,70 +66,80 @@ mirror() { # physical device, direction, virtual endpoint
         action mirred egress mirror dev "$3" \
         action gact pass
 }
-start() {
-    [ "${AVB_CLASS_A_PRIO:-3},${AVB_CLASS_B_PRIO:-2}" = "3,2" ] ||
-        fail "policy requires class A PCP 3 and class B PCP 2"
-    [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ] || fail "requires IP forwarding off"
-    [ "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" = 0 ] || fail "requires IPv6 forwarding off"
-    for dev in eth0 usb0; do
-        [ -d "/sys/class/net/$dev" ] || fail "no $dev"
-        [ ! -e "/sys/class/net/$dev/master" ] || fail "$dev already enslaved"
-    done
-    for dev in cr-br cr-eth cr-usb cr-e cr-u cr-u.0; do
+# The relay in two halves. The eth0 half: the bridge cr-br, the veth pair
+# cr-eth/cr-e, the nft table and eth0's filters and promiscuous mode. The usb0
+# half: the veth pair cr-usb/cr-u, cr-u.0 and usb0's filters and promiscuous
+# mode. start attaches both; stop removes both. When usb0 comes back, the
+# watcher attaches the usb0 half again and leaves eth0 alone (reattach).
+#
+# Every relay device gets a description (ip link set ... alias) and the link
+# group CONTROL_RELAY_GROUP (49152, as the filter priority): "ip link show
+# group default" then lists the board's own interfaces only, and "ip link show
+# group 49152" the relay's. Neither changes what the devices do.
+GROUP=${CONTROL_RELAY_GROUP:-49152}
+label() { # device, description
+    ip link set dev "$1" alias "control relay: $2"
+    ip link set dev "$1" group "$GROUP"
+}
+# The checks of both halves come first: start changes nothing until all pass.
+preflight_eth0() {
+    [ -d /sys/class/net/eth0 ] || fail "no eth0"
+    [ ! -e /sys/class/net/eth0/master ] || fail "eth0 already enslaved"
+    for dev in cr-br cr-eth cr-e; do
         [ ! -e "/sys/class/net/$dev" ] || fail "$dev exists: inspect before retry"
     done
     nft list table bridge control_relay >/dev/null 2>&1 && fail "table already exists"
-    for file in "$BPF" "$AVDECC_BPF"; do
-        [ -r "$file" ] || fail "no prefilter $file"
-    done
-    for dev in eth0 usb0; do
-        for dir in ingress egress; do
-            if tc filter show dev "$dev" "$dir" 2>/dev/null | grep -qE "pref ($PREF|$SHARED) "; then
-                fail "reserved filter priority occupied on $dev $dir"
-            fi
-        done
+    for dir in ingress egress; do
+        if tc filter show dev eth0 "$dir" 2>/dev/null | grep -qE "pref ($PREF|$SHARED) "; then
+            fail "reserved filter priority occupied on eth0 $dir"
+        fi
     done
     if tc filter show dev eth0 egress 2>/dev/null | grep -qE "pref (49150|49151) "; then
         fail "queue-selection filter priority occupied"
     fi
+}
+preflight_usb0() {
+    [ -d /sys/class/net/usb0 ] || fail "no usb0"
+    [ ! -e /sys/class/net/usb0/master ] || fail "usb0 already enslaved"
+    for dev in cr-usb cr-u cr-u.0; do
+        [ ! -e "/sys/class/net/$dev" ] || fail "$dev exists: inspect before retry"
+    done
+    for dir in ingress egress; do
+        if tc filter show dev usb0 "$dir" 2>/dev/null | grep -qE "pref ($PREF|$SHARED) "; then
+            fail "reserved filter priority occupied on usb0 $dir"
+        fi
+    done
     if tc filter show dev usb0 egress 2>/dev/null | grep -q "pref 49151 "; then
         fail "usb0 priority filter occupied"
     fi
     [ "$(sed "s/,//g; s/^0*//" /sys/class/net/usb0/queues/rx-0/rps_cpus)" = 1 ] ||
         fail "usb0 must already use CPU 0 RPS (avb-irq.sh usbnet)"
-    mkdir -p "$STATE"
-    # Save flags before requesting promiscuity. Do not change USB gadget MACs.
-    for dev in eth0 usb0; do
-        cat "/sys/class/net/$dev/flags" > "$STATE/$dev.flags"
-    done
-    echo 1 > "$STATE/owned"
-    trap 'stop' EXIT
-    trap 'exit 1' HUP INT TERM
-    nft -f "$RULES"
-    # The board's own addresses: frames to them are never relayed
-    # (control-relay.nft, set board). Read once here; neither MAC changes
-    # while the relay runs.
-    for dev in eth0 usb0; do
-        nft add element bridge control_relay board "{ $(cat "/sys/class/net/$dev/address") }"
-    done
-    ip link add cr-br type bridge stp_state 0 mcast_snooping 0
-    ip link add cr-eth type veth peer name cr-e
-    ip link add cr-usb type veth peer name cr-u
-    ip link add link cr-u name cr-u.0 type vlan id 0
-    for dev in cr-br cr-eth cr-usb cr-e cr-u cr-u.0; do
+}
+# A relay veth pair, its IPv6 off. Every relay copy crosses RPS onto
+# housekeeping before forwarding.
+pair() { # bridge end, tc end
+    ip link add "$1" type veth peer name "$2"
+    for dev in "$1" "$2"; do
         echo 1 > "/proc/sys/net/ipv6/conf/$dev/disable_ipv6"
-    done
-    for dev in cr-eth cr-usb; do
-        ip link set "$dev" master cr-br
-    done
-    for dev in cr-e cr-u cr-eth cr-usb; do
-        # Every relay copy crosses RPS onto housekeeping before forwarding.
         echo 1 > "/sys/class/net/$dev/queues/rx-0/rps_cpus"
         echo 0 > "/sys/class/net/$dev/queues/rx-0/rps_flow_cnt"
     done
+    ip link set "$1" master cr-br
+}
+attach_eth0() {
+    # Save flags before requesting promiscuity.
+    cat /sys/class/net/eth0/flags > "$STATE/eth0.flags"
+    nft -f "$RULES"
+    # The policy as loaded, without counters and set contents: eth0_whole
+    # compares the running table with it.
+    nft -s -t list table bridge control_relay > "$STATE/policy"
+    # The board's own addresses: frames to them are never relayed
+    # (control-relay.nft, set board). eth0's here, usb0's in attach_usb0.
+    nft add element bridge control_relay board "{ $(cat /sys/class/net/eth0/address) }"
+    ip link add cr-br type bridge stp_state 0 mcast_snooping 0
+    echo 1 > /proc/sys/net/ipv6/conf/cr-br/disable_ipv6
+    pair cr-eth cr-e
     clsact cr-e
-    clsact cr-u
-    clsact cr-u.0
     # USB -> eth0: one best-effort wire copy reaches remote entities. The
     # reserved mark prevents any copy from being mirrored back.
     # milan-ctrld owns a direct usb0 ATDECC socket. Its local entity must
@@ -138,6 +148,39 @@ start() {
     tc filter add dev cr-e ingress pref "$((PREF + 1))" protocol all matchall \
         action skbedit mark "$MARK/$MARK" priority 0 \
         action mirred egress redirect dev eth0
+    for dev in cr-br cr-eth cr-e; do ip link set "$dev" up; done
+    label cr-br "bridge between the Ethernet and USB ends"
+    label cr-eth "Ethernet end, bridge side"
+    label cr-e "Ethernet end, copies from and to eth0"
+    clsact eth0
+    # Relayed ATDECC in eth0's ATDECC class, under class A, gPTP and MRP; the
+    # relay's other copies best effort, queue 0.
+    tc filter add dev eth0 egress pref 49150 protocol all bpf bytecode "$RELAY_AVDECC_BPF_PROG" \
+        action skbedit priority "$AVDECC_PRIO" action gact pass
+    tc filter add dev eth0 egress pref 49151 protocol all handle "$MARK/$MARK" fw \
+        action skbedit priority 0 queue_mapping 0 action gact pass
+    # Do not change root mqprio/CBS, channel counts, XDP or eth0 RPS.
+    mirror eth0 ingress cr-e
+    mirror eth0 egress cr-e
+    ip link set eth0 promisc on
+}
+attach_usb0() {
+    # Save flags before requesting promiscuity. Do not change USB gadget MACs.
+    cat /sys/class/net/usb0/flags > "$STATE/usb0.flags"
+    # usb0's address in the board set; one usb0 made again with another MAC
+    # replaces the old one there.
+    mac=$(cat /sys/class/net/usb0/address)
+    nft add element bridge control_relay board "{ $mac }"
+    IFS= read -r old 2>/dev/null < "$STATE/usb0.mac" || old=
+    if [ -n "$old" ] && [ "$old" != "$mac" ] && [ "$old" != "$(cat /sys/class/net/eth0/address)" ]; then
+        nft delete element bridge control_relay board "{ $old }"
+    fi
+    echo "$mac" > "$STATE/usb0.mac"
+    pair cr-usb cr-u
+    ip link add link cr-u name cr-u.0 type vlan id 0
+    echo 1 > /proc/sys/net/ipv6/conf/cr-u.0/disable_ipv6
+    clsact cr-u
+    clsact cr-u.0
     # Bridge -> usb0, an untagged port. An outer 802.1Q tag with VID 0 only
     # carries a priority (IEEE 802.1Q-2018 9.6), and remote entities' frames
     # reach eth0 with one. The USB host must get them without it: Hive's
@@ -161,52 +204,131 @@ start() {
     tc filter add dev cr-u.0 ingress pref "$PREF" protocol all matchall \
         action skbedit mark "$MARK/$MARK" priority 0 \
         action mirred egress redirect dev usb0
-    for dev in cr-br cr-eth cr-usb cr-e cr-u cr-u.0; do ip link set "$dev" up; done
-    for dev in eth0 usb0; do clsact "$dev"; done
-    # Relayed ATDECC in eth0's ATDECC class, under class A, gPTP and MRP; the
-    # relay's other copies best effort, queue 0.
-    tc filter add dev eth0 egress pref 49150 protocol all bpf bytecode "$RELAY_AVDECC_BPF_PROG" \
-        action skbedit priority "$AVDECC_PRIO" action gact pass
-    tc filter add dev eth0 egress pref 49151 protocol all handle "$MARK/$MARK" fw \
-        action skbedit priority 0 queue_mapping 0 action gact pass
+    for dev in cr-usb cr-u cr-u.0; do ip link set "$dev" up; done
+    label cr-usb "USB end, bridge side"
+    label cr-u "USB end, copies from and to usb0"
+    label cr-u.0 "USB end, takes the VID 0 priority tag off toward usb0"
+    clsact usb0
     # Normalize local socket priorities. The USB root classifies local and
     # relayed ATDECC by EtherType and subtype.
     tc filter add dev usb0 egress pref 49151 protocol all bpf bytecode "$UNMARKED_BPF_PROG" \
         action skbedit priority 0 continue
-    # Do not change root mqprio/CBS, channel counts, XDP or eth0 RPS.
-    mirror eth0 ingress cr-e
-    mirror eth0 egress cr-e
     mirror usb0 ingress cr-u
     # Local usb0 replies need no relay: its existing IP configuration stays put.
-    ip link set eth0 promisc on
     ip link set usb0 promisc on
     cat /sys/class/net/usb0/ifindex > "$STATE/usb0.ifindex"
+}
+# What the relay requires at every attach, the start's and the watcher's:
+# the PCP policy, IP forwarding off, the prefilters.
+preflight_policy() {
+    [ "${AVB_CLASS_A_PRIO:-3},${AVB_CLASS_B_PRIO:-2}" = "3,2" ] ||
+        fail "policy requires class A PCP 3 and class B PCP 2"
+    [ "$(cat /proc/sys/net/ipv4/ip_forward)" = 0 ] || fail "requires IP forwarding off"
+    [ "$(cat /proc/sys/net/ipv6/conf/all/forwarding)" = 0 ] || fail "requires IPv6 forwarding off"
+    for file in "$BPF" "$AVDECC_BPF"; do
+        [ -r "$file" ] || fail "no prefilter $file"
+    done
+}
+start() {
+    preflight_policy
+    preflight_eth0
+    preflight_usb0
+    mkdir -p "$STATE"
+    rm -f "$STATE/usb0.mac"
+    echo 1 > "$STATE/owned"
+    trap 'stop' EXIT
+    trap 'exit 1' HUP INT TERM
+    attach_eth0
+    attach_usb0
     trap - EXIT HUP INT TERM
     echo "control-relay: active, CPU 0; <=1000 packets/s and 2 Mbit/s per direction, half of it AVDECC's own;" \
         "relayed ATDECC at priority $((0x$AVDECC_PRIO)), the rest 0"
 }
-stop() {
-    [ -r "$STATE/owned" ] && [ "$(cat "$STATE/owned")" = 1 ] || return 0
-    # Disconnect copies first; physical sockets, links and shapers stay live.
-    for pair in "eth0 ingress" "eth0 egress" "usb0 ingress"; do
-        set -- $pair
-        tc filter del dev "$1" "$2" pref "$PREF" 2>/dev/null || true
-        tc filter del dev "$1" "$2" pref "$SHARED" 2>/dev/null || true
+# Disconnect copies first; physical sockets, links and shapers stay live.
+unhook_usb0() {
+    tc filter del dev usb0 ingress pref "$PREF" 2>/dev/null || true
+    tc filter del dev usb0 ingress pref "$SHARED" 2>/dev/null || true
+    tc filter del dev usb0 egress pref 49151 2>/dev/null || true
+}
+unhook_eth0() {
+    for dir in ingress egress; do
+        tc filter del dev eth0 "$dir" pref "$PREF" 2>/dev/null || true
+        tc filter del dev eth0 "$dir" pref "$SHARED" 2>/dev/null || true
     done
     tc filter del dev eth0 egress pref 49150 2>/dev/null || true
     tc filter del dev eth0 egress pref 49151 2>/dev/null || true
-    tc filter del dev usb0 egress pref 49151 2>/dev/null || true
-    for dev in cr-e cr-u cr-br; do
+}
+restore_promisc() { # device: promiscuous mode off again, unless it was on before start
+    if [ -e "/sys/class/net/$1" ] && [ -f "$STATE/$1.flags" ]; then
+        flags=$(cat "$STATE/$1.flags")
+        [ $((flags & 256)) -ne 0 ] || ip link set "$1" promisc off
+    fi
+}
+# cr-u.0 goes with cr-u, cr-usb with its peer.
+remove_usb0() {
+    [ ! -e /sys/class/net/cr-u ] || ip link del cr-u
+    restore_promisc usb0
+}
+remove_eth0() {
+    for dev in cr-e cr-br; do
         [ ! -e "/sys/class/net/$dev" ] || ip link del "$dev"
     done
     nft delete table bridge control_relay 2>/dev/null || true
-    for dev in eth0 usb0; do
-        if [ -f "$STATE/$dev.flags" ]; then
-            flags=$(cat "$STATE/$dev.flags")
-            [ $((flags & 256)) -ne 0 ] || ip link set "$dev" promisc off
-        fi
-    done
+    restore_promisc eth0
+}
+stop() {
+    [ -r "$STATE/owned" ] && [ "$(cat "$STATE/owned")" = 1 ] || return 0
+    unhook_eth0
+    unhook_usb0
+    remove_eth0
+    remove_usb0
     echo 0 > "$STATE/owned"
+}
+# The watcher's, when usb0 is back: the usb0 half again, eth0's left as it
+# is. Only when the eth0 half is not whole (a start that never finished, a
+# filter or device removed by hand), stop and start the whole relay, as
+# before. Whole: every part attach_eth0 makes is there, and up.
+has_filter() { # device, direction, priority, text its listing must hold
+    tc filter show dev "$1" "$2" pref "$3" 2>/dev/null | grep -qF "$4"
+}
+eth0_whole() {
+    [ -r "$STATE/owned" ] && [ "$(cat "$STATE/owned")" = 1 ] || return 1
+    # eth0's own carrier is not checked: the USB side works without it.
+    for dev in cr-br cr-eth cr-e; do
+        IFS= read -r flags 2>/dev/null < "/sys/class/net/$dev/flags" || return 1
+        [ $((flags & 1)) -ne 0 ] || return 1
+    done
+    master=$(readlink /sys/class/net/cr-eth/master 2>/dev/null) || return 1
+    [ "${master##*/}" = cr-br ] || return 1
+    flags=$(cat /sys/class/net/eth0/flags)
+    [ $((flags & 256)) -ne 0 ] || return 1
+    # Every chain and rule as start loaded them: the board drop, the
+    # direction checks and the budgets.
+    nft -s -t list table bridge control_relay 2>/dev/null | cmp -s - "$STATE/policy" || return 1
+    nft list set bridge control_relay board 2>/dev/null | grep -qiF "$(cat /sys/class/net/eth0/address)" || return 1
+    for dir in ingress egress; do
+        for pref in "$PREF" "$SHARED"; do
+            has_filter eth0 "$dir" "$pref" "Egress Mirror to device cr-e" || return 1
+        done
+    done
+    has_filter eth0 egress 49150 skbedit && has_filter eth0 egress 49151 skbedit &&
+        has_filter cr-e ingress "$((PREF + 1))" "Egress Redirect to device eth0"
+}
+reattach() {
+    if ! eth0_whole; then
+        stop
+        start
+        return
+    fi
+    unhook_usb0
+    remove_usb0
+    # The usb0 half stays off while a requirement fails; the watcher retries.
+    preflight_policy
+    preflight_usb0
+    trap 'unhook_usb0; remove_usb0' EXIT
+    trap 'exit 1' HUP INT TERM
+    attach_usb0
+    trap - EXIT HUP INT TERM
 }
 # usb0 as the relay's copies need it: "<ifindex> up" (up, with a carrier),
 # "<ifindex> down" or "gone".
@@ -222,9 +344,12 @@ usb0_state() {
 # again, is another device: the filters went with the old one, and every
 # copy toward the USB host is dropped. A board has also shown the relay
 # stalled after usb0 dropped and came back ("tc mirred to Houston: device
-# usb0 is down"), until a stop and a start. So when usb0 is back, up with a carrier, after it dropped or
-# as another device, the watcher attaches the relay to it again: stop, then
-# start. It only reads usb0: the gadget and usb0's link are never changed.
+# usb0 is down"), until a stop and a start. So when usb0 is back, up with a
+# carrier, after it dropped or as another device, the watcher attaches the
+# relay's usb0 half to it again (reattach): every device, filter and mirred
+# action that refers to usb0 is made anew. The eth0 half, eth0's filters and
+# its promiscuous mode stay as they are. It only reads usb0: the gadget and
+# usb0's link are never changed.
 # The first carrier, as the USB host first connects, is no drop.
 watch() {
     echo "$$" > "$STATE/watch.pid"
@@ -242,7 +367,7 @@ watch() {
                     dropped=0 failed=0
                 else
                     [ $((failed % 60)) -ne 0 ] || "$LOGGER" -t control-relay -p daemon.err \
-                        "usb0 back (ifindex ${now% up}): the relay not attached to it again (control-relay.sh start), retried every ${WATCH_S} s" 2>/dev/null || true
+                        "usb0 back (ifindex ${now% up}): the relay not attached to it again (control-relay.sh reattach), retried every ${WATCH_S} s" 2>/dev/null || true
                     failed=$((failed + 1))
                 fi
             fi
@@ -293,6 +418,6 @@ start) start; watch_start;;
 stop) unwatch; stop;;
 status) status;;
 watch) watch;;
-reattach) stop; start;; # the watcher's
+reattach) reattach;; # the watcher's
 *) fail "usage: $0 {start|stop|status|watch}";;
 esac

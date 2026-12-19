@@ -34,11 +34,13 @@ Adapter names can change. Unplug and reconnect the bridge to identify it.
 
 | Crosses the USB network bridge | Does not cross |
 |---|---|
-| ATDECC | gPTP, Milan streams, USB audio |
+| ATDECC; IPv4, ARP and IPv6 frames, copied within a budget | gPTP, Milan streams, USB audio |
 
 USB audio uses its separate UAC2 function.
 
-The packet filter is `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/control-relay-avdecc.bpf`. See the [control relay documentation](control-relay.md).
+The packet filters are in `br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/`: `control-relay-avdecc.bpf` for ATDECC, and the shared `control-relay.bpf` for IPv4, ARP and IPv6.
+
+See the [control relay documentation](control-relay.md).
 
 ## Cached descriptors
 
