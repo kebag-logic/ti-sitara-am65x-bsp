@@ -61,6 +61,8 @@
 #         the loop (ktimers/N)
 #   0043  the tick dependency re-checked when the fair server leaves the run queue: it could stay set, and the
 #         tick of a loop's CPU on
+#   0044  a receive the RX channel's teardown cut short given back to its buffer's owner: an AF_XDP bind or unbind
+#         under traffic could panic in the flow's NAPI
 #
 # Idempotent and all-or-nothing, from any prefix of the series: the patches
 # touch the same functions, so a tree is taken as carrying the first k

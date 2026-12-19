@@ -53,7 +53,7 @@ The numbers continue the series the fork took in when the pin moved to its gptp 
 
 | Set | Path | Notable patches |
 |---|---|---|
-| CPSW for the Ethernet Cap | [`ethcap-patches/`](../../res/tdm8-pb2/ethcap-patches) | `0011` CBS offload, `0026` strict DMA bins, `0037` admission gate, `0038` boot training, `0042` no entropy timer on the isolated CPUs, `0043` no stale tick there |
+| CPSW for the Ethernet Cap | [`ethcap-patches/`](../../res/tdm8-pb2/ethcap-patches) | `0011` CBS offload, `0026` strict DMA bins, `0037` admission gate, `0038` boot training, `0042` no entropy timer on the isolated CPUs, `0043` no stale tick there, `0044` no panic on an AF_XDP stop under traffic |
 | USB network | [`ncm-patches/`](../../res/tdm8-pb2/ncm-patches/0004-usb-gadget-ncm-pace-bulk-requests.patch) | `0004` paces bulk requests, at most 50 Mbit/s |
 | USB audio | [`uac2-patches/`](../../res/tdm8-pb2/uac2-patches) | channel counts, completion diagnostics |
 
