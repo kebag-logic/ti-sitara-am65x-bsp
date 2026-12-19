@@ -1,6 +1,6 @@
 # SK-AM62B-P1 bring-up checklist
 
-> **NOT validated on SK-AM62B-P1 hardware.** Each command below is from this tree. Expected results come from the PocketBeagle 2 release.
+> **NOT validated on SK-AM62B-P1 hardware.** Each command below is from this tree. Expected results come from the shared image and the SK board configuration.
 
 Do the steps in order.
 
@@ -10,10 +10,12 @@ Stop at the first step that fails.
 
 | # | Step | Verify with | Expect | Source |
 |---|---|---|---|---|
-| 1 | Apply the changes of the [porting page](porting-sk-am62b.md#what-must-change) | `git diff --stat` | defconfig, overlay, tree, RAUC files changed | [porting page](porting-sk-am62b.md) |
-| 2 | Build the tree and check it | `res/tdm8-pb2/check-ethcap-dtb.sh` adapted to the SK tree | exit 0 | [check script](../../res/tdm8-pb2/check-ethcap-dtb.sh) |
+| 1 | Build the shared kernel with the SK port already in the tree | `make kernel` | the build includes `k3-am625-sk-usb.dtb` | [porting page](porting-sk-am62b.md) |
+| 2 | Check the SK bridge tree at PHY address 1 | `sh res/tdm8-pb2/check-ethcap-dtb.sh res/tdm8-sk/k3-am625-sk-usb.dtb 1` | exit 0 | [check script](../../res/tdm8-pb2/check-ethcap-dtb.sh) |
 | 3 | Set the boot switches for microSD | the board's DIP switches | SD boot selected | [SPRUJ40F](https://www.ti.com/lit/ug/spruj40/spruj40.pdf) 2.1.6.16.2 |
-| 3a | Boot the bridge tree | `SK_DEFAULT_LABEL=usb ./build-tdm8-uac2-sk.sh image`, or pick `usb` at the extlinux menu | `cat /proc/device-tree/model` names the USB-to-Milan bridge | [SK build script](../../build-tdm8-uac2-sk.sh) |
+| 3a | Boot the [SK factory card](../build/reproducible-build.md#build-from-the-tag) via `boot.scr` | `cat /proc/device-tree/model` | the model names the USB-to-Milan bridge | [SK build script](../../build-tdm8-uac2-sk.sh) |
+
+On a separate extlinux card, select `usb` at the menu. `SK_DEFAULT_LABEL=usb ./build-tdm8-uac2-sk.sh image` only stages files for that card.
 
 ## On the board
 
@@ -26,10 +28,10 @@ Log in on `ttyS2`, the XDS110 USB port.
 | 6 | Strict CPSW tree | `ls /proc/device-tree/bus@f0000/ethernet@8000000/ti,tx-dma-strict-priority` | the file exists | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L33) |
 | 7 | One AVB port | `ls /sys/class/net` | `eth0`, `usb0`, `lo`, no `eth1` | [`0037` port check](../../res/tdm8-pb2/ethcap-patches/0037-am65-cpsw-hold-strict-port-until-policy-admission.patch#L426) |
 | 8 | Port admitted | `/usr/sbin/avb-shaper.sh admitted && echo admitted` | `admitted` | [`avb-shaper.sh`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-shaper.sh#L553) |
-| 9 | Strict order | `check-prio.sh`, copied from `validation/pb2-tsn/` | every check passes | [`check-prio.sh`](../../validation/pb2-tsn/check-prio.sh), [Traffic priority](../traffic-priority.md#verification) |
+| 9 | Strict order | Copy `check-prio.sh` and `check-q8-regs.awk` together from `validation/pb2-tsn/`, then run `sh check-prio.sh` | every check passes | [`check-prio.sh`](../../validation/pb2-tsn/check-prio.sh), [Traffic priority](../traffic-priority.md#verification) |
 | 10 | CBS on class A only | `tc qdisc show dev eth0` and `/usr/sbin/avb-shaper.sh verify` | one `cbs` qdisc, verify exits 0 | [`avb-shaper.sh`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-shaper.sh#L553) |
 | 11 | PAUSE and EEE off | `/usr/sbin/avb-link.sh check` | exit 0; exit 3, `PENDING`, means no PHY attached yet | [Link policy](../link-policy.md) |
-| 12 | usb0 cap | `cat /sys/kernel/config/usb_gadget/g/functions/ncm.*/bulk_mbps` | `50` | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L339) |
+| 12 | usb0 cap | `cat /sys/kernel/config/usb_gadget/g/functions/*.usb0/bulk_mbps` | `50` | [`tdm8-uac2.sh`](../../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh#L339) |
 | 13 | Diagnostics off | `avb-diag enabled; echo $?` | `1` | [`avb-diag`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-diag) |
 | 14 | gPTP running | `milan-dp -g` | `port_state=SLAVE`, then `locked=1` | [`milan_dp.c`](../../milan-linux/src/milan_dp.c#L52) |
 | 15 | Bridge daemons | `/etc/init.d/S95avb status` | interrupts, shaper, gPTP and stack sections, no errors | [`S95avb`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S95avb#L240) |
@@ -99,16 +101,39 @@ The codec's sample clock is its own 12.288 MHz crystal, not the AVB media clock:
 | Drift | the converter's pitch settles on the crystal's offset from the media clock, up to ±1000 ppm; the servo locks in about 10 s; no sample is dropped or repeated; a presentation error past 1 ms places the playout again (an audible glitch, counted). The codec's path holds frames past its PCM buffer that its delay counts, 1.1 ms on this board: the first measurement after each placement takes them, and as many frames are skipped (`measure_latency`). `milan-mediad` logs it as `jack latency N us measured after placement P`, at most every 10 s | [`playout.c`](../../milan-linux/src/playout.c), [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) |
 | Latency | a constant 4 ms (`AVB_JACK_QUEUE_NS`, `-q`) after the presentation time, the converter's 16-frame hold included, plus the McASP FIFO and the codec's DAC filters (not measured). The jack is therefore about 3 ms behind the USB host's capture and is not sample-aligned with other listeners | [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) |
 | Mixer | set by `sk-jack-mixer.sh` when the codec's card registers (`82-sk-jack-mixer.rules`), after the driver's -23.5 dB defaults; again at a stack start that finds the card (`AVB_JACK_SETUP`). 0 dB from the PCM to the jack; logged (`sk-jack-mixer`); nothing else reads or writes an ALSA control; no controller volume | [`sk-jack-mixer.sh`](../../br2-external/board/ti-sk-am62b/rootfs-overlay/usr/sbin/sk-jack-mixer.sh), [`82-sk-jack-mixer.rules`](../../br2-external/board/ti-sk-am62b/rootfs-overlay/etc/udev/rules.d/82-sk-jack-mixer.rules) |
-| Optional | only with `AVB_JACK_PCM` set (the SK post-build sets it); without it, or when the PCM does not open within 10 s, `milan-mediad` runs as on the PocketBeagle 2 and logs why | [SK post-build](../../br2-external/board/ti-sk-am62b/post-build.sh) |
+| Optional | only with `AVB_JACK_PCM` set (the SK post-build sets it); without it, `milan-mediad` runs as on the PocketBeagle 2 | [SK post-build](../../br2-external/board/ti-sk-am62b/post-build.sh) |
+| Start order | the codec's card registers from udev a few seconds after the AVB stack starts; `milan-mediad` does not wait for it ([Start, retries and recovery](#start-retries-and-recovery)) | [`milan_mediad.c`](../../milan-linux/src/milan_mediad.c) `jack_codec`, [`playout.h`](../../milan-linux/src/playout.h) `playout_attach`, [`jack_in.h`](../../milan-linux/src/jack_in.h) `jack_in_attach` |
+
+#### Start, retries and recovery
+
+Start:
+
+- The streams start at once. The jack's playout and microphone run silent until each PCM opens.
+- The jack's playout is not placed, and takes no input's frames, until its sink is attached.
+- The capture's backlog is skipped where it is attached. What came since goes at most 256 frames a slot, unconverted, so the other outputs keep their slot time.
+- The maps a controller set apply once the jack plays; saved maps do too, after a reboot.
+
+Retries:
+
+- Each direction is tried on its own: once a second for 30 s, then up to 10 s apart, never given up. One direction opening says nothing of the other.
+- A capture the converter refuses, or one that loses its device as it is handed over, is tried again the same way, at the start too.
+- Once attached, it logs `the codec's playback attached` (`capture attached`) and the time since its start. A direction still closed after 30 s is logged once, as a warning.
+
+Recovery:
+
+- A capture that loses its device later (the codec unbound) is let go by the talker and logged: `the codec's capture lost its device`. It is then opened again as above.
+- A playback that loses its device is not reopened: it needs a daemon restart, as on 4.0.3 ([#80](https://github.com/kebag-logic/ti-sitara-am65x-bsp/issues/80)).
 
 ### On the board
 
 | # | Item | Verify with | Expect |
 |---|---|---|---|
-| 22 | The card | `aplay -l` | card `AM62xSKEVM`, one playback device; `arecord -l` lists no capture device on it |
-| 23 | The mixer | `amixer -c AM62xSKEVM cget name='Left HP Mixer DACL1 Switch'` | `values=on` |
+| 22 | The jack PCM | `cat /proc/asound/cards /proc/asound/pcm` | On card `AM62xSKEVM`, device 0 lists both playback and capture, even before mapping |
+| 23 | Jack setup | `grep sk-jack-mixer /var/log/messages` | `the jack at 0 dB` after registration. [Keep controls idle](../developer/audio-debug.md) |
 | 24 | The jack's playout | `grep 'jack ' /var/log/messages` | `jack on hw:CARD=AM62xSKEVM,DEV=0: ...`, then, once an input listens, `jack active, locked` with a pitch near 1000000 |
 | 25 | Sound | steps 1 and 2 above with a talker playing a tone | the tone in headphones on the jack |
+
+With the Talker running, check `grep -E 'jack in on|without the jack' /var/log/messages`. Expect `jack in on hw:CARD=AM62xSKEVM,DEV=0`. If the log says `running without the jack's microphone`, the capture PCM failed to open.
 
 If step 24 shows the jack locked but step 25 is silent, check the McASP1 FET switch lines (`MCASP1_FET_EN`, `MCASP1_BUF_BT_EN`, `MCASP1_FET_SEL` on the TCA6424).
 

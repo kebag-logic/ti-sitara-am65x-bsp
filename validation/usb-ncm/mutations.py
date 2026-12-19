@@ -17,6 +17,7 @@ for name, field, index, value in [
     ("missing BOS", "bos_hex", 4, 0),
     ("bad UUID", "bos_hex", 9, 0),
     ("wrong total", "ms_os_20_hex", 8, 45),
+    ("configuration value", "ms_os_20_hex", 14, 1),
     ("claims audio", "ms_os_20_hex", 22, 0),
     ("wrong ID", "ms_os_20_hex", 30, 88),
     ("nonempty sub-ID", "ms_os_20_hex", 38, 1),

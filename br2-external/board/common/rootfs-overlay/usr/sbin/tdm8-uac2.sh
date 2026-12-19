@@ -122,16 +122,20 @@ TDM8_LOOPBACK_CHANNEL_PREFIX=${TDM8_LOOPBACK_CHANNEL_PREFIX:-Loopback}
 TDM8_CHANNEL_NAMES_LOOPBACK=${TDM8_CHANNEL_NAMES_LOOPBACK:-0}
 # TDM8_ECM and its address variables remain the provisioned network policy.
 # Only the USB-to-Milan profile selects NCM; other board profiles keep ECM.
-TDM8_NET_FUNCTION=${TDM8_NET_FUNCTION:-ecm}
+# rndis replaces NCM for a Windows host whose NCM adapter does not work
+# (docs/integrator/usb-rndis.md). ECM only when unset: an empty value is
+# refused like any other unknown one, never built unpaced.
+TDM8_NET_FUNCTION=${TDM8_NET_FUNCTION-ecm}
 # NCM only: the network interface's own USB string (iInterface), which a host
 # may show as the interface's description. Empty keeps the kernel's default.
 TDM8_NCM_NAME=${TDM8_NCM_NAME:-}
+# NCM and RNDIS: usb0's limit each way, 1..50 Mbit/s.
 TDM8_NCM_BULK_MBPS=${TDM8_NCM_BULK_MBPS:-50}
 TDM8_ECM=${TDM8_ECM:-yes}
 TDM8_USB0_IP=${TDM8_USB0_IP:-}
 TDM8_ECM_DEV_ADDR=${TDM8_ECM_DEV_ADDR:-}
 TDM8_ECM_HOST_ADDR=${TDM8_ECM_HOST_ADDR:-}
-# USB profile (docs/audio/tdm8-uac2.md, "iPhone and iPad"). Empty keeps the
+# USB profile (docs/usb-names.md#iphone-and-ipad). Empty keeps the
 # descriptors every other host was validated with. "ios" gives the host ->
 # board channels a front left/right location (TDM8_OUT_CHMASK=0x3) and accepts
 # a host's SET_CUR of the fixed sampling frequency (TDM8_CLK_SET_CUR=yes); an
@@ -405,7 +409,7 @@ gadget_up() {
 	# validate the format first: a typo here is cheaper to report before we
 	# have taken the UDC away from whatever gadget currently owns it
 	case "$TDM8_NET_FUNCTION" in
-	ecm|ncm) ;;
+	ecm|ncm|rndis) ;;
 	*) die "unsupported TDM8_NET_FUNCTION=$TDM8_NET_FUNCTION" ;;
 	esac
 	case "$TDM8_USB_PROFILE" in
@@ -565,6 +569,15 @@ gadget_up() {
 	fi
 
 	if [ "$TDM8_ECM" = yes ]; then
+		# NCM and RNDIS get the same usb0: the kernel's bulk_mbps cap, the
+		# priority bands at bind and the Microsoft OS descriptors that give
+		# Windows its in-box driver. paced names the function in messages;
+		# it is empty for ECM, which has none of these.
+		case $TDM8_NET_FUNCTION in
+		ecm) paced= ;;
+		ncm) paced=NCM compat=WINNCM subcompat= ;;
+		rndis) paced=RNDIS compat=RNDIS subcompat=5162001 ;;
+		esac
 		net=$G/functions/$TDM8_NET_FUNCTION.usb0
 		mkdir -p "$net"
 		if [ -n "$TDM8_ECM_DEV_ADDR" ]; then
@@ -573,25 +586,32 @@ gadget_up() {
 		if [ -n "$TDM8_ECM_HOST_ADDR" ]; then
 			echo "$TDM8_ECM_HOST_ADDR" > "$net/host_addr"
 		fi
-		if [ "$TDM8_NET_FUNCTION" = ncm ]; then
+		if [ -n "$paced" ]; then
 			# Fail closed on a kernel lacking the BOS/MS OS 2.0 extension.
 			[ -e "$G/os_desc/use_ms_os_20" ] || die "kernel lacks MS OS 2.0 configfs support"
 			# u_ether requires a %d template, then assigns the free index.
 			echo 'usb%d' > "$net/ifname"
-			[ -e "$net/bulk_mbps" ] || die "NCM kernel lacks bulk_mbps"
+			[ -e "$net/bulk_mbps" ] || die "$paced kernel lacks bulk_mbps"
 			echo "$TDM8_NCM_BULK_MBPS" > "$net/bulk_mbps"
 			[ "$(cat "$net/bulk_mbps")" = "$TDM8_NCM_BULK_MBPS" ] ||
-				die "NCM bulk_mbps readback failed"
-			# qmult also bounds received NTBs waiting for the NAPI thread.
+				die "$paced bulk_mbps readback failed"
+			# qmult also bounds received transfers waiting for the NAPI thread.
 			echo 1 > "$net/qmult"
 			echo 0x0210 > "$G/bcdUSB"
 			echo 1 > "$G/os_desc/use"
 			echo 0xbc > "$G/os_desc/b_vendor_code"
 			echo MSFT100 > "$G/os_desc/qw_sign"
-			echo WINNCM > "$net/os_desc/interface.ncm/compatible_id"
-			printf '\n' > "$net/os_desc/interface.ncm/sub_compatible_id"
+			echo "$compat" > "$net/os_desc/interface.$TDM8_NET_FUNCTION/compatible_id"
+			printf '%s\n' "$subcompat" > "$net/os_desc/interface.$TDM8_NET_FUNCTION/sub_compatible_id"
 			echo 1 > "$G/os_desc/use_ms_os_20"
-			if [ -n "$TDM8_NCM_NAME" ]; then
+			if [ "$TDM8_NET_FUNCTION" = rndis ]; then
+				# The IAD as Miscellaneous / RNDIS over Ethernet, a class
+				# Windows also binds its RNDIS driver by. Bare hex: f_rndis
+				# reads these with %02hhx.
+				echo ef > "$net/class"
+				echo 04 > "$net/subclass"
+				echo 01 > "$net/protocol"
+			elif [ -n "$TDM8_NCM_NAME" ]; then
 				# Fail closed on a kernel lacking the NCM interface string patch.
 				[ -e "$net/if_ctrl_name" ] || die "kernel lacks the NCM if_ctrl_name attribute"
 				echo "$TDM8_NCM_NAME" > "$net/if_ctrl_name"
@@ -605,21 +625,28 @@ gadget_up() {
 		echo 0xc0 > "$G/configs/c.1/bmAttributes"	# one, self-powered
 	fi
 	echo "$TDM8_MAX_POWER_MA" > "$G/configs/c.1/MaxPower"
-	ln -sf "$f" "$G/configs/c.1/"
-	# Link order allocates interface numbers: audio remains first (0..2 in
-	# duplex), NCM control/data follow (3/4). Do not sort these symlinks.
-	if [ "$TDM8_ECM" = yes ]; then
+	# Link order allocates interface numbers. Do not sort these symlinks.
+	# RNDIS goes first (control/data 0/1), the order Windows expects of a
+	# composite device with RNDIS. Otherwise audio remains first (0..2 in
+	# duplex) and NCM or ECM control/data follow (3/4).
+	if [ "$TDM8_ECM" = yes ] && [ "$TDM8_NET_FUNCTION" = rndis ]; then
 		ln -sf "$net" "$G/configs/c.1/"
-		if [ "$TDM8_NET_FUNCTION" = ncm ]; then
+	fi
+	ln -sf "$f" "$G/configs/c.1/"
+	if [ "$TDM8_ECM" = yes ]; then
+		if [ "$TDM8_NET_FUNCTION" != rndis ]; then
+			ln -sf "$net" "$G/configs/c.1/"
+		fi
+		if [ -n "$paced" ]; then
 			ln -s "$G/configs/c.1" "$G/os_desc/c.1"
 		fi
 	fi
 
 	if command -v udevadm >/dev/null 2>&1; then udevadm settle -t 5 || true; fi
 	echo "$udc" > "$G/UDC"
-	if [ "$TDM8_ECM" = yes ] && [ "$TDM8_NET_FUNCTION" = ncm ]; then
-		[ "$(cat "$net/ifname")" = usb0 ] || die "NCM did not get reserved interface usb0"
-		/usr/sbin/usb-net-priority.sh usb0 || die "cannot install NCM priority bands"
+	if [ "$TDM8_ECM" = yes ] && [ -n "$paced" ]; then
+		[ "$(cat "$net/ifname")" = usb0 ] || die "$paced did not get reserved interface usb0"
+		/usr/sbin/usb-net-priority.sh usb0 || die "cannot install $paced priority bands"
 	fi
 
 	# usb0 comes up with its IPv6 link-local address; IPv4 only if provisioned

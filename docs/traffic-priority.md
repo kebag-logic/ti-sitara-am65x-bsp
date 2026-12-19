@@ -102,7 +102,7 @@ Ordinary XDP (`XDP_TX`, `ndo_xdp_xmit`) transmits on the shared channel, TX0, fr
 
 The image transmits no ordinary XDP. Its one XDP program, `milan-mediad`'s (`milan-linux/src/xsk.c`), passes a frame to the stack or redirects it to the AF_XDP receive socket.
 
-The private flag `tx-dma-bins-reset` puts every TX channel in bin 0 for the BOARD-CHECK B5 A/B only (ethcap 0034). `AVB_DMA_SCHED_BINS=no` sets it; `check-prio.sh` fails while it is on.
+The private flag `tx-dma-bins-reset` puts every TX channel in bin 0 for comparison only (ethcap 0034). `AVB_DMA_SCHED_BINS=no` sets it; `check-prio.sh` fails while it is on.
 
 ### Receive, stage by stage
 
@@ -149,7 +149,7 @@ Ordinary XDP on TX0 is outside these bounds. The driver counts its bytes for BQL
 
 Such a sender is bounded only by TX0's 2048 descriptors: about 25 ms of full frames at 1 Gbit/s, 12.3 us each with preamble and gap.
 
-A system that adds an `XDP_TX` program on `eth0`, or a redirect into it, therefore has no bound below 25 ms for ATDECC or SSH. BOARD-CHECK B8 checks that none is attached.
+A system that adds an `XDP_TX` program on `eth0`, or a redirect into it, therefore has no bound below 25 ms for ATDECC or SSH.
 
 ## Residuals
 
@@ -163,7 +163,7 @@ These points cannot be made strict with class A first, or are not shown. The own
 | Tagged PCP 2 frames | host queue 6 with the untagged control frames; PCP 2 AVTP on ATDECC's flow | P0 `TX_PRI_MAP` `0x00007600`; no rule by PCP 2 | class B is disabled; port priority 7 with map `0x60007000` would avoid it |
 | Other DMA initiators on the bus | other peripherals' DMA channels (BCDMA) leave reset at level 0, class A's | 3.6: round robin within one level | not configured here |
 | USB NCM | the host selects the ordering within OUT NTBs | `f_ncm`, `u_ether` | one 16 KiB OUT reservation, one Ethernet frame per IN NTB |
-| `TCHAN_TST_SCHED`, `TCHAN_TPRI_CTRL` readback | not read by the host | owned by the system firmware behind a firewall (Table 3-8, 11.1.4.1); Linux has no TX channel query | `ethtool -S` shows what was sent, not a readback; one supervised read in BOARD-CHECK |
+| `TCHAN_TST_SCHED`, `TCHAN_TPRI_CTRL` readback | not read by the host | owned by the system firmware behind a firewall (Table 3-8, 11.1.4.1); Linux has no TX channel query | `ethtool -S` shows what was sent, not a readback |
 
 The firmware's acknowledgement is not a readback either: it also accepts configuration fields a PKTDMA channel does not have.
 
@@ -267,11 +267,71 @@ The register checker expects P2 addresses by default. Use `awk -v port=1` for ot
 An older dump containing only P1 cannot establish the active map or CBS rate.
 FIFO packet counters belong to the queried netdev's port.
 
+## Reading and debugging the filters
+
+Every classic BPF program the board attaches with `tc` comes from `validation/pb2-tsn/prio_bpf.py`. Each is labelled assembly there, in `SOURCES`, with a comment saying what it matches.
+
+The socket filters `milan-linux` attaches in C, such as `usb_control.c`'s, are not `tc` programs and are not in `prio_bpf.py`.
+
+`avb-prio.sh`, `control-relay.sh` and `usb-net-priority.sh` carry bytecode strings. The four `/etc/avb/*.bpf` files hold the others. A `# prio_bpf.py [--list] NAME` comment names each one's program.
+
+`validation/pb2-tsn/test-prio-bpf.py`, run by `tools/local-ci.sh`, fails when a string or file differs from its program. It prints the program's name and a diff of the two listings.
+
+Print a program's bytecode, or regenerate a file:
+
+```sh
+python3 validation/pb2-tsn/prio_bpf.py NAME
+python3 validation/pb2-tsn/prio_bpf.py 'MIRROR_SHARED' \
+    > br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/control-relay.bpf
+```
+
+A script's string is replaced by the printed line.
+
+Read a program: one line per instruction, `L<n>`, with the source's labels, and EtherType, AVTP subtype and PCP names. `-> T / F` are the targets when the test is true and false:
+
+```sh
+python3 validation/pb2-tsn/prio_bpf.py --list 'MIRROR_AVDECC'
+```
+
+See what the board runs, on the board, one hook per command. Each `bpf` filter shows its `pref` and its `bytecode '...'` string. With `-s`, a filter with actions shows their counters:
+
+```sh
+tc -s filter show dev eth0 ingress
+tc -s filter show dev eth0 egress
+tc -s filter show dev usb0 ingress
+tc -s filter show dev usb0 egress
+tc -s filter show dev usb0 parent 51:
+tc -s filter show dev cr-u ingress
+tc -s filter show dev cr-u.0 ingress
+```
+
+`dev usb0 parent 51:` is the USB root `prio` qdisc: `USB_CONTROL`, `USB_DATA` and the drop. Its two band filters only pick a `flowid`, so they show no action counters.
+
+The mark `0x40000000` means "do not mirror again". The relay's copies carry it, and so does the board's own ATDECC while `milan-ctrld`'s USB transport is up. A `MARKED_AVDECC` hit is either.
+
+Match a string to the source: give `--list` the `bytecode` field as printed. It names the program when the string equals one; otherwise it prints `no program of prio_bpf.py` and still lists the instructions.
+
+```sh
+python3 validation/pb2-tsn/prio_bpf.py --list '4,32 0 0 4294963220,69 1 0 1073741824,6 0 0 1,6 0 0 0'
+```
+
+| Program | Device and hook | pref | Carried in |
+|---|---|---|---|
+| `UNTAGGED`, `TAGGED_NOT_SR`, `NETCTL`, `AVDECC`, `MRP` | `eth0` egress | 48001 to 48005 | `avb-prio.sh` |
+| `MARKED_AVDECC` | `eth0` egress | 49150 | `control-relay.sh` |
+| `UNMARKED` | `usb0` egress | 49151 | `control-relay.sh` |
+| `MIRROR_AVDECC` | `eth0` ingress and egress, `usb0` ingress | 49152 | `control-relay-avdecc.bpf` |
+| `MIRROR_SHARED` | `eth0` ingress and egress, `usb0` ingress | 49153 | `control-relay.bpf` |
+| `USB_AVDECC`, then `NOT_PRIORITY_TAGGED` | `cr-u` ingress | 49151, 49152 | `control-relay.sh` |
+| `RELAY_CONTROL` | `cr-u.0` ingress | 49151 | `control-relay.sh` |
+| `USB_CONTROL`, `USB_DATA` | `usb0` root `prio` qdisc | 1, 2 | `usb-net-control.bpf`, `usb-net-data.bpf` |
+| `MATCH_ALL` | `usb0` egress; root `prio` qdisc | 10; 3 | `usb-net-priority.sh` |
+
 ## Fresh-card clock and recovery checks
 
 The optional BusyBox NTP client disciplines CLOCK_REALTIME only; flexptpd continues to discipline the PHC only.
 
-Put `NTP_SERVERS="192.0.2.1"` (replace with an owner server) in `/data/etc/avb/local.env`, then run `/etc/init.d/S49ntp restart`.
+Set `NTP_SERVERS` to your time server in `etc/avb/local.env` on the persistent partition, then run `/etc/init.d/S49ntp restart`.
 
 No peers means a clean disabled service.
 

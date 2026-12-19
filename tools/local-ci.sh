@@ -61,6 +61,7 @@ python3 validation/pb2-tsn/test-pmic-irq-ack.py "$PATCHED_KERNEL" "$CI_OUTPUT_DI
 python3 validation/pb2-tsn/test-sk-phy-int-output.py "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/sk-phy-int-output"
 sh validation/pb2-tsn/test-bridge-identify.sh
 python3 validation/pb2-tsn/test-management.py
+python3 validation/pb2-tsn/test-prio-bpf.py
 python3 tools/test_flexptp.py "$FLEXPTP_TREE" "$CI_OUTPUT_DIR/flexptp"
 sh validation/usb-ncm/selftest.sh "$PATCHED_KERNEL" "$CI_OUTPUT_DIR/usb-ncm"
 cc -std=c11 -O2 -Wall -Wextra -Werror -I"$PATCHED_KERNEL/drivers/usb/gadget/function" \
@@ -69,5 +70,6 @@ cc -std=c11 -O2 -Wall -Wextra -Werror -I"$PATCHED_KERNEL/drivers/usb/gadget/func
 cc -std=gnu11 -O2 -Wall -Wextra -Werror -Imilan-linux/src milan-linux/tests/test_pace.c -o "$CI_OUTPUT_DIR/test_pace"
 "$CI_OUTPUT_DIR/test_pace"
 python3 validation/pb2-tsn/test-uac-completion-hooks.py "$PATCHED_KERNEL/drivers/usb/gadget/function/u_audio.c" "$CI_OUTPUT_DIR/uac-hooks"
+python3 validation/host-linux/test_host_kit.py
 python3 validation/control-relay/test_verifiers.py --output "$CI_OUTPUT_DIR/relay-verifiers"
 as_root unshare -nm python3 validation/control-relay/test_netns.py --output "$CI_OUTPUT_DIR/relay-netns"

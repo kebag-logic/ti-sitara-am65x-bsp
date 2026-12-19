@@ -2,6 +2,8 @@
 
 ## 4.0.4
 
+Hosts see USB device revision 40.04 (`0x4004`).
+
 - A new grandmaster more than 100 us off is stepped to, once. Under 20 ms the clock was slewed to it, for up to a minute.
 
   gPTP locks 7.6 s after the change in the host replay, and the streams mark the step as below. A clean handover is not stepped.

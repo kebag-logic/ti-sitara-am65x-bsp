@@ -99,6 +99,48 @@ def jack_lines(log: str) -> list:
     return [x for x in Path(log).read_text(errors="replace").splitlines() if "jack active" in x]
 
 
+def graded(g, left: array, right: array, lo: int, hi: int, ppm: float, lines: list, log_path: str,
+           latency_us: str) -> None:
+    """Section 3's checks on the codec's recording, frames lo..hi-1 with the two rows mapped: the channels each
+    in its place, every frame, the crystal's drift absorbed, the servo locked, the placement kept and the latency
+    the playout measured after it."""
+    diff = [right[i] - left[i] for i in range(lo, hi)]
+    bad_diff = [i for i, d in enumerate(diff) if abs(d - (R_USB - L_USB)) > 1]
+    g.check(f"3 R - L = {R_USB - L_USB} on every frame (each its own stream's channel)",
+            hi - lo > 10 * RATE and not bad_diff,
+            f"{hi - lo} frames, {len(bad_diff)} off" + (f", first at {lo + bad_diff[0]}: {diff[bad_diff[0]]}"
+                                                         if bad_diff else ""))
+    steps = [(left[i + 1] - left[i]) & 0xFFFFFFFF for i in range(lo, hi - 1)]
+    bad_steps = [i for i, s in enumerate(steps) if not 31 <= s <= 33]
+    g.check("3 L climbs 32 a frame: no frame skipped or repeated, no glitch", not bad_steps,
+            f"{len(bad_steps)} off" + (f", first at {lo + bad_steps[0]}: {steps[bad_steps[0]]}" if bad_steps
+                                       else ""))
+    s0 = hi - MEASURE_S * RATE
+    # a recording too short to measure (a jack that never played on) fails the check, not the grader
+    ratio = ((left[hi - 1] - left[s0]) & 0xFFFFFFFF) / (hi - 1 - s0) / 32.0 if s0 >= lo else 0.0
+    measured = (1.0 / ratio - 1.0) * 1e6 if ratio else float("nan")
+    g.check(f"3 the codec, {ppm:+g} ppm off gPTP, takes the media clock's frames at 1 / (1 + PPM) each, "
+            f"over the last {MEASURE_S} s", abs(measured - ppm) < 5.0, f"{measured:+.2f} ppm")
+    locked = [x for x in lines if "locked" in x]
+    m = re.search(r"pitch (\d+)", locked[-1]) if locked else None
+    want = 1e6 / (1.0 + ppm * 1e-6)
+    # one sample of the servo's pitch, which wanders some tens of ppm on a loaded host: the slope above is the
+    # measurement, this the servo's state, nearer the crystal's offset than no correction at all
+    tolerance = max(40.0, abs(want - 1e6) / 2)
+    g.check("3 the jack's servo locked, its pitch the crystal's offset", m is not None
+            and abs(int(m.group(1)) - want) <= tolerance, f"{locked[-1] if locked else 'no locked report'}; "
+            f"want {want:.0f} +- {tolerance:.0f}")
+    held = [re.search(r"placements (\d+) jumps (\d+)", x) for x in lines]
+    g.check("3 the jack's playout kept its placement: no jump since it first reported active",
+            bool(held) and all(held) and held[-1].group(2) == held[0].group(2),
+            lines[-1] if lines else "no 'jack active' report")
+    log = Path(log_path).read_text(errors="replace")
+    measured = [int(x) for x in re.findall(r"jack latency (-?\d+) us measured after placement", log)]
+    g.check(f"3 the jack's playout logged the latency it measured after its placement, {latency_us} us simulated",
+            bool(measured) and all(0 <= x - int(latency_us) < 600 for x in measured),
+            f"{measured} us" if measured else "no 'jack latency' line")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     for k in ("--b-mac", "--wav", "--log", "--mediad-b", "--ppm", "--latency-us"):
@@ -158,42 +200,7 @@ def main() -> int:
             f"first sound at frame {first}, the mapping at {mark_add} or later")
     g.check("3 the jack sounds within 0.5 s of the mapping", first < mark_add + RATE // 2,
             f"frame {first} against {mark_add}")
-    lo, hi = first + TRANSIENT, min(mark_remove, n)
-    diff = [right[i] - left[i] for i in range(lo, hi)]
-    bad_diff = [i for i, d in enumerate(diff) if abs(d - (R_USB - L_USB)) > 1]
-    g.check(f"3 R - L = {R_USB - L_USB} on every frame (each its own stream's channel)",
-            hi - lo > 10 * RATE and not bad_diff,
-            f"{hi - lo} frames, {len(bad_diff)} off" + (f", first at {lo + bad_diff[0]}: {diff[bad_diff[0]]}"
-                                                         if bad_diff else ""))
-    steps = [(left[i + 1] - left[i]) & 0xFFFFFFFF for i in range(lo, hi - 1)]
-    bad_steps = [i for i, s in enumerate(steps) if not 31 <= s <= 33]
-    g.check("3 L climbs 32 a frame: no frame skipped or repeated, no glitch", not bad_steps,
-            f"{len(bad_steps)} off" + (f", first at {lo + bad_steps[0]}: {steps[bad_steps[0]]}" if bad_steps
-                                       else ""))
-    s0 = hi - MEASURE_S * RATE
-    # a recording too short to measure (a jack that never played on) fails the check, not the grader
-    ratio = ((left[hi - 1] - left[s0]) & 0xFFFFFFFF) / (hi - 1 - s0) / 32.0 if s0 >= lo else 0.0
-    measured = (1.0 / ratio - 1.0) * 1e6 if ratio else float("nan")
-    g.check(f"3 the codec, {ppm:+g} ppm off gPTP, takes the media clock's frames at 1 / (1 + PPM) each, "
-            f"over the last {MEASURE_S} s", abs(measured - ppm) < 5.0, f"{measured:+.2f} ppm")
-    locked = [x for x in lines if "locked" in x]
-    m = re.search(r"pitch (\d+)", locked[-1]) if locked else None
-    want = 1e6 / (1.0 + ppm * 1e-6)
-    # one sample of the servo's pitch, which wanders some tens of ppm on a loaded host: the slope above is the
-    # measurement, this the servo's state, nearer the crystal's offset than no correction at all
-    tolerance = max(40.0, abs(want - 1e6) / 2)
-    g.check("3 the jack's servo locked, its pitch the crystal's offset", m is not None
-            and abs(int(m.group(1)) - want) <= tolerance, f"{locked[-1] if locked else 'no locked report'}; "
-            f"want {want:.0f} +- {tolerance:.0f}")
-    held = [re.search(r"placements (\d+) jumps (\d+)", x) for x in lines]
-    g.check("3 the jack's playout kept its placement: no jump since it first reported active",
-            bool(held) and all(held) and held[-1].group(2) == held[0].group(2),
-            lines[-1] if lines else "no 'jack active' report")
-    log = Path(a.log).read_text(errors="replace")
-    measured = [int(x) for x in re.findall(r"jack latency (-?\d+) us measured after placement", log)]
-    g.check(f"3 the jack's playout logged the latency it measured after its placement, {a.latency_us} us simulated",
-            bool(measured) and all(0 <= x - int(a.latency_us) < 600 for x in measured),
-            f"{measured} us" if measured else "no 'jack latency' line")
+    graded(g, left, right, first + TRANSIENT, min(mark_remove, n), ppm, lines, a.log, a.latency_us)
     after = [i for i in range(min(mark_silent, n), n) if left[i] or right[i]]
     g.check("4 the jack silent again after REMOVE_AUDIO_MAPPINGS", mark_silent < n and not after,
             f"{n - mark_silent} frames from {mark_silent}, {len(after)} not silent")

@@ -34,11 +34,19 @@ Every board has 34 input channels and 32 output channels on USB. Input channels 
 
 Each loopback channel is also an AVDECC `AUDIO_CLUSTER`, so a controller can rename it and map it onto a Talker stream ([the USB loopback as a Talker source](usb-loopback-map.md)).
 
-`TDM8_LOOPBACK_CHANNELS=0` in `/data/etc/avb/local.env` turns the loopback off at the next boot: the bridge is then 32 × 32.
+`TDM8_LOOPBACK_CHANNELS=0` in `etc/avb/local.env` on the persistent partition turns the loopback off at the next boot: the bridge is then 32 × 32.
 
-The `ios` USB profile keeps 32 × 32 ([tdm8-uac2.md](audio/tdm8-uac2.md#11-iphone-and-ipad-usb-profile)).
+## iPhone and iPad
+
+For 32 × 32 on PB2 or SK, set `TDM8_USB_PROFILE=ios` in `etc/avb/local.env` on the persistent partition and reboot. Remove any conflicting loopback override first.
+
+The [bridge profile](../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/avb/uac2-milan.env) defaults to zero loopback channels in this mode. The [gadget builder](../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh) handles the channel mask and clock requests.
 
 ## The AVDECC side
+
+The table gives PB2 indices. On SK, Jack Out L and R occupy 32 and 33. AVB Out moves to 34 through 65.
+
+Jack In takes index 66 on SK. [Loopback 01 and 02](usb-loopback-map.md#clusters-per-board) follow at 67 and 68.
 
 | AVDECC object | Default names | USB counterpart |
 |---|---|---|
@@ -53,7 +61,7 @@ The defaults come from `milan-linux/config/endstation_pb2_bridge.yaml` (`cluster
 
 ## Renaming a channel
 
-A controller renames a channel with `SET_NAME` on its `AUDIO_CLUSTER`. milan-ctrld saves the name in its journal under `/data`, as it saves every name.
+A controller renames a channel with `SET_NAME` on its `AUDIO_CLUSTER`. milan-ctrld saves the name in its journal on the persistent partition, as it saves every name.
 
 The new name reaches USB at the next boot of the bridge. Until then the computer keeps the name it read at enumeration.
 

@@ -109,7 +109,7 @@ The three loaders come from outside this tree and are pinned by hash: `bootdir` 
 | Stored as | a SHA-256 crypt hash with a fixed salt, so the build repeats | [defconfig](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L14) |
 | A changed password | lives in the booted slot's `/etc/shadow`; an update installs a new slot with `root` again | [`system.conf`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/rauc/system.conf), [Owner provisioning](../owner-provisioning.md) |
 
-Prefer keys in `/data/etc/ssh/authorized_keys`: they survive updates.
+Prefer keys in `etc/ssh/authorized_keys` on the persistent partition: they survive updates.
 
 ## Signing
 
