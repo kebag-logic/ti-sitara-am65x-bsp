@@ -24,7 +24,7 @@ aecp: tests for the audio maps of four stream ports
          for(size_t k=0;k<rows.size();++k){
              put(body,8+8*k,rows[k].stream,2);put(body,10+8*k,rows[k].channel,2);
              put(body,12+8*k,rows[k].cluster,2);put(body,14+8*k,rows[k].cluster_channel,2);
-@@ -2650,6 +2650,124 @@ TEST_F(Core, OutputMappingsHaveOneGlobalOwner)
+@@ -2650,6 +2650,143 @@ TEST_F(Core, OutputMappingsHaveOneGlobalOwner)
      observations=false;put(b,10,3,2);put(b,12,3,2);ask(44,b,7);
  }
  
@@ -63,8 +63,9 @@ aecp: tests for the audio maps of four stream ports
 +            edits.emplace_back(type,index);return 0u;});
 +        ASSERT_TRUE(aecp_init(&a,&cfg,&ports));aecp_open(&a);
 +        register_controller(CTLR);register_controller(CTLR+1);
-+        same_format(14);same_format(15);   // the first SET of a default is saved and notified; its repeats are not
 +    }
++    //! The tests' start: both formats set once already, as the first SET of a default is saved and notified
++    void formats_set_once() { same_format(14);same_format(15); }
 +    //! SET_STREAM_FORMAT of stream 0 of the ports' direction with the format it has
 +    void same_format(unsigned port_type) {
 +        const unsigned type=port_type==14u?5u:6u;
@@ -89,6 +90,7 @@ aecp: tests for the audio maps of four stream ports
 +
 +TEST_F(FourPorts, AnOutputChannelAnotherPortFeedsIsRefused)
 +{
++    formats_set_once();
 +    EXPECT_CALL(mock,Changed(_,_,_)).Times(testing::AnyNumber());
 +    EXPECT_CALL(mock,Changed(AECP_CHANGE_MAP,_,_)).Times(0);
 +    EXPECT_CALL(mock,Changed(AECP_CHANGE_MAP,15,3)).Times(1);
@@ -100,6 +102,7 @@ aecp: tests for the audio maps of four stream ports
 +
 +TEST_F(FourPorts, AnInputChannelFeedsAClusterOfEveryPort)
 +{
++    formats_set_once();
 +    map_every_port(14,0);
 +    for(unsigned p=0;p<PORTS;++p)EXPECT_TRUE(same_rows(pool(14,p),{{0,0,0,0}}))<<"port "<<p;
 +    EXPECT_EQ(edits.size(),PORTS);
@@ -107,6 +110,7 @@ aecp: tests for the audio maps of four stream ports
 +
 +TEST_F(FourPorts, OneConflictRefusesTheWholeAdd)
 +{
++    formats_set_once();
 +    edit_map(44,15,{{0,0,0,0}},0,3);edits.clear();
 +    edit_map(44,15,{{0,1,0,0},{0,0,0,0}},7,2);
 +    EXPECT_EQ(pool(15,2).count,0u)<<"the mapping without a conflict is not added either";
@@ -118,6 +122,7 @@ aecp: tests for the audio maps of four stream ports
 +
 +TEST_F(FourPorts, SavedMapsComeBackRowForRow)
 +{
++    formats_set_once();
 +    map_every_port(15,7);map_every_port(14,0);
 +    std::vector<std::vector<aecp_mapping>> saved;
 +    std::vector<Bytes> before;
@@ -134,8 +139,22 @@ aecp: tests for the audio maps of four stream ports
 +    }
 +}
 +
++TEST_F(FourPorts, TheFirstSetOfADefaultFormatIsSavedAndNotified)
++{
++    for(unsigned type:{15u,14u}){
++        EXPECT_CALL(mock,Changed(AECP_CHANGE_FORMAT,type==14u?5:6,0)).Times(1);
++        same_format(type);
++        ASSERT_EQ(sent.size(),2u)<<"the response and one notice";
++        EXPECT_EQ(get(sent[1].second,26,8),CTLR+1)<<"to the other controller alone";
++        same_format(type);
++        EXPECT_EQ(sent.size(),1u)<<"a format set again is not saved and sends no notice";
++    }
++    EXPECT_TRUE(edits.empty())<<"it changes no map";
++}
++
 +TEST_F(FourPorts, TheSameFormatChangesNoMap)
 +{
++    formats_set_once();
 +    edit_map(44,15,{{0,0,0,0}},0,3);edit_map(44,14,{{0,0,0,0}},0,3);edits.clear();
 +    EXPECT_CALL(mock,Changed(_,_,_)).Times(0);
 +    for(unsigned type:{15u,14u}){
