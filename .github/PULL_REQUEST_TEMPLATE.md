@@ -15,7 +15,7 @@ Closes #
 
 No pull request is reviewed or merged without a signed local CI run at its current head.
 
-- [ ] Signed local CI run at the current head (act; every workflow, job and matrix leg: `make-check`, `privacy`): `HEAD_SHA`
+- [ ] Signed local CI run at the current head (every workflow and job: `make-check`, `privacy`): `HEAD_SHA`
 - [ ] Manifest sha256: `MANIFEST_SHA256`
 - [ ] Result: every job `success` / failed jobs: ...
 - [ ] Pushed again after that run? Then a new signed run, and the three lines above updated.

@@ -4,33 +4,41 @@
 
 No pull request is reviewed or merged without a signed local CI run at its current head.
 
-- The run replays every workflow, every job and every matrix leg for the `pull_request` event with [act](https://github.com/nektos/act).
+- The maintainers' runner executes every step of every job of both workflows on one of their own hosts, for the `push` and the `pull_request` event. It uses no container and no act.
+- Steps that only prepare a hosted runner, such as installing packages, are skipped; the run's log names each one.
 - The maintainers' signing tool writes a manifest of the head, the base, each workflow file's sha256 and each job's result, then signs it.
 - The pull request records the head, the manifest's sha256 and the result: every job `success`, or the jobs that failed.
 - A new push needs a new signed run. A run of an earlier head is not evidence for the current one.
-- Reviewers check that the signature verifies and that the manifest names the current head. When in doubt, they rerun act.
+- Reviewers who hold the maintainers' public key check the signature, and that the manifest names the current head. The key is not in this repository.
 - GitHub Actions may still run the same workflows. Those runs are informational: nobody waits for them, and they never replace the signed local run.
 
-### Run it
+### Replay a job with act
 
-You need act 0.2.89, Docker, `gh` and `jq`. Check out the pull request's head, fetch `main`, then run from the repository root:
+Anyone can replay the jobs with [act](https://github.com/nektos/act). You need act 0.2.89, Docker, `gh` and `jq`.
+
+Check out the pull request's head and fetch the branch it targets. From the repository root, write the event, with the pull request's own base:
 
 ```sh
 pr=PR_NUMBER
 event=$(mktemp)
-gh pr view "$pr" --json number,title,body,headRefName,headRefOid,baseRefName |
-  jq --arg base "$(git rev-parse origin/main)" '{pull_request: {number, title, body,
-    head: {ref: .headRefName, sha: .headRefOid}, base: {ref: .baseRefName, sha: $base}}}' >"$event"
-act pull_request -e "$event" -P ubuntu-24.04=catthehacker/ubuntu:full-latest
+gh pr view "$pr" --json number,title,body,headRefName,headRefOid,baseRefName,baseRefOid |
+  jq '{pull_request: {number, title, body, head: {ref: .headRefName, sha: .headRefOid},
+    base: {ref: .baseRefName, sha: .baseRefOid}}}' >"$event"
+git cat-file -e "$(jq -r .pull_request.base.sha "$event")" &&
+  [ "$(jq -r .pull_request.head.sha "$event")" = "$(git rev-parse HEAD)" ] && echo ready
 ```
 
-`act pull_request -l` lists the job legs the run must cover: `make-check` and `privacy`.
+After `ready`, replay the privacy scan:
+
+```sh
+act pull_request -j privacy -e "$event" -P ubuntu-24.04=catthehacker/ubuntu:full-latest
+```
 
 The event carries the title, body and branch, so `privacy` scans them as GitHub would.
 
-`make-check` sets an AppArmor sysctl that only Ubuntu kernels have. Under act it fails elsewhere, so replay it on an Ubuntu 24.04 host.
+`make-check` needs more than Docker's default permissions, on any host: [its options](#replaying-make-check-with-act) give the job the host's devices and processes. Replay only code you have read that way.
 
-An outside contributor runs the same command and posts its result. A maintainer then makes the signed run.
+An outside contributor can post the result of `privacy` and of `make check` run on their host. A maintainer then makes the signed run.
 
 ## The workflows
 

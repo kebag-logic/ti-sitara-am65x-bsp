@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The host checks on every pull request and every push to main
-# (docs/developer/ci.md). Review and merge need a signed act replay of this
+# (docs/developer/ci.md). Review and merge need a signed local run of this
 # workflow at the head; a hosted run is informational. No secret, no board,
 # nothing published: the token reads the repository and nothing else.
 name: checks
