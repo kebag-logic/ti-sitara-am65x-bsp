@@ -151,9 +151,10 @@ PB2_ETHCAP_APPEND="${PB2_ETHCAP_APPEND-isolcpus=domain,managed_irq,1-3 nohz_full
 PB2_CMDLINE_SLOT="${PB2_CMDLINE_SLOT:-}"
 PB2_CMDLINE_BOOTVER="${PB2_CMDLINE_BOOTVER:-unknown}"
 # Developer builds only, never a release: PB2_KERNEL_TRACE=1 adds the kernel
-# tracers (res/kl-pb2-trace.config; docs/developer/trace-kernel.md). The
-# kernel is then named 7.1.0-tdm8-pb2-rt-trace. Unset or 0: the release
-# kernel, no tracer.
+# tracers (res/kl-pb2-trace.config; docs/developer/trace-kernel.md) and a
+# panic log in RAM (res/kl-pb2-panic-log.config, and its region in the PB2
+# device trees). The kernel is then named 7.1.0-tdm8-pb2-rt-trace. Unset or
+# 0: the release kernel and device trees, neither of them.
 PB2_KERNEL_TRACE="${PB2_KERNEL_TRACE:-0}"
 case "$PB2_KERNEL_TRACE" in
 0|1) ;;
@@ -228,8 +229,8 @@ config() {
 	fi
 	config_merge "$HERE/res/kl-tdm8-uac2.config" "$HERE/res/kl-pb2-am62.config"
 	if [ "$PB2_KERNEL_TRACE" = 1 ]; then
-		config_merge "$HERE/res/kl-pb2-trace.config"
-		echo "config: developer build, kernel tracers on (PB2_KERNEL_TRACE=1)"
+		config_merge "$HERE/res/kl-pb2-trace.config" "$HERE/res/kl-pb2-panic-log.config"
+		echo "config: developer build, kernel tracers and panic log on (PB2_KERNEL_TRACE=1)"
 	fi
 	cmdline_slot
 	config_sync
@@ -243,12 +244,15 @@ config() {
 	if [ "$PB2_KERNEL_TRACE" = 1 ]; then
 		config_require y 'must be =y (PB2_KERNEL_TRACE=1)' CONFIG_FTRACE CONFIG_FUNCTION_TRACER \
 			CONFIG_DYNAMIC_FTRACE CONFIG_TRACER_SNAPSHOT CONFIG_HIST_TRIGGERS CONFIG_OSNOISE_TRACER \
-			CONFIG_TIMERLAT_TRACER CONFIG_STACKTRACE CONFIG_RCU_TRACE
+			CONFIG_TIMERLAT_TRACER CONFIG_STACKTRACE CONFIG_RCU_TRACE CONFIG_PSTORE_RAM \
+			CONFIG_PSTORE_CONSOLE CONFIG_PSTORE_PMSG CONFIG_PSTORE_FTRACE
 		! grep -qE '^CONFIG_(IRQSOFF|PREEMPT)_TRACER=y' "$KSRC/.config" ||
 			{ echo "the irqsoff and preemptoff tracers must stay off (PB2_KERNEL_TRACE=1)" >&2; exit 1; }
 	else
 		! grep -q '^CONFIG_FTRACE=y' "$KSRC/.config" ||
 			{ echo "CONFIG_FTRACE=y without PB2_KERNEL_TRACE=1: a release kernel has no tracer" >&2; exit 1; }
+		! grep -qE '^CONFIG_PSTORE_(RAM|CONSOLE|PMSG)=y' "$KSRC/.config" ||
+			{ echo "a panic log in .config without PB2_KERNEL_TRACE=1: a release kernel has none" >&2; exit 1; }
 	fi
 	config_require '[ym]' 'did not survive olddefconfig' CONFIG_SND_SOC_KL_TDM8_DUMMY \
 		CONFIG_SND_SIMPLE_CARD CONFIG_SND_SOC_DAVINCI_MCASP CONFIG_USB_F_UAC2 CONFIG_USB_CONFIGFS \
@@ -276,6 +280,8 @@ dtb() {
 	mkdir -p "$OUTDIR"
 	for d in $KERNEL_DTBS; do
 		cp "$KSRC/arch/arm64/boot/dts/ti/$d.dtb" "$OUTDIR/$d.dtb"
+		# in the copy only: the kernel tree's own stays the release's
+		[ "$PB2_KERNEL_TRACE" = 0 ] || sh "$HERE/res/tdm8-pb2/apply-panic-log.sh" "$OUTDIR/$d.dtb"
 	done
 	sh "$HERE/res/tdm8-pb2/check-ethcap-dtb.sh" "$OUTDIR/$DTB_ETHCAP_NAME.dtb"
 	ls -l "$OUTDIR"/*.dtb

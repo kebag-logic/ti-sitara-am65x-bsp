@@ -13,7 +13,9 @@ It is never a release: release kernels have no tracer.
 
 `PB2_KERNEL_TRACE=1` merges [`res/kl-pb2-trace.config`](../../res/kl-pb2-trace.config) after the board fragments ([`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh)).
 
-Unset or `0` builds the release kernel; that build stops if its configuration has `CONFIG_FTRACE=y`.
+It also merges [`res/kl-pb2-panic-log.config`](../../res/kl-pb2-panic-log.config) and adds the panic log's RAM to the PocketBeagle 2 device trees ([`apply-panic-log.sh`](../../res/tdm8-pb2/apply-panic-log.sh)).
+
+Unset or `0` builds the release kernel; that build stops if its configuration has `CONFIG_FTRACE=y` or a built-in panic log.
 
 ## Tell it from a release
 
@@ -58,11 +60,33 @@ Measure it before reading a trace: a run with tracing off must give the release'
 
 [Tracing a talker skip](../../validation/pb2-tsn/trace-skip.md) freezes the trace when a talker skips a slot and names the work that held its CPU.
 
+## Read a panic after the reset
+
+The kernel keeps its last text in 1 MiB of DDR at `0x8e100000` (ramoops), which a warm reset does not clear. A power cut loses it.
+
+```sh
+mountpoint -q /sys/fs/pstore || mount -t pstore pstore /sys/fs/pstore
+ls -l /sys/fs/pstore
+cp /sys/fs/pstore/* /data/
+```
+
+| File | Content |
+|---|---|
+| `dmesg-ramoops-N` | the kernel log up to a panic or oops, newest 64 KiB |
+| `console-ramoops-0` | the console of the boot before, also after a watchdog reset |
+| `pmsg-ramoops-0` | what user space wrote to `/dev/pmsg0` |
+| `ftrace-ramoops-0` | the last functions, if `/sys/kernel/debug/pstore/record_ftrace` was `1` |
+
+- Read it in the first boot after the reset, in a slot that has this kernel: another image uses that RAM as ordinary memory.
+- Copy the files first. Deleting a `dmesg` file frees its record; with all 8 in use, the next panic overwrites one.
+
 ## References
 
 | Source |
 |---|
 | [`res/kl-pb2-trace.config`](../../res/kl-pb2-trace.config) |
+| [`res/kl-pb2-panic-log.config`](../../res/kl-pb2-panic-log.config) |
+| [`k3-am62-pocketbeagle2-panic-log.dtso`](../../res/tdm8-pb2/k3-am62-pocketbeagle2-panic-log.dtso) |
 | [`build-tdm8-uac2-pb2.sh`](../../build-tdm8-uac2-pb2.sh) |
 | [Build-time environment](../build/config-map.md#build-time-environment) |
 | [Versioning](../versioning.md) |

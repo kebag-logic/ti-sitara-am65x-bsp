@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-2.0-only OR MIT
+/*
+ * Developer builds only (PB2_KERNEL_TRACE=1): 1 MiB of DDR that keeps a kernel
+ * panic's text over a warm reset. apply-panic-log.sh puts it into the built
+ * device trees; no release carries it.
+ *
+ * The address: in the 2 MiB block of the ethcap tree's reset-stamp page
+ * (0x8e000000, not touched), so no further block of the linear map is split.
+ * Nothing of a boot is loaded there: U-Boot puts the kernel at 0x82000000, the
+ * device tree at 0x88000000 and the unpacked Image at 0x90000000, and the
+ * firmware regions start at 0x9cb00000.
+ *
+ * 1 MiB = 8 panic/oops records of 64 KiB, 256 KiB console, 128 KiB function
+ * trace, 128 KiB user notes.
+ */
+
+/dts-v1/;
+/plugin/;
+
+&{/reserved-memory} {
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	ramoops@8e100000 {
+		compatible = "ramoops";
+		reg = <0 0x8e100000 0 0x100000>;
+		no-map;
+		record-size = <0x10000>;
+		console-size = <0x40000>;
+		ftrace-size = <0x20000>;
+		pmsg-size = <0x20000>;
+	};
+};
