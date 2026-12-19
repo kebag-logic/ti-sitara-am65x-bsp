@@ -11,9 +11,9 @@
 # Build + deploy the TDM8 -> USB Audio Class 2.0 gadget stack for the
 # BeagleBoard.org PocketBeagle 2 (AM6254, quad Cortex-A53).  Third sibling of
 # build-tdm8-uac2.sh (MYIR AM6254) and build-tdm8-uac2-sk.sh (TI SK-AM62B-P1);
-# all three share the codec shim (res/tdm8/kl-tdm8-dummy.c), the kernel
-# fragment (res/kl-tdm8-uac2.config), the gadget builder and the alsaloop
-# bridge.  Only the device tree and the board fragment differ.
+# all three share the codec shim (res/tdm8/kl-tdm8-dummy.c), the gadget
+# builder and the alsaloop bridge.  This script builds the one kernel of the
+# PocketBeagle 2 and the SK, from res/kernel/.
 #
 # What is different about this board
 # ----------------------------------
@@ -132,7 +132,7 @@ DEFAULT_APPEND="console=ttyS3,115200n8 earlycon=ns16550a,mmio32,0x02800000,11520
 # media plane: no scheduler tick (nohz_full), no RCU callbacks (rcu_nocbs,
 # polled from CPU 0), no unmanaged or managed IRQs, and out of the scheduler's
 # load balancing. CPU 0 keeps the housekeeping and the control plane. Needs
-# CONFIG_NO_HZ_FULL and CONFIG_RCU_NOCB_CPU (res/kl-pb2-am62.config).
+# CONFIG_NO_HZ_FULL and CONFIG_RCU_NOCB_CPU (res/kernel/bosphorus_am62x_defconfig).
 #
 # isolcpus=domain,managed_irq with nohz_full gives the isolation of
 # isolcpus=nohz without the "Unknown kernel command line" 7.3 prints for a
@@ -181,10 +181,7 @@ dts() {
 cmdline_slot() {
 	local part cl
 	case "$PB2_CMDLINE_SLOT" in
-	"")
-		"$KSRC/scripts/config" --file "$KSRC/.config" --disable CMDLINE_FORCE --enable CMDLINE_EXTEND \
-			--set-str CMDLINE "ti_am65_cpsw_nuss.rx_flows=8 ti_am65_cpsw_nuss.zc_rx_flows=4 ti_am65_cpsw_nuss.q8_layout=1"
-		return 0 ;;
+	"") return 0 ;;
 	A) part=2 ;;
 	B) part=3 ;;
 	*) echo "PB2_CMDLINE_SLOT=$PB2_CMDLINE_SLOT: not A or B" >&2; exit 1 ;;
@@ -196,14 +193,16 @@ cmdline_slot() {
 }
 
 config() {
-	# A live board's own config if there is one, otherwise plain arm64
-	# defconfig - which already carries the whole K3 base.
-	if ! config_from_board; then
-		echo "config: $BOARD unreachable, starting from arm64 defconfig" >&2
-		rm -f "$KSRC/.config"
-		M defconfig
-	fi
-	config_merge "$HERE/res/kl-tdm8-uac2.config" "$HERE/res/kl-pb2-am62.config"
+	local parts=("$HERE/res/kernel/bosphorus_am62x_defconfig" "$HERE/res/kernel/board-pb2-sk.config")
+	case "${KL_DEVELOPER:-0}" in
+	0) ;;
+	1) parts+=("$HERE/res/kernel/developer.config") ;;
+	*) echo "KL_DEVELOPER=$KL_DEVELOPER: not 0 or 1" >&2; exit 1 ;;
+	esac
+	: > "$KSRC/.config"
+	config_merge "${parts[@]}"
+	M olddefconfig
+	config_holds "${parts[@]}"
 	cmdline_slot
 	config_sync
 	config_require '[ym]' 'did not survive olddefconfig' CONFIG_SND_SOC_KL_TDM8_DUMMY \
@@ -219,6 +218,18 @@ config() {
 	config_require y 'must be =y (Ethernet Cap)' CONFIG_TI_K3_AM65_CPSW_NUSS \
 		CONFIG_TI_DAVINCI_MDIO CONFIG_PHY_TI_GMII_SEL CONFIG_DP83867_PHY CONFIG_TI_K3_AM65_CPTS \
 		CONFIG_TI_AM65_CPSW_QOS
+	# the system controller, without which no clock, power domain or DMA exists
+	config_require y 'must be =y (system controller)' CONFIG_TI_MESSAGE_MANAGER CONFIG_TI_SCI_PROTOCOL \
+		CONFIG_TI_SCI_CLK CONFIG_TI_SCI_PM_DOMAINS CONFIG_TI_K3_UDMA CONFIG_TI_K3_UDMA_GLUE_LAYER
+	config_require y 'must be =y (fixed CPU frequency, over-temperature protection)' \
+		CONFIG_ARM_TI_CPUFREQ CONFIG_CPU_FREQ_GOV_PERFORMANCE CONFIG_CPU_THERMAL CONFIG_K3_THERMAL
+	config_require y 'must be =y (RAUC, watchdog, MAC fuses)' CONFIG_BLK_DEV_LOOP CONFIG_SQUASHFS_ZLIB \
+		CONFIG_K3_RTI_WATCHDOG CONFIG_DEVMEM
+	# another preemption model, power steering, or a path beside the relay's own
+	config_refuse CONFIG_PREEMPT_LAZY CONFIG_CPU_IDLE CONFIG_SUSPEND CONFIG_CPU_FREQ_GOV_ONDEMAND \
+		CONFIG_CPU_FREQ_GOV_SCHEDUTIL CONFIG_CPU_FREQ_GOV_CONSERVATIVE CONFIG_CPU_FREQ_GOV_POWERSAVE \
+		CONFIG_CPU_FREQ_GOV_USERSPACE CONFIG_BRIDGE_NETFILTER CONFIG_NF_CONNTRACK CONFIG_LOCALVERSION_AUTO
+	[ "${KL_DEVELOPER:-0}" = 1 ] || config_refuse CONFIG_DEBUG_FS CONFIG_FTRACE CONFIG_MAGIC_SYSRQ CONFIG_PERF_EVENTS
 }
 
 # Build both TDM8 trees, the Ethernet Cap tree, and the stock tree used by the

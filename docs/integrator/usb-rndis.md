@@ -38,7 +38,7 @@ The same patch registers usb0 with `tso_max_segs 1`, as NCM's does. `sch_prio` t
 
 The bridge's policy is its own, unchanged: the [USB control bridge](../control-relay.md) page lists what crosses. It works on usb0 whichever function makes it.
 
-The kernel fragment [`kl-pb2-am62.config`](../../res/kl-pb2-am62.config) pins `CONFIG_USB_CONFIGFS_RNDIS=y` beside NCM. `build-tdm8-uac2-pb2.sh config` merges it over the board's configuration or arm64 defconfig.
+The [shared kernel configuration](../build/config-map.md#kernel-configuration) has `CONFIG_USB_CONFIGFS_RNDIS=y` beside NCM.
 
 ## Select RNDIS
 

@@ -7,7 +7,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: MIT
 
-# Convert the kernel Makefile's release fields to the corresponding upstream tag.
+# kernel_makefile_tag: the upstream tag of the release the kernel Makefile on stdin names.
 kernel_makefile_tag() {
 	awk '
 		$1 == "VERSION" { major = $3 }
@@ -20,32 +20,27 @@ kernel_makefile_tag() {
 		}'
 }
 
+# kernel_fetch: KSRC holds release KVER, cloned when it is empty. An older tree is refused before anything is
+# patched: its Makefile must name KVER, and a git checkout must be at linux.pin's commit. Another KVER than the
+# pin's is compared with the checkout's own tag. Local edits are kept.
 kernel_fetch() {
-	local actual expected tag_commit
+	local release head="" want=""
 	if [ ! -f "$KSRC/Makefile" ]; then
 		git clone --depth 1 --branch "$KVER" \
 			https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git "$KSRC" || return 1
 	fi
-
-	expected=$KVER
+	release=$(kernel_makefile_tag < "$KSRC/Makefile")
 	if [ -e "$KSRC/.git" ]; then
-		actual=$(git -C "$KSRC" rev-parse --verify HEAD) || return 1
-		if tag_commit=$(git -C "$KSRC" rev-parse --quiet --verify "refs/tags/$KVER^{commit}"); then
-			[ "$actual" != "$tag_commit" ] || return 0
-			expected="$KVER ($tag_commit)"
-		# A shallow submodule may have the pinned commit without its tag.
-		elif [ "$actual" = "$(git -C "$HERE" rev-parse --quiet --verify HEAD:linux)" ] &&
-		     [ "$KVER" = "$(git -C "$KSRC" show HEAD:Makefile | kernel_makefile_tag)" ]; then
-			return 0
+		head=$(git -C "$KSRC" rev-parse --verify HEAD) || return 1
+		if [ "$KVER" = "$(sed -n 's/^KERNEL_TAG=//p' "$HERE/linux.pin")" ]; then
+			want=$(sed -n 's/^KERNEL_REV=//p' "$HERE/linux.pin")
+		else
+			want=$(git -C "$KSRC" rev-parse --quiet --verify "refs/tags/$KVER^{commit}") || want="no such tag"
 		fi
-		actual="$(kernel_makefile_tag < "$KSRC/Makefile") ($actual)"
-	else
-		actual=$(kernel_makefile_tag < "$KSRC/Makefile")
-		[ "$actual" != "$KVER" ] || return 0
 	fi
-
+	[ "$release" != "$KVER" ] || [ "$head" != "$want" ] || return 0
 	printf 'Kernel tree %s is %s, expected %s. Move the tree aside and rerun fetch for a fresh checkout.\n' \
-		"$KSRC" "${actual:-unknown}" "$expected" >&2
+		"$KSRC" "${release:-unknown}${head:+ ($head)}" "$KVER${want:+ ($want)}" >&2
 	return 1
 }
 
@@ -81,12 +76,40 @@ config_require() {
 	done
 }
 
+# config_holds PART...: every line of the PARTs holds in the resolved .config, a later PART's before an earlier one's.
+# A line that does not names an option whose dependency is missing.
+config_holds() {
+	awk -v config="$KSRC/.config" '
+		/^CONFIG_/ { s = substr($0, 1, index($0, "=") - 1); want[s] = $0; part[s] = FILENAME }
+		/^# CONFIG_.* is not set$/ { want[$2] = ""; part[$2] = FILENAME }
+		END {
+			while ((getline line < config) > 0)
+				if (line ~ /^CONFIG_/) have[substr(line, 1, index(line, "=") - 1)] = line
+			for (s in want) if (have[s] != want[s]) {
+				printf "%s: %s, resolved to: %s\n", part[s], want[s] ? want[s] : s " not set", have[s] ? have[s] : "not set"
+				bad = 1
+			}
+			exit bad
+		}' "$@" >&2 || { echo "config: the lines above did not survive" >&2; exit 1; }
+}
+
+# config_refuse SYMBOL...: none of them is set.
+config_refuse() {
+	local s
+	for s; do
+		! grep "^$s=" "$KSRC/.config" >&2 || { echo "$s must not be set" >&2; exit 1; }
+	done
+}
+
 # The kernel and its modules, staged for the root file system.
 kernel_build() {
 	M -j"$JOBS" Image.gz modules
 	rm -rf "$STAGE"
 	M INSTALL_MOD_PATH="$STAGE" INSTALL_MOD_STRIP=1 modules_install
-	ls -l "$STAGE"/lib/modules/*/kernel/sound/soc/codecs/snd-soc-kl-tdm8-dummy.ko*
+	# the TDM peer is built in, or a module of the MYIR kernel
+	if ! grep -hx 'kernel/sound/soc/codecs/snd-soc-kl-tdm8-dummy.ko' "$STAGE"/lib/modules/*/modules.builtin; then
+		ls -l "$STAGE"/lib/modules/*/kernel/sound/soc/codecs/snd-soc-kl-tdm8-dummy.ko*
+	fi
 }
 
 # Each of the board's trees, built by the dtb phase, or the script stops.
