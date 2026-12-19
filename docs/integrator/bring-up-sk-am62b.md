@@ -88,7 +88,7 @@ The SK answers `BAD_ARGUMENTS` to a cluster_offset past 11 on port 3, and past 9
 
 Each port's last two clusters are the [loopback](../avb-loopback.md)'s, "Loopback In 01" and "Loopback In 02": 10 and 11 on port 3, 8 and 9 on ports 0 to 2.
 
-The journal has room for port 3's ten clusters' mappings (`MILAN_NVM3_MAPIN_ENTRIES_3` in [`nvm_shape_gen.h`](../../milan-linux/config/sk-am62b/nvm_shape_gen.h)); a jack mapping kept across a reboot is not tested here.
+The journal has room for port 3's twelve clusters' mappings (`MILAN_NVM3_MAPIN_ENTRIES_3` in [`nvm_shape_gen.h`](../../milan-linux/config/sk-am62b/nvm_shape_gen.h)); a jack mapping kept across a reboot is not tested here.
 
 ### Clocking, latency and drift
 

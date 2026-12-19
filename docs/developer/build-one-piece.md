@@ -35,11 +35,14 @@ Use a separate checkout for MYIR. Keep `linux/` and the module stage in the deve
 | `make dev-dtb BOARD=pb2` or `make dev-dtb BOARD=sk` | One bridge DTB beside its DTS, checked against the selected PHY. Seconds with a prepared tree. | `make deploy-dtb BOARD=sk HOST=target` or use `BOARD=pb2` |
 | `make dev-kernel BOARD=myir BASE_DTB=vendor.dtb` | Separate Image, compressed image, TDM8 tree and modules in MYIR's stage. Allow minutes. | Legacy extlinux only, below |
 | `make dev-dtb BOARD=myir BASE_DTB=vendor.dtb` | Injects nodes into a copy under `res/tdm8`. No Linux rebuild. | Use the complete legacy kernel deployment. |
-| `make dev-module BOARD=sk MODULE=drivers/usb/gadget/function/u_audio.ko` | One kernel-relative target under `linux/`, usually seconds after a full kernel. Substitute `pb2` or `myir` for their configured tree. | `make deploy-module BOARD=sk MODULE=drivers/usb/gadget/function/u_audio.ko HOST=target` |
+| `make dev-module BOARD=sk MODULE=drivers/net/usb/r8152.ko` or `BOARD=pb2` | One kernel-relative target under `linux/`, usually seconds after a full kernel. | `make deploy-module BOARD=sk MODULE=drivers/net/usb/r8152.ko HOST=target` |
+| `make dev-module BOARD=myir MODULE=drivers/usb/gadget/function/u_audio.ko` | The same on MYIR's configured tree. | `make deploy-module BOARD=myir MODULE=drivers/usb/gadget/function/u_audio.ko HOST=target` |
 
-The first shared kernel or DT build runs the offline configuration phase. Use `make dev-config BOARD=pb2` after changing config inputs. It replaces `linux/.config`. Rebuild the kernel before individual modules.
+The first shared kernel or DT build runs the offline configuration phase. Use `make dev-config BOARD=pb2` after changing config inputs or `KL_DEVELOPER`. It replaces `linux/.config`. Rebuild the kernel before individual modules.
 
 Check `git status` after building trees. Output goes to `res/tdm8-pb2/` and `res/tdm8-sk/`. Some PB2 blobs are tracked. Keep locally generated DTBs out of commits.
+
+PB2 and SK have most drivers built in, the USB gadget's included. Change one of those with `dev-kernel` and `deploy-kernel`.
 
 For module work edit the configured kernel source. Preserve the final change in the corresponding BSP patch or shim. Keep the running kernel ABI and module dependencies identical.
 

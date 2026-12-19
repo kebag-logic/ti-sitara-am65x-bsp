@@ -2,7 +2,7 @@
 # build-tdm8-uac2-pb2.sh config merges it with the boards' own part (board-pb2-sk.config) over an empty .config, then
 # checks that every line here holds in the result.
 #
-# =y for what a board uses. =m only for what must not load at boot by itself: the M4F's driver and USB host network
+# =y for what a board uses. =m only for what must not load at boot by itself: the remote cores' drivers and USB host network
 # adapters. A line `make savedefconfig` would drop is a default or a select: leave it out.
 
 # --- Build identity -------------------------------------------------------
@@ -310,12 +310,14 @@ CONFIG_CPU_THERMAL=y
 CONFIG_K3_THERMAL=y
 
 # --- Remote cores -------------------------------------------------------------
-# A module: the M4F runs the DIAG observer (milan-obs);
-# its firmware is not in a release, so the driver must not probe at boot:
+# Modules: the M4F and both PRUs run the DIAG observer (milan-obs).
+# The PRUs' drivers (PRU_REMOTEPROC, selected by TI_PRUSS) wait for milan-obs.
+# The M4F's would load a firmware at boot that no release has, so
 # /etc/modprobe.d/milan-m4f.conf blacklists it and rcS loads it when DIAG is on.
 CONFIG_OMAP2PLUS_MBOX=y
 CONFIG_REMOTEPROC=y
 CONFIG_TI_K3_M4_REMOTEPROC=m
+CONFIG_TI_PRUSS=m
 
 # --- Debug: nothing in a release (KL_DEVELOPER=1 adds developer.config) -------
 # The DWARF lines only change vmlinux on the build host, not the Image.

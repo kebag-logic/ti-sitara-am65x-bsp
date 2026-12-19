@@ -23,6 +23,12 @@ A controller maps a received stream channel onto "Loopback In", and "Loopback Ou
 
 4.0.3 had a USB loopback instead: input channels 33 and 34, "Loopback 01" and "Loopback 02". From 4.0.4 the computer has 32 input channels.
 
+## iPhone and iPad
+
+For 32 × 32 on PB2 or SK, set `TDM8_USB_PROFILE=ios` in `etc/avb/local.env` on the persistent partition and reboot.
+
+The [gadget builder](../br2-external/board/common/rootfs-overlay/usr/sbin/tdm8-uac2.sh) handles the channel mask and clock requests.
+
 ## The AVDECC side
 
 The table gives PB2 indices. On SK, Jack Out L and R occupy 38 and 39, so every output cluster's index is 2 higher. Jack In takes 80.

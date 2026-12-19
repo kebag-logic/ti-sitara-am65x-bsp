@@ -40,7 +40,7 @@ Updating to 4.0.4 resets the controller settings (names, bindings, formats, maps
 - `make dev-*` builds one piece and `deploy-*` tries it on a board ([one piece](docs/developer/build-one-piece.md)).
 - A reboot drops a file or module on trial. `rollback-slot` takes back a kernel or device tree, on the PocketBeagle 2 and the SK-AM62B-P1.
 - `make sim` runs the 32 × 32 bridge on a PC, without a board.
-- The packet filters the board attaches with `tc` have readable source: `prio_bpf.py` prints and names each one ([reading the filters](docs/traffic-priority.md#reading-and-debugging-the-filters)).
+- The classic BPF filters the board attaches with `tc` have readable source: `prio_bpf.py` prints and names each one ([reading the filters](docs/traffic-priority.md#reading-and-debugging-the-filters)).
 - The guides are shorter and checked against the code, with a new [audio debugging guide](docs/developer/audio-debug.md).
 - Each pull request needs a signed local CI run at its head ([continuous integration](docs/developer/ci.md#local-ci-mandatory)).
 - The CI checks also run under `act` on a host without the AppArmor setting, or with a read-only folder around the checkout.

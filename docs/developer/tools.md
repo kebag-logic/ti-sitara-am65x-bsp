@@ -18,7 +18,7 @@ Each observability tool in the image, with its command.
 | Slot verdict | `good`, `unhealthy` or `uncommitted` | `cat /run/bootgood` | no | [`S99bootgood`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/etc/init.d/S99bootgood) |
 | `avb-trace.sh` | persistent record across reboots | `tail -f /var/lib/avb-trace/trace.log` | yes | [`avb-trace.sh`](../../br2-external/board/bb-pocketbeagle2/rootfs-overlay/usr/sbin/avb-trace.sh#L6) |
 | Media diagnostics | `MEDIA_DIAG` rows, `DIAG_CLOCK` | `milan-dp` | yes | [Media diagnostics](../media-diagnostics.md) |
-| UAC2 completions | USB request errors | `cat /sys/kernel/debug/uac2-card*/completions` | yes | [Media diagnostics](../media-diagnostics.md) |
+| UAC2 completions (developer kernel) | USB request errors | `cat /sys/kernel/debug/uac2-card*/completions` | yes | [Media diagnostics](../media-diagnostics.md) |
 | `milan-obs` | outside view of the A53 cores | `milan-obs summary`, `milan-obs dump` | yes | [milan-obs README](../../milan-obs/README.md) |
 
 ## Request a daemon log snapshot

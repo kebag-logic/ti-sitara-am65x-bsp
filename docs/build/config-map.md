@@ -114,7 +114,9 @@ One kernel runs on the PocketBeagle 2 and the SK. `build-tdm8-uac2-pb2.sh config
 | [`board-pb2-sk.config`](../../res/kernel/board-pb2-sk.config) | what these two boards add: PHY, expander, codec, power button, USB-C controller |
 | [`developer.config`](../../res/kernel/developer.config) | tracers, perf, debugfs and the crash log, only with `KL_DEVELOPER=1`; never in a release |
 
-A board's drivers are built in. Only the M4F's driver, the SK's USB-C controller and USB host network adapters are modules.
+A board's drivers are built in. Only the M4F's and the PRUs' drivers, the SK's USB-C controller and USB host network adapters are modules.
+
+USB mass storage, USB serial adapters and TUN devices have no driver: nothing in the image uses them.
 
 To add an option:
 

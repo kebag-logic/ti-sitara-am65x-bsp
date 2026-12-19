@@ -207,7 +207,7 @@ config() {
 	config_sync
 	config_require '[ym]' 'did not survive olddefconfig' CONFIG_SND_SOC_KL_TDM8_DUMMY \
 		CONFIG_SND_SIMPLE_CARD CONFIG_SND_SOC_DAVINCI_MCASP CONFIG_USB_F_UAC2 CONFIG_USB_CONFIGFS \
-		CONFIG_USB_DWC3_AM62
+		CONFIG_USB_DWC3_AM62 CONFIG_TI_K3_M4_REMOTEPROC CONFIG_PRU_REMOTEPROC
 	# these decide whether the board can reach its own rootfs at all
 	config_require y 'must be =y (microSD power path)' CONFIG_MMC_SDHCI_AM654 \
 		CONFIG_REGULATOR_GPIO CONFIG_MFD_TPS65219 CONFIG_GPIO_DAVINCI
