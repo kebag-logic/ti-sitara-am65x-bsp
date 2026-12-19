@@ -36,6 +36,7 @@
 #define RESTART_EARLY_NS 50000000       // this far ahead too: the time base jumped back
 #define SKIP_MARGIN_NS 125000          // a late slot is sent if it can arrive this long before its presentation time
 #define STEP_NS RESTART_LATE_NS         // gPTP time ran this far ahead of the monotonic clock between wakes: it stepped forward
+#define MR_HOLD_PDUS 8u                 // a toggled mr stays for this many PDUs at least (IEEE 1722-2016 4.4.4.3)
 #define MAX_CHANNELS 64u
 #define MAX_FRAMES 64u
 #define MAX_PDUS (MILAN_MEDIA_MAX_AAF + 1u)
@@ -63,9 +64,45 @@ struct out {
 	struct stream s;
 	bool active;
 	uint8_t seq;
-	bool mr_owed;                   // the media clock restarted: MEDIA_RESET is noted with the next PDU
+	bool mr;                        // the mr its PDUs carry
+	uint8_t mr_hold;                // PDUs still to send with it before it may toggle again
+	bool mr_due;                    // the media clock restarted in that time: mr toggles at its end
 	struct milan_obs obs;
 };
+
+// The media clock restarted: the output marks it with a toggled mr (IEEE 1722-2016 4.4.4.3) from its next PDU on. While
+// an earlier toggle is still held, that waits. Before the first PDU with it is sent there is nothing to add: the
+// output's listeners see one restart.
+static void mark_restart(struct out *o)
+{
+	if (o->mr_hold == 0u) {
+		o->mr = !o->mr;
+		o->mr_hold = MR_HOLD_PDUS;
+	} else if (o->mr_hold < MR_HOLD_PDUS) {
+		o->mr_due = true;
+	}
+}
+
+static void mark_restarts(struct out *outs, unsigned n, struct out *crf)
+{
+	for (unsigned i = 0; i < n; ++i) {
+		mark_restart(&outs[i]);
+	}
+	mark_restart(crf);
+}
+
+// A PDU was sent with a toggled mr still held: the first counts as MEDIA_RESET, and the last lets a restart that
+// waited toggle it again.
+static void mr_sent(struct out *o, struct milan_counters *c, int64_t t)
+{
+	if (o->mr_hold == MR_HOLD_PDUS) {
+		milan_obs_note(&o->obs, c, MILAN_SO_MEDIA_RESET, t);
+	}
+	if (--o->mr_hold == 0u && o->mr_due) {
+		o->mr_due = false;
+		mark_restart(o);
+	}
+}
 
 // The talker thread's view of the board's media clock (media_clock.h), from
 // the timeline where there is one
@@ -421,7 +458,8 @@ static void out_start(struct out *o, const struct stream *s, struct milan_counte
 	o->s = *s;
 	o->active = true;
 	o->seq = 0;
-	o->mr_owed = false;
+	o->mr_hold = 0;                 // a new run holds no toggle
+	o->mr_due = false;
 	milan_counters_zero(c, &o->obs, 1u << MILAN_SO_STREAM_START | 1u << MILAN_SO_STREAM_STOP, MILAN_OBS_CLASS_A_NS);
 	c->value[MILAN_SO_STREAM_START]++;
 	(*starts)++;
@@ -478,11 +516,11 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 	// phase of six: on INTERNAL, the absolute 125 us grid
 	const struct media_clock *mc = &tk->clock;
 	timeline(tk);
-	int64_t f = media_clock_frame_at(mc, gptp_now(c->clk) + c->lead_ns + 2 * SLOT_NS);
+	uint32_t jumps;                 // the steps of the PHC in the gPTP time the slots run on (gptp_time.h)
+	int64_t f = media_clock_frame_at(mc, gptp_now_jumps(c->clk, &jumps) + c->lead_ns + 2 * SLOT_NS);
 	f += (MEDIA_CLOCK_SLOT_FRAMES - (f - mc->origin) % MEDIA_CLOCK_SLOT_FRAMES) % MEDIA_CLOCK_SLOT_FRAMES;
 	int64_t t0 = media_clock_time_of(mc, f);
 	uint32_t epoch = mc->epoch;
-	bool mr = false;                // the streams' mr, toggled at each media clock restart
 	struct tfifo fifo;
 	tfifo_init(&fifo, c->level_target, fpp, IDLE_SLOTS, src->avail(src) >= (long)c->level_target);
 
@@ -552,50 +590,44 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 		// the slot's time on the media clock; a new epoch of it is a media clock
 		// restart, which every stream marks from this slot on (IEEE 1722-2016 4.4.4.3)
 		timeline(tk);
-		bool restarted = mc->epoch != epoch;
-		if (restarted) {
+		if (mc->epoch != epoch) {
 			epoch = mc->epoch;
-			mr = !mr;
-			for (unsigned i = 0; i < n; ++i) {
-				outs[i].mr_owed = true;
-			}
-			crf.mr_owed = true;
+			mark_restarts(outs, n, &crf);
 		}
 		int64_t t = media_clock_time_of(mc, f);
 
 		// the slot's PDUs go lead_ns before its time, so a wake up to that late
 		// still sends them by it. A gPTP step rebases the next slot, retaining
 		// the licensed streams and counters.
-		int64_t ahead = gptp_sleep_until(c->clk, t - c->lead_ns);
-		// the sleep never ends before its time, but when gPTP time went back
-		// past the whole wait: a step, as above
-		int64_t now_gptp = gptp_now(c->clk), now_mono = milan_mono_ns();
+		int64_t ahead = gptp_sleep_until(c->clk, t - c->lead_ns, jumps);
+		// the sleep never ends before its time, but when the time base jumped
+		uint32_t jumps_now;
+		int64_t now_gptp = gptp_now_jumps(c->clk, &jumps_now), now_mono = milan_mono_ns();
 		int64_t woke = now_gptp - (t - c->lead_ns);
-		// A late wake is the talker's (stopped or not scheduled: both clocks
-		// moved, the skip below) or a forward step of gPTP time (it moved
-		// further than the monotonic clock, beyond any rate difference). A
-		// step past STEP_NS is a jump of the time base, as a step back is
-		// (v4.0.1 rebased past the same 50 ms); a smaller one is a late wake
-		// like any other. The two clocks are read one after the other, so a
-		// thread preempted between the reads sees them apart by as long as
-		// it was off its core (2.5 ms on the host model): no step either
+		// The time base jumped when the time just read holds a step of the PHC
+		// that the slots do not: any step flexptpd counted, forward or back,
+		// also one shorter than this slot's wait or than a late wake
+		bool jumped = jumps_now != jumps;
+		jumps = jumps_now;
+		// A step no count tells of (no flexptpd, no PHC) shows in the wake
+		// alone, and only a large one: a slew, or the model's own correction,
+		// moves gPTP time by less. Gone back, it ended the sleep. Gone forward
+		// by more than STEP_NS, it ran ahead of the monotonic clock. A smaller
+		// one is a late wake like any other, where both clocks moved (stopped
+		// or not scheduled: the skip below). The two clocks are read one after
+		// the other, so a thread preempted between the reads sees them apart by
+		// as long as it was off its core (2.5 ms on the host model): no step
+		// either
 		int64_t mono_adv = now_mono - prev_mono;
 		bool stepped = prev_mono != 0 && (now_gptp - prev_gptp) - mono_adv > STEP_NS + mono_adv / 1000;
 		prev_gptp = now_gptp;
 		prev_mono = now_mono;
-		if (ahead > RESTART_EARLY_NS || woke < 0 || stepped) {
-			// An epoch change already marked this slot's restart. Otherwise
-			// mark the discontinuity here; each output counts it only when
-			// its next PDU is successfully sent (including the CRF output).
-			// The time base jumped: its timestamps are uncertain
-			// (IEEE 1722-2016 4.4.4.7) until it holds again.
-			if (!restarted) {
-				mr = !mr;
-				for (unsigned i = 0; i < n; ++i) {
-					outs[i].mr_owed = true;
-				}
-				crf.mr_owed = true;
-			}
+		if (jumped || ahead > RESTART_EARLY_NS || woke < 0 || stepped) {
+			// The slots start over on the new time, the sequence numbers
+			// running on. The media clock restarts with them, and the
+			// timestamps are uncertain (IEEE 1722-2016 4.4.4.7) until the
+			// time base has held again.
+			mark_restarts(outs, n, &crf);
 			tu = true;
 			tk->uncertainty.until_ns = milan_mono_ns() + UNCERTAIN_HOLD_NS;
 			f = media_clock_frame_at(mc, gptp_now(c->clk) + c->lead_ns + 2 * SLOT_NS);
@@ -744,7 +776,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			struct aaf_params p = {
 				.stream_id = o->s.stream_id,
 				.vlan_tci = o->s.vlan_tci,
-				.mr = mr,
+				.mr = o->mr,
 				.tu = tu,
 				.channels = c->channels[i],
 				.frames = fpp,
@@ -761,7 +793,7 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			struct crf_pdu p = {
 				.vlan_tci = crf.s.vlan_tci,
 				.sv = true,
-				.mr = mr,
+				.mr = crf.mr,
 				.tu = tu,
 				.seq = crf.seq++,
 				.type = CRF_TYPE_AUDIO_SAMPLE,
@@ -826,9 +858,8 @@ static void run(struct talker *tk, int fd, struct xsk *xs, struct report *rep)
 			// tu, set while gPTP is uncertain
 			struct milan_counters *ctr = is_crf ? &rep->x.milan : &rep->t[o - outs].milan;
 			milan_count_pdu(ctr, MILAN_SO_FRAMES_TX);
-			if (o->mr_owed) {
-				o->mr_owed = false;
-				milan_obs_note(&o->obs, ctr, MILAN_SO_MEDIA_RESET, t);
+			if (o->mr_hold != 0u) {
+				mr_sent(o, ctr, t);
 			}
 			if (tu) {
 				milan_obs_note(&o->obs, ctr, MILAN_SO_TIMESTAMP_UNCERTAIN, t);

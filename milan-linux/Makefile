@@ -231,7 +231,7 @@ check: all check-playout-sampling check-backpressure check-phyreg check-journal 
 
 $(O)/test_gptp: tests/test_gptp.c src/gptp_time.c src/gptp_shm.c src/gptp_time.h src/gptp_shm.h
 	@mkdir -p $(O)
-	$(CC) $(OWN_CFLAGS) -o $@ tests/test_gptp.c src/gptp_time.c src/gptp_shm.c -lpthread -lrt
+	$(CC) $(OWN_CFLAGS) -Wl,--wrap=ioctl -o $@ tests/test_gptp.c src/gptp_time.c src/gptp_shm.c -lpthread -lrt
 
 $(O)/test_xsk: tests/test_xsk.c src/xsk.c src/xsk.h
 	@mkdir -p $(O)
@@ -279,18 +279,26 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 # history, built with the same milan-fpga tree, which its pin and patches
 # must match (checked). PREVIOUS_DROPPED names the patches dropped since,
 # each gone from this directory and used by none of PREVIOUS_REV's sources.
+# PREVIOUS_ADDED names the patches added since, each absent at PREVIOUS_REV:
+# they change no interface PREVIOUS_REV's sources use. 0023 changes which
+# source addresses MAAP accepts, 0024 only tests.
 PREVIOUS_REV ?= db533e1199fae33e2c5f1f793505c41a46bb0dbc
 PREVIOUS_DROPPED :=
+PREVIOUS_ADDED := 0023-maap-accept-zero-source.patch 0024-aecp-tests-four-stream-ports.patch
 PREVIOUS := $(O)/previous-$(PREVIOUS_REV)
 $(PREVIOUS)/config/entity.conf:
 	@git cat-file -e $(PREVIOUS_REV)^{commit} || \
 		{ echo "PREVIOUS_REV $(PREVIOUS_REV) is not in this clone's history: fetch it" >&2; exit 1; }
 	@git diff --quiet $(PREVIOUS_REV) -- milan-fpga.pin patches/milan-fpga \
-		$(addprefix ':!patches/milan-fpga/',$(PREVIOUS_DROPPED)) || \
+		$(patsubst %,':!patches/milan-fpga/%',$(PREVIOUS_DROPPED) $(PREVIOUS_ADDED)) || \
 		{ echo "the milan-fpga pin or patches differ from PREVIOUS_REV's" >&2; exit 1; }
 	@for p in $(PREVIOUS_DROPPED); do \
 		test ! -e patches/milan-fpga/$$p && git cat-file -e $(PREVIOUS_REV):milan-linux/patches/milan-fpga/$$p || \
 		{ echo "PREVIOUS_DROPPED: $$p is not a patch dropped since PREVIOUS_REV" >&2; exit 1; }; \
+	done
+	@for p in $(PREVIOUS_ADDED); do \
+		test -e patches/milan-fpga/$$p && ! git cat-file -e $(PREVIOUS_REV):milan-linux/patches/milan-fpga/$$p 2>/dev/null || \
+		{ echo "PREVIOUS_ADDED: $$p is not a patch added since PREVIOUS_REV" >&2; exit 1; }; \
 	done
 	mkdir -p $(PREVIOUS)
 	git -C "$$(git rev-parse --show-toplevel)" archive $(PREVIOUS_REV):milan-linux | tar -x -C $(PREVIOUS)
@@ -528,6 +536,17 @@ $(O)/test_talker_recovery: tests/test_talker_recovery.c src/talker.c src/talker.
 
 check-talker-recovery: $(O)/test_talker_recovery
 	$(O)/test_talker_recovery
+
+# the talker across steps of gPTP time, on the time model and a simulated PHC
+$(O)/test_talker_step: tests/test_talker_step.c src/talker.c src/talker.h $(addprefix src/,aaf.c crf.c pace.c servo.c talker_fifo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c gptp_shm.c xsk.c)
+	@mkdir -p $(O)
+	$(CC) $(OWN_CFLAGS) -ffunction-sections -fdata-sections -Wl,--gc-sections,--wrap=clock_gettime,--wrap=clock_nanosleep -o $@ $(filter-out src/talker.c src/talker.h,$^) -lpthread -lm -lrt
+
+.PHONY: check-talker-step
+check-talker-step: $(O)/test_talker_step
+	$(O)/test_talker_step
+
+check: check-talker-step
 
 # which cluster each tap takes on both models, with and without the loopback (talker.c cluster_source)
 $(O)/test_talker_taps: tests/test_talker_taps.c src/talker.c src/talker.h $(addprefix src/,aaf.c crf.c pace.c servo.c talker_fifo.c media_clock.c media.c datapath.c shmblk.c gptp_time.c gptp_shm.c xsk.c)

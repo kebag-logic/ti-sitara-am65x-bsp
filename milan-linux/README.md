@@ -80,6 +80,8 @@ Every stream port's map is dynamic, the outputs' too (Milan v1.2 5.3.3.9): no AU
 | `0018-adp-reenable-after-link-up` | adds `adp_enable_after_link_up` to tsn-c-stack's ADP. milan-ctrld no longer calls it: a start is a startup. The previous image's milan-ctrld, which `make check` builds on the same tree, does |
 | `0020-builder-cluster-names` | the builder takes whole AUDIO_CLUSTER object_names from `audio_interface.cluster_names` (`input`, `output`: one name per interface channel, 1 to 64 octets) instead of the role-derived "USB Out 0", and the CRF streams' names from `clocking.crf_sink_name` and `clocking.crf_output.name`. Without the keys the names are as before. The PocketBeagle 2 bridge config names clusters and streams "AVB In 01".."AVB Out 32", as its USB channels are named (docs/usb-names.md) |
 | `0022-maap-reprobe-held-range-after-link-return` | tsn-c-stack's MAAP: the range held when the link goes down is probed again when it returns, with the whole walk (four PROBEs 500 to 600 ms apart, then ANNOUNCE), instead of a new draw: a range supplied with PortOperational! replaces generate_address (IEEE 1722-2016 Table B.7 note a). Every Talker then keeps its destination, its MSRP FirstValue, and is declared again as soon as the range is valid, not after patch `0009`'s 29.5 s hold-off. A loss during those PROBEs keeps the range. A conflict draws a new one, whose Talkers wait out the hold-off as before; Begin! forgets the held range. `tests/run-netns-maap-reprobe.sh` and tsn-c-stack's `tests/test_maap.cpp` check it |
+| `0023-maap-accept-zero-source` | tsn-c-stack's MAAP: a PROBE, DEFEND or ANNOUNCE from the all-zero source address is a peer's like any other; it was dropped as malformed, so a range such a peer held was claimed over it. Its address is compared as any other is (IEEE 1722-2016 B.3.6.4). As the lowest one it wins when both probe the same range; a bridge that holds its range answers such a PROBE with a DEFEND and keeps it. A group source address is still refused. tsn-c-stack's `tests/test_maap.cpp` checks it |
+| `0024-aecp-tests-four-stream-ports` | tests only: ADD_AUDIO_MAPPINGS and GET_AUDIO_MAP on an entity with four stream ports each way. An output stream's channel that one port feeds is refused to every other port, and one refused mapping refuses the whole command; an input's channel may feed clusters of every port. The first SET_STREAM_FORMAT of a default format is saved and notified, a repeat is not. It also completes an initializer in `test_aecp.cpp` that patch `0003` left short |
 
 `tools/gen-config.sh` generates every file milan-ctrld reads about the entity from it, through milan-fpga's own generators: `entity.conf` (the ADP fields, `adp_entity.py`), `aecp_entity_gen.h` (the AEM image, `aecp_entity.py`), `srp_entity_gen.h` (the shape header, `srp_entity.py`) and `nvm_shape_gen.h` (the store's shape).
 
@@ -180,7 +182,7 @@ Playout uses the same frames, preventing jumps for streams on that clock.
   unlocked.
 * **Restarts:** another CLOCK_SOURCE, or a new run of the input, is a media clock restart.
 
-Each stream toggles mr from that slot onward, incrementing MEDIA_RESET.
+Each stream toggles mr from that slot onward, incrementing MEDIA_RESET. A toggled mr stays for at least eight PDUs (IEEE 1722-2016 4.4.4.3): a restart that comes sooner toggles it at the output's ninth PDU.
 
 The new anchor preserves timing within half a frame, or three frames when returning to INTERNAL. Streams and playout continue running.
 * **Reported:** in the media block's `clock` (`clock_source`, `clock_locked`, `clock_rate_ppb`, `clock_restarts`).
@@ -226,7 +228,8 @@ The new anchor preserves timing within half a frame, or three frames when return
   - it is a least-squares line over the last 16 measurements, anchored at the
     newest;
   - a measurement that misses it by more than 20 us is a clock step, and the
-    window starts over;
+    window starts over. A step that flexptpd counted is a jump, however small,
+    which the talker reads together with the time;
   - The model has two copies under a seqcount latch. An ordinary-priority measuring thread updates them in turn. Real-time readers use the copy not being written.
 
     So a reader never waits for the writer.
@@ -249,7 +252,15 @@ The miss of each measurement is reported as `gptp_residual_ns`.
   It drops them, sends silence, and puts the pitch back at nominal.
 * **Sleeping, and gPTP jumps.** Each slot's wait, to `-w` before its time, is measured in gPTP time and slept on `CLOCK_MONOTONIC`, which no clock step moves.
 
-  A slot more than 50 ms ahead or behind means the time base jumped (flexptpd's first lock, a grandmaster change), and the stream starts over on the new time base.
+  When flexptpd steps the PHC (its first lock, a grandmaster change), the slots start over on the new time as soon as the time model has measured it, whatever the step's size or direction.
+  Each output, the CRF output too, toggles mr once and counts one MEDIA_RESET; its sequence numbers run on, and its PDUs carry tu for 2 s.
+  The trigger is flexptpd's own step count, so a clock that slews, however fast, restarts nothing, and the smallest step still does.
+
+  Steps less than 100 ms apart may be measured together. They are then one restart, as no PDU had a time between them.
+
+  milan-mediad logs each step to syslog, `gPTP time stepped by` and the ns.
+
+  Without that count, only a time base that went back by more than 1 ms or ahead by more than 50 ms restarts the streams.
 * **Frames go out tagged** by the talker itself (VID from the datapath block,
   PCP = `SO_PRIORITY` = 3), on `eth0`, so `mqprio` puts them in class A
   (`avb-shaper.sh`).
@@ -275,12 +286,11 @@ Increases apply before the corresponding licence opens. Decreases wait one secon
   the `CLOCK_MONOTONIC` time the last late slot was sent (0: none);
   `_skipped` counts slots never sent because the talker woke too late for
   them to be played (their sequence numbers are skipped too, with no mr
-  and no tu: time did not move, the talker did; a forward step of gPTP
-  time by more than 50 ms, which moves gPTP time and not
-  `CLOCK_MONOTONIC`, rebases with mr and tu as a step back does; a smaller
-  one is a late wake); a slot owed after a late wake is still sent if it
-  can arrive 125 us before its presentation time, so a wake later than
-  that by less than the PTO costs no audio; and
+  and no tu: time did not move, the talker did; a step of gPTP time
+  rebases with mr and tu instead, see *Sleeping, and gPTP jumps*); a slot
+  owed after a late wake is still sent if it can arrive 125 us before its
+  presentation time, so a wake later than that by less than the PTO costs
+  no audio; and
   `milan_stream_output0`, STREAM_OUTPUT 0's Milan counters (Milan v1.2 Table
   5.4), which GET_COUNTERS serves ([AECP-STATUS.md](AECP-STATUS.md)).
 
@@ -546,6 +556,7 @@ The pin must move to the upstream merge commit after #986 lands.
 `make check` starts with unit tests:
 
 - `test_gptp` and `test_clock`.
+- `test_talker_step`: the talker on a simulated PHC, stepped by 0.01 to 60 ms each way. Every output toggles mr once and loses no sequence number; a slew toggles nothing.
 - `test_media`: byte-exact AAF/CRF PDUs, observation-interval counters, and closed-loop servo at 0, +/-100 and +300 ppm.
 - `test_xsk`: AF_XDP TX kicks, including a full ring.
 

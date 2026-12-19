@@ -876,7 +876,6 @@ int main(int argc, char **argv)
 		say(LOG_ERR, "PTP clock of %s: %s", opt.ifname, strerror(-rc));
 		return 1;
 	}
-	gptp_time_calibrate(&clk);
 	if (clk.phc_fd < 0) {
 		say(LOG_WARNING, "%s has no PTP clock: gPTP time is CLOCK_TAI", opt.ifname);
 	}
@@ -893,7 +892,7 @@ int main(int argc, char **argv)
 			return 1;
 		}
 	}
-	uint32_t measured_steps = gptp_phc_steps(&clk);  // flexptpd's step count at the last measurement
+	gptp_time_calibrate(&clk);      // with flexptpd's count in view, so its steps until now are none to the model
 
 	struct sigaction sa = {.sa_handler = on_signal};
 	sigemptyset(&sa.sa_mask);
@@ -1242,11 +1241,13 @@ int main(int argc, char **argv)
 		// measured now, not at the second's end: the talker has set tu since
 		// the slot it came in, and the time model takes it within a tick
 		gptp_time_watch_follow(&clk);
-		uint32_t steps = gptp_phc_steps(&clk);
 		bool second = tick % 10u == 9u;
-		if (second || (steps != measured_steps && (steps & 1u) == 0u)) {
+		if (second || gptp_time_step_due(&clk)) {
+			uint32_t jumps = gptp_time_jumps(&clk);
 			gptp_time_calibrate(&clk);
-			measured_steps = (steps & 1u) == 0u ? steps : measured_steps;
+			if (gptp_time_jumps(&clk) != jumps) {
+				say(LOG_NOTICE, "gPTP time stepped by %+lld ns", (long long)clk.residual_ns);
+			}
 		}
 		// the link renegotiated at another rate: the pace follows
 		if (second && need_src && opt.pace_ns < 0 && pace_from_link(&pace)) {

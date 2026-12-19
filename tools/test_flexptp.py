@@ -9,9 +9,10 @@ FLEXPTP_TREE is a clone of the fork that holds the pinned revision
 two source trees, the binaries and the replay traces there.
 
 1. The fork's unit tests run on the patched source. Among them,
-   test_servo_windup (patch 0035): a new grandmaster 1 to 50 ms off, on a
-   PHC limited to +-488281 ppb, and a tuning held past that limit; it runs
-   first, and every line but its PASS lines is printed, a failing one too.
+   test_servo_windup (patches 0035 and 0036): a new grandmaster up to 150 ms
+   off, on a PHC limited to +-488281 ppb, stepped to or slewed, and a tuning
+   held past that limit; it runs first, and every line but its PASS lines is
+   printed, a failing one too.
 2. The servo is replayed against the oscillator of a PocketBeagle 2 through
    five load onsets (servo-replay/load-onsets.txt): with the patches, flexptpd
    stays locked through every onset, with a peak time error below 80 ns.

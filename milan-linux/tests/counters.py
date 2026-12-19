@@ -33,6 +33,11 @@ controller reads GET_COUNTERS while the streams carry one fault at a time:
                   EARLY_TIMESTAMP; they are not processed, the grid holds
   interruption    300 ms with nothing sent (the threshold 200 ms):
                   STREAM_INTERRUPTED on both; the CRF input unlocks, then locks
+  gPTP step       the stamps move 12 ms against this listener's time, ahead
+                  and then back, mr toggled with the first such PDU, as a
+                  talker sends when its gPTP time steps: each time MEDIA_RESET
+                  once, one unlock and one lock, STREAM_INTERRUPTED at most
+                  once on the AAF input, no LATE or EARLY_TIMESTAMP
   every PDU       1 s of PDUs each with a sequence gap, mr toggled, tu set and
                   another format, then 1 s each stamped in the past:
                   SEQ_NUM_MISMATCH, MEDIA_RESET, TIMESTAMP_UNCERTAIN,
@@ -132,8 +137,8 @@ SI = ["MEDIA_LOCKED", "MEDIA_UNLOCKED", "STREAM_INTERRUPTED", "SEQ_NUM_MISMATCH"
 
 
 def shift_ns(s: "Stream") -> int:
-    """How far the next PDU's stamp moves off schedule: 300 ms ahead (early), 100 ms back (late), or not."""
-    return 300_000_000 if s.early > 0 else -100_000_000 if s.late > 0 else 0
+    """How far the next PDU's stamp is off schedule: 300 ms ahead (early), 100 ms back (late), or by its time's step."""
+    return 300_000_000 if s.early > 0 else -100_000_000 if s.late > 0 else s.stepped
 
 
 def tai_ns() -> int:
@@ -155,6 +160,7 @@ class Stream:
         self.late = 0           # PDUs stamped 100 ms in the past
         self.gap = 0            # PDUs whose sequence_num skips one
         self.flip = 0           # PDUs that toggle mr
+        self.stepped = 0        # ns its talker's time is off this side's, for good
         self.sent = 0
 
 
@@ -628,6 +634,11 @@ def main() -> int:
                 and raw["unsupported_format"] == "6" and int(raw["late_timestamp"] or 0) >= 1
                 and raw["early_timestamp"] == "3" and raw["stream_interrupted"] == "1" and raw["grid_breaks"] == "0",
                 str(raw))
+        # the sender's gPTP time steps against the listener's: the stream is placed once on the new time
+        for ns, way in ((12_000_000, "12 ms ahead"), (0, "back by 12 ms")):
+            step(f"the talker's time stepped {way}, mr toggled", 1.5, {**frames, **aaf_placed, "MEDIA_RESET": (1, 1)},
+                 {**frames, "MEDIA_RESET": (1, 1), "MEDIA_LOCKED": (1, 1), "MEDIA_UNLOCKED": (1, 1)},
+                 [(s, k, v) for s in (aaf, crf) for k, v in (("stepped", ns), ("flip", 1))])
         # PDUs that keep arriving, none of them processed: an interruption, judged on each PDU, not only on a
         # receive that times out (which a stream every 2 ms under a 5 ms timeout may never reach)
         # (1.5 s of them, then 0.5 s for the last to arrive and be published; the CRF input locks again meanwhile)
