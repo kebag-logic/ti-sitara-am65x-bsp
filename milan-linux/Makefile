@@ -278,10 +278,10 @@ $(O)/test_cushion: tests/test_cushion.c src/cushion.c src/cushion.h src/servo.c 
 # 0019, the ADP link-up repeats, changed only tsn-c-stack's ADP timing.
 # PREVIOUS_ADDED names the patches added since, each absent at PREVIOUS_REV:
 # they change no interface PREVIOUS_REV's sources use. 0023 changes which
-# source addresses MAAP accepts.
+# source addresses MAAP accepts, 0024 only tests.
 PREVIOUS_REV ?= fc9bb492e5b2a56194aa34537bb360451f008d5f
 PREVIOUS_DROPPED := 0019-adp-announce-at-link-up.patch
-PREVIOUS_ADDED := 0023-maap-accept-zero-source.patch
+PREVIOUS_ADDED := 0023-maap-accept-zero-source.patch 0024-aecp-tests-four-stream-ports.patch
 PREVIOUS := $(O)/previous-$(PREVIOUS_REV)
 $(PREVIOUS)/config/entity.conf:
 	@git cat-file -e $(PREVIOUS_REV)^{commit} || \

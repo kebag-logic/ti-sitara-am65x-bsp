@@ -1,0 +1,151 @@
+aecp: tests for the audio maps of four stream ports
+
+--- a/sw/firmware/ctrl/test/test_aecp.cpp
++++ b/sw/firmware/ctrl/test/test_aecp.cpp
+@@ -165,7 +165,7 @@ struct Core : testing::Test {
+         maps[0]={14,0,0,8,input.data(),0,input.size(),nullptr,0};
+         maps[1]={15,0,0,8,output.data(),0,output.size(),nullptr,0};
+         cfg={ENTITY,{MAC,MAC+1},AECP_TEST_INTERFACES,&model,maps.data(),maps.size(),events.data(),latency.data(),
+-             nullptr,0u,nullptr,false};
++             nullptr,0u,nullptr,false,false};
+         ASSERT_TRUE(aecp_init(&a,&cfg,&ports));aecp_open(&a);
+     }
+     aecp_descriptor& desc(unsigned type,unsigned index=0) {
+@@ -209,9 +209,9 @@ struct Core : testing::Test {
+         }
+         return keys;
+     }
+-    // An ADD or REMOVE (`cmd`) of `rows` at port 0 of `type`, with its status.
+-    Bytes edit_map(unsigned cmd,unsigned type,const std::vector<aecp_mapping> &rows,unsigned status) {
+-        Bytes body=target(type,0,8+8*rows.size());put(body,4,rows.size(),2);
++    // An ADD or REMOVE (`cmd`) of `rows` at port `index` of `type`, with its status.
++    Bytes edit_map(unsigned cmd,unsigned type,const std::vector<aecp_mapping> &rows,unsigned status,unsigned index=0) {
++        Bytes body=target(type,index,8+8*rows.size());put(body,4,rows.size(),2);
+         for(size_t k=0;k<rows.size();++k){
+             put(body,8+8*k,rows[k].stream,2);put(body,10+8*k,rows[k].channel,2);
+             put(body,12+8*k,rows[k].cluster,2);put(body,14+8*k,rows[k].cluster_channel,2);
+@@ -2650,6 +2650,124 @@ TEST_F(Core, OutputMappingsHaveOneGlobalOwner)
+     observations=false;put(b,10,3,2);put(b,12,3,2);ask(44,b,7);
+ }
+ 
++// Four dynamic stream ports each way, one mono cluster each, beside the entity's one STREAM_INPUT and STREAM_OUTPUT. An
++// output stream channel has one source across them all (IEEE 1722.1-2021 7.2.19; Milan v1.2 5.3.9.1); an input channel
++// may feed a cluster of every port. A conflicting ADD is refused, as Milan v1.2 5.4.2.27 allows.
++struct FourPorts : Core {
++    static constexpr unsigned PORTS=4;
++    std::vector<aecp_descriptor> wide;
++    std::vector<aecp_event> wide_events;
++    std::vector<Bytes> port_values;
++    aecp_model wide_model{};
++    std::array<std::array<aecp_mapping,8>,2*PORTS> rows{};
++    std::array<aecp_map,2*PORTS> pools{};
++    std::vector<std::pair<unsigned,unsigned>> edits;   // each edit that reached the store: its port's type and index
++
++    aecp_map &pool(unsigned type,unsigned port) { return pools[(type==14u?0:PORTS)+port]; }
++    void SetUp() override {
++        Core::SetUp();
++        wide.assign(descriptors.begin(),descriptors.begin()+model.count);
++        for(unsigned type:{14u,15u})for(unsigned p=0;p<PORTS;++p){
++            auto &port=desc(type);
++            ASSERT_GE(get(port.value+12,2),PORTS)<<"a cluster of its own for each port";
++            port_values.emplace_back(port.value,port.value+port.length);
++            put(port_values.back(),12,1,2);put(port_values.back(),14,get(port.value+14,2)+p,2);
++            auto added=port;added.index=uint16_t(p);added.value=port_values.back().data();
++            if(p==0)wide[size_t(&port-descriptors.data())]=added;
++            else wide.push_back(added);
++            pool(type,p)={uint16_t(type),uint16_t(p),0,8,rows[(type==14u?0:PORTS)+p].data(),0,8,nullptr,0};
++        }
++        wide_events.resize(wide.size());
++        wide_model=model;wide_model.descriptors=wide.data();wide_model.count=wide.size();
++        cfg.model=&wide_model;cfg.events=wide_events.data();cfg.maps=pools.data();cfg.map_count=pools.size();
++        store();
++        ON_CALL(mock,Edit).WillByDefault([this](bool,uint16_t type,uint16_t index,std::vector<aecp_mapping>){
++            edits.emplace_back(type,index);return 0u;});
++        ASSERT_TRUE(aecp_init(&a,&cfg,&ports));aecp_open(&a);
++        register_controller(CTLR);register_controller(CTLR+1);
++        same_format(14);same_format(15);   // the first SET of a default is saved and notified; its repeats are not
++    }
++    //! SET_STREAM_FORMAT of stream 0 of the ports' direction with the format it has
++    void same_format(unsigned port_type) {
++        const unsigned type=port_type==14u?5u:6u;
++        auto body=target(type,0,12);put(body,4,get(desc(type).value+74,8),8);
++        ask(8,body);
++    }
++    //! Map cluster 0 of every port of `type` to channel 0 of stream 0, last port first, the format set before each
++    void map_every_port(unsigned type,unsigned later_status) {
++        for(unsigned p=PORTS;p-->0;){
++            same_format(type);
++            EXPECT_EQ(sent.size(),1u)<<"a format set again sends no notice";
++            const bool taken=p==PORTS-1||later_status==0;
++            edit_map(44,type,{{0,0,0,0}},taken?0u:later_status,p);
++            EXPECT_EQ(sent.size(),taken?2u:1u)<<"port "<<p<<": one notice for a change, none for a refusal";
++            if(taken&&sent.size()==2u){
++                EXPECT_EQ(get(sent[1].second,26,8),CTLR+1)<<"to the other controller alone";
++            }
++        }
++    }
++    Bytes read_map(unsigned type,unsigned port) { return ask(43,target(type,port,8)); }
++};
++
++TEST_F(FourPorts, AnOutputChannelAnotherPortFeedsIsRefused)
++{
++    EXPECT_CALL(mock,Changed(_,_,_)).Times(testing::AnyNumber());
++    EXPECT_CALL(mock,Changed(AECP_CHANGE_MAP,_,_)).Times(0);
++    EXPECT_CALL(mock,Changed(AECP_CHANGE_MAP,15,3)).Times(1);
++    map_every_port(15,7);
++    EXPECT_TRUE(same_rows(pool(15,3),{{0,0,0,0}}))<<"the first port to map the channel keeps it";
++    for(unsigned p=0;p<3;++p)EXPECT_EQ(pool(15,p).count,0u)<<"the refused port "<<p<<" maps nothing";
++    EXPECT_EQ(edits,(std::vector<std::pair<unsigned,unsigned>>{{15,3}}))<<"a refused ADD never reaches the store";
++}
++
++TEST_F(FourPorts, AnInputChannelFeedsAClusterOfEveryPort)
++{
++    map_every_port(14,0);
++    for(unsigned p=0;p<PORTS;++p)EXPECT_TRUE(same_rows(pool(14,p),{{0,0,0,0}}))<<"port "<<p;
++    EXPECT_EQ(edits.size(),PORTS);
++}
++
++TEST_F(FourPorts, OneConflictRefusesTheWholeAdd)
++{
++    edit_map(44,15,{{0,0,0,0}},0,3);edits.clear();
++    edit_map(44,15,{{0,1,0,0},{0,0,0,0}},7,2);
++    EXPECT_EQ(pool(15,2).count,0u)<<"the mapping without a conflict is not added either";
++    EXPECT_TRUE(same_rows(pool(15,3),{{0,0,0,0}}));
++    EXPECT_TRUE(edits.empty())<<"a refused ADD never reaches the store";
++    edit_map(44,15,{{0,1,0,0}},0,2);
++    EXPECT_TRUE(same_rows(pool(15,2),{{0,1,0,0}}))<<"alone, it is added";
++}
++
++TEST_F(FourPorts, SavedMapsComeBackRowForRow)
++{
++    map_every_port(15,7);map_every_port(14,0);
++    std::vector<std::vector<aecp_mapping>> saved;
++    std::vector<Bytes> before;
++    for(auto &m:pools){saved.emplace_back(m.rows,m.rows+m.count);before.push_back(read_map(m.type,m.index));}
++    a.open=false;ASSERT_TRUE(aecp_init(&a,&cfg,&ports));
++    for(size_t k=0;k<pools.size();++k){
++        ASSERT_EQ(pools[k].count,0u)<<"a start begins from the reset maps";
++        EXPECT_EQ(aecp_map_restore(&a,&pools[k],saved[k].data(),saved[k].size()),0u);
++    }
++    EXPECT_EQ(aecp_restore_settle(&a),0u);aecp_restore_commit(&a);aecp_open(&a);
++    for(size_t k=0;k<pools.size();++k){
++        EXPECT_TRUE(same_rows(pools[k],saved[k]))<<"map "<<k;
++        EXPECT_EQ(read_map(pools[k].type,pools[k].index),before[k])<<"GET_AUDIO_MAP of map "<<k;
++    }
++}
++
++TEST_F(FourPorts, TheSameFormatChangesNoMap)
++{
++    edit_map(44,15,{{0,0,0,0}},0,3);edit_map(44,14,{{0,0,0,0}},0,3);edits.clear();
++    EXPECT_CALL(mock,Changed(_,_,_)).Times(0);
++    for(unsigned type:{15u,14u}){
++        same_format(type);
++        EXPECT_EQ(sent.size(),1u)<<"a format set again sends no notice";
++    }
++    EXPECT_TRUE(same_rows(pool(15,3),{{0,0,0,0}})&&same_rows(pool(14,3),{{0,0,0,0}}));
++    EXPECT_TRUE(edits.empty());
++}
++
+ TEST_F(Core, SavedValuesRejectWrongFieldsAndDamagedDescriptors)
+ {
+     a.open=false;Bytes bytes(64);
