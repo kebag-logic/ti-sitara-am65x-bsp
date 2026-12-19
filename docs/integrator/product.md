@@ -31,7 +31,7 @@ See [USB entity visibility](../usb-entity-visibility.md).
 | Processor | four Arm Cortex-A53 cores | [build script header](../../build-tdm8-uac2-pb2.sh#L11) |
 | Ethernet | Ethernet Cap rev B: DP83867 on CPSW3G port 2 | [ethcap device tree](../../res/tdm8-pb2/k3-am62-pocketbeagle2-ethcap.dts#L3) |
 | Memory | 512 MiB | [defconfig comment](../../br2-external/configs/bb_pocketbeagle2_avb_defconfig#L107) |
-| USB | USB-C in peripheral role | [upstream `k3-am62-pocketbeagle2.dts`](https://github.com/torvalds/linux/blob/v7.1/arch/arm64/boot/dts/ti/k3-am62-pocketbeagle2.dts#L379) |
+| USB | USB-C in peripheral role | [upstream `k3-am62-pocketbeagle2.dts`](https://github.com/torvalds/linux/blob/v7.3/arch/arm64/boot/dts/ti/k3-am62-pocketbeagle2.dts#L379) |
 
 ## Software on the board
 

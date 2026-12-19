@@ -70,7 +70,7 @@
 #        PB2_CMDLINE_SLOT PB2_CMDLINE_BOOTVER ROOTTAR ROOT_OVERLAY BR_HOST VERSION
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
-KVER="${KVER:-v7.1}"
+KVER="${KVER:-v7.3}"
 # The TI SK-AM62B-P1 runs this image too, with its own device trees: built here
 # from the same kernel tree and put into every slot next to these, so one
 # bundle boots both boards (build-tdm8-uac2-sk.sh, docs/integrator/porting-sk-am62b.md).
@@ -135,7 +135,7 @@ DEFAULT_APPEND="console=ttyS3,115200n8 earlycon=ns16550a,mmio32,0x02800000,11520
 # CONFIG_NO_HZ_FULL and CONFIG_RCU_NOCB_CPU (res/kl-pb2-am62.config).
 #
 # isolcpus=domain,managed_irq with nohz_full gives the isolation of
-# isolcpus=nohz without the "Unknown kernel command line" 7.1 prints for a
+# isolcpus=nohz without the "Unknown kernel command line" 7.3 prints for a
 # nohz_full= after isolcpus=nohz. rx_flows=8 ti_am65_cpsw_nuss.zc_rx_flows=4 ti_am65_cpsw_nuss.q8_layout=1 sets the CPSW's RX flows at probe
 # (ethcap-patches/0004), so class A frames have a flow of their own without a
 # runtime ethtool -L. hugepages=16 reserves 32 MiB of 2 MiB pages at boot, for
@@ -151,7 +151,7 @@ PB2_ETHCAP_APPEND="${PB2_ETHCAP_APPEND-isolcpus=domain,managed_irq,1-3 nohz_full
 PB2_CMDLINE_SLOT="${PB2_CMDLINE_SLOT:-}"
 PB2_CMDLINE_BOOTVER="${PB2_CMDLINE_BOOTVER:-unknown}"
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
-# The release is exactly 7.1.0-tdm8-pb2 on every rebuild, with the commit's
+# The release is exactly 7.3.0-tdm8-pb2-rt on every rebuild, with the commit's
 # stamps. SOURCE_DATE_EPOCH also dates the bundle (its tar and squashfs) and
 # the SD card, as it dates the root file system (external.mk).
 . "$HERE/res/kernel-build-stamps.sh"
@@ -901,7 +901,7 @@ shim)   kernel_fetch; shim ;;
 dts)    kernel_fetch; dts ;;
 config) kernel_fetch; shim; dts; config ;;
 dtb)    dtb ;;
-build)  shim; kernel_build ;;
+build)  kernel_fetch; shim; kernel_build ;;
 stage)  stage ;;
 deploy) deploy ;;
 probe)  probe ;;

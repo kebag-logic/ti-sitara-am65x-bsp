@@ -92,7 +92,7 @@ The journal has room for port 3's ten clusters' mappings (`MILAN_NVM3_MAPIN_ENTR
 
 ### Clocking, latency and drift
 
-The codec's sample clock is its own 12.288 MHz crystal, not the AVB media clock: Linux 7.1 `k3-am62x-sk-common.dtsi` `tlv320_mclk`, with the codec the I2S clock master.
+The codec's sample clock is its own 12.288 MHz crystal, not the AVB media clock: Linux 7.3 `k3-am62x-sk-common.dtsi` `tlv320_mclk`, with the codec the I2S clock master.
 
 `milan-mediad -j` handles it as it handles the USB host:
 

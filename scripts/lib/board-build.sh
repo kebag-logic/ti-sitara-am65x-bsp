@@ -7,9 +7,46 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Kebag-Logic
 # SPDX-License-Identifier: MIT
 
+# Convert the kernel Makefile's release fields to the corresponding upstream tag.
+kernel_makefile_tag() {
+	awk '
+		$1 == "VERSION" { major = $3 }
+		$1 == "PATCHLEVEL" { minor = $3 }
+		$1 == "SUBLEVEL" { sublevel = $3 }
+		$1 == "EXTRAVERSION" { extra = $3 }
+		END {
+			if (major ~ /^[0-9]+$/ && minor ~ /^[0-9]+$/ && sublevel ~ /^[0-9]+$/)
+				printf "v%s.%s%s%s", major, minor, sublevel ? "." sublevel : "", extra
+		}'
+}
+
 kernel_fetch() {
-	[ -f "$KSRC/Makefile" ] || git clone --depth 1 --branch "$KVER" \
-		https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git "$KSRC"
+	local actual expected tag_commit
+	if [ ! -f "$KSRC/Makefile" ]; then
+		git clone --depth 1 --branch "$KVER" \
+			https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git "$KSRC" || return 1
+	fi
+
+	expected=$KVER
+	if [ -e "$KSRC/.git" ]; then
+		actual=$(git -C "$KSRC" rev-parse --verify HEAD) || return 1
+		if tag_commit=$(git -C "$KSRC" rev-parse --quiet --verify "refs/tags/$KVER^{commit}"); then
+			[ "$actual" != "$tag_commit" ] || return 0
+			expected="$KVER ($tag_commit)"
+		# A shallow submodule may have the pinned commit without its tag.
+		elif [ "$actual" = "$(git -C "$HERE" rev-parse --quiet --verify HEAD:linux)" ] &&
+		     [ "$KVER" = "$(git -C "$KSRC" show HEAD:Makefile | kernel_makefile_tag)" ]; then
+			return 0
+		fi
+		actual="$(kernel_makefile_tag < "$KSRC/Makefile") ($actual)"
+	else
+		actual=$(kernel_makefile_tag < "$KSRC/Makefile")
+		[ "$actual" != "$KVER" ] || return 0
+	fi
+
+	printf 'Kernel tree %s is %s, expected %s. Move the tree aside and rerun fetch for a fresh checkout.\n' \
+		"$KSRC" "${actual:-unknown}" "$expected" >&2
+	return 1
 }
 
 # config_from_board: the live board's own configuration, if BOARD answers.

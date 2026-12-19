@@ -15,7 +15,7 @@
 # Env:   KVER BOARD JOBS BASE_DTB CROSS_COMPILE
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
-KVER="${KVER:-v7.1}"
+KVER="${KVER:-v7.3}"
 . "$HERE/boards/myir.conf"
 BOARD="${BOARD:-$SSH_HOST}"        # ssh alias (ProxyJump via jump-host)
 JOBS="${JOBS:-$(nproc)}"
@@ -27,7 +27,7 @@ BASE_DTB="${BASE_DTB:-$BOOTDIR/ti/$DTB_BASE_NAME.dtb}"
 OUT_DTB="$OUTDIR/$DTB_NAME.dtb"
 STAGE="$HERE/$STAGE_DIR"
 CROSS="${CROSS_COMPILE:-aarch64-linux-gnu-}"
-# The release is exactly 7.1.0-tdm8 on every rebuild, with the commit's stamps.
+# The release is exactly 7.3.0-tdm8 on every rebuild, with the commit's stamps.
 . "$HERE/res/kernel-build-stamps.sh"
 . "$HERE/scripts/lib/board-build.sh"
 
@@ -135,7 +135,7 @@ fetch)  kernel_fetch ;;
 shim)   kernel_fetch; shim ;;
 config) kernel_fetch; shim; config ;;
 dtb)    dtb ;;
-build)  shim; kernel_build ;;
+build)  kernel_fetch; shim; kernel_build ;;
 stage)  stage ;;
 deploy) deploy ;;
 all)    kernel_fetch; shim; config; dtb; kernel_build; deploy ;;

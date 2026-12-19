@@ -22,7 +22,7 @@ DTS_LIST="k3-am62-pocketbeagle2-tdm8 k3-am62-pocketbeagle2-tdm8-async k3-am62-po
 [ -f "$KSRC/Makefile" ] || { echo "not a kernel tree: $KSRC" >&2; exit 1; }
 [ -f "$TI/k3-am62-pocketbeagle2.dts" ] || {
 	echo "$TI/k3-am62-pocketbeagle2.dts missing - every tree here #includes it." >&2
-	echo "It is present in v7.1, the tag this BSP pins; bump KVER if this tree is older." >&2
+	echo "It is present in v7.3, the tag this BSP pins; bump KVER if this tree is older." >&2
 	exit 1
 }
 
